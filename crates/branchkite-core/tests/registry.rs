@@ -281,3 +281,59 @@ fn stale_next_id_does_not_collide_with_state_dir() {
     let id = reg.add_repos(&[repo.path().to_path_buf()]).added[0].id;
     assert_eq!(id.0, 8);
 }
+
+#[test]
+fn remove_ok_when_state_dir_cleanup_fails() {
+    use std::os::unix::fs::PermissionsExt;
+    let repo = TestRepo::new();
+    repo.commit("init");
+    let dir = data_dir();
+    let mut reg = Registry::load(dir.path(), env());
+    let id = reg.add_repos(&[repo.path().to_path_buf()]).added[0].id;
+    // A read-only `repos/<id>/` with content cannot be removed.
+    let state_dir = dir.path().join("repos").join(id.to_string());
+    fs::create_dir_all(&state_dir).unwrap();
+    fs::write(state_dir.join("state.json"), "{}").unwrap();
+    fs::set_permissions(&state_dir, fs::Permissions::from_mode(0o500)).unwrap();
+    let res = reg.remove_repo(id);
+    fs::set_permissions(&state_dir, fs::Permissions::from_mode(0o755)).unwrap();
+    res.expect("cleanup failure is best effort");
+    assert!(reg.list_repos().is_empty());
+    assert!(Registry::load(dir.path(), env()).list_repos().is_empty());
+}
+
+#[test]
+fn load_fills_identity_once_head_is_born() {
+    let repo = TestRepo::new();
+    let dir = data_dir();
+    let mut reg = Registry::load(dir.path(), env());
+    let id = reg.add_repos(&[repo.path().to_path_buf()]).added[0].id;
+    assert_eq!(reg.list_repos()[0].identity, None);
+
+    let sha = repo.commit("first");
+    let mut reg = Registry::load(dir.path(), env());
+    assert_eq!(reg.list_repos()[0].identity.as_deref(), Some(sha.as_str()));
+    // The filled identity is persisted.
+    let again = Registry::load(dir.path(), env());
+    assert_eq!(
+        again.list_repos()[0].identity.as_deref(),
+        Some(sha.as_str())
+    );
+
+    let other = TestRepo::new();
+    other.commit("unrelated");
+    let err = reg.locate_repo(id, other.path()).unwrap_err();
+    assert!(matches!(err, RegistryError::NotSameRepository), "{err:?}");
+}
+
+#[test]
+fn get_returns_entry_by_id() {
+    let repo = TestRepo::new();
+    repo.commit("init");
+    let dir = data_dir();
+    let mut reg = Registry::load(dir.path(), env());
+    let info = reg.add_repos(&[repo.path().to_path_buf()]).added[0].clone();
+    assert_eq!(reg.get(info.id), Some(&info));
+    reg.remove_repo(info.id).unwrap();
+    assert_eq!(reg.get(info.id), None);
+}

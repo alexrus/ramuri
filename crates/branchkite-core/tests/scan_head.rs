@@ -174,3 +174,18 @@ fn missing_root_is_missing_error() {
     let err = scan_repo(&env(), &gone, None).unwrap_err();
     assert!(matches!(err, ScanError::Missing), "{err:?}");
 }
+
+#[test]
+fn unsearchable_parent_is_unreadable_not_missing() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let locked = dir.path().join("locked");
+    let root = locked.join("repo");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let res = scan_repo(&env(), &root, None);
+    // Restore before asserting so the temp dir can always be cleaned up.
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let err = res.unwrap_err();
+    assert!(matches!(err, ScanError::Unreadable(_)), "{err:?}");
+}

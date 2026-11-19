@@ -173,7 +173,7 @@ fn parse_status(out: &[u8]) -> Result<WorktreeCounts, String> {
     Ok(counts)
 }
 
-/// Sum `git diff --numstat -z` output into `(added, removed)`. Binary entries (`-`) count 0.
+/// Sum `git diff-index --numstat -z` output into `(added, removed)`. Binary entries (`-`) count 0.
 ///
 /// An entry is `added TAB removed TAB path NUL`; with rename detection it is
 /// `added TAB removed TAB NUL old NUL new NUL` (empty path field, then two path records).

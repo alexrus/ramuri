@@ -13,7 +13,8 @@ pub use ids::RepoId;
 pub use persist::{quarantine, read_json, write_json_atomic, LoadOutcome};
 pub use registry::{AddResult, Registry, RegistryError, RepoInfo, SkipReason, Skipped};
 pub use repo_state::{
-    base_override_changed, delete_repo_files, load_repo_state, update_repo_state, RepoState,
+    base_override_changed, delete_repo_files, load_repo_state, repo_dir, update_repo_state,
+    RepoState,
 };
 pub use settings::{load_settings, update_settings, Settings, SettingsError, UiSettings};
 pub use snapshot::{

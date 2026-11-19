@@ -30,8 +30,8 @@ pub struct RepoState {
     pub watcher_activity_at: Option<OffsetDateTime>,
 }
 
-/// `repos/<id>/` inside `dir`.
-fn repo_dir(dir: &Path, id: RepoId) -> PathBuf {
+/// `repos/<id>/` inside `dir`: the per-repo dir for state and caches.
+pub fn repo_dir(dir: &Path, id: RepoId) -> PathBuf {
     dir.join(REPOS_DIR).join(id.to_string())
 }
 

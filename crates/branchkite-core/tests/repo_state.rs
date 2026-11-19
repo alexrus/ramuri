@@ -69,3 +69,24 @@ fn base_override_changed_detects() {
     assert!(!base_override_changed(&a, &a));
     assert!(!base_override_changed(&a, &c));
 }
+
+#[test]
+fn repo_dir_is_public_and_matches_state_location() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = RepoId(3);
+    let cur = load_repo_state(dir.path(), id);
+    update_repo_state(dir.path(), id, &cur, json!({ "baseOverride": "dev" })).unwrap();
+    let rdir = branchkite_core::repo_dir(dir.path(), id);
+    assert_eq!(rdir, dir.path().join("repos").join("3"));
+    assert!(rdir.join("state.json").is_file());
+}
+
+#[test]
+fn error_message_does_not_say_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = RepoId(4);
+    let cur = load_repo_state(dir.path(), id);
+    let err = update_repo_state(dir.path(), id, &cur, json!({ "baseOverride": 5 })).unwrap_err();
+    let msg = err.to_string();
+    assert!(!msg.to_lowercase().contains("settings"), "{msg}");
+}

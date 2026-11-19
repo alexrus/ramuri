@@ -34,8 +34,12 @@ pub fn scan_repo(
     root: &Path,
     base_override: Option<&str>,
 ) -> Result<RepoData, ScanError> {
-    if !root.exists() {
-        return Err(ScanError::Missing);
+    // `try_exists` keeps permission errors (e.g. macOS privacy prompts denied) distinct
+    // from a folder that is really gone.
+    match root.try_exists() {
+        Ok(true) => {}
+        Ok(false) => return Err(ScanError::Missing),
+        Err(e) => return Err(ScanError::Unreadable(e.to_string())),
     }
     let repo = gix::open(root).map_err(|e| ScanError::Unreadable(e.to_string()))?;
 

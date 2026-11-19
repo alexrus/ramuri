@@ -127,10 +127,32 @@ impl Registry {
         if let Some(max) = used {
             data.next_id = data.next_id.max(max.saturating_add(1));
         }
-        Registry {
+        let mut registry = Registry {
             dir: dir.to_path_buf(),
             env,
             data,
+        };
+        registry.fill_missing_identities();
+        registry
+    }
+
+    /// Recomputes `identity` for entries added on an unborn HEAD whose root still exists,
+    /// so `locate_repo` can check them once they have commits. Persists only on change;
+    /// a persist failure is ignored (the values are recomputed on the next load).
+    fn fill_missing_identities(&mut self) {
+        let mut changed = false;
+        for idx in 0..self.data.repos.len() {
+            let repo = &self.data.repos[idx];
+            if repo.identity.is_some() || !repo.root.is_dir() {
+                continue;
+            }
+            if let Some(identity) = self.identity(&repo.root) {
+                self.data.repos[idx].identity = Some(identity);
+                changed = true;
+            }
+        }
+        if changed {
+            let _ = self.persist();
         }
     }
 
@@ -180,7 +202,8 @@ impl Registry {
         }
     }
 
-    /// Drops the entry and deletes `repos/<id>/`. Never touches the repo's own files.
+    /// Drops the entry and deletes `repos/<id>/` (best effort). Never touches the repo's own
+    /// files.
     pub fn remove_repo(&mut self, id: RepoId) -> Result<(), RegistryError> {
         let idx = self.index_of(id)?;
         let removed = self.data.repos.remove(idx);
@@ -188,7 +211,9 @@ impl Registry {
             self.data.repos.insert(idx, removed);
             return Err(e.into());
         }
-        delete_repo_files(&self.dir, id)?;
+        // Best effort: the entry is gone and persisted, and `next_id` never reuses `id`, so
+        // a leftover `repos/<id>/` is harmless.
+        let _ = delete_repo_files(&self.dir, id);
         Ok(())
     }
 
@@ -220,6 +245,11 @@ impl Registry {
             return Err(e.into());
         }
         Ok(updated)
+    }
+
+    /// The entry with `id`, if any.
+    pub fn get(&self, id: RepoId) -> Option<&RepoInfo> {
+        self.data.repos.iter().find(|r| r.id == id)
     }
 
     /// All entries in insertion order.

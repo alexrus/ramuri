@@ -4,13 +4,14 @@ use std::ffi::{OsStr, OsString};
 use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 const MARKER: &str = "__BK__";
 const SHELL_TIMEOUT: Duration = Duration::from_secs(5);
 const FALLBACK_SHELL: &str = "/bin/zsh";
+const GIT_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Resolved environment for spawning child processes.
 #[derive(Clone, Debug)]
@@ -38,7 +39,9 @@ pub fn resolve_login_env() -> Result<ProcEnv, EnvError> {
     let path = login_shell_path(&shell, SHELL_TIMEOUT)
         .or_else(|| std::env::var_os("PATH"))
         .unwrap_or_default();
-    let git = find_on_path(&path, "git").ok_or(EnvError::GitNotFound)?;
+    let git = find_on_path(&path, "git")
+        .filter(|git| git_probe_ok(git, &path))
+        .ok_or(EnvError::GitNotFound)?;
     Ok(ProcEnv { path, shell, git })
 }
 
@@ -69,7 +72,15 @@ fn login_shell_path(shell: &Path, timeout: Duration) -> Option<OsString> {
 }
 
 /// Spawn `cmd`, collect stdout, and parse the marked value; `None` on any failure or timeout.
-fn read_marked_output(mut cmd: Command, timeout: Duration) -> Option<OsString> {
+fn read_marked_output(cmd: Command, timeout: Duration) -> Option<OsString> {
+    let (stdout, _) = run_with_timeout(cmd, timeout)?;
+    parse_env_output(&stdout)
+}
+
+/// Spawn `cmd` and collect stdout within `timeout`. `None` when spawning fails or stdout does
+/// not close in time; the exit status is `None` when the child had to be killed after stdout
+/// closed.
+fn run_with_timeout(mut cmd: Command, timeout: Duration) -> Option<(String, Option<ExitStatus>)> {
     let mut child = cmd
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -96,19 +107,19 @@ fn read_marked_output(mut cmd: Command, timeout: Duration) -> Option<OsString> {
         }
     };
 
-    // Stdout closed; reap the shell, killing it if it lingers past the deadline.
-    loop {
+    // Stdout closed; reap the child, killing it if it lingers past the deadline.
+    let status = loop {
         match child.try_wait() {
-            Ok(Some(_)) => break,
+            Ok(Some(status)) => break Some(status),
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
-                break;
+                break None;
             }
         }
-    }
-    parse_env_output(&stdout)
+    };
+    Some((stdout, status))
 }
 
 /// Extract the text between the first pair of markers, ignoring login banners around it.
@@ -121,6 +132,17 @@ pub(crate) fn parse_env_output(stdout: &str) -> Option<OsString> {
     } else {
         Some(OsString::from(value))
     }
+}
+
+/// True when `<git> --version` exits 0 and prints `git version …`. Rejects stubs such as the
+/// xcrun `/usr/bin/git` shim on a Mac without Command Line Tools.
+fn git_probe_ok(git: &Path, path: &OsStr) -> bool {
+    let mut cmd = Command::new(git);
+    cmd.arg("--version").env("PATH", path).env("LC_ALL", "C");
+    matches!(
+        run_with_timeout(cmd, GIT_PROBE_TIMEOUT),
+        Some((stdout, Some(status))) if status.success() && stdout.starts_with("git version")
+    )
 }
 
 /// First executable regular file named `name` on `path`.
@@ -192,6 +214,38 @@ mod tests {
         let elapsed = start.elapsed();
         assert_eq!(got, Some(OsString::from("/stub/bin")));
         assert!(elapsed < Duration::from_secs(2), "took {elapsed:?}");
+    }
+
+    fn fake_git(dir: &Path, script: &str) -> PathBuf {
+        let git = dir.join("git");
+        std::fs::write(&git, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+        git
+    }
+
+    #[test]
+    fn git_probe_rejects_failing_shim() {
+        // Like the xcrun `/usr/bin/git` shim without Command Line Tools.
+        let dir = tempfile::tempdir().unwrap();
+        let git = fake_git(
+            dir.path(),
+            "echo 'xcrun: error: invalid active developer path' >&2; exit 1",
+        );
+        assert!(!git_probe_ok(&git, &OsString::from("/usr/bin:/bin")));
+    }
+
+    #[test]
+    fn git_probe_rejects_unexpected_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let git = fake_git(dir.path(), "echo 'not git'");
+        assert!(!git_probe_ok(&git, &OsString::from("/usr/bin:/bin")));
+    }
+
+    #[test]
+    fn git_probe_accepts_real_git() {
+        let path = std::env::var_os("PATH").unwrap();
+        let git = find_on_path(&path, "git").expect("git on PATH");
+        assert!(git_probe_ok(&git, &path));
     }
 
     #[test]

@@ -26,10 +26,10 @@ pub const SIDEBAR_WIDTH_MAX: u32 = 560;
 #[derive(Debug, thiserror::Error)]
 pub enum SettingsError {
     /// Serializing the current value or deserializing the patched value failed.
-    #[error("settings (de)serialization failed: {0}")]
+    #[error("invalid patch or data: {0}")]
     Json(#[from] serde_json::Error),
     /// Writing the file failed.
-    #[error("settings io failed: {0}")]
+    #[error("persistence failed: {0}")]
     Io(#[from] io::Error),
 }
 
