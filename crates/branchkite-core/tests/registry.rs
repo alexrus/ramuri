@@ -1,0 +1,241 @@
+mod support;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use branchkite_core::registry::{Registry, RegistryError, SkipReason};
+use branchkite_core::{resolve_login_env, ProcEnv};
+use support::TestRepo;
+
+fn env() -> ProcEnv {
+    resolve_login_env().expect("git on PATH")
+}
+
+fn data_dir() -> tempfile::TempDir {
+    tempfile::tempdir().unwrap()
+}
+
+fn canon(p: &Path) -> PathBuf {
+    p.canonicalize().unwrap()
+}
+
+#[test]
+fn add_root() {
+    let repo = TestRepo::new();
+    repo.commit("init");
+    let dir = data_dir();
+    let mut reg = Registry::load(dir.path(), env());
+    let res = reg.add_repos(&[repo.path().to_path_buf()]);
+    assert!(res.skipped.is_empty(), "{:?}", res.skipped);
+    assert_eq!(res.added.len(), 1);
+    let info = &res.added[0];
+    assert_eq!(info.root, canon(repo.path()));
+    assert_eq!(
+        info.name,
+        repo.path().file_name().unwrap().to_string_lossy()
+    );
+    assert!(info.identity.is_some());
+    assert_eq!(reg.list_repos(), res.added);
+}
+
+#[test]
+fn add_subfolder_resolves_to_root() {
+    let repo = TestRepo::new();
+    repo.write("a/b/file.txt", "x");
+    repo.commit("init");
+    let dir = data_dir();
+    let mut reg = Registry::load(dir.path(), env());
+    let res = reg.add_repos(&[repo.path().join("a/b")]);
+    assert_eq!(res.added.len(), 1);
+    assert_eq!(res.added[0].root, canon(repo.path()));
+}
+
+#[test]
+fn add_several_with_skips() {
+    let repo = TestRepo::new();
+    repo.commit("init");
+    let plain = tempfile::tempdir().unwrap();
+    let missing = plain.path().join("does-not-exist");
+    let dir = data_dir();
+    let mut reg = Registry::load(dir.path(), env());
+    let res = reg.add_repos(&[
+        repo.path().to_path_buf(),
+        plain.path().to_path_buf(),
+        missing.clone(),
+        repo.path().to_path_buf(),
+    ]);
+    assert_eq!(res.added.len(), 1);
+    let reasons: Vec<SkipReason> = res.skipped.iter().map(|s| s.reason.clone()).collect();
+    assert_eq!(
+        reasons,
+        vec![
+            SkipReason::NotGit,
+            SkipReason::NotFound,
+            SkipReason::AlreadyAdded
+        ]
+    );
+    assert_eq!(res.skipped[0].path, plain.path());
+    assert_eq!(res.skipped[1].path, missing);
+    assert_eq!(res.skipped[2].path, repo.path());
+}
+
+#[test]
+fn add_bare_rejected() {
+    let bare = tempfile::tempdir().unwrap();
+    let status = std::process::Command::new("git")
+        .args(["init", "-q", "--bare"])
+        .current_dir(bare.path())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let dir = data_dir();
+    let mut reg = Registry::load(dir.path(), env());
+    let res = reg.add_repos(&[bare.path().to_path_buf()]);
+    assert!(res.added.is_empty());
+    assert_eq!(res.skipped.len(), 1);
+    assert_eq!(res.skipped[0].reason, SkipReason::Bare);
+}
+
+#[test]
+fn linked_worktree_is_own_entry() {
+    let repo = TestRepo::new();
+    repo.commit("init");
+    let holder = tempfile::tempdir().unwrap();
+    let wt = holder.path().join("wt");
+    repo.git(&["worktree", "add", "-q", wt.to_str().unwrap()]);
+    let dir = data_dir();
+    let mut reg = Registry::load(dir.path(), env());
+    let res = reg.add_repos(&[repo.path().to_path_buf(), wt.clone()]);
+    assert!(res.skipped.is_empty(), "{:?}", res.skipped);
+    assert_eq!(res.added.len(), 2);
+    assert_eq!(res.added[1].root, canon(&wt));
+    assert_eq!(reg.list_repos().len(), 2);
+}
+
+#[test]
+fn path_with_spaces_and_unicode() {
+    let holder = tempfile::tempdir().unwrap();
+    let root = holder.path().join("My Repos").join("proiect-ăîș");
+    fs::create_dir_all(&root).unwrap();
+    let status = std::process::Command::new("git")
+        .args(["init", "-q", "-b", "main"])
+        .current_dir(&root)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let dir = data_dir();
+    let mut reg = Registry::load(dir.path(), env());
+    let res = reg.add_repos(std::slice::from_ref(&root));
+    assert!(res.skipped.is_empty(), "{:?}", res.skipped);
+    let listed = reg.list_repos();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].root, canon(&root));
+    assert_eq!(listed[0].name, "proiect-ăîș");
+    // Unborn HEAD has no identity.
+    assert_eq!(listed[0].identity, None);
+}
+
+#[test]
+fn persists_across_load() {
+    let a = TestRepo::new();
+    a.commit("a");
+    let b = TestRepo::new();
+    b.commit("b");
+    let dir = data_dir();
+    let before = {
+        let mut reg = Registry::load(dir.path(), env());
+        let res = reg.add_repos(&[a.path().to_path_buf(), b.path().to_path_buf()]);
+        assert!(res.persist_error.is_none());
+        reg.list_repos()
+    };
+    assert!(dir.path().join("registry.json").is_file());
+    let reg = Registry::load(dir.path(), env());
+    assert_eq!(reg.list_repos(), before);
+}
+
+#[test]
+fn corrupt_registry_is_quarantined() {
+    let dir = data_dir();
+    fs::write(dir.path().join("registry.json"), "{ not json").unwrap();
+    let reg = Registry::load(dir.path(), env());
+    assert!(reg.list_repos().is_empty());
+    assert!(dir.path().join("registry.json.bak").is_file());
+}
+
+#[test]
+fn remove_keeps_files() {
+    let repo = TestRepo::new();
+    repo.write("keep.txt", "data");
+    repo.commit("init");
+    let dir = data_dir();
+    let mut reg = Registry::load(dir.path(), env());
+    let id = reg.add_repos(&[repo.path().to_path_buf()]).added[0].id;
+    let state_dir = dir.path().join("repos").join(id.to_string());
+    fs::create_dir_all(&state_dir).unwrap();
+    fs::write(state_dir.join("state.json"), "{}").unwrap();
+
+    reg.remove_repo(id).unwrap();
+    assert!(reg.list_repos().is_empty());
+    assert!(!state_dir.exists());
+    assert!(repo.path().join("keep.txt").is_file());
+    assert!(repo.path().join(".git").is_dir());
+    assert!(matches!(
+        reg.remove_repo(id),
+        Err(RegistryError::UnknownId(_))
+    ));
+    assert!(Registry::load(dir.path(), env()).list_repos().is_empty());
+}
+
+#[test]
+fn locate_same_repo_ok() {
+    let repo = TestRepo::new();
+    repo.commit("init");
+    let dir = data_dir();
+    let mut reg = Registry::load(dir.path(), env());
+    let id = reg.add_repos(&[repo.path().to_path_buf()]).added[0].id;
+
+    let holder = tempfile::tempdir().unwrap();
+    let moved = holder.path().join("moved repo");
+    fs::rename(repo.path(), &moved).unwrap();
+
+    let info = reg.locate_repo(id, &moved).unwrap();
+    assert_eq!(info.id, id);
+    assert_eq!(info.root, canon(&moved));
+    assert_eq!(info.name, "moved repo");
+    assert_eq!(reg.list_repos(), vec![info.clone()]);
+    assert_eq!(Registry::load(dir.path(), env()).list_repos(), vec![info]);
+}
+
+#[test]
+fn locate_other_repo_rejected() {
+    let a = TestRepo::new();
+    a.commit("a");
+    let b = TestRepo::new();
+    b.commit("b");
+    let dir = data_dir();
+    let mut reg = Registry::load(dir.path(), env());
+    let id = reg.add_repos(&[a.path().to_path_buf()]).added[0].id;
+    let err = reg.locate_repo(id, b.path()).unwrap_err();
+    assert!(matches!(err, RegistryError::NotSameRepository), "{err:?}");
+    assert_eq!(reg.list_repos()[0].root, canon(a.path()));
+}
+
+#[test]
+fn ids_never_reused() {
+    let a = TestRepo::new();
+    a.commit("a");
+    let b = TestRepo::new();
+    b.commit("b");
+    let dir = data_dir();
+    let id_a = {
+        let mut reg = Registry::load(dir.path(), env());
+        let id_a = reg.add_repos(&[a.path().to_path_buf()]).added[0].id;
+        reg.remove_repo(id_a).unwrap();
+        id_a
+    };
+    // Reload so the counter must come from disk, not memory.
+    let mut reg = Registry::load(dir.path(), env());
+    let id_b = reg.add_repos(&[b.path().to_path_buf()]).added[0].id;
+    assert_ne!(id_a, id_b);
+    assert!(id_b > id_a);
+}

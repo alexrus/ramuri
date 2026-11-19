@@ -3,12 +3,14 @@
 pub mod env;
 pub mod ids;
 pub mod persist;
+pub mod registry;
 pub mod repo_state;
 pub mod settings;
 
 pub use env::{resolve_login_env, EnvError, ProcEnv};
 pub use ids::RepoId;
 pub use persist::{quarantine, read_json, write_json_atomic, LoadOutcome};
+pub use registry::{AddResult, Registry, RegistryError, RepoInfo, SkipReason, Skipped};
 pub use repo_state::{
     base_override_changed, delete_repo_files, load_repo_state, update_repo_state, RepoState,
 };
