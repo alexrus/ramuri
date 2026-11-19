@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::env::ProcEnv;
 use crate::ids::RepoId;
 use crate::persist::{quarantine, read_json, write_json_atomic, LoadOutcome};
-use crate::repo_state::delete_repo_files;
+use crate::repo_state::{delete_repo_files, REPOS_DIR};
 
 /// File name of the registry inside the persistence dir.
 pub const REGISTRY_FILE: &str = "registry.json";
@@ -107,7 +107,7 @@ impl Registry {
     /// file is quarantined to `registry.json.bak` and the registry starts empty.
     pub fn load(dir: &Path, env: ProcEnv) -> Registry {
         let path = dir.join(REGISTRY_FILE);
-        let data = match read_json::<RegistryData>(&path, REGISTRY_SCHEMA) {
+        let mut data = match read_json::<RegistryData>(&path, REGISTRY_SCHEMA) {
             LoadOutcome::Loaded(d) => d,
             LoadOutcome::Missing => RegistryData::default(),
             LoadOutcome::Corrupt => {
@@ -116,6 +116,17 @@ impl Registry {
                 RegistryData::default()
             }
         };
+        // Never hand out an id that an entry or a leftover `repos/<id>/` dir already uses,
+        // even after a reset or with a stale `next_id`.
+        let used = data
+            .repos
+            .iter()
+            .map(|r| r.id.0)
+            .chain(state_dir_ids(dir))
+            .max();
+        if let Some(max) = used {
+            data.next_id = data.next_id.max(max.saturating_add(1));
+        }
         Registry {
             dir: dir.to_path_buf(),
             env,
@@ -290,4 +301,15 @@ fn dir_name(root: &Path) -> String {
     root.file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| root.to_string_lossy().into_owned())
+}
+
+/// Numeric dir names under `<dir>/repos/`; empty when the dir is missing or unreadable.
+fn state_dir_ids(dir: &Path) -> Vec<u64> {
+    let Ok(entries) = fs::read_dir(dir.join(REPOS_DIR)) else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(Result::ok)
+        .filter_map(|e| e.file_name().to_str()?.parse::<u64>().ok())
+        .collect()
 }

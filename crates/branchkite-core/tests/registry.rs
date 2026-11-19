@@ -239,3 +239,45 @@ fn ids_never_reused() {
     assert_ne!(id_a, id_b);
     assert!(id_b > id_a);
 }
+
+fn add_after_reset_skips_existing_state_dirs(corrupt: bool) {
+    let repo = TestRepo::new();
+    repo.commit("init");
+    let dir = data_dir();
+    if corrupt {
+        fs::write(dir.path().join("registry.json"), "{ not json").unwrap();
+    }
+    fs::create_dir_all(dir.path().join("repos/1")).unwrap();
+    fs::create_dir_all(dir.path().join("repos/4")).unwrap();
+    fs::create_dir_all(dir.path().join("repos/not-a-number")).unwrap();
+    let mut reg = Registry::load(dir.path(), env());
+    let id = reg.add_repos(&[repo.path().to_path_buf()]).added[0].id;
+    assert_ne!(id.0, 1);
+    assert!(id.0 > 4, "got {id}");
+}
+
+#[test]
+fn corrupt_registry_does_not_reuse_state_dir_ids() {
+    add_after_reset_skips_existing_state_dirs(true);
+}
+
+#[test]
+fn missing_registry_does_not_reuse_state_dir_ids() {
+    add_after_reset_skips_existing_state_dirs(false);
+}
+
+#[test]
+fn stale_next_id_does_not_collide_with_state_dir() {
+    let repo = TestRepo::new();
+    repo.commit("init");
+    let dir = data_dir();
+    fs::write(
+        dir.path().join("registry.json"),
+        r#"{ "schema": 1, "data": { "nextId": 2, "repos": [] } }"#,
+    )
+    .unwrap();
+    fs::create_dir_all(dir.path().join("repos/7")).unwrap();
+    let mut reg = Registry::load(dir.path(), env());
+    let id = reg.add_repos(&[repo.path().to_path_buf()]).added[0].id;
+    assert_eq!(id.0, 8);
+}
