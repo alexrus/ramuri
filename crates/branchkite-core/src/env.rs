@@ -209,11 +209,10 @@ mod tests {
             "i=0; while [ $i -lt 2000 ]; do printf '%0100d\\n' 0; i=$((i+1)); done; \
              printf '__BK__/stub/bin__BK__'",
         );
-        let start = Instant::now();
-        let got = read_marked_output(cmd, Duration::from_secs(3));
-        let elapsed = start.elapsed();
+        // A reader that does not drain concurrently deadlocks and yields None at the
+        // timeout; the generous timeout only guards against slow, loaded machines.
+        let got = read_marked_output(cmd, Duration::from_secs(10));
         assert_eq!(got, Some(OsString::from("/stub/bin")));
-        assert!(elapsed < Duration::from_secs(2), "took {elapsed:?}");
     }
 
     fn fake_git(dir: &Path, script: &str) -> PathBuf {

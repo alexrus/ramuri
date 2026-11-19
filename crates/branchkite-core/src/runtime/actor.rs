@@ -267,6 +267,8 @@ impl RepoHandle {
     /// while a write's git child runs; never waits for a scan and runs in
     /// parallel with other queries. `RunError::RepoRemoved` when the actor
     /// stopped first, `RunError::QueryPanicked` when `f` panics.
+    ///
+    /// The returned version is a lower bound: see [`super::Versioned`].
     pub async fn query<T: Send + 'static>(
         &self,
         f: impl FnOnce(&QueryCtx) -> T + Send + 'static,
@@ -343,7 +345,7 @@ struct Actor {
     /// Persisted state, shared with the Core facade.
     state: SharedRepoState,
     /// Base override of the last `StateChanged` (or the spawn-time state);
-    /// every scan uses it.
+    /// only used to detect a change. Scans read the shared `state`.
     base_override: Option<String>,
     /// In-memory watcher activity time (initialized from the persisted state).
     watcher_activity: Option<OffsetDateTime>,
@@ -667,7 +669,10 @@ impl Actor {
 
         let env = self.ctx.env.clone();
         let root = self.info.root.clone();
-        let base_override = self.base_override.clone();
+        // From the shared state, not `self.base_override`: a `StateChanged`
+        // sent to an actor that `locate_repo` replaced is lost, but the
+        // shared state already holds the new value.
+        let base_override = lock(&self.state).base_override.clone();
         let scan_fn = self.ctx.scan_fn;
         let data_dir = self.ctx.data_dir.clone();
         let id = self.info.id;

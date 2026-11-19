@@ -117,6 +117,11 @@ pub enum CoreEvent {
 }
 
 /// Receiver of core events (the app forwards them to every window).
+///
+/// `emit` may be called while the core holds internal locks (the registry,
+/// the actor map). Implementations must return quickly and must not call
+/// back into [`crate::Core`] synchronously from `emit`, or they deadlock;
+/// forward the event (e.g. to a channel or the UI) instead.
 pub trait EventSink: Send + Sync + 'static {
     fn emit(&self, e: CoreEvent);
 }

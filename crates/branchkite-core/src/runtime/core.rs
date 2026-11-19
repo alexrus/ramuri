@@ -128,10 +128,12 @@ impl Core {
     /// registry, then spawns every repo actor: each publishes `Cached` or
     /// `FirstLoad` at once, and the selected repo's scan starts first.
     ///
-    /// Must be called within a tokio runtime context (it captures the
-    /// current [`Handle`]; panics otherwise) and, like every sync method,
-    /// not from inside an async task. Without git, emits `Fatal` and
-    /// returns [`StartError::GitNotFound`].
+    /// Must be called within a multi-thread tokio runtime context (it
+    /// captures [`Handle::current`]; panics otherwise) and, like every sync
+    /// method, not from inside an async task: sync methods use
+    /// `Handle::block_on` from blocking threads (`spawn_blocking` or a
+    /// thread outside the runtime). Without git, emits `Fatal` and returns
+    /// [`StartError::GitNotFound`].
     pub fn start_with(
         data_dir: PathBuf,
         sink: Arc<dyn EventSink>,
@@ -201,6 +203,10 @@ impl Core {
     /// Adds every path that resolves to a new work tree (runs git) and
     /// starts its actor. Emits `ReposAdded`, then `ReposChanged` when
     /// something was added.
+    ///
+    /// A new actor's first snapshot may be emitted before `ReposAdded` and
+    /// `ReposChanged`: the UI should accept snapshots for ids it does not
+    /// know yet, or call [`Self::get_snapshots`] on `ReposChanged`.
     pub fn add_repos(&self, paths: &[PathBuf]) -> AddResult {
         let mut registry = lock(&self.inner.registry);
         let result = registry.add_repos(paths);
@@ -342,6 +348,11 @@ impl Core {
     }
 
     /// The repo's actor handle, for `run_git` and `query`.
+    ///
+    /// [`Self::locate_repo`] and [`Self::remove_repo`] stop the actor, which
+    /// invalidates its handles (their calls fail with
+    /// `RunError::RepoRemoved`). Look the handle up per command; do not
+    /// cache it across commands.
     pub fn handle(&self, id: RepoId) -> Option<RepoHandle> {
         lock(&self.inner.repos).get(&id).map(|e| e.handle.clone())
     }
@@ -426,12 +437,19 @@ impl Inner {
 
     /// Reconciles repos whose root existence disagrees with their snapshot:
     /// back after `FolderMissing`, or gone without the watcher reporting it.
-    /// Stats every root: run it on the blocking pool.
+    /// A root that cannot be stat'ed (EACCES/EPERM, e.g. denied by macOS
+    /// privacy settings) is neither: it is left alone, or an inaccessible
+    /// repo would be rescanned every tick. Stats every root: run it on the
+    /// blocking pool.
     fn recheck_roots(&self) {
         let entries: Vec<Entry> = lock(&self.repos).values().cloned().collect();
         for e in entries {
             let missing = is_folder_missing(&e.handle.current());
-            if missing == e.info.root.is_dir() {
+            let disagrees = match e.info.root.try_exists() {
+                Ok(exists) => missing == exists,
+                Err(_) => false,
+            };
+            if disagrees {
                 e.handle.reconcile();
             }
         }

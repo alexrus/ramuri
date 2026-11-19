@@ -21,6 +21,11 @@ use crate::runtime::watch::RepoDirs;
 /// A query result and the snapshot version current when the actor released
 /// the query to run.
 ///
+/// `version` means "at least snapshot `version`", not an exact match: a
+/// query parked while a write runs is released when the write's git child
+/// finishes, before the post-write scan publishes, so its result may already
+/// reflect changes that a later snapshot reports.
+///
 /// On the wire it is `{ version, ...fields of T }`: every query returns a
 /// named struct whose fields carry the spec's names (for example
 /// `WorktreeFiles { files }` serializes as `{ version, files }`).

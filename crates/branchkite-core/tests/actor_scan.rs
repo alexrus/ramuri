@@ -406,3 +406,45 @@ fn pending_scans_collapse() {
     std::thread::sleep(Duration::from_millis(100));
     assert_eq!(sink.len(), len);
 }
+
+static SEEN_BASES: std::sync::Mutex<Vec<Option<String>>> = std::sync::Mutex::new(Vec::new());
+
+fn base_recording_scan(
+    _env: &ProcEnv,
+    _root: &Path,
+    base: Option<&str>,
+) -> Result<RepoData, ScanError> {
+    SEEN_BASES.lock().unwrap().push(base.map(str::to_owned));
+    Ok(sample_data("main"))
+}
+
+/// A scan reads the base override from the shared state, not from a copy
+/// taken at spawn: a `StateChanged` lost to a restarting actor cannot leave
+/// it scanning with a stale base.
+#[test]
+fn scan_reads_base_override_from_shared_state() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let repo = TestRepo::new();
+    let data_dir = tempfile::tempdir().unwrap();
+    let sink = Arc::new(RecordingSink::new());
+    let id = RepoId(7);
+    let mut ctx = ctx(data_dir.path(), &sink);
+    ctx.tuning = fast_tuning();
+    ctx.scan_fn = base_recording_scan;
+    let state: branchkite_core::runtime::actor::SharedRepoState = Default::default();
+
+    let handle = RepoHandle::spawn(ctx, info(id, repo.path()), state.clone());
+    let first = wait_snap(&sink, id, 3, is_fresh);
+    assert_eq!(SEEN_BASES.lock().unwrap().last().cloned(), Some(None));
+
+    // Updated without a `StateChanged` message reaching the actor.
+    state.lock().unwrap().base_override = Some("dev".into());
+    handle.request_scan(true);
+    wait_snap(&sink, id, first.version + 1, is_fresh);
+    assert_eq!(
+        SEEN_BASES.lock().unwrap().last().cloned(),
+        Some(Some("dev".to_string()))
+    );
+    rt.block_on(handle.shutdown());
+}

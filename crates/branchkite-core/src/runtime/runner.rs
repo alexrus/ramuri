@@ -368,8 +368,6 @@ async fn execute(
     let mut cmd = Command::new(&ctx.env.git);
     cmd.args(&args)
         .current_dir(&ctx.root)
-        // Git becomes a group leader: cancel signals git and its children.
-        .process_group(0)
         .env("PATH", &ctx.env.path)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("LC_MESSAGES", "C")
@@ -385,6 +383,17 @@ async fn execute(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    // Git leads a new session (so also its own process group, pgid == pid):
+    // cancel signals git and its children with `killpg`, and with no
+    // controlling terminal a child such as ssh cannot open `/dev/tty` and
+    // stop on SIGTTIN when the app runs from a terminal.
+    // SAFETY: `setsid` is async-signal-safe and touches no parent state.
+    unsafe {
+        cmd.pre_exec(|| {
+            nix::unistd::setsid().map_err(std::io::Error::from)?;
+            Ok(())
+        });
+    }
     let mut child = cmd.spawn().map_err(RunError::Spawn)?;
     let pgid = child.id();
 

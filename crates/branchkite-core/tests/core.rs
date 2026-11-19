@@ -1,9 +1,10 @@
 mod support;
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use branchkite_core::runtime::{
@@ -146,9 +147,12 @@ fn startup_publishes_cached_then_fresh() {
 
 static SCANS_NOW: AtomicUsize = AtomicUsize::new(0);
 static SCANS_HIGH: AtomicUsize = AtomicUsize::new(0);
+static SCAN_ORDER: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
-/// Counts concurrent scans; only `selected_repo_scanned_first` uses it.
-fn counting_scan(_env: &ProcEnv, _root: &Path, _base: Option<&str>) -> Result<RepoData, ScanError> {
+/// Counts concurrent scans and records the order in which they start; only
+/// `selected_repo_scanned_first` uses it.
+fn counting_scan(_env: &ProcEnv, root: &Path, _base: Option<&str>) -> Result<RepoData, ScanError> {
+    SCAN_ORDER.lock().unwrap().push(root.to_path_buf());
     let now = SCANS_NOW.fetch_add(1, Ordering::SeqCst) + 1;
     SCANS_HIGH.fetch_max(now, Ordering::SeqCst);
     std::thread::sleep(Duration::from_millis(20));
@@ -176,14 +180,17 @@ fn selected_repo_scanned_first() {
     for info in &added {
         wait_snap(&sink, info.id, 0, is_fresh);
     }
-    let first_scanning = sink
-        .events()
-        .iter()
-        .filter_map(snap)
-        .find(|s| s.scanning)
-        .cloned()
-        .unwrap();
-    assert_eq!(first_scanning.repo_id, selected);
+    // The limiter grants the selected repo the first slot, but the second
+    // slot is granted right after it, so the two scans race to start (and to
+    // publish `scanning`). The selected repo must be in that first pair.
+    let order = SCAN_ORDER.lock().unwrap().clone();
+    assert!(order.len() >= 30, "every repo scanned: {}", order.len());
+    let selected_root = &added[29].root;
+    assert!(
+        order[..2].contains(selected_root),
+        "selected repo not in the first two scans: {:?}",
+        &order[..2]
+    );
     let high = SCANS_HIGH.load(Ordering::SeqCst);
     assert!((1..=2).contains(&high), "scan high-water mark {high}");
     rt.block_on(core.shutdown());
@@ -343,6 +350,68 @@ fn missing_folder_restored_by_tick() {
     fs::rename(&moved, repo.path()).unwrap();
     wait_snap(&sink, id, before, is_fresh);
     rt.block_on(core.shutdown());
+}
+
+/// Restores a directory's permissions on drop, so a failed test still lets
+/// the temp dirs be deleted.
+struct RestoreMode(PathBuf);
+
+impl Drop for RestoreMode {
+    fn drop(&mut self) {
+        let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
+    }
+}
+
+#[test]
+fn inaccessible_root_not_reconciled_every_tick() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let repo = repo_with_commit();
+    let outer = tempfile::tempdir().unwrap();
+    let parent = outer.path().canonicalize().unwrap().join("parent");
+    fs::create_dir(&parent).unwrap();
+    let root = parent.join("repo");
+    fs::rename(repo.path(), &root).unwrap();
+
+    let data = tempfile::tempdir().unwrap();
+    let sink = Arc::new(RecordingSink::new());
+    let mut opts = options();
+    opts.tuning.wake_tick = Duration::from_millis(50);
+    let core = start_opts(data.path(), &sink, None, opts);
+    let id = add_one(&core, &root);
+    wait_snap(&sink, id, 0, is_fresh);
+
+    // The root cannot be stat'ed (EACCES), like a folder macOS privacy
+    // settings deny: it is neither present nor missing.
+    let before = sink.len();
+    let restore = RestoreMode(parent.clone());
+    fs::set_permissions(&parent, fs::Permissions::from_mode(0o000)).unwrap();
+    core.reconcile_all();
+    wait_snap(&sink, id, before, |s| {
+        !s.scanning
+            && matches!(
+                s.status,
+                SnapshotStatus::Error {
+                    kind: ErrorKind::Unreadable,
+                    ..
+                }
+            )
+    });
+    // Let a reconcile already in flight settle.
+    std::thread::sleep(Duration::from_millis(200));
+
+    let settled = sink.snapshots(id).len();
+    // Ten ticks: the root check must not reconcile the repo again.
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(
+        sink.snapshots(id).len(),
+        settled,
+        "an inaccessible root was reconciled on a tick"
+    );
+
+    rt.block_on(core.shutdown());
+    drop(restore);
+    fs::rename(&root, repo.path()).unwrap();
 }
 
 #[test]
