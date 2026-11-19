@@ -93,11 +93,6 @@ impl WatchShared {
         FsBatch(self.overflow.swap(0, Ordering::AcqRel))
     }
 
-    /// Drops the matcher (the repo is gone).
-    pub fn clear_matcher(&self) {
-        *lock(&self.matcher) = None;
-    }
-
     fn set_matcher(&self, matcher: IgnoreMatcher) {
         *lock(&self.matcher) = Some(matcher);
     }

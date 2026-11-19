@@ -6,12 +6,16 @@ mod support;
 
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use branchkite_core::runtime::actor::{ActorCtx, RepoHandle};
 use branchkite_core::runtime::{CoreEvent, ErrorKind, RepoSnapshot, ScanLimiter, SnapshotStatus};
-use branchkite_core::{load_repo_state, resolve_login_env, ProcEnv, RepoId, RepoInfo, RepoState};
+use branchkite_core::{
+    load_repo_state, resolve_login_env, scan_repo, ProcEnv, RepoData, RepoId, RepoInfo, RepoState,
+    ScanError,
+};
 use support::sink::RecordingSink;
 use support::TestRepo;
 use tokio::runtime::Runtime;
@@ -287,6 +291,57 @@ fn root_removed_then_restored() {
     // The watcher is live again: a new file is seen.
     repo.write("new.txt", "new\n");
     wait_snap(&sink, id, fresh.version, WAIT, |s| {
+        is_fresh(s) && s.data.as_ref().unwrap().worktree.untracked == 1
+    });
+    rt.block_on(handle.shutdown());
+}
+
+static FIRST_SCAN_READ: AtomicBool = AtomicBool::new(false);
+static FIRST_SCAN_GATE: AtomicBool = AtomicBool::new(false);
+
+/// Reads the repo, then (first call only) holds the result until the gate
+/// opens: changes made meanwhile are not in that scan's result.
+fn gated_first_scan(env: &ProcEnv, root: &Path, base: Option<&str>) -> Result<RepoData, ScanError> {
+    let result = scan_repo(env, root, base);
+    if !FIRST_SCAN_READ.swap(true, Ordering::SeqCst) {
+        while !FIRST_SCAN_GATE.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    result
+}
+
+#[test]
+fn edit_during_first_scan_triggers_follow_up() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let repo = repo_with_commit();
+    let data_dir = tempfile::tempdir().unwrap();
+    let sink = Arc::new(RecordingSink::new());
+    let id = RepoId(7);
+    let mut ctx = ActorCtx::new(
+        env(),
+        data_dir.path().to_path_buf(),
+        Arc::new(ScanLimiter::new(2)),
+        sink.clone(),
+    );
+    ctx.scan_fn = gated_first_scan;
+    let handle = RepoHandle::spawn(ctx, info(id, repo.path()), RepoState::default());
+
+    // The first scan started its watcher, read the repo and now blocks.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !FIRST_SCAN_READ.load(Ordering::SeqCst) {
+        assert!(Instant::now() < deadline, "first scan never ran");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    repo.write("new.txt", "new\n");
+    // Let the event reach the actor while the scan still runs.
+    std::thread::sleep(QUIET);
+    FIRST_SCAN_GATE.store(true, Ordering::SeqCst);
+
+    let first = wait_snap(&sink, id, 0, WAIT, is_fresh);
+    assert_eq!(first.data.as_ref().unwrap().worktree.untracked, 0);
+    wait_snap(&sink, id, first.version, WAIT, |s| {
         is_fresh(s) && s.data.as_ref().unwrap().worktree.untracked == 1
     });
     rt.block_on(handle.shutdown());

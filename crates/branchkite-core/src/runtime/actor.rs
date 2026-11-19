@@ -135,6 +135,7 @@ impl RepoHandle {
             failures: 0,
             cache_gate: Arc::new(Mutex::new(true)),
             watcher: None,
+            watch_gen: 0,
             watch_shared: Arc::new(WatchShared::new()),
             fs_tx,
             fs_rx,
@@ -199,6 +200,8 @@ struct ScanOutcome {
     /// A watcher started for this scan (only when none was live). Boxed:
     /// the watcher is large and this travels inside the phase enum.
     watcher: Option<Box<RecommendedWatcher>>,
+    /// [`Actor::watch_gen`] when the scan started.
+    watch_gen: u64,
 }
 
 type AcquireFuture = Pin<Box<dyn Future<Output = ScanPermit> + Send>>;
@@ -253,9 +256,15 @@ struct Actor {
     /// The live watcher. `None` before the first scan and after the root
     /// folder went missing; the next successful open starts a new one.
     watcher: Option<RecommendedWatcher>,
+    /// Bumped whenever the watcher is dropped. A scan's new watcher is
+    /// installed only if no drop happened while it ran.
+    watch_gen: u64,
     /// Ignore matcher and overflow flags, shared with the watcher callback.
+    /// Replaced (with the channel) when the watcher is dropped.
     watch_shared: Arc<WatchShared>,
-    /// Kept to start new watchers; also keeps `fs_rx` open.
+    /// Kept to start new watchers; also keeps `fs_rx` open. Every batch on
+    /// `fs_rx` comes from the current watcher generation, including a
+    /// watcher started by a scan that is still running.
     fs_tx: mpsc::Sender<FsBatch>,
     fs_rx: mpsc::Receiver<FsBatch>,
     /// The watcher time changed since the last flush to disk.
@@ -343,10 +352,6 @@ impl Actor {
 
     fn on_fs(&mut self, batch: FsBatch) {
         let batch = FsBatch::from_bits(batch.bits() | self.watch_shared.take_overflow().bits());
-        if self.watcher.is_none() {
-            // Left over from a watcher that was dropped.
-            return;
-        }
         if batch.root_removed() {
             self.on_root_removed();
             return;
@@ -365,8 +370,7 @@ impl Actor {
     /// The root folder is gone: drop the watcher and show `FolderMissing`
     /// right away, keeping the data. A reconcile brings the repo back.
     fn on_root_removed(&mut self) {
-        self.watcher = None;
-        self.watch_shared.clear_matcher();
+        self.drop_watcher();
         self.debouncer.reset();
         // A running scan may have read the repo before it vanished: confirm
         // with one more scan instead of publishing its result as current.
@@ -374,6 +378,18 @@ impl Actor {
             self.pending = true;
         }
         self.publish_error(ErrorKind::FolderMissing, ScanError::Missing.to_string());
+    }
+
+    /// Drops the watcher and starts a new generation: a fresh channel and
+    /// shared state, so batches queued by the old watcher are discarded
+    /// with the old receiver.
+    fn drop_watcher(&mut self) {
+        self.watcher = None;
+        self.watch_gen += 1;
+        self.watch_shared = Arc::new(WatchShared::new());
+        let (fs_tx, fs_rx) = mpsc::channel(FS_CHANNEL_CAPACITY);
+        self.fs_tx = fs_tx;
+        self.fs_rx = fs_rx;
     }
 
     fn note_activity(&mut self) {
@@ -444,6 +460,7 @@ impl Actor {
         let shared = self.watch_shared.clone();
         let fs_tx = self.fs_tx.clone();
         let start_watcher = self.watcher.is_none();
+        let watch_gen = self.watch_gen;
         self.phase = ScanPhase::Running(tokio::task::spawn_blocking(move || {
             let _permit = permit;
             // Before reading the repo, so no change after the scan's start
@@ -464,6 +481,7 @@ impl Actor {
                 result,
                 scanned_at,
                 watcher,
+                watch_gen,
             }
         }));
     }
@@ -474,11 +492,13 @@ impl Actor {
             result: Err(ScanError::Transient(format!("scan task failed: {e}"))),
             scanned_at: OffsetDateTime::now_utc(),
             watcher: None,
+            watch_gen: self.watch_gen,
         });
         if matches!(outcome.result, Err(ScanError::Missing)) {
-            self.watcher = None;
-            self.watch_shared.clear_matcher();
-        } else if self.watcher.is_none() {
+            self.drop_watcher();
+        } else if self.watcher.is_none() && outcome.watch_gen == self.watch_gen {
+            // A watcher from an older generation feeds a dropped channel:
+            // it is dropped here and the next scan starts a new one.
             self.watcher = outcome.watcher.map(|w| *w);
         }
         match outcome.result {
