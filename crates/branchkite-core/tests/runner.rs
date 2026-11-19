@@ -533,3 +533,66 @@ fn timeout_kills() {
     );
     rt.block_on(handle.shutdown());
 }
+
+#[test]
+fn cancel_of_job_waiting_for_lock_is_noop() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let main = repo_with_commit();
+    let wt_parent = tempfile::tempdir().unwrap();
+    let wt = wt_parent.path().canonicalize().unwrap().join("wt");
+    main.git(&["worktree", "add", "-q", "-b", "side", wt.to_str().unwrap()]);
+    let data = tempfile::tempdir().unwrap();
+    let sink = Arc::new(TimedSink::default());
+    let ctx = ctx(data.path(), &sink);
+    let h1 = spawn(&ctx, main.path(), RepoId(13));
+    let h2 = spawn(&ctx, &wt, RepoId(14));
+
+    let (a1, o1) = slow_commit();
+    let (j1, f1) = h1.run_git(a1, o1);
+    sink.wait_for(
+        |e| matches!(e, CoreEvent::GitJob(j) if j.job_id == j1 && j.phase == JobPhase::Started),
+    );
+    // The worktree's write waits for the shared lock: not started yet.
+    let (j2, f2) = h2.run_git(args(&["commit", "-q", "--allow-empty", "-m", "x"]), opts());
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(
+        sink.job(j2).is_empty(),
+        "the second write started too early"
+    );
+    h2.cancel(j2);
+
+    let (x, y) = rt.block_on(async { tokio::join!(f1, f2) });
+    ok(&x.unwrap());
+    let y = y.unwrap();
+    ok(&y);
+    assert!(!y.cancelled, "a cancel before Started must be a no-op");
+    rt.block_on(h1.shutdown());
+    rt.block_on(h2.shutdown());
+}
+
+#[test]
+fn unread_stdin_does_not_raise_sigpipe() {
+    // Like an embedding host: SIGPIPE keeps its default action (terminate).
+    // SAFETY: restores the default disposition; no handler code runs.
+    unsafe {
+        nix::sys::signal::signal(
+            nix::sys::signal::Signal::SIGPIPE,
+            nix::sys::signal::SigHandler::SigDfl,
+        )
+        .unwrap();
+    }
+    let rt = runtime();
+    let _guard = rt.enter();
+    let repo = repo_with_commit();
+    let data = tempfile::tempdir().unwrap();
+    let sink = Arc::new(TimedSink::default());
+    let handle = spawn(&ctx(data.path(), &sink), repo.path(), RepoId(15));
+
+    let mut o = opts();
+    // Far larger than a pipe buffer; `rev-parse` never reads it.
+    o.stdin = Some(vec![b'x'; 8 << 20]);
+    let (_, fut) = handle.run_git(args(&["rev-parse", "HEAD"]), o);
+    ok(&rt.block_on(fut).unwrap());
+    rt.block_on(handle.shutdown());
+}

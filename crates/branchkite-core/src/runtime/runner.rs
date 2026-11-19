@@ -11,10 +11,11 @@ use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
 use std::future::Future;
 use std::io;
+use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::{ExitStatus, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -119,13 +120,10 @@ pub(crate) struct WriteRequest {
 
 type LockFuture = Pin<Box<dyn Future<Output = OwnedMutexGuard<()>> + Send>>;
 
-/// The dequeued head write. Its cancel channel exists from dequeue on, so a
-/// cancel sent while it waits for the lock kills it as soon as it spawns.
+/// The dequeued head write. Until git spawns it counts as queued: a cancel
+/// for it is a no-op.
 struct Head {
     req: WriteRequest,
-    /// `None` once a cancel was sent.
-    cancel_tx: Option<oneshot::Sender<()>>,
-    cancel_rx: oneshot::Receiver<()>,
 }
 
 /// Where the head write is.
@@ -138,6 +136,8 @@ enum Stage {
     /// Git runs. Scans only mark the repo dirty (the post-write scan covers them).
     Running {
         id: JobId,
+        /// Set once git spawned (just before `Started`); cancel acts only then.
+        spawned: Arc<AtomicBool>,
         cancel_tx: Option<oneshot::Sender<()>>,
         task: JoinHandle<()>,
     },
@@ -223,7 +223,6 @@ impl WriteQueue {
         let Some(req) = self.queue.pop_front() else {
             return;
         };
-        let (cancel_tx, cancel_rx) = oneshot::channel();
         let locks = locks.clone();
         let root = root.to_path_buf();
         let fut = Box::pin(async move {
@@ -235,14 +234,7 @@ impl WriteQueue {
             .unwrap_or(root);
             locks.lock_for(&key).lock_owned().await
         });
-        self.stage = Stage::Locking(
-            Head {
-                req,
-                cancel_tx: Some(cancel_tx),
-                cancel_rx,
-            },
-            fut,
-        );
+        self.stage = Stage::Locking(Head { req }, fut);
     }
 
     /// Holds the lock until the running scan ends ([`Self::start`] then).
@@ -266,10 +258,13 @@ impl WriteQueue {
             }
         };
         let id = head.req.id;
-        let task = tokio::spawn(run_job(ctx, head.req, head.cancel_rx, guard));
+        let (cancel_tx, cancel_rx) = oneshot::channel();
+        let spawned = Arc::new(AtomicBool::new(false));
+        let task = tokio::spawn(run_job(ctx, head.req, cancel_rx, spawned.clone(), guard));
         self.stage = Stage::Running {
             id,
-            cancel_tx: head.cancel_tx,
+            spawned,
+            cancel_tx: Some(cancel_tx),
             task,
         };
     }
@@ -279,21 +274,22 @@ impl WriteQueue {
         self.stage = Stage::Settling;
     }
 
-    /// Cancels the head job if it is `job`. Queued and unknown ids are a no-op.
+    /// Cancels `job` if it is the running job (git spawned, `Started`
+    /// emitted). Queued jobs (including a head still waiting for its lock or
+    /// for a scan) and unknown ids are a no-op.
     pub fn cancel(&mut self, job: JobId) {
-        match &mut self.stage {
-            Stage::Locking(head, _) | Stage::Ready(head, _) if head.req.id == job => {
-                // Seen as soon as git spawns: the job goes straight to the kill path.
-                if let Some(tx) = head.cancel_tx.take() {
-                    let _ = tx.send(());
-                }
-            }
-            Stage::Running { id, cancel_tx, .. } if *id == job => {
+        if let Stage::Running {
+            id,
+            spawned,
+            cancel_tx,
+            ..
+        } = &mut self.stage
+        {
+            if *id == job && spawned.load(Ordering::Acquire) {
                 if let Some(tx) = cancel_tx.take() {
                     let _ = tx.send(());
                 }
             }
-            _ => {}
         }
     }
 
@@ -343,9 +339,10 @@ async fn run_job(
     ctx: JobCtx,
     req: WriteRequest,
     cancel: oneshot::Receiver<()>,
+    spawned: Arc<AtomicBool>,
     guard: OwnedMutexGuard<()>,
 ) {
-    let result = execute(&ctx, req.id, req.args, req.opts, cancel).await;
+    let result = execute(&ctx, req.id, req.args, req.opts, cancel, &spawned).await;
     drop(guard);
     let _ = req.reply.send(result);
 }
@@ -356,6 +353,7 @@ async fn execute(
     args: Vec<OsString>,
     opts: RunOpts,
     mut cancel: oneshot::Receiver<()>,
+    spawned: &AtomicBool,
 ) -> Result<GitOutput, RunError> {
     let mut cmd = Command::new(&ctx.env.git);
     cmd.args(&args)
@@ -393,11 +391,14 @@ async fn execute(
             }))
         }
     };
+    spawned.store(true, Ordering::Release);
     emit(JobPhase::Started);
 
     if let (Some(data), Some(mut stdin)) = (opts.stdin, child.stdin.take()) {
+        no_sigpipe(&stdin);
         tokio::spawn(async move {
-            // A child that exits without reading closes the pipe: ignore it.
+            // EPIPE: the child exited or closed stdin without reading it all.
+            // Not an error for the job; its exit code tells the outcome.
             let _ = stdin.write_all(&data).await;
         });
     }
@@ -459,6 +460,20 @@ async fn execute(
         timed_out,
     })
 }
+
+/// Writes to `pipe` fail with EPIPE instead of raising SIGPIPE, whose
+/// default action would kill an embedding host that does not ignore it.
+#[cfg(target_vendor = "apple")]
+fn no_sigpipe(pipe: &impl AsRawFd) {
+    // nix has no `FcntlArg` for this flag; its libc re-export does.
+    // SAFETY: plain fcntl on a pipe fd this process owns; no memory is passed.
+    unsafe {
+        nix::libc::fcntl(pipe.as_raw_fd(), nix::libc::F_SETNOSIGPIPE, 1);
+    }
+}
+
+#[cfg(not(target_vendor = "apple"))]
+fn no_sigpipe(_pipe: &impl AsRawFd) {}
 
 /// The shared kill path of cancel and timeout: SIGTERM to the group (git
 /// removes its lock files), then SIGKILL after `grace`.
