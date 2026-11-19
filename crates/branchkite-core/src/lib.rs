@@ -6,6 +6,7 @@ pub mod persist;
 pub mod registry;
 pub mod repo_state;
 pub mod settings;
+pub mod snapshot;
 
 pub use env::{resolve_login_env, EnvError, ProcEnv};
 pub use ids::RepoId;
@@ -15,3 +16,7 @@ pub use repo_state::{
     base_override_changed, delete_repo_files, load_repo_state, update_repo_state, RepoState,
 };
 pub use settings::{load_settings, update_settings, Settings, SettingsError, UiSettings};
+pub use snapshot::{
+    scan_repo, BaseInfo, BaseSource, Head, LocalBranch, Operation, RemoteBranch, RepoData,
+    ScanError, Upstream, WorktreeCounts,
+};

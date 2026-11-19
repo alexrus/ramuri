@@ -43,6 +43,15 @@ impl TestRepo {
         run_git(&self.root, args)
     }
 
+    /// Run git in the repo, tolerating failure (e.g. a conflicting merge). Returns success.
+    pub fn git_may_fail(&self, args: &[&str]) -> bool {
+        git_cmd(&self.root, args)
+            .output()
+            .unwrap_or_else(|e| panic!("spawn git {args:?}: {e}"))
+            .status
+            .success()
+    }
+
     /// Write `contents` to `rel` (relative to the repo root), creating parent dirs.
     pub fn write(&self, rel: &str, contents: &str) {
         let path = self.root.join(rel);
@@ -75,15 +84,21 @@ fn path_str(p: &Path) -> &str {
     p.to_str().expect("utf-8 temp path")
 }
 
-fn run_git(cwd: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .current_dir(cwd)
+fn git_cmd(cwd: &Path, args: &[&str]) -> Command {
+    let mut cmd = Command::new("git");
+    cmd.current_dir(cwd)
         .args(args)
         .env("LC_ALL", "C")
         .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_EDITOR", "true")
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_INDEX_FILE");
+    cmd
+}
+
+fn run_git(cwd: &Path, args: &[&str]) -> String {
+    let out = git_cmd(cwd, args)
         .output()
         .unwrap_or_else(|e| panic!("spawn git {args:?}: {e}"));
     if !out.status.success() {
