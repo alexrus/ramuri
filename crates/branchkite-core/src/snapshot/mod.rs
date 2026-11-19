@@ -3,6 +3,7 @@
 mod branches;
 mod model;
 mod scan;
+mod worktree;
 
 pub use model::{
     BaseInfo, BaseSource, Head, LocalBranch, Operation, RemoteBranch, RepoData, Upstream,

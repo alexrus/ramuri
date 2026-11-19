@@ -1,5 +1,6 @@
 //! Repo scan: reads HEAD, the operation in progress, the base branch, local and remote
-//! branches (see `branches.rs`) and the HEAD reflog.
+//! branches (see `branches.rs`), work-tree counts and stashes (see `worktree.rs`) and the
+//! HEAD reflog.
 //! All reads are lock-free (gix reads refs and files directly; no index refresh; CLI reads go
 //! through `ProcEnv::git_read`, which adds `--no-optional-locks`).
 
@@ -8,7 +9,8 @@ use std::path::Path;
 use time::{OffsetDateTime, UtcOffset};
 
 use super::branches::{scan_local_branches, scan_remote_branches};
-use super::model::{BaseInfo, BaseSource, Head, Operation, RepoData, WorktreeCounts};
+use super::model::{BaseInfo, BaseSource, Head, Operation, RepoData};
+use super::worktree::{scan_worktree, stash_count};
 use crate::env::ProcEnv;
 
 /// Why a scan produced no data. 1b maps these to the snapshot `status`.
@@ -41,6 +43,8 @@ pub fn scan_repo(
     let base = resolve_base(&repo, base_override);
     let local_branches = scan_local_branches(env, &repo, root, &head, base.as_ref())?;
     let remote_branches = scan_remote_branches(&repo, &local_branches)?;
+    let worktree = scan_worktree(env, &repo, root, &head)?;
+    let stash_count = stash_count(env, &repo, root)?;
 
     Ok(RepoData {
         head,
@@ -48,8 +52,8 @@ pub fn scan_repo(
         base,
         local_branches,
         remote_branches,
-        worktree: WorktreeCounts::default(),
-        stash_count: 0,
+        worktree,
+        stash_count,
         last_activity: last_activity(&repo),
     })
 }
