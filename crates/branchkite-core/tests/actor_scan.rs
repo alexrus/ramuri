@@ -339,6 +339,22 @@ fn three_failures_unreadable() {
     );
     assert_eq!(FAIL_CALLS.load(Ordering::SeqCst), 4);
 
+    // The explicit request resets the failure count: 3 more tries (versions
+    // 8-13) before the actor stops retrying again. The status stays
+    // `Unreadable` meanwhile; only `scanning` toggles.
+    let last = wait_snap(&sink, id, 13, |s| !s.scanning);
+    assert_eq!(last.version, 13);
+    assert!(matches!(
+        last.status,
+        SnapshotStatus::Error {
+            kind: ErrorKind::Unreadable,
+            ..
+        }
+    ));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(FAIL_CALLS.load(Ordering::SeqCst), 6);
+    assert_eq!(sink.snapshots(id).len(), 13);
+
     rt.block_on(handle.shutdown());
 }
 

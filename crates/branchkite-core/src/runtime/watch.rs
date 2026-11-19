@@ -1,0 +1,379 @@
+//! Per-repo file watcher (spec: Watching and scanning, Activity signal).
+//!
+//! One `notify` watcher per repo, recursive, on the work tree plus the git
+//! dir and the common dir when they lie outside it. The notify callback maps
+//! each event to an [`FsBatch`] (a few flags) and hands it to the repo actor
+//! over a bounded channel with `try_send`. A full channel merges the flags
+//! into [`WatchShared::overflow`], which the actor drains with every batch it
+//! receives, so no flag is ever lost.
+//!
+//! Path filter (plan's call):
+//! - Inside the git dir (or the common dir): `objects/**`, `*.lock` and
+//!   `logs/**` except `logs/HEAD` are ignored. Every other path is relevant
+//!   (a scan), but not activity on its own.
+//! - Work-tree paths ignored by git (gix exclude stack, rebuilt at every
+//!   scan, so a `.gitignore` change takes effect with the scan it triggers)
+//!   are dropped.
+//! - Any other work-tree path is relevant and counts as activity.
+
+use std::io;
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use notify::event::{EventKind, ModifyKind};
+use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
+use tokio::sync::mpsc;
+
+/// Capacity of the watcher-to-actor channel. Overflow is lossless (see
+/// [`WatchShared::overflow`]), so this only bounds memory.
+pub const FS_CHANNEL_CAPACITY: usize = 64;
+
+/// What one notify callback saw, as flags.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FsBatch(u8);
+
+impl FsBatch {
+    /// A path that warrants a (debounced) scan.
+    pub const RELEVANT: u8 = 1;
+    /// A non-ignored work-tree path changed.
+    pub const ACTIVITY: u8 = 1 << 1;
+    /// The work-tree root is gone.
+    pub const ROOT_REMOVED: u8 = 1 << 2;
+    /// The watcher reported an error or lost events: reconcile the repo.
+    pub const RESCAN: u8 = 1 << 3;
+
+    pub fn from_bits(bits: u8) -> FsBatch {
+        FsBatch(bits)
+    }
+
+    pub fn bits(self) -> u8 {
+        self.0
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    pub fn relevant(self) -> bool {
+        self.0 & Self::RELEVANT != 0
+    }
+
+    pub fn activity(self) -> bool {
+        self.0 & Self::ACTIVITY != 0
+    }
+
+    pub fn root_removed(self) -> bool {
+        self.0 & Self::ROOT_REMOVED != 0
+    }
+
+    pub fn rescan(self) -> bool {
+        self.0 & Self::RESCAN != 0
+    }
+}
+
+/// State shared between a repo actor, its scans and its watcher callback.
+#[derive(Default)]
+pub struct WatchShared {
+    /// Gitignore matcher, rebuilt at every scan. `None` until the first
+    /// scan built one; without it no work-tree path is dropped.
+    matcher: Mutex<Option<IgnoreMatcher>>,
+    /// Flags of batches that did not fit in the channel. The actor drains
+    /// them with every batch it receives.
+    overflow: AtomicU8,
+}
+
+impl WatchShared {
+    pub fn new() -> WatchShared {
+        WatchShared::default()
+    }
+
+    /// Takes the flags of batches that did not fit in the channel.
+    pub fn take_overflow(&self) -> FsBatch {
+        FsBatch(self.overflow.swap(0, Ordering::AcqRel))
+    }
+
+    /// Drops the matcher (the repo is gone).
+    pub fn clear_matcher(&self) {
+        *lock(&self.matcher) = None;
+    }
+
+    fn set_matcher(&self, matcher: IgnoreMatcher) {
+        *lock(&self.matcher) = Some(matcher);
+    }
+
+    fn is_ignored(&self, rel: &Path, is_dir: bool) -> bool {
+        lock(&self.matcher)
+            .as_mut()
+            .is_some_and(|m| m.is_ignored(rel, is_dir))
+    }
+}
+
+/// Canonical directories of one repo, resolved with gix.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RepoDirs {
+    pub root: PathBuf,
+    pub git_dir: PathBuf,
+    pub common_dir: PathBuf,
+}
+
+impl RepoDirs {
+    /// Resolves the git dir and common dir of the repo opened at `root`.
+    pub fn resolve(root: &Path, repo: &gix::Repository) -> io::Result<RepoDirs> {
+        Ok(RepoDirs {
+            root: root.canonicalize()?,
+            git_dir: repo.git_dir().canonicalize()?,
+            common_dir: repo.common_dir().canonicalize()?,
+        })
+    }
+
+    /// Directories to watch recursively: the root, plus the git dir and the
+    /// common dir when they lie outside everything already watched.
+    pub fn watch_roots(&self) -> Vec<&Path> {
+        let mut roots: Vec<&Path> = vec![&self.root];
+        // The common dir first: a linked worktree's git dir lies inside it.
+        for dir in [&self.common_dir, &self.git_dir] {
+            if !roots.iter().any(|r| dir.starts_with(r)) {
+                roots.push(dir);
+            }
+        }
+        roots
+    }
+}
+
+/// Answers "is this work-tree path ignored by git?" (gix exclude stack).
+pub struct IgnoreMatcher {
+    stack: gix::worktree::Stack,
+}
+
+impl IgnoreMatcher {
+    /// Builds the exclude stack of `repo` (`.gitignore` files, `info/exclude`,
+    /// `core.excludesFile`). Blocking: reads the index.
+    pub fn build(repo: &gix::Repository) -> Option<IgnoreMatcher> {
+        let index = repo.index_or_empty().ok()?;
+        let state: &gix::index::State = &index;
+        let stack = repo
+            .excludes(
+                state,
+                None,
+                gix::worktree::stack::state::ignore::Source::WorktreeThenIdMappingIfNotSkipped,
+            )
+            .ok()?
+            .detach();
+        Some(IgnoreMatcher { stack })
+    }
+
+    /// `rel` is relative to the work-tree root. An excluded ancestor
+    /// directory excludes the path too. Lookup errors count as not ignored.
+    pub fn is_ignored(&mut self, rel: &Path, is_dir: bool) -> bool {
+        let mode = is_dir.then_some(gix::index::entry::Mode::DIR);
+        // Ignore files are read from the work tree only: no object lookups.
+        self.stack
+            .at_path(rel, mode, &gix::objs::find::Never)
+            .is_ok_and(|p| p.is_excluded())
+    }
+}
+
+/// Opens the repo at `root`, rebuilds the shared ignore matcher and, when
+/// `start` is set, starts a watcher. Blocking (gix); runs at the start of
+/// every scan. `None` when the repo cannot be opened or the watcher cannot
+/// start (the next scan tries again).
+pub fn prepare(
+    root: &Path,
+    shared: &Arc<WatchShared>,
+    tx: &mpsc::Sender<FsBatch>,
+    start: bool,
+) -> Option<RecommendedWatcher> {
+    let repo = gix::open(root).ok()?;
+    if let Some(matcher) = IgnoreMatcher::build(&repo) {
+        shared.set_matcher(matcher);
+    }
+    if !start {
+        return None;
+    }
+    let dirs = RepoDirs::resolve(root, &repo).ok()?;
+    start_watcher(&dirs, shared.clone(), tx.clone()).ok()
+}
+
+/// Starts a recursive watcher on the repo's [`RepoDirs::watch_roots`]. Each
+/// notify callback becomes one [`FsBatch`] sent on `tx` (empty ones are
+/// skipped).
+pub fn start_watcher(
+    dirs: &RepoDirs,
+    shared: Arc<WatchShared>,
+    tx: mpsc::Sender<FsBatch>,
+) -> notify::Result<RecommendedWatcher> {
+    let callback_dirs = dirs.clone();
+    let mut watcher = notify::recommended_watcher(move |res: notify::Result<Event>| {
+        let batch = match res {
+            Ok(event) => classify_event(&callback_dirs, &shared, &event),
+            Err(_) => FsBatch(FsBatch::RESCAN),
+        };
+        // The root check is a single stat, cheap next to the event itself.
+        let batch = if callback_dirs.root.exists() {
+            batch
+        } else {
+            FsBatch(FsBatch::ROOT_REMOVED)
+        };
+        deliver(&shared, &tx, batch);
+    })?;
+    for root in dirs.watch_roots() {
+        watcher.watch(root, RecursiveMode::Recursive)?;
+    }
+    Ok(watcher)
+}
+
+/// Sends `batch`. On a full channel, merges its flags into the overflow
+/// field, then sends an empty wake-up batch: if that one does not fit
+/// either, the queued batches wake the actor, and it reads the overflow
+/// after the flags were stored.
+fn deliver(shared: &WatchShared, tx: &mpsc::Sender<FsBatch>, batch: FsBatch) {
+    if batch.is_empty() {
+        return;
+    }
+    if let Err(mpsc::error::TrySendError::Full(batch)) = tx.try_send(batch) {
+        shared.overflow.fetch_or(batch.bits(), Ordering::AcqRel);
+        let _ = tx.try_send(FsBatch::default());
+    }
+    // A closed channel means the actor is gone: nothing to do.
+}
+
+fn classify_event(dirs: &RepoDirs, shared: &WatchShared, event: &Event) -> FsBatch {
+    let mut bits = 0;
+    if event.need_rescan() {
+        bits |= FsBatch::RESCAN;
+    }
+    if matches!(event.kind, EventKind::Access(_)) {
+        return FsBatch(bits);
+    }
+    let removal = matches!(
+        event.kind,
+        EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
+    );
+    for path in &event.paths {
+        if path == &dirs.root {
+            if removal {
+                // Missing roots are caught by the caller's exists() check;
+                // a root replaced in place is reconciled.
+                bits |= FsBatch::RESCAN;
+            }
+            continue;
+        }
+        bits |= classify_path(dirs, shared, path).bits();
+    }
+    FsBatch(bits)
+}
+
+/// Flags for one changed path.
+fn classify_path(dirs: &RepoDirs, shared: &WatchShared, path: &Path) -> FsBatch {
+    for git in [&dirs.git_dir, &dirs.common_dir] {
+        if let Ok(rel) = path.strip_prefix(git) {
+            return if git_path_relevant(rel) {
+                FsBatch(FsBatch::RELEVANT)
+            } else {
+                FsBatch::default()
+            };
+        }
+    }
+    let Ok(rel) = path.strip_prefix(&dirs.root) else {
+        return FsBatch::default();
+    };
+    // A `.git` that is not our git dir: a gitfile or a nested repo's dir.
+    if rel.components().next() == Some(Component::Normal(".git".as_ref())) {
+        return FsBatch::default();
+    }
+    if shared.is_ignored(rel, path.is_dir()) {
+        return FsBatch::default();
+    }
+    FsBatch(FsBatch::RELEVANT | FsBatch::ACTIVITY)
+}
+
+/// `rel` is relative to the git dir or the common dir.
+fn git_path_relevant(rel: &Path) -> bool {
+    if rel
+        .file_name()
+        .is_some_and(|n| n.to_string_lossy().ends_with(".lock"))
+    {
+        return false;
+    }
+    match rel.components().next() {
+        Some(Component::Normal(first)) if first == "objects" => false,
+        Some(Component::Normal(first)) if first == "logs" => rel == Path::new("logs/HEAD"),
+        _ => true,
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    // The matcher is rebuilt at every scan; a panic mid-lookup leaves at
+    // worst a stale cache inside it.
+    m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dirs() -> RepoDirs {
+        RepoDirs {
+            root: PathBuf::from("/r"),
+            git_dir: PathBuf::from("/r/.git"),
+            common_dir: PathBuf::from("/r/.git"),
+        }
+    }
+
+    #[test]
+    fn git_dir_filter() {
+        assert!(git_path_relevant(Path::new("HEAD")));
+        assert!(git_path_relevant(Path::new("index")));
+        assert!(git_path_relevant(Path::new("refs/heads/main")));
+        assert!(git_path_relevant(Path::new("logs/HEAD")));
+        assert!(git_path_relevant(Path::new("")));
+        assert!(!git_path_relevant(Path::new("logs/refs/heads/main")));
+        assert!(!git_path_relevant(Path::new("objects/ab/cdef")));
+        assert!(!git_path_relevant(Path::new("index.lock")));
+        assert!(!git_path_relevant(Path::new("refs/heads/main.lock")));
+    }
+
+    #[test]
+    fn path_classes_without_matcher() {
+        let shared = WatchShared::new();
+        let d = dirs();
+        let class = |p: &str| classify_path(&d, &shared, Path::new(p));
+        assert_eq!(
+            class("/r/src/a.rs"),
+            FsBatch(FsBatch::RELEVANT | FsBatch::ACTIVITY)
+        );
+        assert_eq!(class("/r/.git/HEAD"), FsBatch(FsBatch::RELEVANT));
+        assert_eq!(class("/r/.git/objects/ab/cd"), FsBatch::default());
+        assert_eq!(class("/elsewhere/x"), FsBatch::default());
+    }
+
+    #[test]
+    fn watch_roots_skip_nested_dirs() {
+        assert_eq!(dirs().watch_roots(), vec![Path::new("/r")]);
+        let linked = RepoDirs {
+            root: PathBuf::from("/wt"),
+            git_dir: PathBuf::from("/main/.git/worktrees/wt"),
+            common_dir: PathBuf::from("/main/.git"),
+        };
+        assert_eq!(
+            linked.watch_roots(),
+            vec![Path::new("/wt"), Path::new("/main/.git")]
+        );
+    }
+
+    #[test]
+    fn overflow_is_lossless() {
+        let shared = WatchShared::new();
+        let (tx, mut rx) = mpsc::channel(1);
+        deliver(&shared, &tx, FsBatch(FsBatch::RELEVANT));
+        deliver(&shared, &tx, FsBatch(FsBatch::ACTIVITY));
+        deliver(&shared, &tx, FsBatch(FsBatch::ROOT_REMOVED));
+        assert_eq!(rx.try_recv().unwrap(), FsBatch(FsBatch::RELEVANT));
+        assert_eq!(
+            shared.take_overflow(),
+            FsBatch(FsBatch::ACTIVITY | FsBatch::ROOT_REMOVED)
+        );
+        assert!(shared.take_overflow().is_empty());
+    }
+}

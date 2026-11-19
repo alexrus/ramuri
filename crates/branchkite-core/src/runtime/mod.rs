@@ -6,6 +6,7 @@ pub mod debounce;
 pub mod events;
 pub mod limiter;
 pub mod tuning;
+pub mod watch;
 
 pub use actor::{ActorCtx, RepoHandle, ScanFn};
 pub use debounce::Debouncer;

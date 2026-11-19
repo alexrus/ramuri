@@ -5,12 +5,21 @@
 //! current scan phase (waiting for a limiter slot, then a blocking scan) and
 //! the debounce deadline. Loop state is explicit in [`Actor`]: the scan phase,
 //! at most one pending scan, the debouncer and the transient-failure count.
+//!
+//! The actor also owns the repo's file watcher ([`crate::runtime::watch`]):
+//! every scan rebuilds the gitignore matcher and, when no watcher is live,
+//! starts one before reading the repo. Watcher batches arrive on their own
+//! bounded channel. Activity (a non-ignored work-tree change) sets the
+//! in-memory watcher time, persisted at most once per
+//! [`Tuning::activity_flush_interval`] and on shutdown.
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use notify::RecommendedWatcher;
+use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::{JoinError, JoinHandle};
@@ -19,12 +28,13 @@ use tokio::time::Instant;
 use crate::env::ProcEnv;
 use crate::ids::RepoId;
 use crate::registry::RepoInfo;
-use crate::repo_state::{base_override_changed, RepoState};
+use crate::repo_state::{base_override_changed, update_repo_state, RepoState};
 use crate::runtime::cache;
 use crate::runtime::debounce::Debouncer;
 use crate::runtime::events::{CoreEvent, ErrorKind, EventSink, RepoSnapshot, SnapshotStatus};
 use crate::runtime::limiter::{ScanLimiter, ScanPermit};
 use crate::runtime::tuning::Tuning;
+use crate::runtime::watch::{self as fs_watch, FsBatch, WatchShared, FS_CHANNEL_CAPACITY};
 use crate::snapshot::{scan_repo, RepoData, ScanError};
 
 /// Signature of the repo scan. Tests swap it to control timing and failures.
@@ -110,6 +120,7 @@ impl RepoHandle {
         ctx.sink.emit(CoreEvent::RepoSnapshot(first.clone()));
         let (snap_tx, snap_rx) = watch::channel(first);
         let (tx, rx) = mpsc::unbounded_channel();
+        let (fs_tx, fs_rx) = mpsc::channel(FS_CHANNEL_CAPACITY);
 
         let actor = Actor {
             debouncer: Debouncer::new(ctx.tuning.debounce_quiet, ctx.tuning.debounce_max),
@@ -123,6 +134,13 @@ impl RepoHandle {
             pending: false,
             failures: 0,
             cache_gate: Arc::new(Mutex::new(true)),
+            watcher: None,
+            watch_shared: Arc::new(WatchShared::new()),
+            fs_tx,
+            fs_rx,
+            activity_dirty: false,
+            last_flush: Instant::now(),
+            flush_at: None,
         };
         tokio::spawn(actor.run());
 
@@ -178,6 +196,9 @@ struct ScanOutcome {
     result: Result<RepoData, ScanError>,
     /// When the scan started.
     scanned_at: OffsetDateTime,
+    /// A watcher started for this scan (only when none was live). Boxed:
+    /// the watcher is large and this travels inside the phase enum.
+    watcher: Option<Box<RecommendedWatcher>>,
 }
 
 type AcquireFuture = Pin<Box<dyn Future<Output = ScanPermit> + Send>>;
@@ -229,6 +250,20 @@ struct Actor {
     /// `true` while the actor may write the cache. A blocking scan checks it
     /// under the lock, so no cache write happens after shutdown clears it.
     cache_gate: Arc<Mutex<bool>>,
+    /// The live watcher. `None` before the first scan and after the root
+    /// folder went missing; the next successful open starts a new one.
+    watcher: Option<RecommendedWatcher>,
+    /// Ignore matcher and overflow flags, shared with the watcher callback.
+    watch_shared: Arc<WatchShared>,
+    /// Kept to start new watchers; also keeps `fs_rx` open.
+    fs_tx: mpsc::Sender<FsBatch>,
+    fs_rx: mpsc::Receiver<FsBatch>,
+    /// The watcher time changed since the last flush to disk.
+    activity_dirty: bool,
+    /// Last flush of the watcher time (or the actor's start).
+    last_flush: Instant,
+    /// When a deferred flush is due.
+    flush_at: Option<Instant>,
 }
 
 impl Actor {
@@ -237,6 +272,7 @@ impl Actor {
         self.want_scan();
         let reply = loop {
             let deadline = self.debouncer.deadline();
+            let flush_at = self.flush_at;
             tokio::select! {
                 // Messages first: requests that arrived before a scan ended
                 // fold into its single pending follow-up.
@@ -248,6 +284,8 @@ impl Actor {
                     // Every handle is gone.
                     None => break None,
                 },
+                // Never `None`: the actor holds a sender.
+                Some(batch) = self.fs_rx.recv() => self.on_fs(batch),
                 event = self.phase.advance(), if !self.phase.is_idle() => match event {
                     PhaseEvent::Acquired(permit) => self.start_scan(permit),
                     PhaseEvent::Finished(outcome) => self.on_scan_finished(outcome),
@@ -256,8 +294,15 @@ impl Actor {
                     self.debouncer.reset();
                     self.want_scan();
                 }
+                () = sleep_until_opt(flush_at), if flush_at.is_some() => {
+                    self.flush_at = None;
+                    self.flush_activity();
+                }
             }
         };
+        // No more events; persist the activity seen so far.
+        self.watcher = None;
+        self.flush_activity();
         // Close the cache gate before replying: a running scan's result is
         // discarded and its cache write skipped.
         *lock(&self.cache_gate) = false;
@@ -270,6 +315,16 @@ impl Actor {
     }
 
     fn on_request(&mut self, priority: bool) {
+        // An explicit request after `Unreadable` gets the full set of tries.
+        if matches!(
+            self.snapshot.borrow().status,
+            SnapshotStatus::Error {
+                kind: ErrorKind::Unreadable,
+                ..
+            }
+        ) {
+            self.failures = 0;
+        }
         if priority {
             self.want_scan();
         } else {
@@ -283,6 +338,78 @@ impl Actor {
         self.state = state;
         if rescan {
             self.want_scan();
+        }
+    }
+
+    fn on_fs(&mut self, batch: FsBatch) {
+        let batch = FsBatch::from_bits(batch.bits() | self.watch_shared.take_overflow().bits());
+        if self.watcher.is_none() {
+            // Left over from a watcher that was dropped.
+            return;
+        }
+        if batch.root_removed() {
+            self.on_root_removed();
+            return;
+        }
+        if batch.activity() {
+            self.note_activity();
+        }
+        if batch.rescan() {
+            // Events may have been lost: reconcile now.
+            self.want_scan();
+        } else if batch.relevant() {
+            self.debouncer.event(Instant::now());
+        }
+    }
+
+    /// The root folder is gone: drop the watcher and show `FolderMissing`
+    /// right away, keeping the data. A reconcile brings the repo back.
+    fn on_root_removed(&mut self) {
+        self.watcher = None;
+        self.watch_shared.clear_matcher();
+        self.debouncer.reset();
+        // A running scan may have read the repo before it vanished: confirm
+        // with one more scan instead of publishing its result as current.
+        if matches!(self.phase, ScanPhase::Running(_)) {
+            self.pending = true;
+        }
+        self.publish_error(ErrorKind::FolderMissing, ScanError::Missing.to_string());
+    }
+
+    fn note_activity(&mut self) {
+        self.watcher_activity = Some(OffsetDateTime::now_utc());
+        self.activity_dirty = true;
+        let due = self.last_flush + self.ctx.tuning.activity_flush_interval;
+        if Instant::now() >= due {
+            self.flush_activity();
+        } else if self.flush_at.is_none() {
+            self.flush_at = Some(due);
+        }
+    }
+
+    /// Writes the watcher time to the repo state if it changed. Small
+    /// synchronous write. On failure the next flush retries.
+    fn flush_activity(&mut self) {
+        if !self.activity_dirty {
+            return;
+        }
+        let Some(at) = self.watcher_activity else {
+            return;
+        };
+        self.last_flush = Instant::now();
+        let Ok(stamp) = at.format(&Rfc3339) else {
+            return;
+        };
+        let patch = serde_json::json!({ "watcherActivityAt": stamp });
+        match update_repo_state(&self.ctx.data_dir, self.info.id, &self.state, patch) {
+            Ok(next) => {
+                self.state = next;
+                self.activity_dirty = false;
+                self.flush_at = None;
+            }
+            Err(_) => {
+                self.flush_at = Some(self.last_flush + self.ctx.tuning.activity_flush_interval);
+            }
         }
     }
 
@@ -314,8 +441,14 @@ impl Actor {
         let id = self.info.id;
         let watcher_activity = self.watcher_activity;
         let gate = self.cache_gate.clone();
+        let shared = self.watch_shared.clone();
+        let fs_tx = self.fs_tx.clone();
+        let start_watcher = self.watcher.is_none();
         self.phase = ScanPhase::Running(tokio::task::spawn_blocking(move || {
             let _permit = permit;
+            // Before reading the repo, so no change after the scan's start
+            // goes unseen.
+            let watcher = fs_watch::prepare(&root, &shared, &fs_tx, start_watcher).map(Box::new);
             let scanned_at = OffsetDateTime::now_utc();
             let result = scan_fn(&env, &root, base_override.as_deref());
             if let Ok(data) = &result {
@@ -327,7 +460,11 @@ impl Actor {
                     let _ = cache::save(&data_dir, id, &data, scanned_at);
                 }
             }
-            ScanOutcome { result, scanned_at }
+            ScanOutcome {
+                result,
+                scanned_at,
+                watcher,
+            }
         }));
     }
 
@@ -336,7 +473,14 @@ impl Actor {
         let outcome = outcome.unwrap_or_else(|e| ScanOutcome {
             result: Err(ScanError::Transient(format!("scan task failed: {e}"))),
             scanned_at: OffsetDateTime::now_utc(),
+            watcher: None,
         });
+        if matches!(outcome.result, Err(ScanError::Missing)) {
+            self.watcher = None;
+            self.watch_shared.clear_matcher();
+        } else if self.watcher.is_none() {
+            self.watcher = outcome.watcher.map(|w| *w);
+        }
         match outcome.result {
             Ok(data) => {
                 self.failures = 0;
