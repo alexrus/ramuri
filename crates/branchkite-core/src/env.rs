@@ -5,6 +5,7 @@ use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 const MARKER: &str = "__BK__";
@@ -34,7 +35,7 @@ pub fn resolve_login_env() -> Result<ProcEnv, EnvError> {
         .filter(|s| !s.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(FALLBACK_SHELL));
-    let path = login_shell_path(&shell)
+    let path = login_shell_path(&shell, SHELL_TIMEOUT)
         .or_else(|| std::env::var_os("PATH"))
         .unwrap_or_default();
     let git = find_on_path(&path, "git").ok_or(EnvError::GitNotFound)?;
@@ -60,17 +61,42 @@ impl ProcEnv {
 }
 
 /// Run `$SHELL -l -c` printing `PATH` between markers; `None` on any failure or timeout.
-fn login_shell_path(shell: &Path) -> Option<OsString> {
+fn login_shell_path(shell: &Path, timeout: Duration) -> Option<OsString> {
     let script = format!("printf \"{MARKER}%s{MARKER}\" \"$PATH\"");
-    let mut child = Command::new(shell)
-        .args(["-l", "-c", &script])
+    let mut cmd = Command::new(shell);
+    cmd.args(["-l", "-c", &script]);
+    read_marked_output(cmd, timeout)
+}
+
+/// Spawn `cmd`, collect stdout, and parse the marked value; `None` on any failure or timeout.
+fn read_marked_output(mut cmd: Command, timeout: Duration) -> Option<OsString> {
+    let mut child = cmd
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
 
-    let deadline = Instant::now() + SHELL_TIMEOUT;
+    // Drain stdout on its own thread so neither a full pipe (shell blocked on write) nor a
+    // background process holding the pipe open (no EOF) can outlive the deadline.
+    let mut pipe = child.stdout.take()?;
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buf = String::new();
+        let _ = tx.send(pipe.read_to_string(&mut buf).map(|_| buf));
+    });
+
+    let deadline = Instant::now() + timeout;
+    let stdout = match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        Ok(Ok(stdout)) => stdout,
+        _ => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+    };
+
+    // Stdout closed; reap the shell, killing it if it lingers past the deadline.
     loop {
         match child.try_wait() {
             Ok(Some(_)) => break,
@@ -78,13 +104,10 @@ fn login_shell_path(shell: &Path) -> Option<OsString> {
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return None;
+                break;
             }
         }
     }
-
-    let mut stdout = String::new();
-    child.stdout.take()?.read_to_string(&mut stdout).ok()?;
     parse_env_output(&stdout)
 }
 
@@ -139,5 +162,41 @@ mod tests {
             find_on_path(&path, "git"),
             Some(PathBuf::from("/usr/bin/git"))
         );
+    }
+    fn sh(script: &str) -> Command {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", script]);
+        cmd
+    }
+
+    #[test]
+    fn read_marked_output_times_out_when_background_child_holds_stdout() {
+        // Shell exits at once, but a background child inherits stdout and keeps the pipe open.
+        let cmd = sh("sleep 3 & printf '__BK__/stub/bin__BK__'");
+        let start = Instant::now();
+        let got = read_marked_output(cmd, Duration::from_millis(300));
+        let elapsed = start.elapsed();
+        assert_eq!(got, None);
+        assert!(elapsed < Duration::from_secs(2), "took {elapsed:?}");
+    }
+
+    #[test]
+    fn read_marked_output_handles_output_larger_than_pipe_buffer() {
+        // ~200 KB of banner: the shell blocks on write unless stdout is drained concurrently.
+        let cmd = sh(
+            "i=0; while [ $i -lt 2000 ]; do printf '%0100d\\n' 0; i=$((i+1)); done; \
+             printf '__BK__/stub/bin__BK__'",
+        );
+        let start = Instant::now();
+        let got = read_marked_output(cmd, Duration::from_secs(3));
+        let elapsed = start.elapsed();
+        assert_eq!(got, Some(OsString::from("/stub/bin")));
+        assert!(elapsed < Duration::from_secs(2), "took {elapsed:?}");
+    }
+
+    #[test]
+    fn read_marked_output_reads_quick_shell() {
+        let got = read_marked_output(sh("echo banner; printf '__BK__/a:/b__BK__'"), SHELL_TIMEOUT);
+        assert_eq!(got, Some(OsString::from("/a:/b")));
     }
 }
