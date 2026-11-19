@@ -143,11 +143,25 @@ fn unborn_counts() {
     assert_eq!((wt.unstaged, wt.untracked, wt.changed_paths), (0, 0, 1));
     assert_eq!((wt.lines_added, wt.lines_removed), (2, 0));
 
-    // Staged (+2 vs empty) plus unstaged (+1 vs index).
+    // Work tree vs the empty tree: +3 (the index's +2 plus one more line).
     repo.write("a.txt", "1\n2\n3\n");
     let wt = scan(&repo).worktree;
     assert_eq!((wt.staged, wt.unstaged), (1, 1));
     assert_eq!((wt.lines_added, wt.lines_removed), (3, 0));
+}
+
+#[test]
+fn unborn_unstaged_removal_not_double_counted() {
+    let repo = TestRepo::new();
+    repo.write("a.txt", "1\n2\n3\n");
+    repo.git(&["add", "a.txt"]);
+    repo.write("a.txt", "1\n2\n");
+
+    let wt = scan(&repo).worktree;
+    assert_eq!((wt.staged, wt.unstaged), (1, 1));
+    // The work tree holds 2 lines vs the empty tree. Summing staged (+3) and unstaged (-1)
+    // diffs would give 3 / 1.
+    assert_eq!((wt.lines_added, wt.lines_removed), (2, 0));
 }
 
 #[test]

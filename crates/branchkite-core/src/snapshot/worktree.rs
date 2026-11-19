@@ -1,5 +1,5 @@
 //! Work-tree scan: staged / unstaged / untracked / conflicted counts and changed paths from
-//! `git status --porcelain=v2 -z`, line counts from `git diff-index` / `git diff-files`
+//! `git status --porcelain=v2 -z`, line counts from `git diff-index`
 //! `--numstat -z`, and the stash count from the `refs/stash` reflog.
 //!
 //! All CLI reads go through `ProcEnv::git_read` and never take `index.lock`:
@@ -14,9 +14,9 @@ use super::model::{Head, WorktreeCounts};
 use super::scan::{transient, ScanError};
 use crate::env::ProcEnv;
 
-/// Counts for the work tree of `root`. Lines cover index + work tree vs `HEAD`; on an
-/// unborn branch (no `HEAD` commit) they are the staged diff (index vs the empty tree) plus
-/// the unstaged diff (work tree vs index). Renames are detected (`-M`), so a moved file
+/// Counts for the work tree of `root`. Lines cover index + work tree vs `HEAD`, from one
+/// non-cached `git diff-index`; on an unborn branch (no `HEAD` commit) the same command runs
+/// against the empty tree, so nothing is counted twice. Renames are detected (`-M`), so a moved file
 /// counts only its edited lines.
 pub(super) fn scan_worktree(
     env: &ProcEnv,
@@ -31,24 +31,19 @@ pub(super) fn scan_worktree(
     )?;
     let mut counts = parse_status(&status).map_err(ScanError::Transient)?;
 
-    let numstat = |args: &[&str]| -> Result<(u64, u64), ScanError> {
-        parse_numstat(&run(env, root, args)?).map_err(ScanError::Transient)
+    // Unborn: diff against the empty tree, whose id follows the repo's object format (gix
+    // computes it; the crate only enables sha1, so today it is always
+    // `4b825dc642cb6eb9a060e54bf8d69288fbee4904`).
+    let base = match head {
+        Head::Unborn { .. } => repo.object_hash().empty_tree().to_string(),
+        _ => "HEAD".to_string(),
     };
-    let (added, removed) = if matches!(head, Head::Unborn { .. }) {
-        let empty_tree = repo.object_hash().empty_tree().to_string();
-        let (sa, sr) = numstat(&[
-            "diff-index",
-            "--cached",
-            "-M",
-            "--numstat",
-            "-z",
-            &empty_tree,
-        ])?;
-        let (ua, ur) = numstat(&["diff-files", "-M", "--numstat", "-z"])?;
-        (sa.saturating_add(ua), sr.saturating_add(ur))
-    } else {
-        numstat(&["diff-index", "-M", "--numstat", "-z", "HEAD"])?
-    };
+    let out = run(
+        env,
+        root,
+        &["diff-index", "-M", "--numstat", "-z", base.as_str()],
+    )?;
+    let (added, removed) = parse_numstat(&out).map_err(ScanError::Transient)?;
     counts.lines_added = saturate(added);
     counts.lines_removed = saturate(removed);
     Ok(counts)
