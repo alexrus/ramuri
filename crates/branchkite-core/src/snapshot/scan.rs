@@ -1,10 +1,13 @@
-//! Repo scan: reads HEAD, the operation in progress, the base branch and the HEAD reflog.
-//! All reads are lock-free (gix reads refs and files directly; no index refresh).
+//! Repo scan: reads HEAD, the operation in progress, the base branch, local and remote
+//! branches (see `branches.rs`) and the HEAD reflog.
+//! All reads are lock-free (gix reads refs and files directly; no index refresh; CLI reads go
+//! through `ProcEnv::git_read`, which adds `--no-optional-locks`).
 
 use std::path::Path;
 
 use time::{OffsetDateTime, UtcOffset};
 
+use super::branches::{scan_local_branches, scan_remote_branches};
 use super::model::{BaseInfo, BaseSource, Head, Operation, RepoData, WorktreeCounts};
 use crate::env::ProcEnv;
 
@@ -25,7 +28,7 @@ pub enum ScanError {
 /// Scan the repo whose work-tree root is `root`. `base_override` is the user's chosen base
 /// branch; it is used only when that local branch exists.
 pub fn scan_repo(
-    _env: &ProcEnv,
+    env: &ProcEnv,
     root: &Path,
     base_override: Option<&str>,
 ) -> Result<RepoData, ScanError> {
@@ -34,12 +37,17 @@ pub fn scan_repo(
     }
     let repo = gix::open(root).map_err(|e| ScanError::Unreadable(e.to_string()))?;
 
+    let head = read_head(&repo)?;
+    let base = resolve_base(&repo, base_override);
+    let local_branches = scan_local_branches(env, &repo, root, &head, base.as_ref())?;
+    let remote_branches = scan_remote_branches(&repo, &local_branches)?;
+
     Ok(RepoData {
-        head: read_head(&repo)?,
+        head,
         operation: detect_operation(repo.git_dir()),
-        base: resolve_base(&repo, base_override),
-        local_branches: Vec::new(),
-        remote_branches: Vec::new(),
+        base,
+        local_branches,
+        remote_branches,
         worktree: WorktreeCounts::default(),
         stash_count: 0,
         last_activity: last_activity(&repo),
@@ -128,11 +136,18 @@ fn last_activity(repo: &gix::Repository) -> Option<OffsetDateTime> {
     let head = repo.head().ok()?;
     let mut platform = head.log_iter();
     let newest = platform.rev().ok()??.find_map(Result::ok)?;
-    let time = newest.signature.time;
+    to_datetime(newest.signature.time)
+}
+
+pub(super) fn to_datetime(time: gix::date::Time) -> Option<OffsetDateTime> {
     let offset = UtcOffset::from_whole_seconds(time.offset).unwrap_or(UtcOffset::UTC);
     Some(
         OffsetDateTime::from_unix_timestamp(time.seconds)
             .ok()?
             .to_offset(offset),
     )
+}
+
+pub(super) fn transient(e: impl std::fmt::Display) -> ScanError {
+    ScanError::Transient(e.to_string())
 }

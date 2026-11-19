@@ -57,6 +57,8 @@ fn head_detached() {
     repo.git(&["checkout", "-q", "--detach"]);
     let data = scan(&repo, None);
     assert_eq!(data.head, Head::Detached { sha });
+    // `main` still exists, so the check below is not vacuous.
+    assert!(!data.local_branches.is_empty());
     assert!(data.local_branches.iter().all(|b| !b.is_head));
 }
 

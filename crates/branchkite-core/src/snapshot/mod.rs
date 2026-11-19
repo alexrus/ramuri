@@ -1,5 +1,6 @@
 //! Repo snapshot: the data model sent to the UI and the scan that produces it.
 
+mod branches;
 mod model;
 mod scan;
 
