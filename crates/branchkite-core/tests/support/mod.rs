@@ -1,0 +1,98 @@
+#![allow(dead_code)]
+//! Shared helpers for integration tests: real temp repos built with the git CLI.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use tempfile::TempDir;
+
+pub struct TestRepo {
+    dir: TempDir,
+    root: PathBuf,
+}
+
+impl TestRepo {
+    /// Fresh repo on branch `main` with a local identity configured.
+    pub fn new() -> TestRepo {
+        let dir = tempfile::tempdir().expect("create temp dir");
+        // Canonicalize: on macOS the temp dir lives behind the /var -> /private/var symlink.
+        let root = dir.path().canonicalize().expect("canonicalize temp dir");
+        let repo = TestRepo { dir, root };
+        repo.git(&["init", "-q", "-b", "main"]);
+        repo.configure_identity();
+        repo
+    }
+
+    /// Clone of `origin` into a new temp dir; `origin` becomes the `origin` remote.
+    pub fn clone_of(origin: &TestRepo) -> TestRepo {
+        let dir = tempfile::tempdir().expect("create temp dir");
+        let root = dir.path().canonicalize().expect("canonicalize temp dir");
+        run_git(&root, &["clone", "-q", path_str(origin.path()), "."]);
+        let repo = TestRepo { dir, root };
+        repo.configure_identity();
+        repo
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.root
+    }
+
+    /// Run git in the repo; panics on failure. Returns trimmed stdout.
+    pub fn git(&self, args: &[&str]) -> String {
+        run_git(&self.root, args)
+    }
+
+    /// Write `contents` to `rel` (relative to the repo root), creating parent dirs.
+    pub fn write(&self, rel: &str, contents: &str) {
+        let path = self.root.join(rel);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).expect("create parent dirs");
+        }
+        fs::write(&path, contents).expect("write file");
+    }
+
+    /// Stage everything and commit; returns the new commit SHA.
+    pub fn commit(&self, msg: &str) -> String {
+        self.git(&["add", "-A"]);
+        self.git(&["commit", "-q", "--allow-empty", "-m", msg]);
+        self.git(&["rev-parse", "HEAD"])
+    }
+
+    fn configure_identity(&self) {
+        self.git(&["config", "user.name", "BranchKite Test"]);
+        self.git(&["config", "user.email", "test@branchkite.invalid"]);
+        self.git(&["config", "commit.gpgsign", "false"]);
+    }
+
+    /// Keeps the temp dir alive; exposed for tests that need the raw handle.
+    pub fn temp_dir(&self) -> &TempDir {
+        &self.dir
+    }
+}
+
+fn path_str(p: &Path) -> &str {
+    p.to_str().expect("utf-8 temp path")
+}
+
+fn run_git(cwd: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .current_dir(cwd)
+        .args(args)
+        .env("LC_ALL", "C")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .output()
+        .unwrap_or_else(|e| panic!("spawn git {args:?}: {e}"));
+    if !out.status.success() {
+        panic!(
+            "git {args:?} failed in {}: {}\n{}",
+            cwd.display(),
+            out.status,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
