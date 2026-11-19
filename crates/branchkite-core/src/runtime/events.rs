@@ -57,9 +57,9 @@ pub enum ErrorKind {
 #[serde(transparent)]
 pub struct JobId(pub u64);
 
-/// What a job does, set by the caller of `run_git`.
+/// What a job does, set by the caller of `run_git`. A plain string on the wire.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[serde(rename_all = "camelCase")]
 pub enum JobKind {
     Fetch,
     Push,
@@ -167,6 +167,11 @@ mod tests {
         .unwrap();
         assert_eq!(v["kind"], json!("repoStateChanged"));
         assert_eq!(v["payload"]["repoId"], json!(2));
+
+        assert_eq!(
+            serde_json::to_value(JobKind::Fetch).unwrap(),
+            json!("fetch")
+        );
 
         let v = serde_json::to_value(JobPhase::Finished {
             exit_code: None,

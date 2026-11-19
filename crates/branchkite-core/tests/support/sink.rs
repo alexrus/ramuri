@@ -35,18 +35,36 @@ impl RecordingSink {
             .collect()
     }
 
-    /// Returns the first recorded event (already recorded or arriving later) that
-    /// matches `pred`. Panics after `timeout`.
+    /// Number of events recorded so far; pass it to [`Self::wait_for_after`].
+    pub fn len(&self) -> usize {
+        self.events.lock().unwrap().len()
+    }
+
+    /// Returns the first event matching `pred` in the whole history (events recorded
+    /// before this call included), waiting for new ones. Panics after `timeout`.
     pub fn wait_for(&self, pred: impl Fn(&CoreEvent) -> bool, timeout: Duration) -> CoreEvent {
+        self.wait_for_after(0, pred, timeout)
+    }
+
+    /// Like [`Self::wait_for`], but only matches events at index >= `start`
+    /// (e.g. `start = sink.len()` taken before triggering an action).
+    pub fn wait_for_after(
+        &self,
+        start: usize,
+        pred: impl Fn(&CoreEvent) -> bool,
+        timeout: Duration,
+    ) -> CoreEvent {
         let deadline = Instant::now() + timeout;
         let mut events = self.events.lock().unwrap();
         loop {
-            if let Some(e) = events.iter().find(|e| pred(e)) {
+            if let Some(e) = events.iter().skip(start).find(|e| pred(e)) {
                 return e.clone();
             }
             let now = Instant::now();
             if now >= deadline {
-                panic!("timed out after {timeout:?} waiting for event; got {events:#?}");
+                panic!(
+                    "timed out after {timeout:?} waiting for event at index >= {start}; got {events:#?}"
+                );
             }
             events = self.changed.wait_timeout(events, deadline - now).unwrap().0;
         }

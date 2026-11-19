@@ -18,8 +18,8 @@ pub use repo_state::{
     RepoState,
 };
 pub use runtime::{
-    CoreEvent, ErrorKind, EventSink, GitJobEvent, JobId, JobKind, JobPhase, RepoSnapshot,
-    SnapshotStatus, Tuning,
+    CoreEvent, ErrorKind as SnapshotErrorKind, EventSink, GitJobEvent, JobId, JobKind, JobPhase,
+    RepoSnapshot, SnapshotStatus, Tuning,
 };
 pub use settings::{load_settings, update_settings, Settings, SettingsError, UiSettings};
 pub use snapshot::{
