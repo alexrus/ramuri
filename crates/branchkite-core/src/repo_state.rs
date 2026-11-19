@@ -1,0 +1,80 @@
+//! Per-repo state persisted in `repos/<id>/state.json`, updated via
+//! RFC 7386 JSON merge patches.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
+
+use crate::ids::RepoId;
+use crate::persist::{quarantine, read_json, write_json_atomic, LoadOutcome};
+use crate::settings::{merge_patch, SettingsError};
+
+/// Directory (inside the persistence dir) holding one subdir per repo.
+pub const REPOS_DIR: &str = "repos";
+/// File name of the state file inside `repos/<id>/`.
+pub const REPO_STATE_FILE: &str = "state.json";
+/// Newest repo-state schema this build understands.
+pub const REPO_STATE_SCHEMA: u32 = 1;
+
+/// Per-repo state. Later specs add their own fields.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RepoState {
+    /// User-chosen base branch, overriding auto-detection.
+    pub base_override: Option<String>,
+    /// Last time the file watcher saw activity in this repo.
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub watcher_activity_at: Option<OffsetDateTime>,
+}
+
+/// `repos/<id>/` inside `dir`.
+fn repo_dir(dir: &Path, id: RepoId) -> PathBuf {
+    dir.join(REPOS_DIR).join(id.to_string())
+}
+
+/// Loads the state of repo `id` from `dir`. A missing file yields defaults;
+/// a corrupt file is quarantined to `state.json.bak` and defaults are used.
+pub fn load_repo_state(dir: &Path, id: RepoId) -> RepoState {
+    let path = repo_dir(dir, id).join(REPO_STATE_FILE);
+    match read_json::<RepoState>(&path, REPO_STATE_SCHEMA) {
+        LoadOutcome::Loaded(s) => s,
+        LoadOutcome::Missing => RepoState::default(),
+        LoadOutcome::Corrupt => {
+            // Best effort: if the rename fails we still fall back to defaults.
+            let _ = quarantine(&path);
+            RepoState::default()
+        }
+    }
+}
+
+/// Applies `patch` (RFC 7386) to `current`, writes `repos/<id>/state.json`
+/// in `dir` and returns the new value.
+pub fn update_repo_state(
+    dir: &Path,
+    id: RepoId,
+    current: &RepoState,
+    patch: serde_json::Value,
+) -> Result<RepoState, SettingsError> {
+    let next = merge_patch(current, patch)?;
+    let rdir = repo_dir(dir, id);
+    fs::create_dir_all(&rdir)?;
+    write_json_atomic(&rdir.join(REPO_STATE_FILE), REPO_STATE_SCHEMA, &next)?;
+    Ok(next)
+}
+
+/// Removes `repos/<id>/` inside `dir` recursively. A missing dir is not an
+/// error. Never touches the repo's own files.
+pub fn delete_repo_files(dir: &Path, id: RepoId) -> io::Result<()> {
+    match fs::remove_dir_all(repo_dir(dir, id)) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    }
+}
+
+/// True when the base override differs; 1b uses this to trigger a rescan.
+pub fn base_override_changed(old: &RepoState, new: &RepoState) -> bool {
+    old.base_override != new.base_override
+}
