@@ -1,0 +1,181 @@
+//! Events the core emits to the app (spec: Snapshot, Write runner, Settings).
+//! camelCase on the wire; enums tagged by `kind`.
+
+use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
+
+use crate::ids::RepoId;
+use crate::registry::{AddResult, RepoInfo};
+use crate::repo_state::RepoState;
+use crate::settings::Settings;
+use crate::snapshot::RepoData;
+
+/// The whole state of one repo as published to the UI.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoSnapshot {
+    pub repo_id: RepoId,
+    /// Per repo, strictly increasing within one run. The cached snapshot is version 1.
+    pub version: u64,
+    pub status: SnapshotStatus,
+    /// A scan is running or pending.
+    pub scanning: bool,
+    /// Last good data; kept on `Error`.
+    pub data: Option<RepoData>,
+    /// When `data` was scanned.
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub scanned_at: Option<OffsetDateTime>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum SnapshotStatus {
+    /// Never read.
+    FirstLoad,
+    /// Data from the disk cache at startup; a fresh scan is pending.
+    Cached,
+    /// Data from a scan in this run.
+    Fresh,
+    Error {
+        #[serde(rename = "errorKind")]
+        kind: ErrorKind,
+        message: String,
+    },
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ErrorKind {
+    /// The repo's root folder is gone.
+    FolderMissing,
+    /// The repo cannot be opened, or 3 scans in a row failed.
+    Unreadable,
+}
+
+/// Id of one `run_git` job, unique within a run.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, PartialOrd, Ord)]
+#[serde(transparent)]
+pub struct JobId(pub u64);
+
+/// What a job does, set by the caller of `run_git`.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum JobKind {
+    Fetch,
+    Push,
+    Pull,
+    Other,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GitJobEvent {
+    pub job_id: JobId,
+    pub repo_id: RepoId,
+    pub kind: JobKind,
+    /// Copied from `RunOpts.auto`: the job was started automatically (e.g. auto-fetch).
+    pub auto: bool,
+    pub phase: JobPhase,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum JobPhase {
+    Started,
+    /// One stderr progress line.
+    Progress {
+        line: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    Finished {
+        /// `None` when the process was killed by a signal.
+        exit_code: Option<i32>,
+        cancelled: bool,
+    },
+}
+
+/// Everything the core tells the app.
+///
+/// Adjacently tagged (`{ "kind": …, "payload": … }`): internal tagging cannot carry
+/// the `Vec` payload of `ReposChanged`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(tag = "kind", content = "payload", rename_all = "camelCase")]
+pub enum CoreEvent {
+    RepoSnapshot(RepoSnapshot),
+    GitJob(GitJobEvent),
+    SettingsChanged(Settings),
+    #[serde(rename_all = "camelCase")]
+    RepoStateChanged {
+        repo_id: RepoId,
+        state: RepoState,
+    },
+    ReposAdded(AddResult),
+    ReposChanged(Vec<RepoInfo>),
+    Fatal {
+        message: String,
+    },
+}
+
+/// Receiver of core events (the app forwards them to every window).
+pub trait EventSink: Send + Sync + 'static {
+    fn emit(&self, e: CoreEvent);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn every_core_event_variant_roundtrips() {
+        let events = vec![
+            CoreEvent::GitJob(GitJobEvent {
+                job_id: JobId(5),
+                repo_id: RepoId(2),
+                kind: JobKind::Fetch,
+                auto: true,
+                phase: JobPhase::Finished {
+                    exit_code: Some(0),
+                    cancelled: false,
+                },
+            }),
+            CoreEvent::SettingsChanged(Settings::default()),
+            CoreEvent::RepoStateChanged {
+                repo_id: RepoId(2),
+                state: RepoState::default(),
+            },
+            CoreEvent::ReposAdded(AddResult {
+                added: vec![],
+                skipped: vec![],
+                persist_error: None,
+            }),
+            CoreEvent::ReposChanged(vec![]),
+            CoreEvent::Fatal {
+                message: "boom".into(),
+            },
+        ];
+        for e in events {
+            let v = serde_json::to_value(&e).unwrap();
+            let back: CoreEvent = serde_json::from_value(v).unwrap();
+            assert_eq!(back, e);
+        }
+
+        let v = serde_json::to_value(CoreEvent::RepoStateChanged {
+            repo_id: RepoId(2),
+            state: RepoState::default(),
+        })
+        .unwrap();
+        assert_eq!(v["kind"], json!("repoStateChanged"));
+        assert_eq!(v["payload"]["repoId"], json!(2));
+
+        let v = serde_json::to_value(JobPhase::Finished {
+            exit_code: None,
+            cancelled: true,
+        })
+        .unwrap();
+        assert_eq!(
+            v,
+            json!({"kind": "finished", "exitCode": null, "cancelled": true})
+        );
+    }
+}

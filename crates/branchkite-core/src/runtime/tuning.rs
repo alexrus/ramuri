@@ -1,0 +1,51 @@
+//! Timing and concurrency constants of the runtime, in one place.
+//!
+//! [`Tuning`] carries them at run time; its `Default` is these constants, and
+//! tests shorten periods by passing a custom value.
+
+use std::time::Duration;
+
+/// Debounce: a repo's events settle after this much quiet.
+pub const DEBOUNCE_QUIET: Duration = Duration::from_millis(60);
+/// Debounce: a scan never waits longer than this after the first event.
+pub const DEBOUNCE_MAX: Duration = Duration::from_millis(250);
+/// Global limiter: at most this many scans run at once.
+pub const MAX_CONCURRENT_SCANS: usize = 2;
+/// Cancel: SIGKILL follows SIGTERM after this grace period.
+pub const CANCEL_GRACE: Duration = Duration::from_secs(2);
+/// Watcher activity time is persisted at most this often (and on shutdown).
+pub const ACTIVITY_FLUSH_INTERVAL: Duration = Duration::from_secs(60);
+/// Consecutive failed scans before a repo shows `Error { Unreadable }`.
+pub const MAX_TRANSIENT_FAILURES: u32 = 3;
+/// Period of the wake detector / missing-folder re-check tick.
+pub const WAKE_TICK: Duration = Duration::from_secs(5);
+/// Wall-clock gap beyond the tick's monotonic elapsed time that counts as a wake.
+pub const WAKE_GAP: Duration = Duration::from_secs(30);
+
+/// Run-time copy of the constants above.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Tuning {
+    pub debounce_quiet: Duration,
+    pub debounce_max: Duration,
+    pub max_concurrent_scans: usize,
+    pub cancel_grace: Duration,
+    pub activity_flush_interval: Duration,
+    pub max_transient_failures: u32,
+    pub wake_tick: Duration,
+    pub wake_gap: Duration,
+}
+
+impl Default for Tuning {
+    fn default() -> Self {
+        Tuning {
+            debounce_quiet: DEBOUNCE_QUIET,
+            debounce_max: DEBOUNCE_MAX,
+            max_concurrent_scans: MAX_CONCURRENT_SCANS,
+            cancel_grace: CANCEL_GRACE,
+            activity_flush_interval: ACTIVITY_FLUSH_INTERVAL,
+            max_transient_failures: MAX_TRANSIENT_FAILURES,
+            wake_tick: WAKE_TICK,
+            wake_gap: WAKE_GAP,
+        }
+    }
+}

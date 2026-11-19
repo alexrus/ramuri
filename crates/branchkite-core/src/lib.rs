@@ -5,6 +5,7 @@ pub mod ids;
 pub mod persist;
 pub mod registry;
 pub mod repo_state;
+pub mod runtime;
 pub mod settings;
 pub mod snapshot;
 
@@ -15,6 +16,10 @@ pub use registry::{AddResult, Registry, RegistryError, RepoInfo, SkipReason, Ski
 pub use repo_state::{
     base_override_changed, delete_repo_files, load_repo_state, repo_dir, update_repo_state,
     RepoState,
+};
+pub use runtime::{
+    CoreEvent, ErrorKind, EventSink, GitJobEvent, JobId, JobKind, JobPhase, RepoSnapshot,
+    SnapshotStatus, Tuning,
 };
 pub use settings::{load_settings, update_settings, Settings, SettingsError, UiSettings};
 pub use snapshot::{
