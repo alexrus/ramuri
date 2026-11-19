@@ -1,10 +1,11 @@
-//! Runtime layer: events, snapshot cache, repo actors, and (in later tasks) watcher and runner.
+//! Runtime layer: events, snapshot cache, repo actors, watcher and write runner.
 
 pub mod actor;
 pub mod cache;
 pub mod debounce;
 pub mod events;
 pub mod limiter;
+pub mod runner;
 pub mod tuning;
 pub mod watch;
 
@@ -15,4 +16,5 @@ pub use events::{
     SnapshotStatus,
 };
 pub use limiter::{ScanLimiter, ScanPermit};
+pub use runner::{GitOutput, RunError, RunOpts, WriteLocks};
 pub use tuning::Tuning;

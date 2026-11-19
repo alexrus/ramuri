@@ -12,7 +12,12 @@
 //! bounded channel. Activity (a non-ignored work-tree change) sets the
 //! in-memory watcher time, persisted at most once per
 //! [`Tuning::activity_flush_interval`] and on shutdown.
+//!
+//! Writes (`run_git`) go through a FIFO [`WriteQueue`] (spec: Write runner).
+//! No scan starts while a write holds its lock or runs; events then fold
+//! into one post-write scan that runs before the next write.
 
+use std::ffi::OsString;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -31,8 +36,14 @@ use crate::registry::RepoInfo;
 use crate::repo_state::{base_override_changed, update_repo_state, RepoState};
 use crate::runtime::cache;
 use crate::runtime::debounce::Debouncer;
-use crate::runtime::events::{CoreEvent, ErrorKind, EventSink, RepoSnapshot, SnapshotStatus};
+use crate::runtime::events::{
+    CoreEvent, ErrorKind, EventSink, JobId, RepoSnapshot, SnapshotStatus,
+};
 use crate::runtime::limiter::{ScanLimiter, ScanPermit};
+use crate::runtime::runner::{
+    next_job_id, GitOutput, JobCtx, RunError, RunOpts, WriteEvent, WriteLocks, WriteQueue,
+    WriteRequest,
+};
 use crate::runtime::tuning::Tuning;
 use crate::runtime::watch::{self as fs_watch, FsBatch, WatchShared, FS_CHANNEL_CAPACITY};
 use crate::snapshot::{scan_repo, RepoData, ScanError};
@@ -50,6 +61,8 @@ pub struct ActorCtx {
     pub tuning: Tuning,
     /// Defaults to [`scan_repo`].
     pub scan_fn: ScanFn,
+    /// Write locks shared by every actor (keyed by canonical common dir).
+    pub write_locks: Arc<WriteLocks>,
 }
 
 impl ActorCtx {
@@ -67,6 +80,7 @@ impl ActorCtx {
             sink,
             tuning: Tuning::default(),
             scan_fn: scan_repo,
+            write_locks: Arc::new(WriteLocks::default()),
         }
     }
 }
@@ -78,6 +92,10 @@ pub(crate) enum ActorMsg {
     RequestScan { priority: bool },
     /// The repo's persisted state changed (e.g. the base override).
     StateChanged(RepoState),
+    /// Queue a git write.
+    RunGit(WriteRequest),
+    /// Cancel the running job if it has this id.
+    Cancel(JobId),
     /// Stop the actor; the sender fires once it published its last event.
     Shutdown(oneshot::Sender<()>),
 }
@@ -142,6 +160,7 @@ impl RepoHandle {
             activity_dirty: false,
             last_flush: Instant::now(),
             flush_at: None,
+            writes: WriteQueue::new(),
         };
         tokio::spawn(actor.run());
 
@@ -175,6 +194,37 @@ impl RepoHandle {
     /// Tells the actor its persisted state changed.
     pub fn state_changed(&self, state: RepoState) {
         self.send(ActorMsg::StateChanged(state));
+    }
+
+    /// Queues a git write in this repo's FIFO. The id is returned at once (for
+    /// [`Self::cancel`]); the future resolves when the job ends.
+    /// `RunError::RepoRemoved` when the actor stopped first.
+    pub fn run_git(
+        &self,
+        args: Vec<OsString>,
+        opts: RunOpts,
+    ) -> (
+        JobId,
+        impl Future<Output = Result<GitOutput, RunError>> + Send + 'static,
+    ) {
+        let id = next_job_id();
+        let (reply, rx) = oneshot::channel();
+        self.send(ActorMsg::RunGit(WriteRequest {
+            id,
+            args,
+            opts,
+            reply,
+        }));
+        (
+            id,
+            async move { rx.await.unwrap_or(Err(RunError::RepoRemoved)) },
+        )
+    }
+
+    /// Cancels `job` if it is this repo's running job. Queued and unknown
+    /// ids are a no-op.
+    pub fn cancel(&self, job: JobId) {
+        self.send(ActorMsg::Cancel(job));
     }
 
     /// Stops the actor. Once this returns, the actor publishes nothing more
@@ -273,6 +323,8 @@ struct Actor {
     last_flush: Instant,
     /// When a deferred flush is due.
     flush_at: Option<Instant>,
+    /// Queued git writes and the head write's stage.
+    writes: WriteQueue,
 }
 
 impl Actor {
@@ -289,6 +341,11 @@ impl Actor {
                 msg = self.rx.recv() => match msg {
                     Some(ActorMsg::RequestScan { priority }) => self.on_request(priority),
                     Some(ActorMsg::StateChanged(state)) => self.on_state_changed(state),
+                    Some(ActorMsg::RunGit(req)) => {
+                        self.writes.push(req);
+                        self.pump_writes();
+                    }
+                    Some(ActorMsg::Cancel(job)) => self.writes.cancel(job),
                     Some(ActorMsg::Shutdown(reply)) => break Some(reply),
                     // Every handle is gone.
                     None => break None,
@@ -299,9 +356,19 @@ impl Actor {
                     PhaseEvent::Acquired(permit) => self.start_scan(permit),
                     PhaseEvent::Finished(outcome) => self.on_scan_finished(outcome),
                 },
+                event = self.writes.advance(), if self.writes.is_waiting() => match event {
+                    WriteEvent::Locked(guard) => self.on_write_locked(guard),
+                    WriteEvent::Done => self.on_write_done(),
+                },
                 () = sleep_until_opt(deadline), if deadline.is_some() => {
                     self.debouncer.reset();
-                    self.want_scan();
+                    if self.writes.is_settling() {
+                        // Post-write scan: priority, through the limiter.
+                        self.writes.post_scan_started();
+                        self.acquire_scan();
+                    } else {
+                        self.want_scan();
+                    }
                 }
                 () = sleep_until_opt(flush_at), if flush_at.is_some() => {
                     self.flush_at = None;
@@ -309,6 +376,8 @@ impl Actor {
                 }
             }
         };
+        // Kill the running write (kill path) and drop the queued ones.
+        self.writes.shutdown().await;
         // No more events; persist the activity seen so far.
         self.watcher = None;
         self.flush_activity();
@@ -337,7 +406,7 @@ impl Actor {
         if priority {
             self.want_scan();
         } else {
-            self.debouncer.event(Instant::now());
+            self.schedule_scan();
         }
     }
 
@@ -363,7 +432,7 @@ impl Actor {
             // Events may have been lost: reconcile now.
             self.want_scan();
         } else if batch.relevant() {
-            self.debouncer.event(Instant::now());
+            self.schedule_scan();
         }
     }
 
@@ -372,6 +441,10 @@ impl Actor {
     fn on_root_removed(&mut self) {
         self.drop_watcher();
         self.debouncer.reset();
+        if self.writes.is_settling() {
+            // The debouncer also times the post-write settle window: keep it armed.
+            self.debouncer.event(Instant::now());
+        }
         // A running scan may have read the repo before it vanished: confirm
         // with one more scan instead of publishing its result as current.
         if matches!(self.phase, ScanPhase::Running(_)) {
@@ -429,19 +502,72 @@ impl Actor {
         }
     }
 
+    /// Debounces a scan. While a write holds its lock or runs, the
+    /// post-write scan covers the event; while it settles, the event extends
+    /// the settle window.
+    fn schedule_scan(&mut self) {
+        if !self.writes.absorbs_events() {
+            self.debouncer.event(Instant::now());
+        }
+    }
+
     /// Starts a scan, or marks one pending if a scan already runs. A scan
-    /// still waiting for its slot covers the request.
+    /// still waiting for its slot covers the request. While a write blocks
+    /// scans, the post-write scan covers it.
     fn want_scan(&mut self) {
+        if self.writes.blocks_scans() {
+            return;
+        }
         match self.phase {
-            ScanPhase::Idle => {
-                let limiter = self.ctx.limiter.clone();
-                let id = self.info.id;
-                self.phase =
-                    ScanPhase::Acquiring(Box::pin(async move { limiter.acquire(id).await }));
-            }
+            ScanPhase::Idle => self.acquire_scan(),
             ScanPhase::Acquiring(_) => {}
             ScanPhase::Running(_) => self.pending = true,
         }
+    }
+
+    fn acquire_scan(&mut self) {
+        let limiter = self.ctx.limiter.clone();
+        let id = self.info.id;
+        self.phase = ScanPhase::Acquiring(Box::pin(async move { limiter.acquire(id).await }));
+    }
+
+    /// Dequeues the next write if the head slot is free.
+    fn pump_writes(&mut self) {
+        self.writes.pump(&self.ctx.write_locks, &self.info.root);
+    }
+
+    /// The head write holds its lock. It waits for a running scan; a scan
+    /// still waiting for its slot is dropped (the post-write scan covers it).
+    fn on_write_locked(&mut self, guard: tokio::sync::OwnedMutexGuard<()>) {
+        if matches!(self.phase, ScanPhase::Running(_)) {
+            self.writes.hold(guard);
+            return;
+        }
+        self.phase = ScanPhase::Idle;
+        self.start_write(Some(guard));
+    }
+
+    fn start_write(&mut self, guard: Option<tokio::sync::OwnedMutexGuard<()>>) {
+        // Everything pending now is read by the post-write scan.
+        self.pending = false;
+        self.debouncer.reset();
+        let job = JobCtx {
+            env: self.ctx.env.clone(),
+            sink: self.ctx.sink.clone(),
+            repo_id: self.info.id,
+            root: self.info.root.clone(),
+            grace: self.ctx.tuning.cancel_grace,
+        };
+        self.writes.start(job, guard);
+    }
+
+    /// The write ended: events that git caused may still be in flight
+    /// (FSEvents latency), so the post-write scan waits for one debounce
+    /// window, extended by events arriving in it.
+    fn on_write_done(&mut self) {
+        self.writes.write_done();
+        self.debouncer.reset();
+        self.debouncer.event(Instant::now());
     }
 
     fn start_scan(&mut self, permit: ScanPermit) {
@@ -526,13 +652,19 @@ impl Actor {
                 } else {
                     self.publish(|s| s.scanning = false);
                     if !self.pending {
-                        self.debouncer.event(Instant::now());
+                        self.schedule_scan();
                     }
                 }
             }
         }
         if std::mem::take(&mut self.pending) {
             self.want_scan();
+        }
+        self.writes.scan_finished();
+        if self.writes.is_ready() {
+            self.start_write(None);
+        } else {
+            self.pump_writes();
         }
     }
 

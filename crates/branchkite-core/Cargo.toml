@@ -7,13 +7,14 @@ publish = false
 [dependencies]
 gix = { version = "0.90.0", default-features = false, features = ["sha1", "revision", "excludes"] }
 json-patch = "5.0.0"
+nix = { version = "0.32.0", default-features = false, features = ["signal"] }
 notify = "8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
 thiserror = "2"
 time = { version = "0.3", features = ["serde-well-known"] }
-tokio = { version = "1", features = ["rt-multi-thread", "time", "process", "sync", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "process", "sync", "macros", "io-util"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util"] }
