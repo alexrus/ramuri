@@ -18,8 +18,8 @@
 //! into one post-write scan that runs before the next write.
 //!
 //! Queries ([`RepoHandle::query`]) run on the blocking pool against the
-//! version current when they start. They wait only while a write's git
-//! child runs (parked here, released when the write ends).
+//! version current when the actor releases them. They wait only while a
+//! write's git child runs (parked here, released when the write ends).
 
 use std::ffi::OsString;
 use std::future::Future;
@@ -239,7 +239,8 @@ impl RepoHandle {
     }
 
     /// Runs `f` on the blocking pool against this repo and returns its
-    /// result with the snapshot version current when it started. Waits
+    /// result with the snapshot version current when the actor released
+    /// it. Waits
     /// while a write's git child runs; never waits for a scan and runs in
     /// parallel with other queries. `RunError::RepoRemoved` when the actor
     /// stopped first, `RunError::QueryPanicked` when `f` panics.
@@ -456,16 +457,11 @@ impl Actor {
 
     /// Hands `job` to the blocking pool with the current version.
     fn release_query(&self, job: QueryJob) {
-        let root = self.info.root.clone();
-        let git_dir = match &self.dirs {
-            Some(dirs) => dirs.git_dir.clone(),
-            // Not resolved yet (or the repo is gone): the conventional path.
-            None => root.join(".git"),
-        };
         job.release(QueryInputs {
             env: self.ctx.env.clone(),
-            root,
-            git_dir,
+            root: self.info.root.clone(),
+            // Not resolved yet (or the repo is gone): the query resolves them.
+            dirs: self.dirs.clone(),
             version: self.snapshot.borrow().version,
         });
     }

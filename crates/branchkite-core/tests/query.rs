@@ -6,6 +6,7 @@ mod support;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Barrier, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -286,5 +287,52 @@ fn panicking_query_keeps_actor() {
     assert!(matches!(bad, Err(RunError::QueryPanicked(_))), "{bad:?}");
     let good = rt.block_on(handle.query(|q| q.root.to_path_buf())).unwrap();
     assert_eq!(good.value, PathBuf::from(repo.path()));
+    rt.block_on(handle.shutdown());
+}
+
+/// Opened by `query_on_linked_worktree_before_first_scan` once it is done.
+static WORKTREE_GATE: AtomicBool = AtomicBool::new(false);
+
+/// A scan held until [`WORKTREE_GATE`] opens (at most [`WAIT`]).
+fn gated_scan(env: &ProcEnv, root: &Path, base: Option<&str>) -> Result<RepoData, ScanError> {
+    let deadline = Instant::now() + WAIT;
+    while !WORKTREE_GATE.load(Ordering::Acquire) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    scan_repo(env, root, base)
+}
+
+#[test]
+fn query_on_linked_worktree_before_first_scan() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let main = repo_with_commit();
+    let parent = tempfile::tempdir().unwrap();
+    let wt = parent.path().canonicalize().unwrap().join("wt");
+    main.git(&["worktree", "add", "-q", "-b", "wt", wt.to_str().unwrap()]);
+    let data = tempfile::tempdir().unwrap();
+    let sink = Arc::new(TimedSink::default());
+    let id = RepoId(7);
+    let mut ctx = ctx(data.path(), &sink);
+    ctx.scan_fn = gated_scan;
+    let handle = spawn(&ctx, &wt, id);
+    // The first scan is held: the actor has not resolved the dirs yet.
+    sink.wait_for(|e| matches!(e, CoreEvent::RepoSnapshot(s) if s.repo_id == id && s.scanning));
+
+    let got = rt
+        .block_on(handle.query(|q| (q.root.to_path_buf(), q.git_dir.to_path_buf())))
+        .unwrap();
+    let unscanned = handle.current().data.is_none();
+    WORKTREE_GATE.store(true, Ordering::Release);
+    assert!(unscanned, "no scan finished before the query");
+    let (root, git_dir) = got.value;
+    assert_eq!(root, wt.canonicalize().unwrap());
+    assert_eq!(
+        git_dir,
+        main.path()
+            .join(".git/worktrees/wt")
+            .canonicalize()
+            .unwrap()
+    );
     rt.block_on(handle.shutdown());
 }
