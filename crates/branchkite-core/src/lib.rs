@@ -18,8 +18,9 @@ pub use repo_state::{
     RepoState,
 };
 pub use runtime::{
-    CoreEvent, ErrorKind as SnapshotErrorKind, EventSink, GitJobEvent, JobId, JobKind, JobPhase,
-    RepoSnapshot, SnapshotStatus, Tuning,
+    Core, CoreEvent, CoreOptions, ErrorKind as SnapshotErrorKind, EventSink, GitJobEvent,
+    GitOutput, JobId, JobKind, JobPhase, QueryCtx, RepoHandle, RepoSnapshot, RepoStateError,
+    RunError, RunOpts, ScanFn, SnapshotStatus, StartError, Tuning, Versioned,
 };
 pub use settings::{load_settings, update_settings, Settings, SettingsError, UiSettings};
 pub use snapshot::{

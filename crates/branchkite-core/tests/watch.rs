@@ -13,8 +13,7 @@ use std::time::{Duration, Instant};
 use branchkite_core::runtime::actor::{ActorCtx, RepoHandle};
 use branchkite_core::runtime::{CoreEvent, ErrorKind, RepoSnapshot, ScanLimiter, SnapshotStatus};
 use branchkite_core::{
-    load_repo_state, resolve_login_env, scan_repo, ProcEnv, RepoData, RepoId, RepoInfo, RepoState,
-    ScanError,
+    load_repo_state, resolve_login_env, scan_repo, ProcEnv, RepoData, RepoId, RepoInfo, ScanError,
 };
 use support::sink::RecordingSink;
 use support::TestRepo;
@@ -55,7 +54,7 @@ fn spawn(repo_root: &Path, data_dir: &Path, sink: &Arc<RecordingSink>, id: RepoI
         Arc::new(ScanLimiter::new(2)),
         sink.clone(),
     );
-    RepoHandle::spawn(ctx, info(id, repo_root), RepoState::default())
+    RepoHandle::spawn(ctx, info(id, repo_root), Default::default())
 }
 
 fn snap(e: &CoreEvent) -> Option<&RepoSnapshot> {
@@ -326,7 +325,7 @@ fn edit_during_first_scan_triggers_follow_up() {
         sink.clone(),
     );
     ctx.scan_fn = gated_first_scan;
-    let handle = RepoHandle::spawn(ctx, info(id, repo.path()), RepoState::default());
+    let handle = RepoHandle::spawn(ctx, info(id, repo.path()), Default::default());
 
     // The first scan started its watcher, read the repo and now blocks.
     let deadline = Instant::now() + Duration::from_secs(10);

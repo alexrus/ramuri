@@ -14,7 +14,7 @@ use branchkite_core::runtime::actor::{ActorCtx, RepoHandle};
 use branchkite_core::runtime::{
     CoreEvent, EventSink, GitOutput, JobId, JobKind, JobPhase, RunOpts, ScanLimiter,
 };
-use branchkite_core::{resolve_login_env, RepoId, RepoInfo, RepoState};
+use branchkite_core::{resolve_login_env, RepoId, RepoInfo};
 use support::TestRepo;
 use tokio::runtime::Runtime;
 
@@ -123,7 +123,7 @@ fn ctx(data_dir: &Path, sink: &Arc<TimedSink>) -> ActorCtx {
 }
 
 fn spawn(ctx: &ActorCtx, root: &Path, id: RepoId) -> RepoHandle {
-    RepoHandle::spawn(ctx.clone(), info(id, root), RepoState::default())
+    RepoHandle::spawn(ctx.clone(), info(id, root), Default::default())
 }
 
 /// Waits for the spawn-time scan to finish, then lets the watcher settle.

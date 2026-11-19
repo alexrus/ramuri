@@ -11,7 +11,7 @@ use branchkite_core::runtime::{
     cache, CoreEvent, ErrorKind, RepoSnapshot, ScanLimiter, SnapshotStatus, Tuning,
 };
 use branchkite_core::{
-    resolve_login_env, Head, Operation, ProcEnv, RepoData, RepoId, RepoInfo, RepoState, ScanError,
+    resolve_login_env, Head, Operation, ProcEnv, RepoData, RepoId, RepoInfo, ScanError,
     WorktreeCounts,
 };
 use support::sink::RecordingSink;
@@ -117,7 +117,7 @@ fn first_load_then_fresh() {
     let handle = RepoHandle::spawn(
         ctx(data_dir.path(), &sink),
         info(id, repo.path()),
-        RepoState::default(),
+        Default::default(),
     );
     assert_eq!(handle.id(), id);
     wait_snap(&sink, id, 3, |_| true);
@@ -171,7 +171,7 @@ fn cached_then_fresh() {
     let handle = RepoHandle::spawn(
         ctx(data_dir.path(), &sink),
         info(id, repo.path()),
-        RepoState::default(),
+        Default::default(),
     );
     let fresh = wait_snap(&sink, id, 2, is_fresh);
 
@@ -205,7 +205,7 @@ fn versions_strictly_increase() {
     let handle = RepoHandle::spawn(
         ctx(data_dir.path(), &sink),
         info(id, repo.path()),
-        RepoState::default(),
+        Default::default(),
     );
     let mut last = wait_snap(&sink, id, 1, is_fresh).version;
     for i in 0..5 {
@@ -239,7 +239,7 @@ fn missing_root_keeps_data() {
     let handle = RepoHandle::spawn(
         ctx(data_dir.path(), &sink),
         info(id, repo.path()),
-        RepoState::default(),
+        Default::default(),
     );
     let fresh = wait_snap(&sink, id, 1, is_fresh);
 
@@ -290,7 +290,7 @@ fn three_failures_unreadable() {
     ctx.tuning = fast_tuning();
     ctx.scan_fn = always_transient;
 
-    let handle = RepoHandle::spawn(ctx, info(id, repo.path()), RepoState::default());
+    let handle = RepoHandle::spawn(ctx, info(id, repo.path()), Default::default());
     let err = wait_snap(&sink, id, 1, |s| {
         matches!(s.status, SnapshotStatus::Error { .. })
     });
@@ -381,7 +381,7 @@ fn pending_scans_collapse() {
     ctx.tuning = fast_tuning();
     ctx.scan_fn = gated_scan;
 
-    let handle = RepoHandle::spawn(ctx, info(id, repo.path()), RepoState::default());
+    let handle = RepoHandle::spawn(ctx, info(id, repo.path()), Default::default());
     // The first scan is running (and blocked on the gate).
     wait_snap(&sink, id, 2, |s| s.scanning);
     for i in 0..10 {

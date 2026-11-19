@@ -15,7 +15,7 @@ use branchkite_core::runtime::{
     CoreEvent, EventSink, JobId, JobPhase, RunError, RunOpts, ScanLimiter,
 };
 use branchkite_core::snapshot::{scan_repo, RepoData, ScanError};
-use branchkite_core::{resolve_login_env, ProcEnv, RepoId, RepoInfo, RepoState, SnapshotStatus};
+use branchkite_core::{resolve_login_env, ProcEnv, RepoId, RepoInfo, SnapshotStatus};
 use support::TestRepo;
 use tokio::runtime::Runtime;
 
@@ -80,7 +80,7 @@ fn spawn(ctx: &ActorCtx, root: &Path, id: RepoId) -> RepoHandle {
         name: root.file_name().unwrap().to_string_lossy().into_owned(),
         identity: None,
     };
-    RepoHandle::spawn(ctx.clone(), info, RepoState::default())
+    RepoHandle::spawn(ctx.clone(), info, Default::default())
 }
 
 /// Waits for a finished, successful scan of `id`.

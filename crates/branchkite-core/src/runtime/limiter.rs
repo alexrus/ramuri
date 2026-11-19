@@ -5,6 +5,11 @@
 //! waiters, so this is a mutex-guarded queue of oneshot senders plus a count.
 //!
 //! "At most one pending scan per repo" is the repo actor's job, not this one's.
+//!
+//! At startup every actor asks for a slot at once, and the first ones to ask
+//! would get the free slots before the selected repo is even queued.
+//! [`ScanLimiter::reserve_first`] closes that race: until the reserved repo
+//! gets a slot, no other repo gets one.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -24,6 +29,8 @@ struct State {
     capacity: usize,
     held: usize,
     selected: Option<RepoId>,
+    /// Until this repo gets a slot, no other repo does.
+    first: Option<RepoId>,
     waiters: VecDeque<(RepoId, oneshot::Sender<ScanPermit>)>,
 }
 
@@ -40,6 +47,7 @@ impl ScanLimiter {
                 capacity,
                 held: 0,
                 selected: None,
+                first: None,
                 waiters: VecDeque::new(),
             })),
         }
@@ -52,7 +60,17 @@ impl ScanLimiter {
     pub async fn acquire(&self, repo: RepoId) -> ScanPermit {
         let rx = {
             let mut state = lock(&self.state);
-            if state.held < state.capacity && state.waiters.is_empty() {
+            let free = state.held < state.capacity;
+            if free && state.first == Some(repo) {
+                // Others queued behind the reservation get the remaining slots.
+                state.first = None;
+                state.held += 1;
+                grant_free(&self.state, &mut state);
+                return ScanPermit {
+                    state: Some(self.state.clone()),
+                };
+            }
+            if free && state.first.is_none() && state.waiters.is_empty() {
                 state.held += 1;
                 return ScanPermit {
                     state: Some(self.state.clone()),
@@ -73,6 +91,60 @@ impl ScanLimiter {
     pub fn set_selected(&self, repo: Option<RepoId>) {
         lock(&self.state).selected = repo;
     }
+
+    /// Until `repo` gets a slot, no other repo gets one. The caller must make
+    /// sure `repo` asks for a slot soon, or lift the reservation with
+    /// [`Self::cancel_reservation`]; otherwise no scan ever starts.
+    pub fn reserve_first(&self, repo: RepoId) {
+        lock(&self.state).first = Some(repo);
+    }
+
+    /// Lifts the reservation if it is still held for `repo` (e.g. the repo
+    /// was removed before its first scan) and hands free slots to waiters.
+    pub fn cancel_reservation(&self, repo: RepoId) {
+        let mut state = lock(&self.state);
+        if state.first == Some(repo) {
+            state.first = None;
+            grant_free(&self.state, &mut state);
+        }
+    }
+}
+
+/// The waiter that gets the next slot: the reserved repo while a reservation
+/// holds (none if it is not waiting), else the selected repo, else the oldest.
+fn next_waiter(state: &State) -> Option<usize> {
+    if let Some(first) = state.first {
+        return state.waiters.iter().position(|(id, _)| *id == first);
+    }
+    state
+        .selected
+        .and_then(|sel| state.waiters.iter().position(|(id, _)| *id == sel))
+        .or(if state.waiters.is_empty() {
+            None
+        } else {
+            Some(0)
+        })
+}
+
+/// Hands free slots to waiters, in [`next_waiter`] order.
+fn grant_free(shared: &Arc<Mutex<State>>, state: &mut State) {
+    while state.held < state.capacity {
+        let Some(index) = next_waiter(state) else {
+            return;
+        };
+        if state.first.is_some_and(|f| state.waiters[index].0 == f) {
+            state.first = None;
+        }
+        let (_, tx) = state.waiters.remove(index).expect("index is in range");
+        let permit = ScanPermit {
+            state: Some(shared.clone()),
+        };
+        match tx.send(permit) {
+            Ok(()) => state.held += 1,
+            // A cancelled waiter: defuse the permit (its drop would re-lock).
+            Err(mut unsent) => unsent.state = None,
+        }
+    }
 }
 
 impl Drop for ScanPermit {
@@ -82,18 +154,13 @@ impl Drop for ScanPermit {
         };
         let mut state = lock(&shared);
         loop {
-            let next = state
-                .selected
-                .and_then(|sel| state.waiters.iter().position(|(id, _)| *id == sel))
-                .or(if state.waiters.is_empty() {
-                    None
-                } else {
-                    Some(0)
-                });
-            let Some(index) = next else {
+            let Some(index) = next_waiter(&state) else {
                 state.held -= 1;
                 return;
             };
+            if state.first.is_some_and(|f| state.waiters[index].0 == f) {
+                state.first = None;
+            }
             let (_, tx) = state.waiters.remove(index).expect("index is in range");
             // Hand the slot over without changing `held`.
             let permit = ScanPermit {
@@ -208,6 +275,31 @@ mod tests {
         drop(p_first);
         let (third, _p) = rx.recv().await.unwrap();
         assert_eq!([first, second, third], [10, 11, 12]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn reserved_repo_goes_first() {
+        let limiter = limiter();
+        limiter.reserve_first(RepoId(12));
+        // Free slots, yet 10 and 11 queue behind the reservation.
+        let mut rx = spawn_waiters(&limiter, &[10, 11, 12]).await;
+        let (first, _p1) = rx.recv().await.unwrap();
+        assert_eq!(first, 12);
+        // The second free slot goes on to the oldest waiter.
+        let (second, _p2) = rx.recv().await.unwrap();
+        assert_eq!(second, 10);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cancelled_reservation_frees_slots() {
+        let limiter = limiter();
+        limiter.reserve_first(RepoId(12));
+        let mut rx = spawn_waiters(&limiter, &[10, 11]).await;
+        assert!(rx.try_recv().is_err());
+        limiter.cancel_reservation(RepoId(12));
+        let (first, _p1) = rx.recv().await.unwrap();
+        let (second, _p2) = rx.recv().await.unwrap();
+        assert_eq!([first, second], [10, 11]);
     }
 
     #[tokio::test(start_paused = true)]

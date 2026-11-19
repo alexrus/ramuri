@@ -37,7 +37,7 @@ use tokio::time::Instant;
 use crate::env::ProcEnv;
 use crate::ids::RepoId;
 use crate::registry::RepoInfo;
-use crate::repo_state::{base_override_changed, update_repo_state, RepoState};
+use crate::repo_state::{update_repo_state, RepoState};
 use crate::runtime::cache;
 use crate::runtime::debounce::Debouncer;
 use crate::runtime::events::{
@@ -57,6 +57,12 @@ use crate::snapshot::{scan_repo, RepoData, ScanError};
 
 /// Signature of the repo scan. Tests swap it to control timing and failures.
 pub type ScanFn = fn(&ProcEnv, &Path, Option<&str>) -> Result<RepoData, ScanError>;
+
+/// A repo's persisted state, shared by its actor (activity flushes) and the
+/// Core facade (user patches). Both read-modify-write it under the lock and
+/// write the file inside it, so neither overwrites the other's field with a
+/// stale copy. Never held across an `.await`.
+pub type SharedRepoState = Arc<Mutex<RepoState>>;
 
 /// Shared context handed to every repo actor.
 #[derive(Clone)]
@@ -123,13 +129,29 @@ impl RepoHandle {
     ///
     /// Must be called inside a tokio runtime. Reads the cache synchronously
     /// (one small file).
-    pub fn spawn(ctx: ActorCtx, info: RepoInfo, state: RepoState) -> RepoHandle {
+    pub fn spawn(ctx: ActorCtx, info: RepoInfo, state: SharedRepoState) -> RepoHandle {
+        Self::spawn_after(ctx, info, state, 0)
+    }
+
+    /// Like [`Self::spawn`], but the first snapshot is `prev_version + 1`:
+    /// a restarted actor (e.g. after `locate_repo`) keeps the repo's
+    /// versions strictly increasing within the run.
+    pub(crate) fn spawn_after(
+        ctx: ActorCtx,
+        info: RepoInfo,
+        state: SharedRepoState,
+        prev_version: u64,
+    ) -> RepoHandle {
         let id = info.id;
-        let watcher_activity = state.watcher_activity_at;
+        let (base_override, watcher_activity) = {
+            let current = lock(&state);
+            (current.base_override.clone(), current.watcher_activity_at)
+        };
+        let version = prev_version + 1;
         let first = match cache::load(&ctx.data_dir, id) {
             Some((data, scanned_at)) => RepoSnapshot {
                 repo_id: id,
-                version: 1,
+                version,
                 status: SnapshotStatus::Cached,
                 scanning: false,
                 data: Some(with_activity(data, watcher_activity)),
@@ -137,7 +159,7 @@ impl RepoHandle {
             },
             None => RepoSnapshot {
                 repo_id: id,
-                version: 1,
+                version,
                 status: SnapshotStatus::FirstLoad,
                 scanning: false,
                 data: None,
@@ -154,6 +176,7 @@ impl RepoHandle {
             ctx,
             info,
             state,
+            base_override,
             watcher_activity,
             rx,
             snapshot: snap_tx,
@@ -317,7 +340,11 @@ impl ScanPhase {
 struct Actor {
     ctx: ActorCtx,
     info: RepoInfo,
-    state: RepoState,
+    /// Persisted state, shared with the Core facade.
+    state: SharedRepoState,
+    /// Base override of the last `StateChanged` (or the spawn-time state);
+    /// every scan uses it.
+    base_override: Option<String>,
     /// In-memory watcher activity time (initialized from the persisted state).
     watcher_activity: Option<OffsetDateTime>,
     rx: mpsc::UnboundedReceiver<ActorMsg>,
@@ -467,9 +494,9 @@ impl Actor {
     }
 
     fn on_state_changed(&mut self, state: RepoState) {
-        let rescan = base_override_changed(&self.state, &state);
+        let rescan = self.base_override != state.base_override;
         self.watcher_activity = self.watcher_activity.max(state.watcher_activity_at);
-        self.state = state;
+        self.base_override = state.base_override;
         if rescan {
             self.want_scan();
         }
@@ -547,9 +574,12 @@ impl Actor {
             return;
         };
         let patch = serde_json::json!({ "watcherActivityAt": stamp });
-        match update_repo_state(&self.ctx.data_dir, self.info.id, &self.state, patch) {
+        // Merged onto the shared value under its lock: a Core patch written
+        // meanwhile is kept.
+        let mut current = lock(&self.state);
+        match update_repo_state(&self.ctx.data_dir, self.info.id, &current, patch) {
             Ok(next) => {
-                self.state = next;
+                *current = next;
                 self.activity_dirty = false;
                 self.flush_at = None;
             }
@@ -637,7 +667,7 @@ impl Actor {
 
         let env = self.ctx.env.clone();
         let root = self.info.root.clone();
-        let base_override = self.state.base_override.clone();
+        let base_override = self.base_override.clone();
         let scan_fn = self.ctx.scan_fn;
         let data_dir = self.ctx.data_dir.clone();
         let id = self.info.id;
@@ -767,7 +797,8 @@ async fn sleep_until_opt(deadline: Option<Instant>) {
     }
 }
 
-fn lock(gate: &Mutex<bool>) -> MutexGuard<'_, bool> {
-    // A plain flag cannot be left inconsistent by a panic.
-    gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    // Every value locked here is replaced whole (a flag, a state copy), so a
+    // panic cannot leave it half-updated.
+    m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
