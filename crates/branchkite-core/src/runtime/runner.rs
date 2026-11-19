@@ -74,6 +74,10 @@ pub enum RunError {
     RepoRemoved,
     #[error("cannot start git: {0}")]
     Spawn(#[source] io::Error),
+    /// A query closure panicked; the message is the panic payload. The
+    /// actor keeps running.
+    #[error("query panicked: {0}")]
+    QueryPanicked(String),
 }
 
 /// Job ids are unique across all repos within a run.
@@ -195,6 +199,12 @@ impl WriteQueue {
 
     pub fn is_settling(&self) -> bool {
         matches!(self.stage, Stage::Settling)
+    }
+
+    /// The head write's git task runs (from spawn to `Finished`): queries
+    /// wait for it.
+    pub fn is_running(&self) -> bool {
+        matches!(self.stage, Stage::Running { .. })
     }
 
     pub fn is_ready(&self) -> bool {

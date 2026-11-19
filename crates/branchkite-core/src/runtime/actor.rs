@@ -16,6 +16,10 @@
 //! Writes (`run_git`) go through a FIFO [`WriteQueue`] (spec: Write runner).
 //! No scan starts while a write holds its lock or runs; events then fold
 //! into one post-write scan that runs before the next write.
+//!
+//! Queries ([`RepoHandle::query`]) run on the blocking pool against the
+//! version current when they start. They wait only while a write's git
+//! child runs (parked here, released when the write ends).
 
 use std::ffi::OsString;
 use std::future::Future;
@@ -40,12 +44,15 @@ use crate::runtime::events::{
     CoreEvent, ErrorKind, EventSink, JobId, RepoSnapshot, SnapshotStatus,
 };
 use crate::runtime::limiter::{ScanLimiter, ScanPermit};
+use crate::runtime::query::{QueryCtx, QueryInputs, QueryJob, Versioned};
 use crate::runtime::runner::{
     next_job_id, GitOutput, JobCtx, RunError, RunOpts, WriteEvent, WriteLocks, WriteQueue,
     WriteRequest,
 };
 use crate::runtime::tuning::Tuning;
-use crate::runtime::watch::{self as fs_watch, FsBatch, WatchShared, FS_CHANNEL_CAPACITY};
+use crate::runtime::watch::{
+    self as fs_watch, FsBatch, Prepared, RepoDirs, WatchShared, FS_CHANNEL_CAPACITY,
+};
 use crate::snapshot::{scan_repo, RepoData, ScanError};
 
 /// Signature of the repo scan. Tests swap it to control timing and failures.
@@ -96,6 +103,8 @@ pub(crate) enum ActorMsg {
     RunGit(WriteRequest),
     /// Cancel the running job if it has this id.
     Cancel(JobId),
+    /// Run a query (parked while a write's git child runs).
+    Query(QueryJob),
     /// Stop the actor; the sender fires once it published its last event.
     Shutdown(oneshot::Sender<()>),
 }
@@ -161,6 +170,8 @@ impl RepoHandle {
             last_flush: Instant::now(),
             flush_at: None,
             writes: WriteQueue::new(),
+            dirs: None,
+            parked: Vec::new(),
         };
         tokio::spawn(actor.run());
 
@@ -227,6 +238,20 @@ impl RepoHandle {
         self.send(ActorMsg::Cancel(job));
     }
 
+    /// Runs `f` on the blocking pool against this repo and returns its
+    /// result with the snapshot version current when it started. Waits
+    /// while a write's git child runs; never waits for a scan and runs in
+    /// parallel with other queries. `RunError::RepoRemoved` when the actor
+    /// stopped first, `RunError::QueryPanicked` when `f` panics.
+    pub async fn query<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&QueryCtx) -> T + Send + 'static,
+    ) -> Result<Versioned<T>, RunError> {
+        let (job, rx) = QueryJob::new(f);
+        self.send(ActorMsg::Query(job));
+        rx.await.unwrap_or(Err(RunError::RepoRemoved))
+    }
+
     /// Stops the actor. Once this returns, the actor publishes nothing more
     /// and writes no cache; a scan still running is discarded.
     pub async fn shutdown(&self) {
@@ -250,6 +275,9 @@ struct ScanOutcome {
     /// A watcher started for this scan (only when none was live). Boxed:
     /// the watcher is large and this travels inside the phase enum.
     watcher: Option<Box<RecommendedWatcher>>,
+    /// The repo's directories, resolved when the scan opened it. Boxed
+    /// like the watcher.
+    dirs: Option<Box<RepoDirs>>,
     /// [`Actor::watch_gen`] when the scan started.
     watch_gen: u64,
 }
@@ -325,6 +353,11 @@ struct Actor {
     flush_at: Option<Instant>,
     /// Queued git writes and the head write's stage.
     writes: WriteQueue,
+    /// Directories from the last scan that opened the repo; `None` before
+    /// it and after the root went missing.
+    dirs: Option<RepoDirs>,
+    /// Queries waiting for the running write's git child to end.
+    parked: Vec<QueryJob>,
 }
 
 impl Actor {
@@ -346,6 +379,7 @@ impl Actor {
                         self.pump_writes();
                     }
                     Some(ActorMsg::Cancel(job)) => self.writes.cancel(job),
+                    Some(ActorMsg::Query(job)) => self.on_query(job),
                     Some(ActorMsg::Shutdown(reply)) => break Some(reply),
                     // Every handle is gone.
                     None => break None,
@@ -376,6 +410,8 @@ impl Actor {
                 }
             }
         };
+        // Parked queries resolve with `RepoRemoved`; released ones finish.
+        self.parked.clear();
         // Kill the running write (kill path) and drop the queued ones.
         self.writes.shutdown().await;
         // No more events; persist the activity seen so far.
@@ -410,6 +446,30 @@ impl Actor {
         }
     }
 
+    fn on_query(&mut self, job: QueryJob) {
+        if self.writes.is_running() {
+            self.parked.push(job);
+        } else {
+            self.release_query(job);
+        }
+    }
+
+    /// Hands `job` to the blocking pool with the current version.
+    fn release_query(&self, job: QueryJob) {
+        let root = self.info.root.clone();
+        let git_dir = match &self.dirs {
+            Some(dirs) => dirs.git_dir.clone(),
+            // Not resolved yet (or the repo is gone): the conventional path.
+            None => root.join(".git"),
+        };
+        job.release(QueryInputs {
+            env: self.ctx.env.clone(),
+            root,
+            git_dir,
+            version: self.snapshot.borrow().version,
+        });
+    }
+
     fn on_state_changed(&mut self, state: RepoState) {
         let rescan = base_override_changed(&self.state, &state);
         self.watcher_activity = self.watcher_activity.max(state.watcher_activity_at);
@@ -439,6 +499,7 @@ impl Actor {
     /// The root folder is gone: drop the watcher and show `FolderMissing`
     /// right away, keeping the data. A reconcile brings the repo back.
     fn on_root_removed(&mut self) {
+        self.dirs = None;
         self.drop_watcher();
         self.debouncer.reset();
         if self.writes.is_settling() {
@@ -566,6 +627,9 @@ impl Actor {
     /// window, extended by events arriving in it.
     fn on_write_done(&mut self) {
         self.writes.write_done();
+        for job in std::mem::take(&mut self.parked) {
+            self.release_query(job);
+        }
         self.debouncer.reset();
         self.debouncer.event(Instant::now());
     }
@@ -591,7 +655,8 @@ impl Actor {
             let _permit = permit;
             // Before reading the repo, so no change after the scan's start
             // goes unseen.
-            let watcher = fs_watch::prepare(&root, &shared, &fs_tx, start_watcher).map(Box::new);
+            let Prepared { dirs, watcher } =
+                fs_watch::prepare(&root, &shared, &fs_tx, start_watcher);
             let scanned_at = OffsetDateTime::now_utc();
             let result = scan_fn(&env, &root, base_override.as_deref());
             if let Ok(data) = &result {
@@ -606,7 +671,8 @@ impl Actor {
             ScanOutcome {
                 result,
                 scanned_at,
-                watcher,
+                watcher: watcher.map(Box::new),
+                dirs: dirs.map(Box::new),
                 watch_gen,
             }
         }));
@@ -618,14 +684,20 @@ impl Actor {
             result: Err(ScanError::Transient(format!("scan task failed: {e}"))),
             scanned_at: OffsetDateTime::now_utc(),
             watcher: None,
+            dirs: None,
             watch_gen: self.watch_gen,
         });
         if matches!(outcome.result, Err(ScanError::Missing)) {
+            self.dirs = None;
             self.drop_watcher();
         } else if self.watcher.is_none() && outcome.watch_gen == self.watch_gen {
             // A watcher from an older generation feeds a dropped channel:
             // it is dropped here and the next scan starts a new one.
             self.watcher = outcome.watcher.map(|w| *w);
+        }
+        // Dirs read before the root went missing are not current.
+        if let Some(dirs) = outcome.dirs.filter(|_| outcome.watch_gen == self.watch_gen) {
+            self.dirs = Some(*dirs);
         }
         match outcome.result {
             Ok(data) => {

@@ -169,25 +169,35 @@ impl IgnoreMatcher {
     }
 }
 
-/// Opens the repo at `root`, rebuilds the shared ignore matcher and, when
-/// `start` is set, starts a watcher. Blocking (gix); runs at the start of
-/// every scan. `None` when the repo cannot be opened or the watcher cannot
-/// start (the next scan tries again).
+/// What [`prepare`] found: `None` fields when the repo cannot be opened or
+/// the watcher cannot start (the next scan tries again).
+#[derive(Default)]
+pub struct Prepared {
+    pub dirs: Option<RepoDirs>,
+    pub watcher: Option<RecommendedWatcher>,
+}
+
+/// Opens the repo at `root`, resolves its [`RepoDirs`], rebuilds the shared
+/// ignore matcher and, when `start` is set, starts a watcher. Blocking
+/// (gix); runs at the start of every scan.
 pub fn prepare(
     root: &Path,
     shared: &Arc<WatchShared>,
     tx: &mpsc::Sender<FsBatch>,
     start: bool,
-) -> Option<RecommendedWatcher> {
-    let repo = gix::open(root).ok()?;
+) -> Prepared {
+    let Ok(repo) = gix::open(root) else {
+        return Prepared::default();
+    };
     if let Some(matcher) = IgnoreMatcher::build(&repo) {
         shared.set_matcher(matcher);
     }
-    if !start {
-        return None;
-    }
-    let dirs = RepoDirs::resolve(root, &repo).ok()?;
-    start_watcher(&dirs, shared.clone(), tx.clone()).ok()
+    let dirs = RepoDirs::resolve(root, &repo).ok();
+    let watcher = match (&dirs, start) {
+        (Some(dirs), true) => start_watcher(dirs, shared.clone(), tx.clone()).ok(),
+        _ => None,
+    };
+    Prepared { dirs, watcher }
 }
 
 /// Starts a recursive watcher on the repo's [`RepoDirs::watch_roots`]. Each
