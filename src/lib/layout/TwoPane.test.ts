@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
-import { createRawSnippet } from "svelte";
+import { createRawSnippet, tick } from "svelte";
 
 const patchSettings = vi.fn(async (_patch: unknown) => {});
 vi.mock("../stores/settings.svelte", () => ({
@@ -74,5 +74,45 @@ describe("TwoPane", () => {
     await fireEvent.pointerDown(handle, { clientX: 500, pointerId: 1 });
     await fireEvent.pointerMove(handle, { clientX: 0, pointerId: 1 });
     expect(sidebar.style.width).toBe("260px");
+  });
+
+  it("skips persisting when width is unchanged", async () => {
+    const { handle } = setup();
+    await fireEvent.pointerDown(handle, { clientX: 100, pointerId: 1 });
+    await fireEvent.pointerUp(handle, { clientX: 100, pointerId: 1 });
+    expect(patchSettings).not.toHaveBeenCalled();
+  });
+
+  it("new drag during a pending patch is not cut off", async () => {
+    let resolveFirst!: () => void;
+    patchSettings.mockImplementationOnce(() => new Promise<void>((r) => (resolveFirst = r)));
+    const { handle, sidebar } = setup();
+    await fireEvent.pointerDown(handle, { clientX: 100, pointerId: 1 });
+    await fireEvent.pointerMove(handle, { clientX: 140, pointerId: 1 });
+    await fireEvent.pointerUp(handle, { clientX: 140, pointerId: 1 });
+    // second drag starts while first patch is pending
+    await fireEvent.pointerDown(handle, { clientX: 200, pointerId: 1 });
+    resolveFirst();
+    await tick();
+    await fireEvent.pointerMove(handle, { clientX: 230, pointerId: 1 });
+    expect(sidebar.style.width).toBe("420px");
+  });
+
+  it("rejected patch does not throw unhandled", async () => {
+    const unhandled = vi.fn();
+    (globalThis as any).process.on("unhandledRejection", unhandled);
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    patchSettings.mockImplementationOnce(() => Promise.reject(new Error("boom")));
+    const { handle, sidebar } = setup();
+    await fireEvent.pointerDown(handle, { clientX: 100, pointerId: 1 });
+    await fireEvent.pointerMove(handle, { clientX: 150, pointerId: 1 });
+    await fireEvent.pointerUp(handle, { clientX: 150, pointerId: 1 });
+    await tick();
+    await new Promise((r) => setTimeout(r, 0));
+    (globalThis as any).process.off("unhandledRejection", unhandled);
+    expect(unhandled).not.toHaveBeenCalled();
+    expect(err).toHaveBeenCalled();
+    expect(sidebar.style.width).toBe("350px");
+    err.mockRestore();
   });
 });

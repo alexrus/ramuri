@@ -13,7 +13,11 @@
   const persisted = $derived(settings.value?.ui.sidebarWidth ?? DEFAULT_SIDEBAR_WIDTH);
   const width = $derived(live ?? persisted);
 
+  // Bumped by every new gesture; a finished persist only clears `live` if it is still the newest.
+  let seq = 0;
+
   function down(e: PointerEvent) {
+    seq++;
     startX = e.clientX;
     startWidth = width;
     live = startWidth;
@@ -28,21 +32,27 @@
   function up(e: PointerEvent) {
     if (live === null) return;
     const final = clampWidth(startWidth + e.clientX - startX);
+    if (final === persisted) {
+      live = null;
+      return;
+    }
     live = final;
-    void persist(final);
+    void persist(seq, final);
   }
 
-  async function persist(sidebarWidth: number) {
+  async function persist(id: number, sidebarWidth: number) {
     try {
       await patchSettings({ ui: { sidebarWidth } });
+    } catch (err) {
+      console.error("failed to persist sidebar width", err);
     } finally {
-      live = null;
+      if (id === seq) live = null;
     }
   }
 
   function reset() {
     live = DEFAULT_SIDEBAR_WIDTH;
-    void persist(DEFAULT_SIDEBAR_WIDTH);
+    void persist(++seq, DEFAULT_SIDEBAR_WIDTH);
   }
 </script>
 
