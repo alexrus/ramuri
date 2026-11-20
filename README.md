@@ -81,3 +81,10 @@ Features of specs not built yet are hidden behind flags in `src/lib/features.ts`
 ## Docs
 
 Plans, specs, mocks and the implementation handoff live in `docs/superpowers/` (start with `docs/superpowers/HANDOFF.md`).
+
+
+## Bugs
+
+daca tragi un folder care nu e git (sau e bare repo) sa iti dea err
+
+repo-ul activ sa se vada mult mai bine, restul sa para cuva disabled, muted, etc
