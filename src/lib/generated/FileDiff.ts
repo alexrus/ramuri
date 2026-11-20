@@ -13,11 +13,13 @@ oldPath: string | null,
  */
 newPath: string | null, 
 /**
- * `A`dded, `D`eleted, `M`odified, `R`enamed, `C`opied; `' '` for an empty diff.
+ * `A`dded, `D`eleted, `M`odified, `R`enamed, `C`opied, `U`nmerged (a
+ * conflicted path: combined diff, no hunks); `' '` for an empty diff.
  */
 status: string, binary: boolean, 
 /**
- * Size in bytes of the new side (the old side when deleted); binary files only.
+ * Size in bytes of the new side (the old side when deleted); binary files,
+ * and untracked files too large to read (`too_large` with `line_count` 0).
  */
 binarySize: number | null, submodule: SubmoduleChange | null, modeChange: ModeChange | null, hunks: Array<Hunk>, 
 /**
@@ -26,5 +28,7 @@ binarySize: number | null, submodule: SubmoduleChange | null, modeChange: ModeCh
 lineCount: number, 
 /**
  * Over `LARGE_DIFF_LINES` and not requested in full: `hunks` is empty.
+ * An untracked file over the listing's read limit is not read at all:
+ * `line_count` is 0 (unknown) and `binary_size` holds its size.
  */
 tooLarge: boolean, };
