@@ -64,7 +64,9 @@ pub fn parse_file_diff(raw: &[u8], full: bool) -> FileDiff {
                 if let Some(rest) = line.strip_prefix("-Subproject commit ") {
                     sub.old_sha = first_token(rest);
                 } else if let Some(rest) = line.strip_prefix("+Subproject commit ") {
-                    sub.new_sha = first_token(rest);
+                    // `git diff` marks a dirty working tree with `-dirty`.
+                    sub.new_sha = first_token(rest)
+                        .map(|t| t.strip_suffix("-dirty").map_or(t.clone(), str::to_owned));
                 }
                 continue;
             }
@@ -392,6 +394,16 @@ mod tests {
         assert_eq!(s.old_sha.as_deref(), Some(old.as_str()));
         assert_eq!(s.new_sha.as_deref(), Some(new.as_str()));
         assert!(d.hunks.is_empty());
+    }
+
+    #[test]
+    fn submodule_dirty_suffix_is_stripped() {
+        let sha = "c".repeat(40);
+        let d = parse(&format!(
+            "diff --git a/sub b/sub\nindex 111..222 160000\n--- a/sub\n+++ b/sub\n@@ -1 +1 @@\n-Subproject commit {sha}\n+Subproject commit {sha}-dirty\n"
+        ));
+        let s = d.submodule.expect("submodule");
+        assert_eq!(s.new_sha.as_deref(), Some(sha.as_str()));
     }
 
     #[test]

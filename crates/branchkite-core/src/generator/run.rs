@@ -14,6 +14,7 @@ use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -36,6 +37,9 @@ use crate::settings::CommitGenerator;
 
 /// Bytes of stderr kept for `Failed`.
 const STDERR_TAIL: usize = 4 * 1024;
+
+/// Most stdout bytes kept; more fails the job (`Exit`).
+const STDOUT_CAP: usize = 1024 * 1024;
 
 /// One generator CLI to run.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -225,7 +229,14 @@ pub fn start(
         Ok(spawned) => spawned,
         Err(err) => {
             reg.release(repo_id, job_id);
-            emitter.failed(GenFailKind::NotFound, err.to_string());
+            // Only a missing program is `NotFound`; the CLI exists but cannot
+            // run (permissions, bad binary, ...): `Exit`, with the reason.
+            let kind = if err.kind() == io::ErrorKind::NotFound {
+                GenFailKind::NotFound
+            } else {
+                GenFailKind::Exit
+            };
+            emitter.failed(kind, err.to_string());
             return job_id;
         }
     };
@@ -316,16 +327,20 @@ async fn supervise(mut job: Job) {
         });
     }
     let stdout_buf = Arc::new(Mutex::new(Vec::new()));
+    let stdout_over = Arc::new(AtomicBool::new(false));
     let stderr_buf = Arc::new(Mutex::new(Vec::new()));
     let readers: Vec<JoinHandle<()>> = [
-        job.child
-            .stdout
-            .take()
-            .map(|p| tokio::spawn(drain(p, stdout_buf.clone(), None))),
+        job.child.stdout.take().map(|p| {
+            tokio::spawn(drain(
+                p,
+                stdout_buf.clone(),
+                Keep::First(STDOUT_CAP, stdout_over.clone()),
+            ))
+        }),
         job.child
             .stderr
             .take()
-            .map(|p| tokio::spawn(drain(p, stderr_buf.clone(), Some(STDERR_TAIL)))),
+            .map(|p| tokio::spawn(drain(p, stderr_buf.clone(), Keep::Last(STDERR_TAIL)))),
     ]
     .into_iter()
     .flatten()
@@ -351,7 +366,11 @@ async fn supervise(mut job: Job) {
     }
     let stdout = take(&stdout_buf);
     let stderr = take(&stderr_buf);
-    let stderr = String::from_utf8_lossy(tail(&stderr, STDERR_TAIL)).into_owned();
+    let mut stderr = String::from_utf8_lossy(tail(&stderr, STDERR_TAIL)).into_owned();
+    let over = stdout_over.load(Ordering::Relaxed);
+    if over {
+        stderr.push_str(&format!("\nstdout exceeded the {STDOUT_CAP} byte limit"));
+    }
 
     let phase = match end {
         End::Cancelled => GenPhase::Failed {
@@ -360,6 +379,10 @@ async fn supervise(mut job: Job) {
         },
         End::TimedOut => GenPhase::Failed {
             kind: GenFailKind::Timeout,
+            stderr,
+        },
+        End::Exited if over => GenPhase::Failed {
+            kind: GenFailKind::Exit,
             stderr,
         },
         End::Exited if status.as_ref().is_ok_and(|s| s.success()) => {
@@ -427,20 +450,37 @@ async fn group_gone(pgid: Pid, deadline: tokio::time::Instant) -> bool {
     }
 }
 
-/// Reads `pipe` to the end into `buf`; with `keep`, only about the last
-/// `keep` bytes are kept.
-async fn drain(mut pipe: impl AsyncRead + Unpin, buf: Arc<Mutex<Vec<u8>>>, keep: Option<usize>) {
+/// What [`drain`] keeps of a pipe.
+enum Keep {
+    /// About the last `n` bytes.
+    Last(usize),
+    /// The first `n` bytes; the flag is set when more came.
+    First(usize, Arc<AtomicBool>),
+}
+
+/// Reads `pipe` to the end into `buf`, keeping only what `keep` says (the
+/// rest is read and dropped so the CLI never blocks on a full pipe).
+async fn drain(mut pipe: impl AsyncRead + Unpin, buf: Arc<Mutex<Vec<u8>>>, keep: Keep) {
     let mut chunk = [0u8; 8192];
     loop {
         match pipe.read(&mut chunk).await {
             Ok(0) | Err(_) => break,
             Ok(n) => {
                 let mut buf = lock(&buf);
-                buf.extend_from_slice(&chunk[..n]);
-                if let Some(keep) = keep {
-                    if buf.len() > 2 * keep {
-                        let cut = buf.len() - keep;
-                        buf.drain(..cut);
+                match &keep {
+                    Keep::Last(keep) => {
+                        buf.extend_from_slice(&chunk[..n]);
+                        if buf.len() > 2 * keep {
+                            let cut = buf.len() - keep;
+                            buf.drain(..cut);
+                        }
+                    }
+                    Keep::First(cap, over) => {
+                        let room = cap.saturating_sub(buf.len());
+                        buf.extend_from_slice(&chunk[..n.min(room)]);
+                        if n > room {
+                            over.store(true, Ordering::Relaxed);
+                        }
                     }
                 }
             }
@@ -448,8 +488,19 @@ async fn drain(mut pipe: impl AsyncRead + Unpin, buf: Arc<Mutex<Vec<u8>>>, keep:
     }
 }
 
+/// The last `n` bytes, moved forward past a split UTF-8 char.
 fn tail(bytes: &[u8], n: usize) -> &[u8] {
-    &bytes[bytes.len().saturating_sub(n)..]
+    let mut t = &bytes[bytes.len().saturating_sub(n)..];
+    if t.len() < bytes.len() {
+        while let [b, rest @ ..] = t {
+            // 0b10xxxxxx: a continuation byte of a char cut off in front.
+            if b & 0xC0 != 0x80 {
+                break;
+            }
+            t = rest;
+        }
+    }
+    t
 }
 
 fn take(buf: &Mutex<Vec<u8>>) -> Vec<u8> {

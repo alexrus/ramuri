@@ -276,7 +276,7 @@ fn not_pulled_commit_opens() {
     origin.git(&["checkout", "-q", "main"]);
     clone.git(&["fetch", "-q"]);
     let h = history(&clone, "feature", None);
-    assert_eq!(shas(&h, GroupKind::NotPulled), [sha.clone()]);
+    assert_eq!(shas(&h, GroupKind::NotPulled), std::slice::from_ref(&sha));
     assert_eq!(info(&clone, &sha).subject, "theirs");
 }
 
@@ -323,4 +323,23 @@ fn head_sha_gives_full_message_for_amend() {
     assert_eq!(c.subject, "feat: head");
     assert_eq!(c.body, "line 1\nline 2");
     assert!(with_ctx(&repo, |ctx| commit_info(ctx, "HEAD")).is_err());
+}
+
+#[test]
+fn deleted_exclude_ref_is_skipped() {
+    let repo = TestRepo::new();
+    repo.write("seed.txt", "seed\n");
+    repo.commit("seed");
+    repo.git(&["checkout", "-q", "-b", "topic"]);
+    for i in 0..2 {
+        repo.commit(&format!("t{i}"));
+    }
+    // The scan sees `main` as the base; it is gone by the time History runs.
+    let data = scan(&repo);
+    let input = history_input(&data, "topic");
+    assert!(input.exclude.contains(&"refs/heads/main".to_owned()));
+    repo.git(&["branch", "-q", "-D", "main"]);
+    let h = with_ctx(&repo, |ctx| branch_history(ctx, &input, None).unwrap());
+    assert_eq!(kinds(&h), [GroupKind::NotPushed]);
+    assert_eq!(total(&h, GroupKind::NotPushed), 3);
 }

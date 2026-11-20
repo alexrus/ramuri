@@ -171,19 +171,41 @@ fn merge_bases(ctx: &QueryCtx, a: &str, b: &str) -> io::Result<Vec<String>> {
         .collect())
 }
 
-fn excluded(input: &HistoryInput) -> impl Iterator<Item = String> + '_ {
-    input.exclude.iter().map(|r| format!("^{r}"))
+fn excluded(refs: &[String]) -> impl Iterator<Item = String> + '_ {
+    refs.iter().map(|r| format!("^{r}"))
+}
+
+/// The input's exclude refs that still exist: a ref deleted since the scan
+/// would make `rev-list` / `log` fail on its `^ref`.
+fn existing_excludes(ctx: &QueryCtx, input: &HistoryInput) -> io::Result<Vec<String>> {
+    if input.exclude.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut args: Vec<&OsStr> = ["for-each-ref", "--format=%(refname)"]
+        .iter()
+        .map(OsStr::new)
+        .collect();
+    args.extend(input.exclude.iter().map(OsStr::new));
+    let out = git::read(ctx, &args)?;
+    let found: Vec<&str> = std::str::from_utf8(&out).unwrap_or("").lines().collect();
+    Ok(input
+        .exclude
+        .iter()
+        .filter(|r| found.contains(&r.as_str()))
+        .cloned()
+        .collect())
 }
 
 fn ranges(ctx: &QueryCtx, input: &HistoryInput) -> io::Result<Vec<Range>> {
     let tip = &input.tip;
+    let exclude = existing_excludes(ctx, input)?;
     let mut out = Vec::new();
     match &input.mode {
         HistoryMode::Unborn => {}
         HistoryMode::Detached => out.push(Range {
             kind: GroupKind::Log,
             args: std::iter::once(tip.clone())
-                .chain(excluded(input))
+                .chain(excluded(&exclude))
                 .collect(),
         }),
         HistoryMode::Base { origin_base: None } => out.push(Range {
@@ -222,7 +244,7 @@ fn ranges(ctx: &QueryCtx, input: &HistoryInput) -> io::Result<Vec<Range>> {
                 // No merge base: nothing is in both, so no Pushed group.
                 let mut args = merge_bases(ctx, tip, u)?;
                 if !args.is_empty() {
-                    args.extend(excluded(input));
+                    args.extend(excluded(&exclude));
                     out.push(Range {
                         kind: GroupKind::Pushed,
                         args,
@@ -232,7 +254,7 @@ fn ranges(ctx: &QueryCtx, input: &HistoryInput) -> io::Result<Vec<Range>> {
             None => out.push(Range {
                 kind: GroupKind::NotPushed,
                 args: std::iter::once(tip.clone())
-                    .chain(excluded(input))
+                    .chain(excluded(&exclude))
                     .collect(),
             }),
         },

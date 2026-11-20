@@ -432,3 +432,67 @@ fn detect_reports_paths_or_none() {
     assert_eq!(got.claude, Some(claude));
     assert_eq!(got.codex, None);
 }
+
+#[test]
+fn stderr_tail_cuts_at_char_boundary() {
+    let g = Gen::new();
+    // 20 001 bytes of 3-byte chars: 4096 is not a multiple of 3, so a byte
+    // cut of the tail always lands mid-char (and shows up as U+FFFD).
+    let script = "echo ok; yes € | tr -d '\\n' | head -c 20001 >&2; exit 2";
+    let cli = g.cli(CommitGenerator::Claude, "", script);
+    let job = g.start(cli, "p", LONG);
+    match g.end(job) {
+        GenPhase::Failed { kind, stderr } => {
+            assert_eq!(kind, GenFailKind::Exit);
+            assert!(!stderr.contains('\u{FFFD}'), "split char in tail");
+            assert!(!stderr.is_empty());
+        }
+        other => panic!("expected Failed, got {other:?}"),
+    }
+}
+
+#[test]
+fn huge_stdout_fails_instead_of_growing_unbounded() {
+    let g = Gen::new();
+    let cli = Cli {
+        kind: CommitGenerator::Claude,
+        path: fake_cli_streaming(g.dir(), "claude", "head -c 3000000 /dev/zero | tr '\\0' a"),
+        model: String::new(),
+    };
+    let job = g.start(cli, "p", LONG);
+    match g.end(job) {
+        GenPhase::Failed { kind, stderr } => {
+            assert_eq!(kind, GenFailKind::Exit);
+            assert!(stderr.contains("limit"), "{stderr}");
+        }
+        other => panic!("expected Failed, got {other:?}"),
+    }
+}
+
+#[test]
+fn spawn_permission_denied_is_not_not_found() {
+    use std::os::unix::fs::PermissionsExt;
+    let g = Gen::new();
+    let path = g.dir().join("claude");
+    std::fs::write(&path, "#!/bin/sh\necho hi\n").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let cli = Cli {
+        kind: CommitGenerator::Claude,
+        path,
+        model: String::new(),
+    };
+    let job = g.start(cli, "p", LONG);
+    assert_eq!(failed_kind(&g.end(job)), Some(GenFailKind::Exit));
+}
+
+#[test]
+fn spawn_missing_binary_is_not_found() {
+    let g = Gen::new();
+    let cli = Cli {
+        kind: CommitGenerator::Claude,
+        path: g.dir().join("nope"),
+        model: String::new(),
+    };
+    let job = g.start(cli, "p", LONG);
+    assert_eq!(failed_kind(&g.end(job)), Some(GenFailKind::NotFound));
+}

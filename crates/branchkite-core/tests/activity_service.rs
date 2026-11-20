@@ -314,11 +314,14 @@ async fn wake_recomputes() {
     assert_eq!(s.next().await.activity, RepoActivity::Inactive);
 }
 
+/// A pending relative wait and the sender that wakes it.
+type Waiter = (Duration, oneshot::Sender<()>);
+
 /// Like `SystemClock` on macOS: `sleep_until` turns the deadline into a
 /// relative wait at arm time, and the wait only counts down on `advance`
 /// (monotonic time), not on `jump` (a machine suspend moves the wall clock).
 struct MonotonicClock {
-    state: Mutex<(OffsetDateTime, Vec<(Duration, oneshot::Sender<()>)>)>,
+    state: Mutex<(OffsetDateTime, Vec<Waiter>)>,
 }
 
 impl MonotonicClock {
