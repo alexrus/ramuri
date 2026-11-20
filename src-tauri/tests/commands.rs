@@ -1,0 +1,110 @@
+//! Commands exercised through the real IPC path of a mock Tauri app.
+
+use std::path::Path;
+use std::process::Command;
+use std::sync::mpsc;
+use std::time::Duration;
+
+use serde_json::{json, Value};
+use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets, INVOKE_KEY};
+use tauri::{App, Listener, WebviewWindow, WebviewWindowBuilder};
+use tempfile::TempDir;
+
+/// Generous: `Core::start` resolves the login env (up to a few seconds).
+const TIMEOUT: Duration = Duration::from_secs(30);
+
+/// A mock app with the BranchKite commands and Core started on `data_dir`.
+fn app(
+    data_dir: &Path,
+) -> (
+    App<tauri::test::MockRuntime>,
+    WebviewWindow<tauri::test::MockRuntime>,
+) {
+    let app = mock_builder()
+        .invoke_handler(branchkite_app::invoke_handler())
+        .build(mock_context(noop_assets()))
+        .expect("failed to build mock app");
+    branchkite_app::setup_core(app.handle(), data_dir.to_path_buf());
+    let webview = WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .expect("failed to build mock window");
+    (app, webview)
+}
+
+fn invoke(webview: &WebviewWindow<tauri::test::MockRuntime>, cmd: &str, args: Value) -> Value {
+    let response = get_ipc_response(
+        webview,
+        tauri::webview::InvokeRequest {
+            cmd: cmd.into(),
+            callback: tauri::ipc::CallbackFn(0),
+            error: tauri::ipc::CallbackFn(1),
+            url: "tauri://localhost".parse().unwrap(),
+            body: tauri::ipc::InvokeBody::Json(args),
+            headers: Default::default(),
+            invoke_key: INVOKE_KEY.to_string(),
+        },
+    );
+    match response {
+        Ok(body) => body.deserialize().expect("response is JSON"),
+        Err(err) => panic!("{cmd} failed: {err}"),
+    }
+}
+
+/// A repo with one commit, built with isolated git config.
+fn git_repo(dir: &Path) {
+    let git = |args: &[&str]| {
+        let status = Command::new("git")
+            .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .status()
+            .expect("git runs");
+        assert!(status.success(), "git {args:?} failed");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    std::fs::write(dir.join("README.md"), "hello\n").unwrap();
+    git(&["add", "README.md"]);
+    git(&["commit", "-q", "-m", "init"]);
+}
+
+#[test]
+fn get_settings_returns_defaults() {
+    let data = TempDir::new().unwrap();
+    let (_app, webview) = app(data.path());
+
+    let settings = invoke(&webview, "get_settings", json!({}));
+
+    assert_eq!(settings["ui"]["sidebarWidth"], json!(350));
+}
+
+#[test]
+fn add_then_list() {
+    let data = TempDir::new().unwrap();
+    let repo = TempDir::new().unwrap();
+    git_repo(repo.path());
+    let (app, webview) = app(data.path());
+    let (tx, rx) = mpsc::channel::<Value>();
+    app.listen_any("repos-added", move |event| {
+        let payload = serde_json::from_str(event.payload()).expect("payload is JSON");
+        let _ = tx.send(payload);
+    });
+
+    let result = invoke(&webview, "add_repos", json!({ "paths": [repo.path()] }));
+    assert_eq!(result["added"].as_array().unwrap().len(), 1, "{result}");
+
+    let repos = invoke(&webview, "list_repos", json!({}));
+    assert_eq!(repos.as_array().unwrap().len(), 1, "{repos}");
+
+    let added = rx.recv_timeout(TIMEOUT).expect("repos-added was emitted");
+    assert_eq!(added["added"].as_array().unwrap().len(), 1, "{added}");
+}
+
+#[test]
+fn get_fatal_is_none_when_healthy() {
+    let data = TempDir::new().unwrap();
+    let (_app, webview) = app(data.path());
+
+    assert_eq!(invoke(&webview, "get_fatal", json!({})), Value::Null);
+}

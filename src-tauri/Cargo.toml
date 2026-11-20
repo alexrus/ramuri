@@ -11,3 +11,9 @@ tauri-build = { version = "2", features = [] }
 branchkite-core = { path = "../crates/branchkite-core" }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
+serde_json = "1"
+tokio = { version = "1", features = ["sync"] }
+
+[dev-dependencies]
+tauri = { version = "2", features = ["test"] }
+tempfile = "3"

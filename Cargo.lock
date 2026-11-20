@@ -186,9 +186,12 @@ name = "branchkite-app"
 version = "0.1.0"
 dependencies = [
  "branchkite-core",
+ "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]
