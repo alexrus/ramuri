@@ -33,6 +33,7 @@ use time::OffsetDateTime;
 
 use crate::activity::RepoActivity;
 use crate::branch_ops::{self, SwitchError, SwitchMode};
+use crate::branch_view::groups::FileGroupMatcher;
 use crate::env::{resolve_login_env, EnvError};
 use crate::ids::RepoId;
 use crate::providers::{
@@ -445,11 +446,28 @@ impl Core {
         Ok(())
     }
 
+    /// Runs a future to completion on the core's runtime (blocking threads only).
+    pub(crate) fn block_on<F: std::future::Future>(&self, f: F) -> F::Output {
+        self.inner.rt.block_on(f)
+    }
+
+    /// The login env used for every git child (first used by branch-view writes).
+    #[allow(dead_code)]
+    pub(crate) fn env(&self) -> &crate::env::ProcEnv {
+        &self.inner.ctx.env
+    }
+
+    /// A copy of the current settings.
+    pub(crate) fn settings_now(&self) -> Settings {
+        lock(&self.inner.settings).clone()
+    }
+
     /// The work tree's changed files (query through the repo's actor).
     /// Git failures surface as `RunError::Spawn`.
     pub fn get_worktree_files(&self, id: RepoId) -> Result<Versioned<WorktreeFiles>, RunError> {
         let h = self.handle(id).ok_or(RunError::RepoRemoved)?;
-        let got = self.inner.rt.block_on(h.query(worktree_files))?;
+        let matcher = FileGroupMatcher::new(&self.settings_now().file_groups);
+        let got = self.block_on(h.query(move |ctx| worktree_files(ctx, &matcher)))?;
         let files = got.value.map_err(RunError::Spawn)?;
         Ok(Versioned {
             version: got.version,

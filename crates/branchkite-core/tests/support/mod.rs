@@ -134,3 +134,20 @@ fn run_git(cwd: &Path, args: &[&str]) -> String {
     }
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
+
+/// The login env, resolved once per call (needs `git` on PATH).
+pub fn query_env() -> branchkite_core::ProcEnv {
+    branchkite_core::resolve_login_env().unwrap()
+}
+
+/// Runs `f` with a [`branchkite_core::QueryCtx`] for `repo`.
+pub fn with_ctx<T>(repo: &TestRepo, f: impl FnOnce(&branchkite_core::QueryCtx) -> T) -> T {
+    let env = query_env();
+    let git_dir = PathBuf::from(repo.git(&["rev-parse", "--absolute-git-dir"]));
+    let ctx = branchkite_core::QueryCtx {
+        env: &env,
+        root: repo.path(),
+        git_dir: &git_dir,
+    };
+    f(&ctx)
+}

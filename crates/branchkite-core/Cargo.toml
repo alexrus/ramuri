@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 gix = { version = "0.90.0", default-features = false, features = ["sha1", "revision", "excludes"] }
+ignore = "0.4.34"
 json-patch = "5.0.0"
 nix = { version = "0.32.0", default-features = false, features = ["signal"] }
 notify = "8"
