@@ -1,0 +1,74 @@
+<script lang="ts">
+  import type { Snippet } from "svelte";
+  import { onMount } from "svelte";
+
+  let {
+    count,
+    rowHeight,
+    overscan = 20,
+    row,
+    onEnd,
+  }: {
+    count: number;
+    rowHeight: number;
+    overscan?: number;
+    row: Snippet<[number]>;
+    onEnd?: () => void;
+  } = $props();
+
+  let scroller: HTMLElement | undefined = $state();
+  let scrollTop = $state(0);
+  let viewport = $state(0);
+
+  function measure() {
+    if (!scroller) return;
+    scrollTop = scroller.scrollTop;
+    viewport = scroller.clientHeight;
+  }
+
+  onMount(() => {
+    measure();
+    if (typeof ResizeObserver === "undefined" || !scroller) return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(scroller);
+    return () => ro.disconnect();
+  });
+
+  const start = $derived(Math.max(0, Math.floor(scrollTop / rowHeight) - overscan));
+  const end = $derived(
+    Math.min(count, Math.floor(scrollTop / rowHeight) + Math.ceil(viewport / rowHeight) + overscan),
+  );
+  const indices = $derived(Array.from({ length: Math.max(0, end - start) }, (_, i) => start + i));
+
+  $effect(() => {
+    if (count > 0 && end >= count) onEnd?.();
+  });
+</script>
+
+<div class="scroller" bind:this={scroller} onscroll={measure}>
+  <div class="spacer" style:height="{count * rowHeight}px">
+    {#each indices as i (i)}
+      <div class="slot" style:top="{i * rowHeight}px" style:height="{rowHeight}px">
+        {@render row(i)}
+      </div>
+    {/each}
+  </div>
+</div>
+
+<style>
+  .scroller {
+    overflow: auto;
+    height: 100%;
+    min-height: 0;
+  }
+  .spacer {
+    position: relative;
+    min-width: 100%;
+    width: max-content;
+  }
+  .slot {
+    position: absolute;
+    left: 0;
+    min-width: 100%;
+  }
+</style>
