@@ -87,7 +87,23 @@ Build: `bash repos_scripts/generate.sh` (all) or `bash repos_scripts/generate.sh
 
 | ID | Scenario | Repo(s) |
 |----|----------|---------|
+| F70 | submodule initialized, clean | `70-edge-submodule-clean` |
+| F71 | submodule with a dirty working tree | `71-edge-submodule-dirty` |
+| F72 | submodule never initialized (fresh clone) | `72-edge-submodule-uninitialized` |
+| F73 | shallow clone | `73-edge-shallow-clone` |
+| F74 | bare repository | `74-edge-bare-repo` |
+| F75 | folder that is not a repo | `75-edge-not-a-repo` |
+| F76 | spaces and unicode in directory, remote, branch and file names | `76-edge-names-spaces-unicode` (directory `76-edge-names é 日本`) |
+| F77 | 3000 tracked files | `77-edge-many-files` |
+| F78 | 300 local and 300 remote-only branches | `78-edge-many-branches` |
+| F79 | large binary file | `79-edge-large-binary` |
+| F80 | symlinks (file, directory, dangling) | `80-edge-symlinks` |
+| F81 | only ignored files in the working tree | `81-edge-only-ignored` |
+| F82 | orphan branch with unrelated history | `82-edge-orphan-branch` |
+| F83 | stale `index.lock` | `83-edge-index-lock` |
+| F84 | corrupted repository | `84-edge-corrupt` |
+| F85 | 5000-commit history | `85-edge-long-history` |
 
 ## Not covered yet
 
-- (none yet)
+- A repo nested inside another repo's working tree (inner `.git` inside the outer worktree, untracked or ignored in the outer one). Note: `repos/` itself sits inside the BranchKite checkout, so `75-edge-not-a-repo` already resolves to the outer repo in git.

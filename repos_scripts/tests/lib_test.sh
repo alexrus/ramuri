@@ -178,6 +178,28 @@ test_remote_advance_custom_file() {
   eq "$(git show origin/main:conflict.txt)" "remote change" "file content on remote"
 }
 
+test_sub_remote_creates_bare_repo_with_commit() {
+  export REPOS_DIR="$TMP/subr/repos"; . "$SCRIPTS/lib.sh"
+  bk_start t11 s
+  local p
+  p=$(bk_sub_remote)
+  eq "$p" "$REPOS_DIR/remotes/t11--sub.git" path
+  eq "$(git --git-dir="$p" rev-list --count main)" 1 commits
+}
+
+test_reclone_replaces_repo_with_shallow_clone() {
+  export REPOS_DIR="$TMP/reclone/repos"; . "$SCRIPTS/lib.sh"
+  bk_start t12 s
+  bk_write a.txt 1; bk_commit two
+  bk_write a.txt 2; bk_commit three
+  bk_remote_init origin
+  bk_reclone --depth 1
+  eq "$(pwd -P)" "$(cd "$REPOS_DIR/t12" && pwd -P)" cwd
+  eq "$(git rev-parse --is-shallow-repository)" true shallow
+  eq "$(git rev-list --count HEAD)" 1 commits
+  eq "$(bk_ahead_behind main)" "0 0" "ahead behind"
+}
+
 test_all_scripts_parse_in_bin_bash() {
   local f
   for f in "$SCRIPTS"/*.sh "$SCRIPTS"/tests/*.sh; do
@@ -193,6 +215,8 @@ for t in \
   test_conflict_branches_conflict \
   test_remote_init_tracks_main_and_sets_head \
   test_remote_advance_custom_file \
+  test_sub_remote_creates_bare_repo_with_commit \
+  test_reclone_replaces_repo_with_shallow_clone \
   test_assert_fails_on_mismatch \
   test_hostile_global_config_ignored \
   test_repos_dir_with_spaces \

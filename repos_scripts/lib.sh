@@ -136,6 +136,37 @@ bk_remote_advance() {
 
 # --- Scenario helpers -------------------------------------------------------
 
+# bk_sub_remote: create bare repo $REMOTES_DIR/<BK_NAME>--sub.git with one commit; echo its path.
+bk_sub_remote() {
+  local p="$REMOTES_DIR/$BK_NAME--sub.git" tmp
+  tmp=$(mktemp -d)
+  mkdir -p "$REMOTES_DIR"
+  bk_tick
+  git init -q -b main "$tmp/s"
+  (
+    cd "$tmp/s"
+    printf 'library\n' > lib.txt
+    git add -A
+    git commit -q -m "Library initial commit"
+  )
+  git clone -q --bare "$tmp/s" "$p"
+  chmod -R u+w "$tmp"
+  rm -rf "$tmp"
+  echo "$p"
+}
+
+# bk_reclone [git clone options]: replace the current repo dir with a fresh clone of origin
+# (file:// URL, so --depth works); cwd = the new clone.
+bk_reclone() {
+  local url
+  url="file://$(bk_remote_path origin)"
+  cd "$REPOS_DIR"
+  chmod -R u+w "$BK_NAME"
+  rm -rf "$BK_NAME"
+  git clone -q "$@" "$url" "$BK_NAME"
+  cd "$BK_NAME"
+}
+
 # bk_conflict_branches <a> <b> [file]: two branches changing <file> differently.
 # Ensures <file> is tracked first (extra commit on the current branch if not).
 bk_conflict_branches() {
