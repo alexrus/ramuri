@@ -1,2 +1,83 @@
 # BranchKite
 A modern rust based git UI client
+
+macOS desktop app: Rust core (`crates/branchkite-core`), Tauri 2 shell (`src-tauri`), Svelte 5 UI (`src/`).
+
+## Prerequisites
+
+- macOS with Xcode Command Line Tools (`xcode-select --install`).
+- Node.js and npm (developed with Node 26).
+- Rust via Homebrew's rustup. It is keg-only, so put it on `PATH` in every shell that runs cargo or Tauri:
+
+  ```sh
+  brew install rustup
+  rustup default stable
+  export PATH=/opt/homebrew/opt/rustup/bin:$PATH
+  ```
+
+- `git` on `PATH` (the app runs the git CLI for every read and write).
+
+## First setup (fresh clone or new worktree)
+
+```sh
+npm ci            # install the exact npm dependencies from package-lock.json
+npm run build     # build the UI into dist/ — needed once before any cargo command
+```
+
+`src-tauri` embeds `dist/` at compile time, so cargo fails on a fresh checkout until `npm run build` has run once.
+
+## Run the app (development)
+
+```sh
+export PATH=/opt/homebrew/opt/rustup/bin:$PATH
+npm run tauri dev
+```
+
+This starts the Vite dev server on `http://localhost:1420` and opens the BranchKite window with hot reload for the UI; Rust changes trigger a rebuild. The first run compiles all Rust dependencies and takes a few minutes.
+
+Stop it with `Ctrl+C` in that terminal. This also stops the Vite server; check that nothing is left on port 1420 (`lsof -i :1420`).
+
+- Add repositories by dropping Git folders on the window or with the `+` next to "Active repositories".
+- Settings opens only from the app menu (BranchKite → Settings…); there is no keyboard shortcut.
+
+## Build a release bundle
+
+```sh
+export PATH=/opt/homebrew/opt/rustup/bin:$PATH
+npm run tauri build
+```
+
+The `.app` / `.dmg` land in `target/release/bundle/`.
+
+## Tests and checks
+
+```sh
+export PATH=/opt/homebrew/opt/rustup/bin:$PATH
+cargo test --workspace                    # Rust core + app
+cargo clippy --workspace -- -D warnings   # lint, must be clean
+cargo fmt --check                         # formatting
+npm test                                  # Vitest UI tests
+npm run check                             # svelte-check / TypeScript
+```
+
+## Generated TypeScript types
+
+Rust types shared with the UI are exported with ts-rs into `src/lib/generated/`. After changing an exported Rust type (Settings, RepoState, events, command payloads):
+
+```sh
+npm run gen:types   # runs cargo test -p branchkite-core --features ts
+```
+
+Commit the regenerated files; `git status` must stay clean after running it on an unchanged tree.
+
+## Where the app keeps its data
+
+`~/Library/Application Support/BranchKite/`: `settings.json` (theme, activity window, sidebar order, …), `registry.json` (the repo list), and per-repo `state.json` / `snapshot.json`. A corrupt `settings.json` is moved to `settings.json.bak` and defaults are used. To start from scratch, quit the app and delete that folder; your repositories on disk are never touched.
+
+## Feature status
+
+Features of specs not built yet are hidden behind flags in `src/lib/features.ts` (`remote`, `github`, `terminals`, `allBranchesModal`, all `false`). Each later spec flips its own flag, so push / pull, merge, delete, GitHub PR status, terminals and the All branches modal are not visible yet.
+
+## Docs
+
+Plans, specs, mocks and the implementation handoff live in `docs/superpowers/` (start with `docs/superpowers/HANDOFF.md`).
