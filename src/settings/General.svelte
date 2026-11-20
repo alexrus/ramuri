@@ -1,0 +1,71 @@
+<script lang="ts">
+  import { patchSettings, settings } from "../lib/stores/settings.svelte";
+
+  // Mirrors the Rust bounds for `activityWindowDays`.
+  const MIN_ACTIVITY_DAYS = 1;
+  const MAX_ACTIVITY_DAYS = 30;
+
+  const themes = [
+    { value: "system", label: "System" },
+    { value: "light", label: "Light" },
+    { value: "dark", label: "Dark" },
+  ] as const;
+
+  const theme = $derived(settings.value?.theme ?? "system");
+  const days = $derived(settings.value?.activityWindowDays ?? 2);
+
+  function onDaysChange(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    const raw = input.value.trim();
+    const n = Number(raw);
+    if (raw === "" || !Number.isFinite(n)) {
+      input.value = String(days);
+      return;
+    }
+    const clamped = Math.min(MAX_ACTIVITY_DAYS, Math.max(MIN_ACTIVITY_DAYS, Math.round(n)));
+    input.value = String(clamped);
+    void patchSettings({ activityWindowDays: clamped });
+  }
+</script>
+
+<div class="field">
+  <span class="k">Theme</span>
+  <span class="d">System follows macOS appearance</span>
+  <span class="v seg">
+    {#each themes as t (t.value)}
+      <button
+        type="button"
+        class:on={theme === t.value}
+        aria-pressed={theme === t.value}
+        onclick={() => void patchSettings({ theme: t.value })}>{t.label}</button>
+    {/each}
+  </span>
+</div>
+<div class="field">
+  <span class="k">Activity window</span>
+  <span class="d">A repo stays active this long after your last change or Git action</span>
+  <span class="v num">
+    <input
+      class="inp"
+      type="text"
+      inputmode="numeric"
+      aria-label="Activity window days"
+      value={days}
+      onchange={onDaysChange} />
+    days
+  </span>
+</div>
+
+<style>
+  .field { display: grid; grid-template-columns: 1fr auto; gap: 4px 14px; align-items: center; padding: 10px 0; }
+  .field + .field { border-top: 1px solid var(--border); }
+  .k { font-weight: 500; font-size: 12.5px; color: var(--text); }
+  .d { grid-column: 1; font-size: 11.5px; color: var(--muted); }
+  .v { grid-column: 2; grid-row: 1 / span 2; }
+  .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; }
+  .seg button { border: 0; background: transparent; color: var(--muted); padding: 4px 10px; font: inherit; font-size: 12.5px; cursor: pointer; }
+  .seg button.on { background: var(--blue); color: #fff; }
+  .num { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text); }
+  .inp { width: 52px; text-align: right; font: inherit; font-size: 12.5px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border-strong); background: var(--card); color: var(--text); }
+  .inp:focus { outline: 3px solid var(--blue-bg); border-color: var(--blue); }
+</style>

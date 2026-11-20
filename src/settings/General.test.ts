@@ -1,0 +1,45 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
+
+const patchSettings = vi.fn(async (_patch: unknown) => {});
+vi.mock("../lib/stores/settings.svelte", () => ({
+  settings: { value: { theme: "system", activityWindowDays: 2 } },
+  patchSettings: (p: unknown) => patchSettings(p),
+}));
+
+import General from "./General.svelte";
+
+beforeEach(() => patchSettings.mockClear());
+afterEach(cleanup);
+
+describe("General", () => {
+  it("theme_segment_patches_setting", async () => {
+    render(General);
+
+    await fireEvent.click(screen.getByRole("button", { name: "Dark" }));
+
+    expect(patchSettings).toHaveBeenCalledWith({ theme: "dark" });
+  });
+
+  it("activity_window_input_clamped", async () => {
+    render(General);
+    const input = screen.getByLabelText("Activity window days");
+
+    await fireEvent.change(input, { target: { value: "0" } });
+    expect(patchSettings).toHaveBeenLastCalledWith({ activityWindowDays: 1 });
+
+    await fireEvent.change(input, { target: { value: "45" } });
+    expect(patchSettings).toHaveBeenLastCalledWith({ activityWindowDays: 30 });
+  });
+
+  it("activity_window_input_ignores_non_numeric", async () => {
+    render(General);
+    const input = screen.getByLabelText("Activity window days") as HTMLInputElement;
+
+    await fireEvent.change(input, { target: { value: "" } });
+
+    expect(patchSettings).not.toHaveBeenCalled();
+    expect(input.value).toBe("2");
+  });
+});

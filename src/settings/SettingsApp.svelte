@@ -1,4 +1,6 @@
 <script lang="ts">
+  import General from "./General.svelte";
+
   // Section titles only; Spec 2 and later fill each section.
   const sections = ["General", "File groups", "Fetch & pull", "GitHub", "Tools"];
 </script>
@@ -7,6 +9,7 @@
   {#each sections as title (title)}
     <section>
       <h2>{title}</h2>
+      {#if title === "General"}<General />{/if}
     </section>
   {/each}
 </main>
