@@ -22,7 +22,7 @@ pub use runtime::{
     GitOutput, JobId, JobKind, JobPhase, QueryCtx, RepoHandle, RepoSnapshot, RepoStateError,
     RunError, RunOpts, ScanFn, SnapshotStatus, StartError, Tuning, Versioned,
 };
-pub use settings::{load_settings, update_settings, Settings, SettingsError, UiSettings};
+pub use settings::{load_settings, update_settings, Settings, SettingsError, Theme, UiSettings};
 pub use snapshot::{
     scan_repo, BaseInfo, BaseSource, Head, LocalBranch, Operation, RemoteBranch, RepoData,
     ScanError, Upstream, WorktreeCounts,

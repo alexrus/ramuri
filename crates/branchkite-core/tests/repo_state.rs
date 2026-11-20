@@ -90,3 +90,40 @@ fn error_message_does_not_say_settings() {
     let msg = err.to_string();
     assert!(!msg.to_lowercase().contains("settings"), "{msg}");
 }
+
+#[test]
+fn sidebar_defaults() {
+    let d = RepoState::default();
+    assert!(d.grouping);
+    assert!(!d.card_collapsed);
+    assert!(d.collapsed_folders.is_empty());
+    assert_eq!(d.manual_activated_at, None);
+    assert_eq!(d.manual_deactivated_at, None);
+
+    let dir = tempfile::tempdir().unwrap();
+    let id = RepoId(9);
+    let rdir = dir.path().join("repos/9");
+    std::fs::create_dir_all(&rdir).unwrap();
+    std::fs::write(
+        rdir.join("state.json"),
+        r#"{"schema":1,"data":{"baseOverride":"dev"}}"#,
+    )
+    .unwrap();
+    let s = load_repo_state(dir.path(), id);
+    assert_eq!(s.base_override.as_deref(), Some("dev"));
+    assert!(s.grouping);
+    assert!(!s.card_collapsed);
+    assert!(s.collapsed_folders.is_empty());
+
+    let next = update_repo_state(
+        dir.path(),
+        id,
+        &s,
+        json!({"manualActivatedAt": "2026-11-19T10:00:00Z"}),
+    )
+    .unwrap();
+    assert!(next.manual_activated_at.is_some());
+    let raw = std::fs::read_to_string(rdir.join("state.json")).unwrap();
+    assert!(raw.contains("2026-11-19T10:00:00Z"));
+    assert_eq!(load_repo_state(dir.path(), id), next);
+}

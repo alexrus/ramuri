@@ -8,6 +8,7 @@ use std::path::Path;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use crate::ids::RepoId;
 use crate::persist::{quarantine, read_json, write_json_atomic, LoadOutcome};
 
 /// File name of the settings file inside the persistence dir.
@@ -22,6 +23,13 @@ pub const SIDEBAR_WIDTH_MIN: u32 = 260;
 /// Largest allowed sidebar width in px.
 pub const SIDEBAR_WIDTH_MAX: u32 = 560;
 
+/// Default activity window in days.
+pub const ACTIVITY_WINDOW_DEFAULT: u32 = 2;
+/// Smallest allowed activity window in days.
+pub const ACTIVITY_WINDOW_MIN: u32 = 1;
+/// Largest allowed activity window in days.
+pub const ACTIVITY_WINDOW_MAX: u32 = 30;
+
 /// Errors from updating settings (also reused by per-repo state).
 #[derive(Debug, thiserror::Error)]
 pub enum SettingsError {
@@ -33,13 +41,53 @@ pub enum SettingsError {
     Io(#[from] io::Error),
 }
 
+/// Color theme preference. Unknown strings fall back to `System`.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
+pub enum Theme {
+    /// Follow the OS appearance.
+    #[default]
+    System,
+    /// Always light.
+    Light,
+    /// Always dark.
+    Dark,
+}
+
+impl<'de> Deserialize<'de> for Theme {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        Ok(match s.as_str() {
+            "light" => Theme::Light,
+            "dark" => Theme::Dark,
+            _ => Theme::System,
+        })
+    }
+}
+
 /// App-wide settings. Later specs add their own fields.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
 pub struct Settings {
     pub ui: UiSettings,
+    /// Days of recent activity that keep a repo active, clamped to `1..=30`.
+    pub activity_window_days: u32,
+    /// Color theme preference.
+    pub theme: Theme,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            ui: UiSettings::default(),
+            activity_window_days: ACTIVITY_WINDOW_DEFAULT,
+            theme: Theme::default(),
+        }
+    }
 }
 
 /// UI settings.
@@ -53,6 +101,10 @@ pub struct UiSettings {
     /// Last selection, stored opaquely; plan 1c owns its type.
     #[cfg_attr(feature = "ts", ts(type = "unknown | null"))]
     pub last_selection: Option<serde_json::Value>,
+    /// Manual repo order in the sidebar.
+    pub repo_order: Vec<RepoId>,
+    /// Whether the inactive repos section is collapsed.
+    pub inactive_collapsed: bool,
 }
 
 impl Default for UiSettings {
@@ -60,6 +112,8 @@ impl Default for UiSettings {
         Self {
             sidebar_width: SIDEBAR_WIDTH_DEFAULT,
             last_selection: None,
+            repo_order: Vec::new(),
+            inactive_collapsed: true,
         }
     }
 }
@@ -71,6 +125,9 @@ impl Settings {
             .ui
             .sidebar_width
             .clamp(SIDEBAR_WIDTH_MIN, SIDEBAR_WIDTH_MAX);
+        self.activity_window_days = self
+            .activity_window_days
+            .clamp(ACTIVITY_WINDOW_MIN, ACTIVITY_WINDOW_MAX);
         self
     }
 }

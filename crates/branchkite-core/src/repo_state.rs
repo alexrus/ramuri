@@ -20,7 +20,7 @@ pub const REPO_STATE_FILE: &str = "state.json";
 pub const REPO_STATE_SCHEMA: u32 = 1;
 
 /// Per-repo state. Later specs add their own fields.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
@@ -31,6 +31,34 @@ pub struct RepoState {
     #[serde(with = "time::serde::rfc3339::option")]
     #[cfg_attr(feature = "ts", ts(type = "string | null"))]
     pub watcher_activity_at: Option<OffsetDateTime>,
+    /// When the user manually marked the repo active.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[cfg_attr(feature = "ts", ts(type = "string | null"))]
+    pub manual_activated_at: Option<OffsetDateTime>,
+    /// When the user manually marked the repo inactive.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[cfg_attr(feature = "ts", ts(type = "string | null"))]
+    pub manual_deactivated_at: Option<OffsetDateTime>,
+    /// Whether the repo card is collapsed in the sidebar.
+    pub card_collapsed: bool,
+    /// Whether branches are grouped by folder prefix.
+    pub grouping: bool,
+    /// Folder groups the user collapsed.
+    pub collapsed_folders: Vec<String>,
+}
+
+impl Default for RepoState {
+    fn default() -> Self {
+        Self {
+            base_override: None,
+            watcher_activity_at: None,
+            manual_activated_at: None,
+            manual_deactivated_at: None,
+            card_collapsed: false,
+            grouping: true,
+            collapsed_folders: Vec::new(),
+        }
+    }
 }
 
 /// `repos/<id>/` inside `dir`: the per-repo dir for state and caches.

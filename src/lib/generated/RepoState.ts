@@ -11,4 +11,24 @@ baseOverride: string | null,
 /**
  * Last time the file watcher saw activity in this repo.
  */
-watcherActivityAt: string | null, };
+watcherActivityAt: string | null, 
+/**
+ * When the user manually marked the repo active.
+ */
+manualActivatedAt: string | null, 
+/**
+ * When the user manually marked the repo inactive.
+ */
+manualDeactivatedAt: string | null, 
+/**
+ * Whether the repo card is collapsed in the sidebar.
+ */
+cardCollapsed: boolean, 
+/**
+ * Whether branches are grouped by folder prefix.
+ */
+grouping: boolean, 
+/**
+ * Folder groups the user collapsed.
+ */
+collapsedFolders: Array<string>, };
