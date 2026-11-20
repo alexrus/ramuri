@@ -3,6 +3,7 @@
 pub mod activity;
 pub mod branch_ops;
 pub mod branch_view;
+pub mod diff;
 pub mod env;
 pub mod ids;
 pub mod persist;

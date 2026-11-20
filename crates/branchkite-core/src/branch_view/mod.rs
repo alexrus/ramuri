@@ -2,6 +2,7 @@
 //! behind the panel. Later tasks fill these modules in.
 
 pub mod api;
+pub mod diff_query;
 pub(crate) mod git;
 pub mod groups;
 
