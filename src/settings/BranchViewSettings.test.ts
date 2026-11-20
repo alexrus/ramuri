@@ -1,0 +1,179 @@
+// @vitest-environment jsdom
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+
+const h = vi.hoisted(() => ({
+  patchSettings: vi.fn(async (_patch: unknown) => {}),
+  detectGenerators: vi.fn(),
+  state: { value: null as any },
+}));
+vi.mock("../lib/stores/settings.svelte", () => ({
+  settings: {
+    get value() {
+      return h.state.value;
+    },
+  },
+  patchSettings: (p: unknown) => h.patchSettings(p),
+}));
+vi.mock("../lib/ipc", () => ({ detectGenerators: () => h.detectGenerators() }));
+
+import StagedPosition from "./StagedPosition.svelte";
+import FileGroups from "./FileGroups.svelte";
+import GeneratorTool from "./GeneratorTool.svelte";
+
+beforeAll(() => {
+  if (!("PointerEvent" in globalThis)) {
+    (globalThis as any).PointerEvent = class extends MouseEvent {
+      pointerId: number;
+      constructor(type: string, init: any = {}) {
+        super(type, init);
+        this.pointerId = init.pointerId ?? 1;
+      }
+    };
+  }
+});
+
+const baseSettings = () => ({
+  stagedPosition: "below",
+  fileGroupsCollapseThreshold: 10,
+  fileGroups: [
+    { name: "Tests", patterns: ["**/*.test.*", "e2e/**"] },
+    { name: "Docs", patterns: ["*.md"] },
+    { name: "Source", patterns: [] },
+  ],
+  generator: "claude",
+  generatorModel: { claude: "sonnet", codex: "gpt-5.3-codex" },
+});
+
+beforeEach(() => {
+  h.patchSettings.mockClear();
+  h.detectGenerators.mockReset();
+  h.detectGenerators.mockResolvedValue({ claude: "/bin/claude", codex: "/bin/codex" });
+  h.state.value = baseSettings();
+});
+afterEach(cleanup);
+
+describe("StagedPosition", () => {
+  it("staged_position_patches_setting", async () => {
+    render(StagedPosition);
+    await fireEvent.click(screen.getByRole("button", { name: "Above changes" }));
+    expect(h.patchSettings).toHaveBeenCalledWith({ stagedPosition: "above" });
+  });
+});
+
+describe("FileGroups", () => {
+  it("threshold_clamped_on_change", async () => {
+    render(FileGroups);
+    const input = screen.getByLabelText("Auto-collapse threshold");
+    await fireEvent.change(input, { target: { value: "0" } });
+    expect(h.patchSettings).toHaveBeenLastCalledWith({ fileGroupsCollapseThreshold: 1 });
+    await fireEvent.change(input, { target: { value: "5000" } });
+    expect(h.patchSettings).toHaveBeenLastCalledWith({ fileGroupsCollapseThreshold: 999 });
+  });
+
+  it("add_group_before_source", async () => {
+    render(FileGroups);
+    await fireEvent.click(screen.getByRole("button", { name: "Add group" }));
+    expect(h.patchSettings).toHaveBeenCalledWith({
+      fileGroups: [
+        baseSettings().fileGroups[0],
+        baseSettings().fileGroups[1],
+        { name: "New group", patterns: [] },
+        { name: "Source", patterns: [] },
+      ],
+    });
+  });
+
+  it("source_not_deletable_but_renamable", async () => {
+    render(FileGroups);
+    expect(screen.queryByRole("button", { name: "Delete group Source" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Delete group Docs" })).toBeTruthy();
+    await fireEvent.change(screen.getByLabelText("Group name Source"), {
+      target: { value: "Everything else" },
+    });
+    expect(h.patchSettings).toHaveBeenCalledWith({
+      fileGroups: [
+        baseSettings().fileGroups[0],
+        baseSettings().fileGroups[1],
+        { name: "Everything else", patterns: [] },
+      ],
+    });
+  });
+
+  it("reorder_patches_list", async () => {
+    const { container } = render(FileGroups);
+    const rows = container.querySelectorAll<HTMLElement>("[data-repo-id]");
+    expect(rows.length).toBe(2); // Source is not draggable
+    rows.forEach((r, i) => {
+      r.getBoundingClientRect = () =>
+        ({ top: i * 40, height: 40, bottom: (i + 1) * 40, left: 0, right: 100, width: 100 }) as DOMRect;
+    });
+    const ptr = (type: string, y: number) =>
+      new PointerEvent(type, { clientY: y, bubbles: true, button: 0 });
+    rows[0].dispatchEvent(ptr("pointerdown", 10));
+    window.dispatchEvent(ptr("pointermove", 100));
+    window.dispatchEvent(ptr("pointerup", 100));
+    const g = baseSettings().fileGroups;
+    expect(h.patchSettings).toHaveBeenCalledWith({ fileGroups: [g[1], g[0], g[2]] });
+  });
+
+  it("pattern_chip_add_remove", async () => {
+    render(FileGroups);
+    await fireEvent.click(screen.getByRole("button", { name: "Remove pattern e2e/** from Tests" }));
+    expect(h.patchSettings).toHaveBeenLastCalledWith({
+      fileGroups: [{ name: "Tests", patterns: ["**/*.test.*"] }, ...baseSettings().fileGroups.slice(1)],
+    });
+
+    const add = screen.getByLabelText("Add pattern to Docs");
+    await fireEvent.input(add, { target: { value: "docs/**" } });
+    await fireEvent.keyDown(add, { key: "Enter" });
+    expect(h.patchSettings).toHaveBeenLastCalledWith({
+      fileGroups: [
+        baseSettings().fileGroups[0],
+        { name: "Docs", patterns: ["*.md", "docs/**"] },
+        baseSettings().fileGroups[2],
+      ],
+    });
+  });
+
+  it("delete_group_patches_list", async () => {
+    render(FileGroups);
+    await fireEvent.click(screen.getByRole("button", { name: "Delete group Docs" }));
+    expect(h.patchSettings).toHaveBeenCalledWith({
+      fileGroups: [baseSettings().fileGroups[0], baseSettings().fileGroups[2]],
+    });
+  });
+});
+
+describe("GeneratorTool", () => {
+  it("missing_cli_option_disabled", async () => {
+    h.detectGenerators.mockResolvedValue({ claude: "/bin/claude", codex: null });
+    render(GeneratorTool);
+    await waitFor(() => expect(screen.getByText("Not found on PATH")).toBeTruthy());
+    expect((screen.getByRole("radio", { name: "Codex CLI" }) as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByRole("radio", { name: "Claude CLI" }) as HTMLInputElement).disabled).toBe(false);
+    expect(screen.getByText("Found at /bin/claude")).toBeTruthy();
+    await fireEvent.click(screen.getByRole("radio", { name: "None" }));
+    expect(h.patchSettings).toHaveBeenCalledWith({ generator: "none" });
+  });
+
+  it("model_field_per_cli_hidden_for_none", async () => {
+    render(GeneratorTool);
+    const model = () => screen.queryByLabelText("Model") as HTMLInputElement | null;
+    expect(model()!.value).toBe("sonnet");
+    await fireEvent.change(model()!, { target: { value: "opus" } });
+    expect(h.patchSettings).toHaveBeenLastCalledWith({ generatorModel: { claude: "opus" } });
+
+    cleanup();
+    h.state.value = { ...baseSettings(), generator: "codex" };
+    render(GeneratorTool);
+    await waitFor(() => expect(model()!.value).toBe("gpt-5.3-codex"));
+    await fireEvent.change(model()!, { target: { value: "gpt-5.2-codex" } });
+    expect(h.patchSettings).toHaveBeenLastCalledWith({ generatorModel: { codex: "gpt-5.2-codex" } });
+
+    cleanup();
+    h.state.value = { ...baseSettings(), generator: "none" };
+    render(GeneratorTool);
+    expect(model()).toBeNull();
+  });
+});

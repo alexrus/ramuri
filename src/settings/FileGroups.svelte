@@ -1,0 +1,161 @@
+<script lang="ts">
+  import { patchSettings, settings } from "../lib/stores/settings.svelte";
+  import { dragReorder } from "../lib/sidebar/dragReorder";
+  import type { FileGroup } from "../lib/generated/FileGroup";
+
+  // Mirrors the Rust bounds for `fileGroupsCollapseThreshold`.
+  const MIN_THRESHOLD = 1;
+  const MAX_THRESHOLD = 999;
+
+  const threshold = $derived(settings.value?.fileGroupsCollapseThreshold ?? 10);
+  const groups = $derived<FileGroup[]>(settings.value?.fileGroups ?? []);
+  // The last group (`Source`) is the catch-all: renamable, never draggable or deletable.
+  const lastIndex = $derived(groups.length - 1);
+  const drafts = $state<Record<number, string>>({});
+
+  function save(next: FileGroup[]) {
+    void patchSettings({ fileGroups: next });
+  }
+
+  function onThresholdChange(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    const raw = input.value.trim();
+    const n = Number(raw);
+    if (raw === "" || !Number.isFinite(n)) {
+      input.value = String(threshold);
+      return;
+    }
+    const clamped = Math.min(MAX_THRESHOLD, Math.max(MIN_THRESHOLD, Math.round(n)));
+    input.value = String(clamped);
+    void patchSettings({ fileGroupsCollapseThreshold: clamped });
+  }
+
+  function rename(i: number, e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    const name = input.value.trim();
+    if (name === "") {
+      input.value = groups[i].name;
+      return;
+    }
+    save(groups.map((g, j) => (j === i ? { ...g, name } : g)));
+  }
+
+  function removePattern(i: number, p: number) {
+    save(groups.map((g, j) => (j === i ? { ...g, patterns: g.patterns.filter((_, k) => k !== p) } : g)));
+  }
+
+  function addPattern(i: number) {
+    const value = (drafts[i] ?? "").trim();
+    drafts[i] = "";
+    if (value === "") return;
+    save(groups.map((g, j) => (j === i ? { ...g, patterns: [...g.patterns, value] } : g)));
+  }
+
+  function deleteGroup(i: number) {
+    save(groups.filter((_, j) => j !== i));
+  }
+
+  function addGroup() {
+    const next = [...groups];
+    next.splice(Math.max(0, lastIndex), 0, { name: "New group", patterns: [] });
+    save(next);
+  }
+
+  function onDrop(moved: number, k: number) {
+    const rest = groups.filter((_, j) => j !== moved);
+    rest.splice(k, 0, groups[moved]);
+    save(rest);
+  }
+
+  // Ids are indexes of the draggable groups (everything but the catch-all).
+  const dragIds = () => groups.slice(0, Math.max(0, lastIndex)).map((_, i) => i);
+</script>
+
+<div class="field">
+  <span class="k">Auto-collapse</span>
+  <span class="d">Groups with more than this many files start collapsed in Changes and Staged</span>
+  <span class="v num">
+    <input
+      class="inp"
+      type="text"
+      inputmode="numeric"
+      aria-label="Auto-collapse threshold"
+      value={threshold}
+      onchange={onThresholdChange} />
+    files
+  </span>
+</div>
+
+<div class="grps" use:dragReorder={{ ids: dragIds, onDrop }}>
+  {#each groups as g, i (i)}
+    {@const locked = i === lastIndex}
+    <div class="grp" class:locked data-repo-id={locked ? undefined : i}>
+      <span class="grip" title={locked ? "Always last" : "Drag to reorder"}>{locked ? "⏤" : "⠿"}</span>
+      <input
+        class="inp g-name"
+        aria-label={`Group name ${g.name}`}
+        value={g.name}
+        spellcheck="false"
+        onchange={(e) => rename(i, e)} />
+      {#if locked}
+        <span class="chips muted">Files matching no group · always last</span>
+        <span></span>
+      {:else}
+        <span class="chips">
+          {#each g.patterns as p, pi (pi)}
+            <span class="chip mono">{p}<button
+                type="button"
+                data-no-drag
+                aria-label={`Remove pattern ${p} from ${g.name}`}
+                onclick={() => removePattern(i, pi)}>×</button></span>
+          {/each}
+          <input
+            class="chip-add mono"
+            placeholder="+ pattern"
+            spellcheck="false"
+            aria-label={`Add pattern to ${g.name}`}
+            bind:value={drafts[i]}
+            onkeydown={(e) => e.key === "Enter" && addPattern(i)}
+            onblur={() => addPattern(i)} />
+        </span>
+        <button
+          type="button"
+          class="g-del"
+          data-no-drag
+          title="Delete group"
+          aria-label={`Delete group ${g.name}`}
+          onclick={() => deleteGroup(i)}>×</button>
+      {/if}
+    </div>
+  {/each}
+</div>
+<div class="grps-f"><button type="button" class="btn" onclick={addGroup}>Add group</button></div>
+
+<style>
+  .field { display: grid; grid-template-columns: 1fr auto; gap: 4px 14px; align-items: center; padding: 10px 0; }
+  .k { font-weight: 500; font-size: 12.5px; color: var(--text); }
+  .d { grid-column: 1; font-size: 11.5px; color: var(--muted); }
+  .v { grid-column: 2; grid-row: 1 / span 2; }
+  .num { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text); }
+  .inp { font: inherit; font-size: 12.5px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border-strong); background: var(--card); color: var(--text); }
+  .num .inp { width: 52px; text-align: right; }
+  .inp:focus { outline: 3px solid var(--blue-bg); border-color: var(--blue); }
+  .grps { position: relative; border-top: 1px solid var(--border); padding: 6px 8px; display: flex; flex-direction: column; gap: 2px; }
+  .grp { display: grid; grid-template-columns: 18px 120px 1fr 24px; gap: 8px; align-items: start; padding: 6px; border-radius: 7px; }
+  .grp:hover { background: var(--card-hover); }
+  .grip { color: var(--faint); cursor: grab; padding-top: 5px; font-size: 12px; user-select: none; }
+  .grp.locked .grip { cursor: default; }
+  .g-name { width: 100%; box-sizing: border-box; }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; padding-top: 2px; font-size: 12px; }
+  .chips.muted { color: var(--muted); }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .chip { font-size: 11.5px; padding: 2px 4px 2px 7px; border-radius: 5px; background: var(--blue-bg); color: var(--text); display: inline-flex; gap: 4px; align-items: center; }
+  .chip button { border: 0; background: transparent; color: var(--muted); cursor: pointer; padding: 0 2px; font: inherit; }
+  .chip button:hover { color: var(--red); }
+  .chip-add { width: 90px; font-size: 11.5px; border: 1px dashed var(--border-strong); border-radius: 5px; padding: 2px 6px; background: transparent; color: var(--text); }
+  .chip-add:focus { outline: none; border-style: solid; border-color: var(--blue); }
+  .g-del { border: 0; background: transparent; margin-top: 2px; color: var(--faint); cursor: pointer; font: inherit; }
+  .g-del:hover { color: var(--red); }
+  .grps-f { padding: 4px 14px 12px; }
+  .btn { font: inherit; font-size: 12px; padding: 3px 10px; border-radius: 6px; border: 1px solid var(--border-strong); background: var(--card); color: var(--text); cursor: pointer; }
+</style>

@@ -1,5 +1,8 @@
 <script lang="ts">
   import General from "./General.svelte";
+  import StagedPosition from "./StagedPosition.svelte";
+  import FileGroups from "./FileGroups.svelte";
+  import GeneratorTool from "./GeneratorTool.svelte";
 
   // Section titles only; Spec 2 and later fill each section.
   const sections = ["General", "File groups", "Fetch & pull", "GitHub", "Tools"];
@@ -9,7 +12,14 @@
   {#each sections as title (title)}
     <section>
       <h2>{title}</h2>
-      {#if title === "General"}<General />{/if}
+      {#if title === "General"}
+        <General />
+        <StagedPosition />
+      {:else if title === "File groups"}
+        <FileGroups />
+      {:else if title === "Tools"}
+        <GeneratorTool />
+      {/if}
     </section>
   {/each}
 </main>
