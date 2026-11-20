@@ -6,6 +6,10 @@
   import { initSettings, settings } from "./lib/stores/settings.svelte";
   import { initSnapshots } from "./lib/stores/snapshots.svelte";
   import { initSelection } from "./lib/stores/selection.svelte";
+  import { initActivity } from "./lib/stores/activity.svelte";
+  import { initRepoStates } from "./lib/stores/repoStates.svelte";
+  import { initJobs } from "./lib/stores/jobs.svelte";
+  import { initTerminals } from "./lib/stores/terminals.svelte";
 
   let fatal = $state<string | null>(null);
 
@@ -17,6 +21,7 @@
       await initSettings();
       await initSnapshots();
       await initSelection(settings.value?.ui.lastSelection ?? null);
+      await Promise.all([initActivity(), initRepoStates(), initJobs(), initTerminals()]);
     })();
   });
 </script>

@@ -10,7 +10,15 @@ export const settings = {
   },
 };
 
-export async function initSettings(): Promise<Settings> {
+let initPromise: Promise<Settings> | null = null;
+
+/** Idempotent: every caller shares one listener and one fetch. */
+export function initSettings(): Promise<Settings> {
+  initPromise ??= load();
+  return initPromise;
+}
+
+async function load(): Promise<Settings> {
   await on("settings-changed", (s) => {
     eventCount++;
     current = s;

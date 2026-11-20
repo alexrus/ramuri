@@ -38,7 +38,8 @@ export function parseSelection(raw: unknown): Selection {
 
 /**
  * Fallback rules: removed repo -> none; terminal -> repo; branch missing from a
- * snapshot that has data -> repo; a snapshot without data keeps the selection.
+ * snapshot that has data -> repo (the `HEAD` sentinel lives while detached, an
+ * unborn branch while it is `head`); a snapshot without data keeps the selection.
  * `repos` is only used to detect removal.
  */
 export function resolveSelection(
@@ -59,8 +60,14 @@ export function narrowSelection(sel: Selection, snaps: Map<RepoId, RepoSnapshot>
   if (sel.kind === "terminal") return { kind: "repo", repoId: sel.repoId };
   if (sel.kind === "branch") {
     const data = snaps.get(sel.repoId)?.data;
-    if (data && !data.localBranches.some((b) => b.name === sel.name)) {
-      return { kind: "repo", repoId: sel.repoId };
+    if (data) {
+      // "HEAD" is the detached row; an unborn branch is not in `localBranches` yet.
+      const kept =
+        sel.name === "HEAD"
+          ? data.head.kind === "detached"
+          : data.localBranches.some((b) => b.name === sel.name) ||
+            (data.head.kind === "unborn" && data.head.name === sel.name);
+      if (!kept) return { kind: "repo", repoId: sel.repoId };
     }
   }
   return sel;

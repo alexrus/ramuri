@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { RepoInfo } from "../generated/RepoInfo";
+import { narrowSelection } from "./selection-logic";
 
 const handlers = new Map<string, (e: { payload: unknown }) => void>();
 let resolveList: (v: RepoInfo[]) => void = () => {};
@@ -61,5 +62,36 @@ describe("selection store", () => {
     expect(last[1]).toEqual({ selection: { kind: "repo", repoId: 99 }, repoId: 99 });
     handlers.get("repos-changed")!({ payload: [repo(1)] });
     expect(selection.value).toEqual({ kind: "none" });
+  });
+});
+
+describe("narrowSelection head rules", () => {
+  const snapWith = (head: unknown, names: string[] = []) =>
+    new Map([
+      [
+        1,
+        {
+          repoId: 1,
+          data: { head, localBranches: names.map((name) => ({ name })) },
+        },
+      ],
+    ]) as never;
+
+  it("head_sentinel_kept_while_detached", () => {
+    const sel = { kind: "branch", repoId: 1, name: "HEAD" } as const;
+    expect(narrowSelection(sel, snapWith({ kind: "detached", sha: "abc" }))).toEqual(sel);
+  });
+
+  it("head_sentinel_falls_back_when_attached", () => {
+    const sel = { kind: "branch", repoId: 1, name: "HEAD" } as const;
+    expect(narrowSelection(sel, snapWith({ kind: "branch", name: "main" }, ["main"]))).toEqual({
+      kind: "repo",
+      repoId: 1,
+    });
+  });
+
+  it("unborn_branch_selection_kept", () => {
+    const sel = { kind: "branch", repoId: 1, name: "main" } as const;
+    expect(narrowSelection(sel, snapWith({ kind: "unborn", name: "main" }))).toEqual(sel);
   });
 });

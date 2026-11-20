@@ -10,7 +10,10 @@ function snap(repoId: number, version: number, branches: string[] | null = null)
   const data =
     branches === null
       ? null
-      : ({ localBranches: branches.map((name) => ({ name })) } as unknown as RepoData);
+      : ({
+          head: { kind: "branch", name: branches[0] ?? "main" },
+          localBranches: branches.map((name) => ({ name })),
+        } as unknown as RepoData);
   return { repoId, version, status: { kind: "fresh" }, scanning: false, data, scannedAt: null };
 }
 

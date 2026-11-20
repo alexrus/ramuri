@@ -4,6 +4,13 @@ import { open } from "@tauri-apps/plugin-dialog";
 import type { AddResult } from "./generated/AddResult";
 import type { GitJobEvent } from "./generated/GitJobEvent";
 import type { JobId } from "./generated/JobId";
+import type { NameCheck } from "./generated/NameCheck";
+import type { RepoActivityEntry } from "./generated/RepoActivityEntry";
+import type { RepoPrState } from "./generated/RepoPrState";
+import type { SwitchMode } from "./generated/SwitchMode";
+import type { TerminalList } from "./generated/TerminalList";
+import type { WorktreeFiles } from "./generated/WorktreeFiles";
+import type { GitHubRepoStatus } from "./stores/github.svelte";
 import type { RepoId } from "./generated/RepoId";
 import type { RepoInfo } from "./generated/RepoInfo";
 import type { RepoSnapshot } from "./generated/RepoSnapshot";
@@ -19,6 +26,9 @@ export interface EventMap {
   "repo-state-changed": { repoId: RepoId; state: RepoState };
   "repos-added": AddResult;
   "repos-changed": RepoInfo[];
+  "repo-activity": RepoActivityEntry;
+  "terminals-changed": TerminalList;
+  "github-status": GitHubRepoStatus;
   "fatal-error": { message: string };
 }
 
@@ -45,6 +55,27 @@ export const setSelection = (selection: Selection) =>
   invoke<void>("set_selection", { selection, repoId: selectionRepoId(selection) });
 export const cancelGitJob = (repoId: RepoId, jobId: JobId) =>
   invoke<void>("cancel_git_job", { repoId, jobId });
+export const getActivity = () => invoke<RepoActivityEntry[]>("get_activity");
+export const activateRepo = (repoId: RepoId) => invoke<RepoState>("activate_repo", { repoId });
+export const deactivateRepo = (repoId: RepoId) => invoke<RepoState>("deactivate_repo", { repoId });
+export const rescanRepo = (repoId: RepoId) => invoke<void>("rescan_repo", { repoId });
+export const getWorktreeFiles = (repoId: RepoId) =>
+  invoke<{ version: number } & WorktreeFiles>("get_worktree_files", { repoId });
+export const checkBranchName = (repoId: RepoId, name: string) =>
+  invoke<NameCheck>("check_branch_name", { repoId, name });
+/** Rejects with a `SwitchError` object (tagged by `kind`). */
+export const switchBranch = (repoId: RepoId, name: string, mode: SwitchMode) =>
+  invoke<void>("switch_branch", { repoId, name, mode });
+/** Rejects with a `SwitchError` object (tagged by `kind`). */
+export const createBranch = (
+  repoId: RepoId,
+  name: string,
+  from: string | null,
+  mode: SwitchMode,
+) => invoke<void>("create_branch", { repoId, name, from, mode });
+export const listTerminals = () => invoke<TerminalList>("list_terminals");
+export const closeTerminals = (repoId: RepoId) => invoke<void>("close_terminals", { repoId });
+export const getGithubStatuses = () => invoke<RepoPrState[]>("get_github_statuses");
 export const getFatal = () => invoke<string | null>("get_fatal");
 export const openSettings = () => invoke<void>("open_settings");
 

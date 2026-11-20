@@ -5,7 +5,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use branchkite_core::{
-    AddResult, Core, JobId, RepoId, RepoInfo, RepoSnapshot, RepoState, Settings,
+    AddResult, Core, JobId, NameCheck, RepoActivityEntry, RepoId, RepoInfo, RepoPrState,
+    RepoSnapshot, RepoState, Settings, SwitchError, SwitchMode, TerminalList, Versioned,
+    WorktreeFiles,
 };
 use serde_json::{json, Value};
 use tauri::{AppHandle, Runtime, State};
@@ -126,6 +128,123 @@ pub async fn cancel_git_job(
             .map_err(|e| e.to_string())
     })
     .await
+}
+
+/// Every repo's activity (for a window that just opened).
+#[tauri::command]
+pub async fn get_activity(state: State<'_, AppState>) -> Result<Vec<RepoActivityEntry>, String> {
+    with_core(&state, |core| Ok(core.get_activity())).await
+}
+
+#[tauri::command]
+pub async fn activate_repo(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+) -> Result<RepoState, String> {
+    with_core(&state, move |core| {
+        core.activate_repo(repo_id).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+/// Closes the repo's terminals, then marks it deactivated.
+#[tauri::command]
+pub async fn deactivate_repo(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+) -> Result<RepoState, String> {
+    with_core(&state, move |core| {
+        core.deactivate_repo(repo_id).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn rescan_repo(state: State<'_, AppState>, repo_id: RepoId) -> Result<(), String> {
+    with_core(&state, move |core| {
+        core.rescan_repo(repo_id).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn get_worktree_files(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+) -> Result<Versioned<WorktreeFiles>, String> {
+    with_core(&state, move |core| {
+        core.get_worktree_files(repo_id).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn check_branch_name(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+    name: String,
+) -> Result<NameCheck, String> {
+    with_core(&state, move |core| {
+        core.check_branch_name(repo_id, &name)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+/// The error is the tagged [`SwitchError`] object, not a string.
+#[tauri::command]
+pub async fn switch_branch(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+    name: String,
+    mode: SwitchMode,
+) -> Result<(), SwitchError> {
+    let core = state.core().await.map_err(git_error)?;
+    tauri::async_runtime::spawn_blocking(move || core.switch_branch(repo_id, &name, mode))
+        .await
+        .map_err(|e| git_error(e.to_string()))?
+}
+
+/// The error is the tagged [`SwitchError`] object, not a string.
+#[tauri::command]
+pub async fn create_branch(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+    name: String,
+    from: Option<String>,
+    mode: SwitchMode,
+) -> Result<(), SwitchError> {
+    let core = state.core().await.map_err(git_error)?;
+    tauri::async_runtime::spawn_blocking(move || core.create_branch(repo_id, &name, from, mode))
+        .await
+        .map_err(|e| git_error(e.to_string()))?
+}
+
+/// A failure outside Git itself (no core, join error) as a `SwitchError`.
+fn git_error(stderr: String) -> SwitchError {
+    SwitchError::Git {
+        stderr,
+        stashed: None,
+    }
+}
+
+#[tauri::command]
+pub async fn list_terminals(state: State<'_, AppState>) -> Result<TerminalList, String> {
+    with_core(&state, |core| Ok(core.list_terminals())).await
+}
+
+#[tauri::command]
+pub async fn close_terminals(state: State<'_, AppState>, repo_id: RepoId) -> Result<(), String> {
+    with_core(&state, move |core| {
+        core.close_terminals(repo_id);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn get_github_statuses(state: State<'_, AppState>) -> Result<Vec<RepoPrState>, String> {
+    with_core(&state, |core| Ok(core.get_github_statuses())).await
 }
 
 /// The startup failure message, or `None` once the core runs. Waits for
