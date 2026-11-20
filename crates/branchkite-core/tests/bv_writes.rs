@@ -477,3 +477,23 @@ fn git_output_serializes_camel_case_strings() {
     let refused = RunError::Refused("Conflicted files can't be discarded".into());
     assert_eq!(refused.to_string(), "Conflicted files can't be discarded");
 }
+
+#[test]
+fn discard_trash_metadata_error_is_reported() {
+    let repo = new_repo();
+    repo.write("seed.txt", "s\n");
+    repo.commit("initial");
+    repo.write("d/x.txt", "new\n");
+    repo.git(&["add", "d/x.txt"]);
+    // `d` becomes a regular file: reading `d/x.txt` fails with ENOTDIR, not NotFound.
+    fs::remove_dir_all(repo.path().join("d")).unwrap();
+    repo.write("d", "file\n");
+    let f = open(&repo);
+    let got = f
+        .core
+        .discard(f.id, "d/x.txt".into(), None, DiscardSide::Staged);
+    assert!(matches!(got, Err(RunError::Local(_))), "{got:?}");
+    assert!(f.trash.calls.lock().unwrap().is_empty());
+    assert_eq!(read(&repo, "d"), "file\n");
+    f.shutdown();
+}

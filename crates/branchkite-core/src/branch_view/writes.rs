@@ -12,8 +12,7 @@ use std::io;
 
 use serde::{Deserialize, Serialize};
 
-use crate::runtime::core::TrashFn;
-use crate::runtime::{GitOutput, JobKind, QueryCtx, RepoHandle, RunError, RunOpts};
+use crate::runtime::{GitOutput, JobKind, QueryCtx, RepoHandle, RunError, RunOpts, TrashFn};
 
 use super::git;
 
@@ -169,14 +168,16 @@ async fn restore_from_head(h: &RepoHandle, path: String) -> Result<GitOutput, Ru
 }
 
 /// Moves `root/path` to the Trash as a queued local write. A file already
-/// gone (e.g. added, then deleted from the work tree) is not an error.
+/// gone (e.g. added, then deleted from the work tree) is not an error; any
+/// other metadata error is (`RunError::Local`).
 async fn to_trash(h: &RepoHandle, path: String, trash: TrashFn) -> Result<GitOutput, RunError> {
     h.run_local(move |root| {
         let file = root.join(&path);
-        if file.symlink_metadata().is_err() {
-            return Ok(());
+        match file.symlink_metadata() {
+            Ok(_) => trash(&file),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e),
         }
-        trash(&file)
     })
     .await?;
     Ok(GitOutput {
