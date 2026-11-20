@@ -5,14 +5,26 @@
   import TwoPane from "./lib/layout/TwoPane.svelte";
   import { getFatal, on } from "./lib/ipc";
   import { initSettings, settings } from "./lib/stores/settings.svelte";
-  import { initSnapshots } from "./lib/stores/snapshots.svelte";
-  import { initSelection } from "./lib/stores/selection.svelte";
+  import { initSnapshots, snapshots } from "./lib/stores/snapshots.svelte";
+  import { initSelection, selection } from "./lib/stores/selection.svelte";
   import { initActivity } from "./lib/stores/activity.svelte";
   import { initRepoStates } from "./lib/stores/repoStates.svelte";
   import { initJobs } from "./lib/stores/jobs.svelte";
   import { initTerminals } from "./lib/stores/terminals.svelte";
+  import { newBranch } from "./lib/sidebar/newBranchState.svelte";
+  import { isNewBranchShortcut, isTypingElsewhere, newBranchShortcutTarget } from "./lib/sidebar/switchFlow";
 
   let fatal = $state<string | null>(null);
+
+  function onKeydown(e: KeyboardEvent) {
+    if (!isNewBranchShortcut(e)) return;
+    if (isTypingElsewhere(document.activeElement)) return;
+    const sel = selection.value;
+    const t = newBranchShortcutTarget(sel, sel.kind === "none" ? null : snapshots.get(sel.repoId)?.data);
+    if (!t) return;
+    e.preventDefault();
+    newBranch.open(t.repoId, t.from);
+  }
 
   onMount(() => {
     void (async () => {
@@ -26,6 +38,8 @@
     })();
   });
 </script>
+
+<svelte:window onkeydown={onKeydown} />
 
 {#if fatal}
   <FatalError message={fatal} />

@@ -5,6 +5,7 @@
   import { patchRepoState, repoStates } from "../stores/repoStates.svelte";
   import { select, selection } from "../stores/selection.svelte";
   import { snapshots } from "../stores/snapshots.svelte";
+  import { jobs } from "../stores/jobs.svelte";
   import { terminalsFor } from "../stores/terminals.svelte";
   import { allBranchesCount, inProgressRows } from "./inProgress";
   import { cardRows } from "./cardRows";
@@ -12,6 +13,12 @@
   import BranchRow from "./BranchRow.svelte";
   import TerminalRow from "./TerminalRow.svelte";
   import InProgress from "./InProgress.svelte";
+  import SwitchDialog from "./SwitchDialog.svelte";
+  import NewBranchField from "./NewBranchField.svelte";
+  import BranchMenu from "./BranchMenu.svelte";
+  import { branchMenuItems, type MenuItem } from "./menu";
+  import { newBranch } from "./newBranchState.svelte";
+  import { confirmSwitch, startCreate, startSwitch, type SwitchRequest, type SwitchUi } from "./switchFlow";
 
   let { repo, onDeactivate }: { repo: RepoInfo; onDeactivate: () => void } = $props();
 
@@ -45,6 +52,48 @@
   };
 
   const selectBranch = (name: string) => void select({ kind: "branch", repoId: repo.id, name });
+  const busy = $derived(jobs.busy(repo.id));
+
+  let dialog = $state<SwitchRequest | null>(null);
+  const ui: SwitchUi = {
+    open: (req) => (dialog = req),
+    close: () => (dialog = null),
+  };
+  let menu = $state<{ name: string; x: number; y: number } | null>(null);
+  const activeName = $derived(rows?.active.selectName ?? null);
+  const fieldOpen = $derived(newBranch.value?.repoId === repo.id);
+
+  const openSwitch = (name: string) => {
+    if (name === activeName || busy || data?.operation.kind !== "none") return;
+    void startSwitch(repo.id, name, data, ui);
+  };
+  const openMenu = (name: string, e: MouseEvent) => {
+    e.preventDefault();
+    menu = { name, x: e.clientX, y: e.clientY };
+  };
+  const menuItems = (name: string) =>
+    branchMenuItems({
+      name,
+      isActive: name === activeName,
+      isBase: name === rows?.base?.name,
+      ahead: counts(name).ahead,
+      operationBusy: (data?.operation.kind ?? "none") !== "none",
+      pr: branchGitHub(repo.id, name),
+      activeName: activeName ?? undefined,
+    });
+  const pickMenu = (name: string, id: MenuItem["id"]) => {
+    if (id === "switch") openSwitch(name);
+    else if (id === "newBranch") {
+      if (name === activeName && !rows?.active.canNewBranch) return;
+      newBranch.open(repo.id, name === activeName ? null : name);
+    } else if (id === "copyName") void navigator.clipboard?.writeText(name);
+  };
+  const submitNew = async (name: string) => {
+    const from = newBranch.value?.from ?? null;
+    newBranch.close();
+    await startCreate(repo.id, name, from, data, ui);
+  };
+
   const toggleFolder = (prefix: string) => {
     const cur = rs.collapsedFolders;
     const next = cur.includes(prefix) ? cur.filter((p) => p !== prefix) : [...cur, prefix];
@@ -52,7 +101,7 @@
   };
 </script>
 
-<div class="card" class:collapsed={rs.cardCollapsed} data-repo-id={repo.id}>
+<div class="card" class:busy class:collapsed={rs.cardCollapsed} data-repo-id={repo.id}>
   <CardHeader
     name={repo.name}
     collapsed={rs.cardCollapsed}
@@ -73,6 +122,8 @@
         behind={rows.base.behind}
         selected={selectedBranch === rows.base.name}
         onSelect={() => selectBranch(rows.base!.name)}
+        onOpen={() => openSwitch(rows.base!.name)}
+        onContextMenu={(e) => openMenu(rows.base!.name, e)}
       />
     {/if}
     <BranchRow
@@ -87,7 +138,33 @@
       checks={branchGitHub(repo.id, rows.active.selectName)?.checks ?? "none"}
       selected={selectedBranch === rows.active.selectName}
       onSelect={() => selectBranch(rows.active.selectName)}
-    />
+      onContextMenu={(e) => openMenu(rows.active.selectName, e)}
+    >
+      {#snippet trailing()}
+        {#if rows.active.canNewBranch}
+          <button
+            class="newb-btn"
+            data-no-drag
+            aria-label="New branch"
+            title="New branch"
+            onclick={(e) => {
+              e.stopPropagation();
+              newBranch.open(repo.id, null);
+            }}
+            ><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14" /><path d="M5 12h14" /></svg></button
+          >
+        {/if}
+      {/snippet}
+    </BranchRow>
+    {#if fieldOpen}
+      <NewBranchField
+        repoId={repo.id}
+        {data}
+        from={newBranch.value?.from ?? null}
+        onSubmit={(n) => void submitNew(n)}
+        onCancel={() => newBranch.close()}
+      />
+    {/if}
     {#if !rs.cardCollapsed}
       {#each terminals as t (t.id)}
         <TerminalRow
@@ -107,6 +184,8 @@
           onToggleGrouping={() => void patchRepoState(repo.id, { grouping: !rs.grouping })}
           onToggleFolder={toggleFolder}
           onSelectBranch={selectBranch}
+          onOpenBranch={openSwitch}
+          onBranchMenu={openMenu}
           onMore={() => (expanded = true)}
         />
       {/if}
@@ -130,10 +209,61 @@
       {/if}
     {/if}
   {/if}
+  {#if busy}<div class="busy-bar" role="status" aria-label="Git operation running"></div>{/if}
+  {#if menu}
+    {@const m = menu}
+    <BranchMenu
+      title={m.name}
+      items={menuItems(m.name)}
+      x={m.x}
+      y={m.y}
+      onPick={(id) => pickMenu(m.name, id)}
+      onClose={() => (menu = null)}
+    />
+  {/if}
+  {#if dialog}
+    <SwitchDialog
+      req={dialog}
+      onCancel={() => (dialog = null)}
+      onConfirm={(mode) => dialog && void confirmSwitch(dialog, mode, ui)}
+    />
+  {/if}
 </div>
 
 <style>
+  .card.busy {
+    opacity: 0.85;
+  }
+  .busy-bar {
+    height: 2px;
+    margin-top: 6px;
+    border-radius: 1px;
+    background: var(--blue);
+    animation: busy 1.1s ease-in-out infinite;
+  }
+  @keyframes busy {
+    50% {
+      opacity: 0.25;
+    }
+  }
+  .newb-btn {
+    display: inline-grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: none;
+    border-radius: 5px;
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .newb-btn:hover {
+    background: var(--card-hover);
+    color: var(--text);
+  }
   .card {
+    position: relative;
     background: var(--card);
     border: 1px solid var(--border);
     border-radius: 9px;

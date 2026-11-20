@@ -34,6 +34,8 @@ vi.mock("../stores/repoStates.svelte", () => ({
 vi.mock("../stores/terminals.svelte", () => ({
   terminalsFor: () => h.terminals,
 }));
+vi.mock("../stores/jobs.svelte", () => ({ jobs: { busy: () => false } }));
+vi.mock("../ipc", () => ({}));
 vi.mock("../stores/github.svelte", () => ({
   branchGitHub: () => null,
 }));

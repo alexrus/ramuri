@@ -15,6 +15,8 @@
     onToggleGrouping,
     onToggleFolder,
     onSelectBranch,
+    onOpenBranch,
+    onBranchMenu,
     onMore,
   }: {
     repoId: RepoId;
@@ -26,6 +28,8 @@
     onToggleGrouping: () => void;
     onToggleFolder: (prefix: string) => void;
     onSelectBranch: (name: string) => void;
+    onOpenBranch?: (name: string) => void;
+    onBranchMenu?: (name: string, e: MouseEvent) => void;
     onMore: () => void;
   } = $props();
 
@@ -71,6 +75,8 @@
         behind={c.behind}
         checks={row.checks}
         onSelect={() => onSelectBranch(row.branch.name)}
+        onOpen={() => onOpenBranch?.(row.branch.name)}
+        onContextMenu={(e) => onBranchMenu?.(row.branch.name, e)}
       />
     {/if}
   {/each}
