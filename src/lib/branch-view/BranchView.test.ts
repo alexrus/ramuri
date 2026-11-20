@@ -20,7 +20,7 @@ vi.mock("../stores/selection.svelte", () => ({
 }));
 
 import BranchView from "./BranchView.svelte";
-import { branchView, openBranch } from "../stores/branchView.svelte";
+import { branchView, loadMoreHistory, openBranch, setTab } from "../stores/branchView.svelte";
 
 const data = (over: any = {}): any => ({
   head: { kind: "branch", name: "feat" },
@@ -99,5 +99,89 @@ describe("BranchView", () => {
     await waitFor(() => expect(branchView.files).toHaveLength(0));
     expect(screen.queryByRole("alert")).toBeNull();
     expect(ipc.getWorktreeFiles).toHaveBeenCalledTimes(3);
+  });
+
+  const paged = (sha: string, next: string | null) => ({
+    version: 1,
+    groups: [{ kind: "notPushed", total: 3, commits: [{ sha }] }],
+    nextCursor: next,
+  });
+  const fire = () => h.subs.forEach((f) => f());
+
+  it("load_more_ignored_while_in_flight", async () => {
+    setSnap(data());
+    ipc.getBranchHistory.mockResolvedValueOnce(paged("p1", "c1"));
+    openBranch(1, "a");
+    await waitFor(() => expect(branchView.history?.nextCursor).toBe("c1"));
+    ipc.getBranchHistory.mockClear();
+    ipc.getBranchHistory.mockReturnValue(new Promise(() => {}));
+    void loadMoreHistory();
+    void loadMoreHistory();
+    expect(ipc.getBranchHistory).toHaveBeenCalledTimes(1);
+  });
+
+  it("load_more_noop_without_cursor", async () => {
+    setSnap(data());
+    ipc.getBranchHistory.mockResolvedValueOnce(paged("p1", null));
+    openBranch(1, "a");
+    await waitFor(() => expect(branchView.history).not.toBeNull());
+    ipc.getBranchHistory.mockClear();
+    await loadMoreHistory();
+    expect(ipc.getBranchHistory).not.toHaveBeenCalled();
+  });
+
+  it("load_more_reply_for_previous_branch_dropped", async () => {
+    setSnap(data());
+    ipc.getBranchHistory.mockResolvedValueOnce(paged("a1", "c1"));
+    openBranch(1, "a");
+    await waitFor(() => expect(branchView.history?.nextCursor).toBe("c1"));
+    let resolvePage: (v: any) => void = () => {};
+    ipc.getBranchHistory.mockReturnValueOnce(new Promise((r) => (resolvePage = r)));
+    const p = loadMoreHistory();
+    ipc.getBranchHistory.mockResolvedValueOnce(paged("b1", null));
+    openBranch(1, "b");
+    await waitFor(() => expect(branchView.history?.groups[0].commits[0].sha).toBe("b1"));
+    resolvePage(paged("a-page2", null));
+    await p;
+    expect(branchView.history?.groups[0].commits.map((c: any) => c.sha)).toEqual(["b1"]);
+  });
+
+  it("load_more_works_after_history_key_change_mid_page", async () => {
+    setSnap(data());
+    ipc.getBranchHistory.mockResolvedValueOnce(paged("p1", "c1"));
+    openBranch(1, "a");
+    await waitFor(() => expect(branchView.history?.nextCursor).toBe("c1"));
+    ipc.getBranchHistory.mockReturnValueOnce(new Promise(() => {}));
+    void loadMoreHistory();
+    const d = data();
+    d.localBranches[1].tipSha = "a2";
+    setSnap(d, 2);
+    ipc.getBranchHistory.mockResolvedValueOnce({ ...paged("p1-new", "c1"), version: 2 });
+    fire();
+    await waitFor(() => expect(branchView.history?.groups[0].commits[0].sha).toBe("p1-new"));
+    ipc.getBranchHistory.mockClear();
+    ipc.getBranchHistory.mockResolvedValueOnce(paged("p2", null));
+    await loadMoreHistory();
+    expect(ipc.getBranchHistory).toHaveBeenCalledTimes(1);
+  });
+
+  it("default_tab_rechosen_when_snapshot_arrives_late", async () => {
+    h.snap = undefined;
+    ipc.getBranchHistory.mockClear();
+    openBranch(1, "feat");
+    expect(ipc.getBranchHistory).not.toHaveBeenCalled();
+    setSnap(data({ worktree: { changedPaths: 2 } }));
+    fire();
+    await waitFor(() => expect(branchView.tab).toBe("changes"));
+    expect(ipc.getWorktreeFiles).toHaveBeenCalled();
+  });
+
+  it("hand_picked_tab_kept_when_snapshot_arrives_late", async () => {
+    h.snap = undefined;
+    openBranch(1, "feat");
+    setTab("history");
+    setSnap(data({ worktree: { changedPaths: 2 } }));
+    fire();
+    expect(branchView.tab).toBe("history");
   });
 });

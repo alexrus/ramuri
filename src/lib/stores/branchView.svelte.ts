@@ -22,6 +22,8 @@ let loadedHistoryKey: string | null = null;
 let historyGen = 0;
 let pageLoading = false;
 let subscribed = false;
+// True until a snapshot with data picked the default tab (or the user picked one).
+let pendingDefault = false;
 
 export const branchView = {
   get tab() {
@@ -81,6 +83,7 @@ async function loadHistory() {
   const d = data();
   const hKey = d ? historyKey(d, name) : "";
   const gen = ++historyGen;
+  pageLoading = false;
   loadedHistoryKey = hKey;
   loadingHistory = true;
   try {
@@ -105,6 +108,13 @@ function onSnapshot() {
   seenVersion = snap.version;
   const d = snap.data;
   if (!d) return;
+  if (pendingDefault) {
+    pendingDefault = false;
+    tab = defaultTab(d, cur.name);
+    if (tab === "changes") void loadFiles();
+    else void loadHistory();
+    return;
+  }
   if (isCheckedOut(d, cur.name)) {
     if (tab === "changes") void loadFiles();
   } else if (tab === "changes") {
@@ -121,6 +131,7 @@ export function openBranch(repoId: RepoId, name: string): void {
   cur = { repoId, name };
   branchKey = `${repoId}:${name}`;
   const d = data();
+  pendingDefault = !d;
   tab = d ? defaultTab(d, name) : "history";
   files = null;
   history = null;
@@ -134,12 +145,15 @@ export function openBranch(repoId: RepoId, name: string): void {
   seenVersion = snapshots.get(repoId)?.version ?? -1;
   pageLoading = false;
   historyGen++;
+  if (pendingDefault) return;
   if (tab === "changes") void loadFiles();
   else void loadHistory();
 }
 
 export function setTab(next: Tab): void {
-  if (!cur || next === tab) return;
+  if (!cur) return;
+  pendingDefault = false;
+  if (next === tab) return;
   tab = next;
   if (next === "changes") {
     if (checkedOut()) void loadFiles();
