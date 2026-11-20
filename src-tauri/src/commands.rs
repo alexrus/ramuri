@@ -138,7 +138,7 @@ pub async fn get_fatal(state: State<'_, AppState>) -> Result<Option<String>, Str
     })
 }
 
-/// Focuses the Settings window, or opens it (same as ⌘, in the app menu).
+/// Focuses the Settings window, or opens it (same as "Settings…" in the app menu).
 #[tauri::command]
 pub async fn open_settings<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
     crate::windows::open_settings(&app)

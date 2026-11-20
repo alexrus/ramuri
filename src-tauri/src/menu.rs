@@ -1,5 +1,5 @@
 //! The macOS app menu: the standard app / Edit / View / Window submenus, plus
-//! "Settings…" (⌘,) in the app submenu.
+//! "Settings…" in the app submenu (no keyboard shortcut, by user decision).
 
 use tauri::menu::{AboutMetadata, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Runtime};
@@ -18,7 +18,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         version: Some(pkg.version.to_string()),
         ..Default::default()
     };
-    let settings = MenuItem::with_id(app, SETTINGS_ID, "Settings…", true, Some("CmdOrCtrl+,"))?;
+    let settings = MenuItem::with_id(app, SETTINGS_ID, "Settings…", true, None::<&str>)?;
 
     let app_menu = Submenu::with_items(
         app,
