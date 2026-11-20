@@ -23,6 +23,7 @@
 
 use std::ffi::OsString;
 use std::future::Future;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -47,7 +48,7 @@ use crate::runtime::limiter::{ScanLimiter, ScanPermit};
 use crate::runtime::query::{QueryCtx, QueryInputs, QueryJob, Versioned};
 use crate::runtime::runner::{
     next_job_id, GitOutput, JobCtx, RunError, RunOpts, WriteEvent, WriteLocks, WriteQueue,
-    WriteRequest,
+    WriteRequest, WriteWork,
 };
 use crate::runtime::tuning::Tuning;
 use crate::runtime::watch::{
@@ -245,7 +246,7 @@ impl RepoHandle {
         let (reply, rx) = oneshot::channel();
         self.send(ActorMsg::RunGit(WriteRequest {
             id,
-            args,
+            work: WriteWork::Git(args),
             opts,
             reply,
         }));
@@ -253,6 +254,26 @@ impl RepoHandle {
             id,
             async move { rx.await.unwrap_or(Err(RunError::RepoRemoved)) },
         )
+    }
+
+    /// Queues a local (non-git) write in this repo's FIFO: `f` gets the
+    /// work-tree root and runs on the blocking pool where git would run. It
+    /// emits no `GitJob` events and cannot be cancelled; like a git write it
+    /// is followed by the settle window and one post-write scan.
+    /// `RunError::Local` when `f` fails, `RunError::RepoRemoved` when the
+    /// actor stopped first.
+    pub fn run_local(
+        &self,
+        f: impl FnOnce(&Path) -> io::Result<()> + Send + 'static,
+    ) -> impl Future<Output = Result<(), RunError>> + Send + 'static {
+        let (reply, rx) = oneshot::channel();
+        self.send(ActorMsg::RunGit(WriteRequest {
+            id: next_job_id(),
+            work: WriteWork::Local(Box::new(f)),
+            opts: RunOpts::default(),
+            reply,
+        }));
+        async move { rx.await.unwrap_or(Err(RunError::RepoRemoved)).map(|_| ()) }
     }
 
     /// Cancels `job` if it is this repo's running job. Queued and unknown

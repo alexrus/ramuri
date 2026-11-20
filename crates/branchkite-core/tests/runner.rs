@@ -596,3 +596,80 @@ fn unread_stdin_does_not_raise_sigpipe() {
     ok(&rt.block_on(fut).unwrap());
     rt.block_on(handle.shutdown());
 }
+
+#[test]
+fn run_local_runs_in_queue_and_scans() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let repo = repo_with_commit();
+    let data = tempfile::tempdir().unwrap();
+    let sink = Arc::new(TimedSink::default());
+    let id = RepoId(30);
+    let handle = spawn(&ctx(data.path(), &sink), repo.path(), id);
+    settled(&sink, id);
+
+    let (a, o) = slow_commit();
+    let (job, git) = handle.run_git(a, o);
+    let ran: Arc<Mutex<Option<(Instant, std::path::PathBuf)>>> = Arc::default();
+    let local = handle.run_local({
+        let ran = ran.clone();
+        move |root| {
+            fs::write(root.join("local.txt"), "x\n")?;
+            *ran.lock().unwrap() = Some((Instant::now(), root.to_path_buf()));
+            Ok(())
+        }
+    });
+    let (g, l) = rt.block_on(async { tokio::join!(git, local) });
+    ok(&g.unwrap());
+    l.unwrap();
+    let (ran_at, root) = ran.lock().unwrap().clone().expect("local job ran");
+    assert_eq!(root, repo.path());
+    assert!(repo.path().join("local.txt").exists());
+    assert!(
+        sink.finished_at(job) <= ran_at,
+        "local job ran before the queued git write ended"
+    );
+    std::thread::sleep(AFTER_WRITE);
+
+    let events = sink.events();
+    let git_jobs: Vec<JobId> = events
+        .iter()
+        .filter_map(|(_, e)| match e {
+            CoreEvent::GitJob(j) => Some(j.job_id),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        git_jobs.iter().all(|j| *j == job),
+        "the local job emitted git job events: {git_jobs:?}"
+    );
+    let after_local = events
+        .iter()
+        .filter(|(t, e)| {
+            *t >= ran_at && matches!(e, CoreEvent::RepoSnapshot(s) if s.repo_id == id && s.scanning)
+        })
+        .count();
+    assert_eq!(
+        after_local, 1,
+        "expected exactly one scan after the local job"
+    );
+    rt.block_on(handle.shutdown());
+}
+
+#[test]
+fn run_local_error_maps_to_local() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let repo = repo_with_commit();
+    let data = tempfile::tempdir().unwrap();
+    let sink = Arc::new(TimedSink::default());
+    let handle = spawn(&ctx(data.path(), &sink), repo.path(), RepoId(31));
+    let err = rt
+        .block_on(handle.run_local(|_| Err(std::io::Error::other("boom"))))
+        .unwrap_err();
+    assert!(
+        matches!(err, branchkite_core::RunError::Local(ref e) if e.to_string() == "boom"),
+        "{err:?}"
+    );
+    rt.block_on(handle.shutdown());
+}

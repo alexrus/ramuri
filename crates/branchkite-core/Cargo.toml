@@ -16,6 +16,7 @@ tempfile = "3"
 thiserror = "2"
 ts-rs = { version = "12", optional = true }
 time = { version = "0.3", features = ["serde-well-known"] }
+trash = "5.4.0"
 tokio = { version = "1", features = ["rt-multi-thread", "time", "process", "sync", "macros", "io-util"] }
 
 [features]

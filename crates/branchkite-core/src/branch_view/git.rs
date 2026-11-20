@@ -58,3 +58,17 @@ pub(crate) fn head_exists(ctx: &QueryCtx) -> io::Result<bool> {
         .status()?;
     Ok(status.success())
 }
+
+/// Whether `HEAD` has `path` (false on an unborn branch). `path` is read as
+/// a tree path (`HEAD:<path>`), not a pathspec.
+pub(crate) fn in_head(ctx: &QueryCtx, path: &str) -> io::Result<bool> {
+    let status = ctx
+        .env
+        .git_read(ctx.root)
+        .args(["cat-file", "-e"])
+        .arg(format!("HEAD:{path}"))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()?;
+    Ok(status.success())
+}

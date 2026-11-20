@@ -21,6 +21,7 @@ use std::time::Duration;
 
 use nix::sys::signal::{killpg, Signal};
 use nix::unistd::Pid;
+use serde::Serialize;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, Command};
 use tokio::sync::{oneshot, OwnedMutexGuard};
@@ -56,15 +57,27 @@ impl Default for RunOpts {
     }
 }
 
-/// Result of a job that ran.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Result of a job that ran. On the wire stdout / stderr are lossy UTF-8
+/// strings.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
 pub struct GitOutput {
     /// `None` when the process was killed by a signal.
     pub exit_code: Option<i32>,
+    #[serde(serialize_with = "lossy_utf8")]
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub stdout: Vec<u8>,
+    #[serde(serialize_with = "lossy_utf8")]
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub stderr: Vec<u8>,
     pub cancelled: bool,
     pub timed_out: bool,
+}
+
+fn lossy_utf8<S: serde::Serializer>(bytes: &[u8], s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_str(&String::from_utf8_lossy(bytes))
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -78,6 +91,12 @@ pub enum RunError {
     /// actor keeps running.
     #[error("query panicked: {0}")]
     QueryPanicked(String),
+    /// The write was refused before it ran; the text is shown as-is.
+    #[error("{0}")]
+    Refused(String),
+    /// A local (non-git) write failed, e.g. moving a file to the Trash.
+    #[error("file operation failed: {0}")]
+    Local(#[source] io::Error),
 }
 
 /// Job ids are unique across all repos within a run.
@@ -113,11 +132,31 @@ fn lock_key(root: &Path) -> PathBuf {
         .unwrap_or_else(|| root.to_path_buf())
 }
 
-/// One queued `run_git` call.
+/// A local (non-git) write: gets the work-tree root, runs on the blocking pool.
+pub(crate) type LocalFn = Box<dyn FnOnce(&Path) -> io::Result<()> + Send>;
+
+/// What a queued write runs.
+pub(crate) enum WriteWork {
+    /// `git <args>`.
+    Git(Vec<OsString>),
+    /// A local job: no `GitJob` events, cancel is a no-op.
+    Local(LocalFn),
+}
+
+impl std::fmt::Debug for WriteWork {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            WriteWork::Git(args) => f.debug_tuple("Git").field(args).finish(),
+            WriteWork::Local(_) => f.write_str("Local"),
+        }
+    }
+}
+
+/// One queued `run_git` / `run_local` call.
 #[derive(Debug)]
 pub(crate) struct WriteRequest {
     pub id: JobId,
-    pub args: Vec<OsString>,
+    pub work: WriteWork,
     pub opts: RunOpts,
     pub reply: oneshot::Sender<Result<GitOutput, RunError>>,
 }
@@ -286,7 +325,7 @@ impl WriteQueue {
 
     /// Cancels `job` if it is the running job (git spawned, `Started`
     /// emitted). Queued jobs (including a head still waiting for its lock or
-    /// for a scan) and unknown ids are a no-op.
+    /// for a scan), local jobs and unknown ids are a no-op.
     pub fn cancel(&mut self, job: JobId) {
         if let Stage::Running {
             id,
@@ -352,7 +391,11 @@ async fn run_job(
     spawned: Arc<AtomicBool>,
     guard: OwnedMutexGuard<()>,
 ) {
-    let result = execute(&ctx, req.id, req.args, req.opts, cancel, &spawned).await;
+    let result = match req.work {
+        WriteWork::Git(args) => execute(&ctx, req.id, args, req.opts, cancel, &spawned).await,
+        // Never marked spawned, so cancel stays a no-op for it.
+        WriteWork::Local(f) => run_local_fn(&ctx.root, f).await,
+    };
     drop(guard);
     let _ = req.reply.send(result);
 }
@@ -478,6 +521,21 @@ async fn execute(
         cancelled,
         timed_out,
     })
+}
+
+/// Runs a local job on the blocking pool. Success looks like a git exit 0.
+async fn run_local_fn(root: &Path, f: LocalFn) -> Result<GitOutput, RunError> {
+    let root = root.to_path_buf();
+    match tokio::task::spawn_blocking(move || f(&root)).await {
+        Ok(Ok(())) => Ok(GitOutput {
+            exit_code: Some(0),
+            ..GitOutput::default()
+        }),
+        Ok(Err(e)) => Err(RunError::Local(e)),
+        Err(join) => Err(RunError::Local(io::Error::other(format!(
+            "local job failed: {join}"
+        )))),
+    }
 }
 
 /// Writes to `pipe` fail with EPIPE instead of raising SIGPIPE, whose

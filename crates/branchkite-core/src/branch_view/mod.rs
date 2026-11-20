@@ -5,5 +5,6 @@ pub mod api;
 pub mod diff_query;
 pub(crate) mod git;
 pub mod groups;
+pub mod writes;
 
 pub use groups::FileGroupMatcher;

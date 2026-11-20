@@ -18,6 +18,7 @@
 //! repos whose root vanished without the watcher reporting it.
 
 use std::collections::BTreeMap;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -61,6 +62,9 @@ const WAKE_CHANNEL_CAPACITY: usize = 16;
 /// Wall clock used by the wake detector.
 pub type WallClock = Arc<dyn Fn() -> SystemTime + Send + Sync>;
 
+/// Moves a file to the Trash (branch-view discard). Tests inject a recording one.
+pub type TrashFn = Arc<dyn Fn(&Path) -> io::Result<()> + Send + Sync>;
+
 /// Knobs for [`Core::start_with`]; `Default` is what [`Core::start`] uses.
 #[derive(Clone)]
 pub struct CoreOptions {
@@ -76,6 +80,8 @@ pub struct CoreOptions {
     pub terminals: Arc<dyn TerminalProvider>,
     /// Defaults to [`NoPrStatus`] until Spec 5.
     pub pr_status: Arc<dyn PrStatusProvider>,
+    /// Defaults to the macOS Trash ([`trash::delete`]).
+    pub trash: TrashFn,
 }
 
 impl Default for CoreOptions {
@@ -87,6 +93,7 @@ impl Default for CoreOptions {
             clock: Arc::new(SystemClock),
             terminals: Arc::new(NoTerminals),
             pr_status: Arc::new(NoPrStatus),
+            trash: Arc::new(|path: &Path| trash::delete(path).map_err(io::Error::other)),
         }
     }
 }
@@ -131,6 +138,7 @@ struct Inner {
     clock: Arc<dyn Clock>,
     terminals: Arc<dyn TerminalProvider>,
     pr_status: Arc<dyn PrStatusProvider>,
+    trash: TrashFn,
     /// Set by `shutdown`: no actor starts after it.
     closed: AtomicBool,
 }
@@ -233,6 +241,7 @@ impl Core {
             clock: options.clock,
             terminals: options.terminals,
             pr_status: options.pr_status,
+            trash: options.trash,
             closed: AtomicBool::new(false),
         });
 
@@ -455,6 +464,11 @@ impl Core {
     #[allow(dead_code)]
     pub(crate) fn env(&self) -> &crate::env::ProcEnv {
         &self.inner.ctx.env
+    }
+
+    /// Moves a file to the Trash (injected through [`CoreOptions::trash`]).
+    pub(crate) fn trash(&self) -> TrashFn {
+        self.inner.trash.clone()
     }
 
     /// A copy of the current settings.
