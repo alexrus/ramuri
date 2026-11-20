@@ -114,6 +114,56 @@ pub enum JobPhase {
     },
 }
 
+/// One commit message generation (spec 3: Generator). `Started` comes
+/// first, then exactly one `Finished` / `Failed`; a precondition failure
+/// (`NotFound`, `AlreadyRunning`) emits only `Failed`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
+pub struct GeneratorJobEvent {
+    pub job_id: JobId,
+    pub repo_id: RepoId,
+    pub phase: GenPhase,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
+pub enum GenPhase {
+    Started,
+    /// The cleaned message; replaces the message field.
+    Finished {
+        message: String,
+    },
+    Failed {
+        #[serde(rename = "failKind")]
+        kind: GenFailKind,
+        /// The last 4 KB of the CLI's stderr (lossy UTF-8); may be empty.
+        stderr: String,
+    },
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
+pub enum GenFailKind {
+    /// The CLI exited non-zero (or was killed by a signal it did not get from us).
+    Exit,
+    /// Killed after the generator timeout.
+    Timeout,
+    /// The CLI succeeded but printed no message.
+    Empty,
+    /// No generator is set, or its CLI cannot be found / started.
+    NotFound,
+    /// The repo already runs a generation.
+    AlreadyRunning,
+    /// Cancelled by the user.
+    Cancelled,
+}
+
 /// Everything the core tells the app.
 ///
 /// Adjacently tagged (`{ "kind": …, "payload": … }`): internal tagging cannot carry
@@ -123,6 +173,7 @@ pub enum JobPhase {
 pub enum CoreEvent {
     RepoSnapshot(RepoSnapshot),
     GitJob(GitJobEvent),
+    GeneratorJob(GeneratorJobEvent),
     SettingsChanged(Settings),
     #[serde(rename_all = "camelCase")]
     RepoStateChanged {
@@ -163,6 +214,26 @@ mod tests {
                 phase: JobPhase::Finished {
                     exit_code: Some(0),
                     cancelled: false,
+                },
+            }),
+            CoreEvent::GeneratorJob(GeneratorJobEvent {
+                job_id: JobId(6),
+                repo_id: RepoId(2),
+                phase: GenPhase::Started,
+            }),
+            CoreEvent::GeneratorJob(GeneratorJobEvent {
+                job_id: JobId(6),
+                repo_id: RepoId(2),
+                phase: GenPhase::Finished {
+                    message: "feat: x".into(),
+                },
+            }),
+            CoreEvent::GeneratorJob(GeneratorJobEvent {
+                job_id: JobId(7),
+                repo_id: RepoId(2),
+                phase: GenPhase::Failed {
+                    kind: GenFailKind::AlreadyRunning,
+                    stderr: String::new(),
                 },
             }),
             CoreEvent::SettingsChanged(Settings::default()),
@@ -211,6 +282,21 @@ mod tests {
         assert_eq!(
             v,
             json!({"kind": "finished", "exitCode": null, "cancelled": true})
+        );
+
+        let v = serde_json::to_value(CoreEvent::GeneratorJob(GeneratorJobEvent {
+            job_id: JobId(7),
+            repo_id: RepoId(2),
+            phase: GenPhase::Failed {
+                kind: GenFailKind::NotFound,
+                stderr: "x".into(),
+            },
+        }))
+        .unwrap();
+        assert_eq!(
+            v,
+            json!({"kind": "generatorJob", "payload": {"jobId": 7, "repoId": 2,
+                "phase": {"kind": "failed", "failKind": "notFound", "stderr": "x"}}})
         );
     }
 }

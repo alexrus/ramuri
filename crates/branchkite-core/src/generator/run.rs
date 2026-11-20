@@ -1,0 +1,395 @@
+//! Runs a generator CLI as a cancellable per-repo job, outside the write
+//! queue (spec 3: Generator).
+//!
+//! The prompt goes to the CLI's stdin (never into a shell string), written
+//! from its own task while stdout and stderr drain, so a prompt or answer
+//! larger than a pipe buffer cannot deadlock. The CLI leads its own session
+//! like the runner's git children: cancel and timeout signal the whole group
+//! (SIGTERM, then SIGKILL after the grace period). One generation per repo.
+
+use std::collections::HashMap;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::process::{Child, Command};
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
+
+use crate::env::ProcEnv;
+use crate::generator::prompt::clean_output;
+use crate::ids::RepoId;
+use crate::runtime::events::{
+    CoreEvent, EventSink, GenFailKind, GenPhase, GeneratorJobEvent, JobId,
+};
+use crate::runtime::runner::{kill_group, next_job_id, no_sigpipe};
+use crate::settings::CommitGenerator;
+
+/// Bytes of stderr kept for `Failed`.
+const STDERR_TAIL: usize = 4 * 1024;
+
+/// One generator CLI to run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cli {
+    pub kind: CommitGenerator,
+    pub path: PathBuf,
+    /// Passed as `--model` / `-m` unless blank.
+    pub model: String,
+}
+
+/// The CLI's arguments; the prompt itself comes on stdin.
+///
+/// Claude: `-p --no-session-persistence --strict-mcp-config [--model <m>]
+/// --tools ""` (`--tools` last: it takes several values). Codex: `exec
+/// --sandbox read-only --skip-git-repo-check --ephemeral --color never -o
+/// <out_file> [-m <m>] -`. `CommitGenerator::None` has none.
+pub fn cli_args(cli: &Cli, out_file: &Path) -> Vec<OsString> {
+    let model = cli.model.trim();
+    let mut args: Vec<OsString> = Vec::new();
+    let mut push = |a: &str| args.push(a.into());
+    match cli.kind {
+        CommitGenerator::None => {}
+        CommitGenerator::Claude => {
+            push("-p");
+            push("--no-session-persistence");
+            push("--strict-mcp-config");
+            if !model.is_empty() {
+                push("--model");
+                push(model);
+            }
+            push("--tools");
+            push("");
+        }
+        CommitGenerator::Codex => {
+            for a in [
+                "exec",
+                "--sandbox",
+                "read-only",
+                "--skip-git-repo-check",
+                "--ephemeral",
+                "--color",
+                "never",
+                "-o",
+            ] {
+                push(a);
+            }
+            args.push(out_file.as_os_str().to_owned());
+            if !model.is_empty() {
+                args.push("-m".into());
+                args.push(model.into());
+            }
+            args.push("-".into());
+        }
+    }
+    args
+}
+
+/// The running generation of each repo, with the sender that cancels it.
+#[derive(Debug, Default)]
+pub struct GenRegistry {
+    jobs: Mutex<HashMap<RepoId, (JobId, oneshot::Sender<()>)>>,
+}
+
+impl GenRegistry {
+    /// Cancels the generation with this id (SIGTERM to its group, SIGKILL
+    /// after the grace period; it ends with `Failed { Cancelled }`). Its repo
+    /// may start a new generation at once. Unknown id: no-op.
+    pub fn cancel(&self, job: JobId) {
+        let tx = {
+            let mut jobs = self.lock();
+            let repo = jobs
+                .iter()
+                .find(|(_, (id, _))| *id == job)
+                .map(|(repo, _)| *repo);
+            repo.and_then(|r| jobs.remove(&r)).map(|(_, tx)| tx)
+        };
+        if let Some(tx) = tx {
+            let _ = tx.send(());
+        }
+    }
+
+    /// Cancels every running generation (core shutdown).
+    pub fn cancel_all(&self) {
+        let jobs: Vec<_> = self.lock().drain().collect();
+        for (_, (_, tx)) in jobs {
+            let _ = tx.send(());
+        }
+    }
+
+    /// Registers `job` for `repo`; false when the repo already runs one.
+    fn claim(&self, repo: RepoId, job: JobId, cancel: oneshot::Sender<()>) -> bool {
+        let mut jobs = self.lock();
+        if jobs.contains_key(&repo) {
+            return false;
+        }
+        jobs.insert(repo, (job, cancel));
+        true
+    }
+
+    /// Frees the repo's slot if `job` still holds it (a cancel freed it already).
+    fn release(&self, repo: RepoId, job: JobId) {
+        let mut jobs = self.lock();
+        if jobs.get(&repo).is_some_and(|(id, _)| *id == job) {
+            jobs.remove(&repo);
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, HashMap<RepoId, (JobId, oneshot::Sender<()>)>> {
+        self.jobs.lock().unwrap_or_else(|p| p.into_inner())
+    }
+}
+
+/// Emits the `GeneratorJob` events of one job.
+#[derive(Clone)]
+struct Emitter {
+    sink: Arc<dyn EventSink>,
+    job_id: JobId,
+    repo_id: RepoId,
+}
+
+impl Emitter {
+    fn emit(&self, phase: GenPhase) {
+        self.sink.emit(CoreEvent::GeneratorJob(GeneratorJobEvent {
+            job_id: self.job_id,
+            repo_id: self.repo_id,
+            phase,
+        }));
+    }
+
+    fn failed(&self, kind: GenFailKind, stderr: String) {
+        self.emit(GenPhase::Failed { kind, stderr });
+    }
+}
+
+/// Starts `cli` in `root` with `prompt` on stdin and returns the job id at
+/// once; the outcome comes as `GeneratorJob` events: `Started`, then one
+/// `Finished { message }` / `Failed`. When the repo already runs a
+/// generation (`AlreadyRunning`) or the CLI cannot be started (`NotFound`)
+/// only `Failed` is emitted. Must be called within a tokio runtime context.
+#[allow(clippy::too_many_arguments)]
+pub fn start(
+    reg: &Arc<GenRegistry>,
+    sink: Arc<dyn EventSink>,
+    env: &ProcEnv,
+    root: &Path,
+    repo_id: RepoId,
+    cli: Cli,
+    prompt: String,
+    timeout: Duration,
+    grace: Duration,
+) -> JobId {
+    let job_id = next_job_id();
+    let emitter = Emitter {
+        sink,
+        job_id,
+        repo_id,
+    };
+    let (cancel_tx, cancel_rx) = oneshot::channel();
+    if !reg.claim(repo_id, job_id, cancel_tx) {
+        emitter.failed(GenFailKind::AlreadyRunning, String::new());
+        return job_id;
+    }
+    let spawned = spawn_cli(env, root, &cli);
+    let (child, out_file) = match spawned {
+        Ok(spawned) => spawned,
+        Err(err) => {
+            reg.release(repo_id, job_id);
+            emitter.failed(GenFailKind::NotFound, err.to_string());
+            return job_id;
+        }
+    };
+    emitter.emit(GenPhase::Started);
+    tokio::spawn(supervise(Job {
+        reg: reg.clone(),
+        emitter,
+        child,
+        prompt,
+        out_file,
+        cancel: cancel_rx,
+        timeout,
+        grace,
+    }));
+    job_id
+}
+
+/// Spawns the CLI as the leader of a new session (its own process group).
+/// Codex also gets a temp file for `-o`, deleted when dropped.
+fn spawn_cli(
+    env: &ProcEnv,
+    root: &Path,
+    cli: &Cli,
+) -> std::io::Result<(Child, Option<tempfile::NamedTempFile>)> {
+    let out_file = match cli.kind {
+        CommitGenerator::Codex => Some(
+            tempfile::Builder::new()
+                .prefix("branchkite-gen-")
+                .suffix(".txt")
+                .tempfile()?,
+        ),
+        _ => None,
+    };
+    let out_path = out_file.as_ref().map_or(Path::new(""), |f| f.path());
+    let mut cmd = Command::new(&cli.path);
+    cmd.args(cli_args(cli, out_path))
+        .current_dir(root)
+        .env("PATH", &env.path)
+        // Inherited repo overrides would point the CLI's git reads elsewhere.
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    // As the runner's git: a new session, so cancel reaches the CLI's
+    // children through `killpg` and nothing can open `/dev/tty`.
+    // SAFETY: `setsid` is async-signal-safe and touches no parent state.
+    unsafe {
+        cmd.pre_exec(|| {
+            nix::unistd::setsid().map_err(std::io::Error::from)?;
+            Ok(())
+        });
+    }
+    Ok((cmd.spawn()?, out_file))
+}
+
+struct Job {
+    reg: Arc<GenRegistry>,
+    emitter: Emitter,
+    child: Child,
+    prompt: String,
+    out_file: Option<tempfile::NamedTempFile>,
+    cancel: oneshot::Receiver<()>,
+    timeout: Duration,
+    grace: Duration,
+}
+
+enum End {
+    Exited,
+    Cancelled,
+    TimedOut,
+}
+
+/// Feeds stdin, drains stdout / stderr, waits for the CLI (or kills it on
+/// cancel / timeout) and emits the outcome.
+async fn supervise(mut job: Job) {
+    let pgid = job.child.id();
+    if let Some(mut stdin) = job.child.stdin.take() {
+        no_sigpipe(&stdin);
+        let prompt = std::mem::take(&mut job.prompt);
+        tokio::spawn(async move {
+            // EPIPE: the CLI exited or closed stdin early; its exit tells
+            // the outcome. Dropping `stdin` closes it.
+            let _ = stdin.write_all(prompt.as_bytes()).await;
+        });
+    }
+    let stdout_buf = Arc::new(Mutex::new(Vec::new()));
+    let stderr_buf = Arc::new(Mutex::new(Vec::new()));
+    let readers: Vec<JoinHandle<()>> = [
+        job.child
+            .stdout
+            .take()
+            .map(|p| tokio::spawn(drain(p, stdout_buf.clone(), None))),
+        job.child
+            .stderr
+            .take()
+            .map(|p| tokio::spawn(drain(p, stderr_buf.clone(), Some(STDERR_TAIL)))),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+
+    // A dropped sender (registry gone) also cancels.
+    let (status, end) = tokio::select! {
+        status = job.child.wait() => (status, End::Exited),
+        _ = &mut job.cancel => {
+            (kill_group(&mut job.child, pgid, job.grace).await, End::Cancelled)
+        }
+        () = tokio::time::sleep(job.timeout) => {
+            (kill_group(&mut job.child, pgid, job.grace).await, End::TimedOut)
+        }
+    };
+    // Only a stray child that left the group can keep a pipe open past the
+    // CLI's exit, so the drain is bounded.
+    for reader in readers {
+        let abort = reader.abort_handle();
+        if tokio::time::timeout(job.grace, reader).await.is_err() {
+            abort.abort();
+        }
+    }
+    let stdout = take(&stdout_buf);
+    let stderr = take(&stderr_buf);
+    let stderr = String::from_utf8_lossy(tail(&stderr, STDERR_TAIL)).into_owned();
+
+    let phase = match end {
+        End::Cancelled => GenPhase::Failed {
+            kind: GenFailKind::Cancelled,
+            stderr,
+        },
+        End::TimedOut => GenPhase::Failed {
+            kind: GenFailKind::Timeout,
+            stderr,
+        },
+        End::Exited if status.as_ref().is_ok_and(|s| s.success()) => {
+            let from_file = job
+                .out_file
+                .as_ref()
+                .and_then(|f| std::fs::read(f.path()).ok())
+                .filter(|b| !b.iter().all(u8::is_ascii_whitespace));
+            let raw = from_file.unwrap_or(stdout);
+            let message = clean_output(&String::from_utf8_lossy(&raw));
+            if message.is_empty() {
+                GenPhase::Failed {
+                    kind: GenFailKind::Empty,
+                    stderr,
+                }
+            } else {
+                GenPhase::Finished { message }
+            }
+        }
+        End::Exited => GenPhase::Failed {
+            kind: GenFailKind::Exit,
+            stderr,
+        },
+    };
+    // Deletes Codex's output file before the outcome goes out.
+    drop(job.out_file.take());
+    job.reg.release(job.emitter.repo_id, job.emitter.job_id);
+    job.emitter.emit(phase);
+}
+
+/// Reads `pipe` to the end into `buf`; with `keep`, only about the last
+/// `keep` bytes are kept.
+async fn drain(mut pipe: impl AsyncRead + Unpin, buf: Arc<Mutex<Vec<u8>>>, keep: Option<usize>) {
+    let mut chunk = [0u8; 8192];
+    loop {
+        match pipe.read(&mut chunk).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                let mut buf = lock(&buf);
+                buf.extend_from_slice(&chunk[..n]);
+                if let Some(keep) = keep {
+                    if buf.len() > 2 * keep {
+                        let cut = buf.len() - keep;
+                        buf.drain(..cut);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn tail(bytes: &[u8], n: usize) -> &[u8] {
+    &bytes[bytes.len().saturating_sub(n)..]
+}
+
+fn take(buf: &Mutex<Vec<u8>>) -> Vec<u8> {
+    std::mem::take(&mut *lock(buf))
+}
+
+fn lock(buf: &Mutex<Vec<u8>>) -> MutexGuard<'_, Vec<u8>> {
+    buf.lock().unwrap_or_else(|p| p.into_inner())
+}

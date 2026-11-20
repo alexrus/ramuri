@@ -22,6 +22,9 @@ pub const WAKE_TICK: Duration = Duration::from_secs(5);
 /// Wall-clock gap beyond the tick's monotonic elapsed time that counts as a wake.
 pub const WAKE_GAP: Duration = Duration::from_secs(30);
 
+/// Generator: the commit message CLI is killed after running this long.
+pub const GENERATOR_TIMEOUT: Duration = Duration::from_secs(60);
+
 /// Run-time copy of the constants above.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Tuning {
@@ -33,6 +36,7 @@ pub struct Tuning {
     pub max_transient_failures: u32,
     pub wake_tick: Duration,
     pub wake_gap: Duration,
+    pub generator_timeout: Duration,
 }
 
 impl Default for Tuning {
@@ -46,6 +50,7 @@ impl Default for Tuning {
             max_transient_failures: MAX_TRANSIENT_FAILURES,
             wake_tick: WAKE_TICK,
             wake_gap: WAKE_GAP,
+            generator_timeout: GENERATOR_TIMEOUT,
         }
     }
 }

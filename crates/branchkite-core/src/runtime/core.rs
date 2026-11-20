@@ -36,6 +36,8 @@ use crate::activity::RepoActivity;
 use crate::branch_ops::{self, SwitchError, SwitchMode};
 use crate::branch_view::groups::FileGroupMatcher;
 use crate::env::{resolve_login_env, EnvError};
+use crate::generator::detect::{detect, GeneratorAvailability};
+use crate::generator::run::GenRegistry;
 use crate::ids::RepoId;
 use crate::providers::{
     NoPrStatus, NoTerminals, PrStatusProvider, RepoPrState, TerminalList, TerminalProvider,
@@ -139,6 +141,10 @@ struct Inner {
     terminals: Arc<dyn TerminalProvider>,
     pr_status: Arc<dyn PrStatusProvider>,
     trash: TrashFn,
+    /// Running commit message generations, one per repo.
+    generators: Arc<GenRegistry>,
+    /// Generator CLIs found at start or by the last refresh.
+    generators_found: Mutex<GeneratorAvailability>,
     /// Set by `shutdown`: no actor starts after it.
     closed: AtomicBool,
 }
@@ -187,6 +193,7 @@ impl Core {
             }
         };
         let settings = load_settings(&data_dir);
+        let generators_found = detect(&env);
         let registry = Registry::load(&data_dir, env.clone());
         let repos = registry.list_repos();
 
@@ -242,6 +249,8 @@ impl Core {
             terminals: options.terminals,
             pr_status: options.pr_status,
             trash: options.trash,
+            generators: Arc::new(GenRegistry::default()),
+            generators_found: Mutex::new(generators_found),
             closed: AtomicBool::new(false),
         });
 
@@ -460,8 +469,7 @@ impl Core {
         self.inner.rt.block_on(f)
     }
 
-    /// The login env used for every git child (first used by branch-view writes).
-    #[allow(dead_code)]
+    /// The login env used for every git child and generator CLI.
     pub(crate) fn env(&self) -> &crate::env::ProcEnv {
         &self.inner.ctx.env
     }
@@ -469,6 +477,33 @@ impl Core {
     /// Moves a file to the Trash (injected through [`CoreOptions::trash`]).
     pub(crate) fn trash(&self) -> TrashFn {
         self.inner.trash.clone()
+    }
+
+    /// The event sink (the activity tee), for events emitted outside actors.
+    pub(crate) fn sink(&self) -> Arc<dyn EventSink> {
+        self.inner.ctx.sink.clone()
+    }
+
+    pub(crate) fn tuning(&self) -> Tuning {
+        self.inner.ctx.tuning
+    }
+
+    /// Enters the core's runtime, for spawning tasks from a blocking thread.
+    pub(crate) fn enter_runtime(&self) -> tokio::runtime::EnterGuard<'_> {
+        self.inner.rt.enter()
+    }
+
+    /// The running commit message generations.
+    pub(crate) fn gen_registry(&self) -> Arc<GenRegistry> {
+        self.inner.generators.clone()
+    }
+
+    pub(crate) fn generators_cached(&self) -> GeneratorAvailability {
+        lock(&self.inner.generators_found).clone()
+    }
+
+    pub(crate) fn set_generators_cached(&self, found: GeneratorAvailability) {
+        *lock(&self.inner.generators_found) = found;
     }
 
     /// A copy of the current settings.
@@ -588,6 +623,8 @@ impl Core {
             task.abort();
         }
         self.inner.activity.stop();
+        // Generator CLIs are killed through their cancel path.
+        self.inner.generators.cancel_all();
         let entries = std::mem::take(&mut *lock(&self.inner.repos));
         let mut stopping = JoinSet::new();
         for (_, e) in entries {

@@ -5,6 +5,7 @@ pub mod branch_ops;
 pub mod branch_view;
 pub mod diff;
 pub mod env;
+pub mod generator;
 pub mod ids;
 pub mod persist;
 pub mod providers;
@@ -21,6 +22,7 @@ pub use activity::{
 pub use branch_ops::{create_branch, switch_branch, SwitchError, SwitchMode};
 pub use branch_view::FileGroupMatcher;
 pub use env::{resolve_login_env, EnvError, ProcEnv};
+pub use generator::GeneratorAvailability;
 pub use ids::RepoId;
 pub use persist::{quarantine, read_json, write_json_atomic, LoadOutcome};
 pub use providers::{
@@ -36,9 +38,10 @@ pub use repo_state::{
     RepoState,
 };
 pub use runtime::{
-    Core, CoreEvent, CoreOptions, ErrorKind as SnapshotErrorKind, EventSink, GitJobEvent,
-    GitOutput, JobId, JobKind, JobPhase, QueryCtx, RepoActivityEntry, RepoHandle, RepoSnapshot,
-    RepoStateError, RunError, RunOpts, ScanFn, SnapshotStatus, StartError, Tuning, Versioned,
+    Core, CoreEvent, CoreOptions, ErrorKind as SnapshotErrorKind, EventSink, GenFailKind, GenPhase,
+    GeneratorJobEvent, GitJobEvent, GitOutput, JobId, JobKind, JobPhase, QueryCtx,
+    RepoActivityEntry, RepoHandle, RepoSnapshot, RepoStateError, RunError, RunOpts, ScanFn,
+    SnapshotStatus, StartError, Tuning, Versioned,
 };
 pub use settings::{
     default_file_groups, load_settings, update_settings, CommitGenerator, FileGroup,

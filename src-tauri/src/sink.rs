@@ -17,6 +17,7 @@ impl<R: Runtime> EventSink for TauriSink<R> {
         let result = match e {
             CoreEvent::RepoSnapshot(s) => app.emit("repo-snapshot", s),
             CoreEvent::GitJob(j) => app.emit("git-job", j),
+            CoreEvent::GeneratorJob(e) => app.emit("generator-job", e),
             CoreEvent::SettingsChanged(s) => app.emit("settings-changed", s),
             CoreEvent::RepoStateChanged { repo_id, state } => app.emit(
                 "repo-state-changed",

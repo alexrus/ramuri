@@ -11,7 +11,7 @@ use super::git;
 /// Flags shared by every diff: no color, no external drivers, renames,
 /// textconv, and prefixes / submodule format pinned against user config
 /// (`diff.noprefix`, `diff.mnemonicPrefix`, `diff.submodule`).
-const COMMON: [&str; 8] = [
+pub(crate) const COMMON: [&str; 8] = [
     "diff",
     "--no-color",
     "--no-ext-diff",

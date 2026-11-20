@@ -491,11 +491,11 @@ async fn execute(
         status = child.wait() => status,
         _ = &mut cancel => {
             cancelled = true;
-            kill(&mut child, pgid, ctx.grace).await
+            kill_group(&mut child, pgid, ctx.grace).await
         }
         () = timeout => {
             timed_out = true;
-            kill(&mut child, pgid, ctx.grace).await
+            kill_group(&mut child, pgid, ctx.grace).await
         }
     };
 
@@ -541,7 +541,7 @@ async fn run_local_fn(root: &Path, f: LocalFn) -> Result<GitOutput, RunError> {
 /// Writes to `pipe` fail with EPIPE instead of raising SIGPIPE, whose
 /// default action would kill an embedding host that does not ignore it.
 #[cfg(target_vendor = "apple")]
-fn no_sigpipe(pipe: &impl AsRawFd) {
+pub(crate) fn no_sigpipe(pipe: &impl AsRawFd) {
     // nix has no `FcntlArg` for this flag; its libc re-export does.
     // SAFETY: plain fcntl on a pipe fd this process owns; no memory is passed.
     unsafe {
@@ -550,11 +550,15 @@ fn no_sigpipe(pipe: &impl AsRawFd) {
 }
 
 #[cfg(not(target_vendor = "apple"))]
-fn no_sigpipe(_pipe: &impl AsRawFd) {}
+pub(crate) fn no_sigpipe(_pipe: &impl AsRawFd) {}
 
 /// The shared kill path of cancel and timeout: SIGTERM to the group (git
 /// removes its lock files), then SIGKILL after `grace`.
-async fn kill(child: &mut Child, pgid: Option<u32>, grace: Duration) -> io::Result<ExitStatus> {
+pub(crate) async fn kill_group(
+    child: &mut Child,
+    pgid: Option<u32>,
+    grace: Duration,
+) -> io::Result<ExitStatus> {
     signal_group(pgid, Signal::SIGTERM);
     match tokio::time::timeout(grace, child.wait()).await {
         Ok(status) => status,
