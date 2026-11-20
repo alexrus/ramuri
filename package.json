@@ -10,6 +10,7 @@
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "test": "vitest run",
     "gen:types": "cargo test -p branchkite-core --features ts",
+    "gen:icon": "tauri icon src-tauri/icons/app-icon.svg && rm -rf src-tauri/icons/ios src-tauri/icons/android src-tauri/icons/Square*.png src-tauri/icons/StoreLogo.png",
     "tauri": "tauri"
   },
   "devDependencies": {
