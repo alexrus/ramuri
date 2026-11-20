@@ -1,0 +1,56 @@
+import type { RepoActivity } from "../generated/RepoActivity";
+import type { RepoId } from "../generated/RepoId";
+import type { RepoInfo } from "../generated/RepoInfo";
+
+/** Drop ids of removed repos, append new repos in `repos` order. */
+export function normalizeOrder(order: RepoId[], repos: RepoInfo[]): RepoId[] {
+  const known = new Set(repos.map((r) => r.id));
+  const seen = new Set<RepoId>();
+  const out: RepoId[] = [];
+  for (const id of order) {
+    if (known.has(id) && !seen.has(id)) {
+      seen.add(id);
+      out.push(id);
+    }
+  }
+  for (const r of repos) {
+    if (!seen.has(r.id)) {
+      seen.add(r.id);
+      out.push(r.id);
+    }
+  }
+  return out;
+}
+
+/** Split repos into active / inactive, both in global order. Unknown activity counts as active. */
+export function orderedSections(
+  repos: RepoInfo[],
+  order: RepoId[],
+  activityOf: (id: RepoId) => RepoActivity | undefined,
+): { active: RepoInfo[]; inactive: RepoInfo[] } {
+  const byId = new Map(repos.map((r) => [r.id, r]));
+  const active: RepoInfo[] = [];
+  const inactive: RepoInfo[] = [];
+  for (const id of normalizeOrder(order, repos)) {
+    const repo = byId.get(id)!;
+    (activityOf(id)?.kind === "inactive" ? inactive : active).push(repo);
+  }
+  return { active, inactive };
+}
+
+/**
+ * Move `moved` to position `k` of its section. It lands right before the section's current k-th
+ * repo (section without `moved`) in the global list, or right after the section's last when k is
+ * past the end.
+ */
+export function reorder(order: RepoId[], section: RepoId[], moved: RepoId, k: number): RepoId[] {
+  const rest = order.filter((id) => id !== moved);
+  const sec = section.filter((id) => id !== moved);
+  if (sec.length === 0) return [...rest, moved];
+  if (k < sec.length) {
+    const i = rest.indexOf(sec[Math.max(0, k)]);
+    return [...rest.slice(0, i), moved, ...rest.slice(i)];
+  }
+  const i = rest.indexOf(sec[sec.length - 1]) + 1;
+  return [...rest.slice(0, i), moved, ...rest.slice(i)];
+}

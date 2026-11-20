@@ -1,0 +1,34 @@
+import { describe, expect, it } from "vitest";
+import type { RepoActivity } from "../generated/RepoActivity";
+import type { RepoInfo } from "../generated/RepoInfo";
+import { normalizeOrder, orderedSections, reorder } from "./order";
+
+const repo = (id: number): RepoInfo => ({ id, root: `/r/${id}`, name: `r${id}`, identity: null });
+const A = 1, x = 2, B = 3, y = 4, C = 5;
+
+describe("order", () => {
+  it("reorder_before_kth_in_section", () => {
+    expect(reorder([A, x, B, y, C], [A, B, C], C, 0)).toEqual([C, A, x, B, y]);
+  });
+
+  it("reorder_other_section_untouched", () => {
+    const out = reorder([A, x, B, y, C], [x, y], y, 0);
+    expect(out).toEqual([A, y, x, B, C]);
+    expect(out.filter((i) => [A, B, C].includes(i))).toEqual([A, B, C]);
+  });
+
+  it("reorder_to_end_goes_after_last", () => {
+    expect(reorder([A, x, B, y, C], [A, B, C], A, 2)).toEqual([x, B, y, C, A]);
+  });
+
+  it("order_appends_new_drops_removed", () => {
+    expect(normalizeOrder([3, 1, 9], [repo(1), repo(2), repo(3)])).toEqual([3, 1, 2]);
+  });
+
+  it("sections_split_by_activity_unknown_is_active", () => {
+    const acts: Record<number, RepoActivity> = { 2: { kind: "inactive" }, 1: { kind: "active", reasons: [], until: null } };
+    const r = orderedSections([repo(1), repo(2), repo(3)], [3, 2, 1], (id) => acts[id]);
+    expect(r.active.map((i) => i.id)).toEqual([3, 1]);
+    expect(r.inactive.map((i) => i.id)).toEqual([2]);
+  });
+});
