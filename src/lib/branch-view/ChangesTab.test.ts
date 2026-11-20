@@ -103,13 +103,25 @@ describe("ChangesTab", () => {
     expect(ipc.unstage).toHaveBeenCalledWith(1, ["p.txt"]);
   });
 
+  it("rename_stage_sends_new_path_unstage_both", async () => {
+    setFiles([
+      wf("new.txt", { origPath: "old.txt", indexStatus: "R", worktreeStatus: "M" }),
+    ]);
+    render(BranchView, { repoId: 1, name: "feat" });
+    await waitFor(() => expect(row("changes", "new.txt")).toBeTruthy());
+    await fireEvent.click(within(row("changes", "new.txt")).getByRole("checkbox"));
+    expect(ipc.stage).toHaveBeenCalledWith(1, ["new.txt"]);
+    await fireEvent.click(within(row("staged", "new.txt")).getByRole("checkbox"));
+    expect(ipc.unstage).toHaveBeenCalledWith(1, ["new.txt", "old.txt"]);
+  });
+
   it("stage_all_hidden_on_empty_list", async () => {
     setFiles([wf("a.txt"), wf("b.txt", { origPath: "old.txt" })]);
     render(BranchView, { repoId: 1, name: "feat" });
     await waitFor(() => expect(row("changes", "a.txt")).toBeTruthy());
     expect(screen.queryByRole("button", { name: "Unstage all" })).toBeNull();
     await fireEvent.click(screen.getByRole("button", { name: "Stage all" }));
-    expect(ipc.stage).toHaveBeenCalledWith(1, ["a.txt", "b.txt", "old.txt"]);
+    expect(ipc.stage).toHaveBeenCalledWith(1, ["a.txt", "b.txt"]);
   });
 
   it("groups_collapse_over_threshold_keep_toggle", async () => {

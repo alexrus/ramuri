@@ -30,6 +30,7 @@ import {
   amendAllowed,
   displayLists,
   genErrorText,
+  headSha,
   isUntracked,
   nextSelected,
   splitLists,
@@ -502,14 +503,14 @@ async function write(run: () => Promise<GitOutput>): Promise<void> {
 export function toggleFile(f: WorktreeFile, side: Side): Promise<void> {
   if (!cur) return Promise.resolve();
   const { repoId } = cur;
-  const paths = stagePaths(f);
+  const paths = stagePaths(f, side);
   return write(() => (side === "changes" ? stage(repoId, paths) : unstage(repoId, paths)));
 }
 
 export function stageAll(): Promise<void> {
   if (!cur || !files) return Promise.resolve();
   const { repoId } = cur;
-  const paths = splitLists(files).changes.flatMap(stagePaths);
+  const paths = splitLists(files).changes.flatMap((f) => stagePaths(f, "changes"));
   if (paths.length === 0) return Promise.resolve();
   return write(() => stage(repoId, paths));
 }
@@ -517,7 +518,7 @@ export function stageAll(): Promise<void> {
 export function unstageAll(): Promise<void> {
   if (!cur || !files) return Promise.resolve();
   const { repoId } = cur;
-  const paths = splitLists(files).staged.flatMap(stagePaths);
+  const paths = splitLists(files).staged.flatMap((f) => stagePaths(f, "staged"));
   if (paths.length === 0) return Promise.resolve();
   return write(() => unstage(repoId, paths));
 }
@@ -577,7 +578,11 @@ export async function setAmend(on: boolean): Promise<void> {
   amendPrev.set(repoId, prev);
   if (prev.trim() !== "") return;
   try {
-    const c = await getCommit(repoId, "HEAD");
+    // the core takes hex ids only: HEAD's sha comes from the snapshot
+    const d = snapshots.get(repoId)?.data;
+    const sha = d ? headSha(d) : null;
+    if (sha === null) return;
+    const c = await getCommit(repoId, sha);
     if (!amendPrev.has(repoId) || (drafts.get(repoId) ?? "").trim() !== "") return;
     drafts.set(repoId, c.body ? `${c.subject}\n\n${c.body}` : c.subject);
   } catch (e) {

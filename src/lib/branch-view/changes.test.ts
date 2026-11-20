@@ -57,8 +57,11 @@ describe("changes logic", () => {
   });
 
   it("stage_paths_include_rename_origin", () => {
-    expect(stagePaths(f("new", { origPath: "old" }))).toEqual(["new", "old"]);
-    expect(stagePaths(f("x"))).toEqual(["x"]);
+    // stage: the old path of a rename is in neither index nor work tree
+    expect(stagePaths(f("new", { origPath: "old" }), "changes")).toEqual(["new"]);
+    expect(stagePaths(f("new", { origPath: "old" }), "staged")).toEqual(["new", "old"]);
+    expect(stagePaths(f("x"), "changes")).toEqual(["x"]);
+    expect(stagePaths(f("x"), "staged")).toEqual(["x"]);
   });
 
   it("groups_collapse_over_threshold_keep_toggle", () => {
@@ -167,7 +170,7 @@ describe("changes logic", () => {
 
   it("gen_error_text", () => {
     expect(genErrorText("exit", "claude")).toBe("Run `claude` once in a terminal to log in");
-    expect(genErrorText("notFound", "codex")).toBe("Run `codex` once in a terminal to log in");
+    expect(genErrorText("notFound", "codex")).toBe("`codex` was not found on your PATH");
     expect(genErrorText("timeout", "claude")).toBe("The generator took longer than 60 s");
     expect(genErrorText("empty", "claude")).toBe("The generator returned an empty message");
     expect(genErrorText("cancelled", "claude")).toBeNull();

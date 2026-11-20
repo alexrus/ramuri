@@ -497,3 +497,18 @@ fn discard_trash_metadata_error_is_reported() {
     assert_eq!(read(&repo, "d"), "file\n");
     f.shutdown();
 }
+
+#[test]
+fn rename_then_edit_stage_new_path_only() {
+    let repo = new_repo();
+    repo.write("old.txt", "a\nb\nc\nd\ne\n");
+    repo.commit("initial");
+    repo.git(&["mv", "old.txt", "new.txt"]);
+    repo.write("new.txt", "a\nb\nc\nd\nE\n");
+    let f = open(&repo);
+    ok(&f.core.stage(f.id, paths(&["new.txt"])).unwrap());
+    assert_eq!(index_paths(&repo), vec!["new.txt"]);
+    assert_eq!(repo.git(&["diff", "--name-only"]), "");
+    assert_eq!(repo.git(&["show", ":new.txt"]), "a\nb\nc\nd\nE");
+    f.shutdown();
+}

@@ -136,7 +136,8 @@ describe("CommitArea", () => {
     ipc.getCommit.mockResolvedValue({ subject: "feat: head", body: "line 1\nline 2" });
     await fireEvent.click(amendBox());
     await waitFor(() => expect(field().value).toBe("feat: head\n\nline 1\nline 2"));
-    expect(ipc.getCommit).toHaveBeenCalledWith(repo, "HEAD");
+    // HEAD's sha from the snapshot: the core only takes hex ids
+    expect(ipc.getCommit).toHaveBeenCalledWith(repo, "f1");
     await fireEvent.click(amendBox());
     expect(field().value).toBe("");
     // a non-empty field is kept as is
@@ -148,6 +149,18 @@ describe("CommitArea", () => {
     await fireEvent.input(field(), { target: { value: "edited" } });
     await fireEvent.click(amendBox());
     expect(field().value).toBe("mine");
+  });
+
+  it("amend_detached_uses_head_sha", async () => {
+    repo = ++nextRepo;
+    h.snaps[repo] = { repoId: repo, version: 1, data: data({ head: { kind: "detached", sha: "d3adbeef" } }) };
+    ipc.getWorktreeFiles.mockResolvedValue({ version: 1, files: [wf("s.txt")] });
+    render(BranchView, { repoId: repo, name: "HEAD" });
+    await loaded();
+    ipc.getCommit.mockResolvedValue({ subject: "detached head", body: "" });
+    await fireEvent.click(amendBox());
+    await waitFor(() => expect(field().value).toBe("detached head"));
+    expect(ipc.getCommit).toHaveBeenCalledWith(repo, "d3adbeef");
   });
 
   it("merge_guard_disables_commit_amend_generate", async () => {
@@ -196,7 +209,7 @@ describe("CommitArea", () => {
       return 8;
     });
     await fireEvent.click(await screen.findByRole("button", { name: "Generate" }));
-    await waitFor(() => expect(screen.getByText(/Run `claude` once in a terminal to log in/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/`claude` was not found on your PATH/)).toBeTruthy());
   });
 
   it("generate_failure_restores_field", async () => {

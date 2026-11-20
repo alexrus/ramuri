@@ -310,3 +310,17 @@ fn base_unrelated_to_origin_base_has_no_pushed_group() {
     let h = history(&clone, "main", None);
     assert_eq!(kinds(&h), [GroupKind::NotPushed, GroupKind::NotPulled]);
 }
+
+/// Amend fills the field from HEAD's sha (the UI resolves it from the
+/// snapshot); a symbolic `HEAD` is refused by the hex check.
+#[test]
+fn head_sha_gives_full_message_for_amend() {
+    let repo = TestRepo::new();
+    repo.write("a.txt", "a\n");
+    repo.commit("feat: head\n\nline 1\nline 2");
+    let sha = repo.git(&["rev-parse", "HEAD"]);
+    let c = info(&repo, &sha);
+    assert_eq!(c.subject, "feat: head");
+    assert_eq!(c.body, "line 1\nline 2");
+    assert!(with_ctx(&repo, |ctx| commit_info(ctx, "HEAD")).is_err());
+}

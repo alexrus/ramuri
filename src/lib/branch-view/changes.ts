@@ -57,9 +57,13 @@ export function rowLetter(f: WorktreeFile, side: Side): string {
   return c === "?" ? "A" : c;
 }
 
-/** Paths a stage / unstage of this row acts on (a rename also needs its old path). */
-export function stagePaths(f: WorktreeFile): string[] {
-  return f.origPath ? [f.path, f.origPath] : [f.path];
+/**
+ * Paths a stage / unstage of this row acts on. Unstaging a rename also needs
+ * its old path; staging must not send it (after `git mv` + edit the old path
+ * is in neither the index nor the work tree, and `git add` fails on it).
+ */
+export function stagePaths(f: WorktreeFile, side: Side): string[] {
+  return side === "staged" && f.origPath ? [f.path, f.origPath] : [f.path];
 }
 
 export function groupFiles(
@@ -127,6 +131,15 @@ export function amendPushed(data: RepoData): boolean {
   return !!up && up.ahead === 0;
 }
 
+/** HEAD's commit id: the detached sha, else the tip of the checked-out branch; `null` when unborn. */
+export function headSha(data: RepoData): string | null {
+  const h = data.head;
+  if (h.kind === "detached") return h.sha;
+  if (h.kind === "unborn") return null;
+  const tip = data.localBranches.find((b) => b.isHead) ?? data.localBranches.find((b) => b.name === h.name);
+  return tip?.tipSha ?? null;
+}
+
 /** Amend can run: a born HEAD that is not yet in its upstream. */
 export function amendAllowed(data: RepoData): boolean {
   return data.head.kind !== "unborn" && !amendPushed(data);
@@ -172,8 +185,9 @@ export function commitState(i: CommitInputs): CommitView {
 export function genErrorText(kind: GenFailKind, cli: "claude" | "codex"): string | null {
   switch (kind) {
     case "exit":
-    case "notFound":
       return `Run \`${cli}\` once in a terminal to log in`;
+    case "notFound":
+      return `\`${cli}\` was not found on your PATH`;
     case "timeout":
       return "The generator took longer than 60 s";
     case "empty":
