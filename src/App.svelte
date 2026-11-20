@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import EmptyDetail from "./lib/EmptyDetail.svelte";
   import FatalError from "./lib/FatalError.svelte";
+  import BranchView from "./lib/branch-view/BranchView.svelte";
   import Sidebar from "./lib/sidebar/Sidebar.svelte";
   import TwoPane from "./lib/layout/TwoPane.svelte";
   import { getFatal, on } from "./lib/ipc";
@@ -52,6 +53,6 @@
 {:else}
   <TwoPane>
     {#snippet sidebar()}<Sidebar />{/snippet}
-    {#snippet detail()}{#if selection.loaded && selection.repos.length === 0}<EmptyDetail />{/if}{/snippet}
+    {#snippet detail()}{#if selection.loaded && selection.repos.length === 0}<EmptyDetail />{:else if selection.value.kind === "branch"}<BranchView repoId={selection.value.repoId} name={selection.value.name} />{/if}{/snippet}
   </TwoPane>
 {/if}

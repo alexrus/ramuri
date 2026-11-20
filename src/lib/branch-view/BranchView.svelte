@@ -1,0 +1,80 @@
+<script lang="ts">
+  import type { Snippet } from "svelte";
+  import { untrack } from "svelte";
+  import type { RepoId } from "../generated/RepoId";
+  import type { WorktreeFile } from "../generated/WorktreeFile";
+  import { selection } from "../stores/selection.svelte";
+  import { snapshots } from "../stores/snapshots.svelte";
+  import { branchView, openBranch, retry, setTab } from "../stores/branchView.svelte";
+  import { isCheckedOut, headerTitle } from "./logic";
+
+  let {
+    repoId,
+    name,
+    headerActions,
+  }: {
+    repoId: RepoId;
+    name: string;
+    headerActions?: Snippet;
+    notPulledAction?: Snippet;
+    changesBanner?: Snippet;
+    commitAreaOverride?: Snippet;
+    conflictRowActions?: Snippet<[WorktreeFile]>;
+    commitCheck?: Snippet<[string]>;
+    prSeparator?: Snippet;
+  } = $props();
+
+  $effect(() => {
+    const id = repoId;
+    const n = name;
+    untrack(() => openBranch(id, n));
+  });
+
+  const data = $derived(snapshots.get(repoId)?.data ?? null);
+  const repoName = $derived(selection.repos.find((r) => r.id === repoId)?.name ?? "");
+  const checkedOut = $derived(data ? isCheckedOut(data, name) : false);
+  const tab = $derived(checkedOut ? branchView.tab : "history");
+  const title = $derived(headerTitle(repoName, data, name));
+</script>
+
+<section class="branch-view">
+  <header>
+    <h2 title={title}>{title}</h2>
+    {#if checkedOut}
+      <div class="tabs" role="tablist">
+        <button role="tab" aria-selected={tab === "changes"} class:on={tab === "changes"} onclick={() => setTab("changes")}>
+          Changes · {data?.worktree.changedPaths ?? 0}
+        </button>
+        <button role="tab" aria-selected={tab === "history"} class:on={tab === "history"} onclick={() => setTab("history")}>
+          History
+        </button>
+      </div>
+    {/if}
+    <div class="actions">{@render headerActions?.()}</div>
+  </header>
+  {#if tab === "changes" ? branchView.filesError : branchView.historyError}
+    <div class="error" role="alert">
+      <span>{tab === "changes" ? branchView.filesError : branchView.historyError}</span>
+      <button onclick={retry}>Retry</button>
+    </div>
+  {/if}
+  <div class="body">
+    {#if tab === "changes"}
+      <div data-testid="changes-body"></div>
+    {:else}
+      <div data-testid="history-body"></div>
+    {/if}
+  </div>
+</section>
+
+<style>
+  .branch-view { display: flex; flex-direction: column; height: 100%; min-width: 0; }
+  header { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--border, #ddd); }
+  h2 { margin: 0; font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tabs { display: inline-flex; border: 1px solid var(--border, #ddd); border-radius: 6px; overflow: hidden; }
+  .tabs button { border: 0; background: transparent; padding: 3px 10px; font-size: 12px; cursor: pointer; color: inherit; }
+  .tabs button.on { background: var(--selected, rgba(128, 128, 128, 0.2)); font-weight: 600; }
+  .actions { margin-left: auto; display: flex; gap: 6px; }
+  .error { display: flex; gap: 8px; align-items: center; padding: 6px 12px; font-size: 12px; color: var(--danger, #c0392b); }
+  .body { flex: 1; min-height: 0; overflow: auto; }
+</style>
