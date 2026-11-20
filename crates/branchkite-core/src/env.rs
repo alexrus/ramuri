@@ -72,15 +72,21 @@ fn login_shell_path(shell: &Path, timeout: Duration) -> Option<OsString> {
 }
 
 /// Spawn `cmd`, collect stdout, and parse the marked value; `None` on any failure or timeout.
+/// Returns as soon as the closing marker has been read, without waiting for EOF.
 fn read_marked_output(cmd: Command, timeout: Duration) -> Option<OsString> {
-    let (stdout, _) = run_with_timeout(cmd, timeout)?;
+    let (stdout, _) = run_with_timeout(cmd, timeout, true)?;
     parse_env_output(&stdout)
 }
 
 /// Spawn `cmd` and collect stdout within `timeout`. `None` when spawning fails or stdout does
 /// not close in time; the exit status is `None` when the child had to be killed after stdout
-/// closed.
-fn run_with_timeout(mut cmd: Command, timeout: Duration) -> Option<(String, Option<ExitStatus>)> {
+/// closed. With `stop_at_marker`, collecting ends (and the child is killed) once the closing
+/// marker has been read, so a daemon holding stdout open cannot delay the result.
+fn run_with_timeout(
+    mut cmd: Command,
+    timeout: Duration,
+    stop_at_marker: bool,
+) -> Option<(String, Option<ExitStatus>)> {
     let mut child = cmd
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -91,21 +97,48 @@ fn run_with_timeout(mut cmd: Command, timeout: Duration) -> Option<(String, Opti
     // Drain stdout on its own thread so neither a full pipe (shell blocked on write) nor a
     // background process holding the pipe open (no EOF) can outlive the deadline.
     let mut pipe = child.stdout.take()?;
-    let (tx, rx) = mpsc::channel();
+    let (tx, rx) = mpsc::channel::<std::io::Result<Vec<u8>>>();
     std::thread::spawn(move || {
-        let mut buf = String::new();
-        let _ = tx.send(pipe.read_to_string(&mut buf).map(|_| buf));
+        let mut chunk = [0u8; 4096];
+        loop {
+            match pipe.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => {
+                    if tx.send(Ok(chunk[..n].to_vec())).is_err() {
+                        break;
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => {
+                    let _ = tx.send(Err(e));
+                    break;
+                }
+            }
+        }
     });
 
     let deadline = Instant::now() + timeout;
-    let stdout = match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-        Ok(Ok(stdout)) => stdout,
-        _ => {
-            let _ = child.kill();
-            let _ = child.wait();
-            return None;
+    let mut bytes = Vec::new();
+    loop {
+        match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(Ok(chunk)) => {
+                bytes.extend_from_slice(&chunk);
+                if stop_at_marker && has_closing_marker(&bytes) {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Some((String::from_utf8_lossy(&bytes).into_owned(), None));
+                }
+            }
+            // Reader finished: EOF.
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
         }
-    };
+    }
+    let stdout = String::from_utf8_lossy(&bytes).into_owned();
 
     // Stdout closed; reap the child, killing it if it lingers past the deadline.
     let status = loop {
@@ -120,6 +153,25 @@ fn run_with_timeout(mut cmd: Command, timeout: Duration) -> Option<(String, Opti
         }
     };
     Some((stdout, status))
+}
+
+/// True once two markers have been read (the value, possibly empty, is complete).
+fn has_closing_marker(bytes: &[u8]) -> bool {
+    let marker = MARKER.as_bytes();
+    let mut found = 0;
+    let mut i = 0;
+    while i + marker.len() <= bytes.len() {
+        if &bytes[i..i + marker.len()] == marker {
+            found += 1;
+            if found == 2 {
+                return true;
+            }
+            i += marker.len();
+        } else {
+            i += 1;
+        }
+    }
+    false
 }
 
 /// Extract the text between the first pair of markers, ignoring login banners around it.
@@ -140,7 +192,7 @@ fn git_probe_ok(git: &Path, path: &OsStr) -> bool {
     let mut cmd = Command::new(git);
     cmd.arg("--version").env("PATH", path).env("LC_ALL", "C");
     matches!(
-        run_with_timeout(cmd, GIT_PROBE_TIMEOUT),
+        run_with_timeout(cmd, GIT_PROBE_TIMEOUT, false),
         Some((stdout, Some(status))) if status.success() && stdout.starts_with("git version")
     )
 }
@@ -192,13 +244,25 @@ mod tests {
     }
 
     #[test]
-    fn read_marked_output_times_out_when_background_child_holds_stdout() {
-        // Shell exits at once, but a background child inherits stdout and keeps the pipe open.
-        let cmd = sh("sleep 3 & printf '__BK__/stub/bin__BK__'");
+    fn read_marked_output_times_out_when_marker_never_closes() {
+        // Shell exits at once, but a background child inherits stdout and keeps the pipe open;
+        // the closing marker never arrives, so the deadline applies.
+        let cmd = sh("sleep 3 & printf '__BK__/stub/bin'");
         let start = Instant::now();
         let got = read_marked_output(cmd, Duration::from_millis(300));
         let elapsed = start.elapsed();
         assert_eq!(got, None);
+        assert!(elapsed < Duration::from_secs(2), "took {elapsed:?}");
+    }
+
+    #[test]
+    fn read_marked_output_returns_at_closing_marker_while_stdout_stays_open() {
+        // A profile daemon keeps stdout open after the marked value was printed.
+        let cmd = sh("printf '__BK__/stub/bin__BK__'; sleep 10");
+        let start = Instant::now();
+        let got = read_marked_output(cmd, Duration::from_secs(5));
+        let elapsed = start.elapsed();
+        assert_eq!(got, Some(OsString::from("/stub/bin")));
         assert!(elapsed < Duration::from_secs(2), "took {elapsed:?}");
     }
 
