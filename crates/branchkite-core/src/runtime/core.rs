@@ -28,11 +28,20 @@ use tokio::sync::{broadcast, watch};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::Instant;
 
+use time::format_description::well_known::Rfc3339;
+use time::OffsetDateTime;
+
+use crate::activity::RepoActivity;
 use crate::env::{resolve_login_env, EnvError};
 use crate::ids::RepoId;
+use crate::providers::{
+    NoPrStatus, NoTerminals, PrStatusProvider, RepoPrState, TerminalList, TerminalProvider,
+};
 use crate::registry::{AddResult, Registry, RegistryError, RepoInfo};
 use crate::repo_state::{load_repo_state, update_repo_state, RepoState};
+use crate::runtime::activity::{ActivityHandle, ActivityService, RepoActivityEntry};
 use crate::runtime::actor::{lock, ActorCtx, RepoHandle, ScanFn, SharedRepoState};
+use crate::runtime::clock::{Clock, SystemClock};
 use crate::runtime::events::{
     CoreEvent, ErrorKind, EventSink, JobId, RepoSnapshot, SnapshotStatus,
 };
@@ -56,6 +65,13 @@ pub struct CoreOptions {
     pub scan_fn: ScanFn,
     /// Defaults to [`SystemTime::now`]. Tests inject a clock jump.
     pub wall_clock: WallClock,
+    /// Drives activity (timer, manual activate / deactivate times).
+    /// Defaults to [`SystemClock`].
+    pub clock: Arc<dyn Clock>,
+    /// Defaults to [`NoTerminals`] until Spec 6.
+    pub terminals: Arc<dyn TerminalProvider>,
+    /// Defaults to [`NoPrStatus`] until Spec 5.
+    pub pr_status: Arc<dyn PrStatusProvider>,
 }
 
 impl Default for CoreOptions {
@@ -64,6 +80,9 @@ impl Default for CoreOptions {
             tuning: Tuning::default(),
             scan_fn: scan_repo,
             wall_clock: Arc::new(SystemTime::now),
+            clock: Arc::new(SystemClock),
+            terminals: Arc::new(NoTerminals),
+            pr_status: Arc::new(NoPrStatus),
         }
     }
 }
@@ -104,6 +123,10 @@ struct Inner {
     repos: Mutex<BTreeMap<RepoId, Entry>>,
     selected: watch::Sender<Option<RepoId>>,
     wake: broadcast::Sender<()>,
+    activity: ActivityHandle,
+    clock: Arc<dyn Clock>,
+    terminals: Arc<dyn TerminalProvider>,
+    pr_status: Arc<dyn PrStatusProvider>,
     /// Set by `shutdown`: no actor starts after it.
     closed: AtomicBool,
 }
@@ -163,11 +186,32 @@ impl Core {
         if let Some(sel) = selected_known {
             limiter.reserve_first(sel);
         }
+        // States are loaded before the activity service starts, so it knows
+        // every repo's manual times from the first moment.
+        let states: Vec<(RepoInfo, SharedRepoState)> = repos
+            .into_iter()
+            .map(|info| {
+                let state = load_repo_state(&data_dir, info.id);
+                (info, Arc::new(Mutex::new(state)))
+            })
+            .collect();
+        let wake = broadcast::channel(WAKE_CHANNEL_CAPACITY).0;
+        let (activity, tee) = ActivityService::spawn(
+            options.clock.clone(),
+            sink,
+            options.terminals.clone(),
+            states
+                .iter()
+                .map(|(info, state)| (info.id, lock(state).clone(), None))
+                .collect(),
+            settings.activity_window_days,
+            wake.subscribe(),
+        );
         let ctx = ActorCtx {
             env,
             data_dir: data_dir.clone(),
             limiter,
-            sink,
+            sink: Arc::new(tee),
             tuning: options.tuning,
             scan_fn: options.scan_fn,
             write_locks: Arc::new(WriteLocks::default()),
@@ -180,16 +224,19 @@ impl Core {
             settings: Mutex::new(settings),
             repos: Mutex::new(BTreeMap::new()),
             selected: watch::channel(selected).0,
-            wake: broadcast::channel(WAKE_CHANNEL_CAPACITY).0,
+            wake,
+            activity,
+            clock: options.clock,
+            terminals: options.terminals,
+            pr_status: options.pr_status,
             closed: AtomicBool::new(false),
         });
 
         // The selected repo first, so its first snapshot also goes out first.
-        let (first, rest): (Vec<_>, Vec<_>) = repos
+        let (first, rest): (Vec<_>, Vec<_>) = states
             .into_iter()
-            .partition(|r| Some(r.id) == selected_known);
-        for info in first.into_iter().chain(rest) {
-            let state = Arc::new(Mutex::new(load_repo_state(&inner.data_dir, info.id)));
+            .partition(|(r, _)| Some(r.id) == selected_known);
+        for (info, state) in first.into_iter().chain(rest) {
             inner.spawn_actor(info, state, 0);
         }
 
@@ -201,7 +248,9 @@ impl Core {
     }
 
     /// Adds every path that resolves to a new work tree (runs git) and
-    /// starts its actor. Emits `ReposAdded`, then `ReposChanged` when
+    /// starts its actor. Each added repo is manually activated
+    /// (`manualActivatedAt = now`, emitted as `RepoStateChanged` before its
+    /// actor starts). Emits `ReposAdded`, then `ReposChanged` when
     /// something was added.
     ///
     /// A new actor's first snapshot may be emitted before `ReposAdded` and
@@ -210,9 +259,28 @@ impl Core {
     pub fn add_repos(&self, paths: &[PathBuf]) -> AddResult {
         let mut registry = lock(&self.inner.registry);
         let result = registry.add_repos(paths);
+        let now = self.inner.clock.now();
         for info in &result.added {
-            let state = Arc::new(Mutex::new(load_repo_state(&self.inner.data_dir, info.id)));
-            self.inner.spawn_actor(info.clone(), state, 0);
+            let loaded = load_repo_state(&self.inner.data_dir, info.id);
+            let patch = serde_json::json!({ "manualActivatedAt": rfc3339(now) });
+            let state = update_repo_state(&self.inner.data_dir, info.id, &loaded, patch)
+                .unwrap_or_else(|err| {
+                    // Not persisted: still active for this run.
+                    eprintln!(
+                        "BranchKite: failed to persist repo {} state: {err}",
+                        info.id
+                    );
+                    RepoState {
+                        manual_activated_at: Some(now),
+                        ..loaded
+                    }
+                });
+            self.inner.emit(CoreEvent::RepoStateChanged {
+                repo_id: info.id,
+                state: state.clone(),
+            });
+            self.inner
+                .spawn_actor(info.clone(), Arc::new(Mutex::new(state)), 0);
         }
         let list = registry.list_repos();
         drop(registry);
@@ -328,6 +396,57 @@ impl Core {
         Ok(next)
     }
 
+    /// Marks the repo active for the activity window; clears a manual
+    /// deactivation.
+    pub fn activate_repo(&self, id: RepoId) -> Result<RepoState, RepoStateError> {
+        let now = rfc3339(self.inner.clock.now());
+        self.update_repo_state(
+            id,
+            serde_json::json!({ "manualActivatedAt": now, "manualDeactivatedAt": null }),
+        )
+    }
+
+    /// Closes the repo's terminals, then marks it deactivated (clearing a
+    /// manual activation). The caller confirms running processes first.
+    pub fn deactivate_repo(&self, id: RepoId) -> Result<RepoState, RepoStateError> {
+        if !lock(&self.inner.repos).contains_key(&id) {
+            return Err(RepoStateError::UnknownId(id));
+        }
+        self.inner.terminals.close_terminals(id);
+        let now = rfc3339(self.inner.clock.now());
+        self.update_repo_state(
+            id,
+            serde_json::json!({ "manualDeactivatedAt": now, "manualActivatedAt": null }),
+        )
+    }
+
+    /// Every repo's activity, by id (for a window that just opened).
+    pub fn get_activity(&self) -> Vec<RepoActivityEntry> {
+        self.inner.activity.get_all()
+    }
+
+    /// One repo's activity; `None` for an unknown id.
+    pub fn activity(&self, id: RepoId) -> Option<RepoActivity> {
+        self.inner.activity.get(id)
+    }
+
+    /// Every activity change (also emitted as `CoreEvent::RepoActivity`).
+    pub fn subscribe_activity(&self) -> broadcast::Receiver<RepoActivityEntry> {
+        self.inner.activity.subscribe()
+    }
+
+    pub fn list_terminals(&self) -> TerminalList {
+        self.inner.terminals.list()
+    }
+
+    pub fn close_terminals(&self, id: RepoId) {
+        self.inner.terminals.close_terminals(id);
+    }
+
+    pub fn get_github_statuses(&self) -> Vec<RepoPrState> {
+        self.inner.pr_status.statuses()
+    }
+
     /// Gives the repo's waiting scans priority and publishes the selection.
     pub fn set_selected_repo(&self, id: Option<RepoId>) {
         self.inner.ctx.limiter.set_selected(id);
@@ -375,6 +494,7 @@ impl Core {
         if let Some(task) = task {
             task.abort();
         }
+        self.inner.activity.stop();
         let entries = std::mem::take(&mut *lock(&self.inner.repos));
         let mut stopping = JoinSet::new();
         for (_, e) in entries {
@@ -401,7 +521,13 @@ impl Drop for Core {
         if let Some(task) = lock(&self.wake_task).take() {
             task.abort();
         }
+        self.inner.activity.stop();
     }
+}
+
+/// RFC 3339 text of `t`, as stored in `RepoState`.
+fn rfc3339(t: OffsetDateTime) -> String {
+    t.format(&Rfc3339).expect("year within RFC 3339 range")
 }
 
 impl Inner {

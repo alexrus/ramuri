@@ -1,0 +1,483 @@
+mod support;
+
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration as StdDuration;
+
+use branchkite_core::providers::{NoTerminals, TerminalProvider};
+use branchkite_core::runtime::activity::{
+    ActivityHandle, ActivityService, ActivityTee, RepoActivityEntry,
+};
+use branchkite_core::runtime::clock::{Clock, FakeClock};
+use branchkite_core::runtime::{CoreEvent, EventSink, RepoSnapshot, SnapshotStatus};
+use branchkite_core::{
+    ActivityReason, Core, CoreOptions, Head, Operation, RepoActivity, RepoData, RepoId, RepoState,
+    Settings, SnapshotErrorKind, Tuning, WorktreeCounts,
+};
+use support::sink::RecordingSink;
+use support::terminals::FakeTerminals;
+use support::TestRepo;
+use time::{Duration, OffsetDateTime};
+use tokio::sync::broadcast;
+
+const WAIT: StdDuration = StdDuration::from_secs(15);
+const ID: RepoId = RepoId(1);
+
+fn t0() -> OffsetDateTime {
+    OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap()
+}
+
+fn data(last_activity: Option<OffsetDateTime>) -> RepoData {
+    RepoData {
+        head: Head::Branch {
+            name: "main".into(),
+        },
+        operation: Operation::None,
+        base: None,
+        local_branches: vec![],
+        remote_branches: vec![],
+        worktree: WorktreeCounts::default(),
+        stash_count: 0,
+        last_activity,
+    }
+}
+
+fn snapshot(version: u64, last_activity: OffsetDateTime) -> RepoSnapshot {
+    RepoSnapshot {
+        repo_id: ID,
+        version,
+        status: SnapshotStatus::Fresh,
+        scanning: false,
+        data: Some(data(Some(last_activity))),
+        scanned_at: Some(last_activity),
+    }
+}
+
+fn error_snapshot(version: u64, last_activity: OffsetDateTime) -> RepoSnapshot {
+    RepoSnapshot {
+        status: SnapshotStatus::Error {
+            kind: SnapshotErrorKind::Unreadable,
+            message: "boom".into(),
+        },
+        ..snapshot(version, last_activity)
+    }
+}
+
+struct Service {
+    clock: Arc<FakeClock>,
+    sink: Arc<RecordingSink>,
+    handle: ActivityHandle,
+    tee: ActivityTee,
+    wake: broadcast::Sender<()>,
+    events: broadcast::Receiver<RepoActivityEntry>,
+}
+
+/// One repo (`ID`) whose last activity is `last`; window 2 days; clock at `t0`.
+fn service(last: OffsetDateTime, terminals: Arc<dyn TerminalProvider>) -> Service {
+    let clock = FakeClock::new(t0());
+    let sink = Arc::new(RecordingSink::new());
+    let (wake, wake_rx) = broadcast::channel(4);
+    let (handle, tee) = ActivityService::spawn(
+        clock.clone(),
+        sink.clone(),
+        terminals,
+        vec![(ID, RepoState::default(), Some(snapshot(1, last)))],
+        2,
+        wake_rx,
+    );
+    let events = handle.subscribe();
+    Service {
+        clock,
+        sink,
+        handle,
+        tee,
+        wake,
+        events,
+    }
+}
+
+impl Service {
+    async fn next(&mut self) -> RepoActivityEntry {
+        tokio::time::timeout(WAIT, self.events.recv())
+            .await
+            .expect("activity event in time")
+            .expect("activity channel open")
+    }
+
+    /// Waits until the service handled every input sent so far, then
+    /// asserts that it emitted nothing new.
+    async fn assert_quiet(&mut self) {
+        tokio::time::timeout(WAIT, self.handle.settled())
+            .await
+            .expect("service settles");
+        assert!(self.events.try_recv().is_err(), "unexpected activity event");
+    }
+
+    fn activity_events(&self) -> Vec<RepoActivityEntry> {
+        self.sink
+            .events()
+            .into_iter()
+            .filter_map(|e| match e {
+                CoreEvent::RepoActivity(a) => Some(a),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+fn recent_until(t: OffsetDateTime) -> RepoActivity {
+    RepoActivity::Active {
+        reasons: vec![ActivityReason::Recent],
+        until: Some(t),
+    }
+}
+
+#[tokio::test]
+async fn expires_on_timer() {
+    let last = t0() - Duration::hours(47);
+    let mut s = service(last, Arc::new(NoTerminals));
+    assert_eq!(
+        s.handle.get(ID),
+        Some(recent_until(t0() + Duration::hours(1)))
+    );
+
+    s.clock.advance(Duration::minutes(61));
+    let e = s.next().await;
+    assert_eq!(e.repo_id, ID);
+    assert_eq!(e.activity, RepoActivity::Inactive);
+    assert_eq!(s.handle.get(ID), Some(RepoActivity::Inactive));
+    assert_eq!(s.activity_events(), vec![e]);
+}
+
+#[tokio::test]
+async fn deactivate_grace_then_activity() {
+    let mut s = service(t0() - Duration::hours(1), Arc::new(NoTerminals));
+    assert!(matches!(
+        s.handle.get(ID),
+        Some(RepoActivity::Active { .. })
+    ));
+
+    let d = t0();
+    s.tee.emit(CoreEvent::RepoStateChanged {
+        repo_id: ID,
+        state: RepoState {
+            manual_deactivated_at: Some(d),
+            ..RepoState::default()
+        },
+    });
+    assert_eq!(s.next().await.activity, RepoActivity::Inactive);
+
+    // Terminal teardown file events right after Deactivate: still inactive.
+    s.clock.advance(Duration::seconds(5));
+    s.tee.emit(CoreEvent::RepoSnapshot(snapshot(
+        2,
+        d + Duration::seconds(5),
+    )));
+    s.assert_quiet().await;
+    assert_eq!(s.handle.get(ID), Some(RepoActivity::Inactive));
+
+    // A real edit after the grace reactivates.
+    s.clock.advance(Duration::seconds(6));
+    let edit = d + Duration::seconds(11);
+    s.tee.emit(CoreEvent::RepoSnapshot(snapshot(3, edit)));
+    assert_eq!(
+        s.next().await.activity,
+        recent_until(edit + Duration::days(2))
+    );
+}
+
+#[tokio::test]
+async fn window_change_recomputes() {
+    let last = t0() - Duration::hours(30);
+    let mut s = service(last, Arc::new(NoTerminals));
+    assert_eq!(
+        s.handle.get(ID),
+        Some(recent_until(last + Duration::days(2)))
+    );
+
+    s.tee.emit(CoreEvent::SettingsChanged(Settings {
+        activity_window_days: 1,
+        ..Settings::default()
+    }));
+    assert_eq!(s.next().await.activity, RepoActivity::Inactive);
+}
+
+#[tokio::test]
+async fn error_freezes_activity() {
+    let last = t0() - Duration::hours(47);
+    let mut s = service(last, Arc::new(NoTerminals));
+    let active = recent_until(t0() + Duration::hours(1));
+    assert_eq!(s.handle.get(ID), Some(active.clone()));
+
+    s.tee.emit(CoreEvent::RepoSnapshot(error_snapshot(2, last)));
+    s.assert_quiet().await;
+    s.clock.advance(Duration::hours(2));
+    s.assert_quiet().await;
+    assert_eq!(s.handle.get(ID), Some(active));
+
+    // A good snapshot unfreezes it.
+    s.tee.emit(CoreEvent::RepoSnapshot(snapshot(3, last)));
+    assert_eq!(s.next().await.activity, RepoActivity::Inactive);
+}
+
+#[tokio::test]
+async fn manual_action_breaks_freeze() {
+    let last = t0() - Duration::hours(1);
+    let mut s = service(last, Arc::new(NoTerminals));
+    assert!(matches!(
+        s.handle.get(ID),
+        Some(RepoActivity::Active { .. })
+    ));
+
+    s.tee.emit(CoreEvent::RepoSnapshot(error_snapshot(2, last)));
+    s.assert_quiet().await;
+
+    // User intent wins over the freeze.
+    let now = s.clock.now();
+    s.tee.emit(CoreEvent::RepoStateChanged {
+        repo_id: ID,
+        state: RepoState {
+            manual_deactivated_at: Some(now),
+            ..RepoState::default()
+        },
+    });
+    assert_eq!(s.next().await.activity, RepoActivity::Inactive);
+
+    s.tee.emit(CoreEvent::RepoStateChanged {
+        repo_id: ID,
+        state: RepoState {
+            manual_activated_at: Some(now),
+            ..RepoState::default()
+        },
+    });
+    let RepoActivity::Active { reasons, .. } = s.next().await.activity else {
+        panic!("expected Active");
+    };
+    assert!(reasons.contains(&ActivityReason::Manual), "{reasons:?}");
+
+    // Still frozen otherwise: a state change without new manual times and
+    // the timer leave it alone.
+    s.tee.emit(CoreEvent::RepoStateChanged {
+        repo_id: ID,
+        state: RepoState {
+            manual_activated_at: Some(now),
+            card_collapsed: true,
+            ..RepoState::default()
+        },
+    });
+    s.clock.advance(Duration::days(3));
+    s.assert_quiet().await;
+}
+
+#[tokio::test]
+async fn terminal_flag_keeps_active() {
+    let terminals = Arc::new(FakeTerminals::new());
+    let last = t0() - Duration::hours(47);
+    let mut s = service(last, terminals.clone());
+
+    terminals.set_running(ID, true);
+    terminals.fire(ID);
+    assert_eq!(
+        s.next().await.activity,
+        RepoActivity::Active {
+            reasons: vec![ActivityReason::Recent, ActivityReason::Terminal],
+            until: None,
+        }
+    );
+
+    s.clock.advance(Duration::hours(2));
+    tokio::time::timeout(WAIT, s.handle.settled())
+        .await
+        .unwrap();
+    assert!(matches!(
+        s.handle.get(ID),
+        Some(RepoActivity::Active { until: None, .. })
+    ));
+}
+
+#[tokio::test]
+async fn wake_recomputes() {
+    let last = t0() - Duration::hours(47);
+    let mut s = service(last, Arc::new(NoTerminals));
+    assert!(matches!(
+        s.handle.get(ID),
+        Some(RepoActivity::Active { .. })
+    ));
+    // The service has armed its timer (t0 + 1 h) before the machine sleeps.
+    s.handle.settled().await;
+
+    // Like a sleeping Mac: time moves, timers do not fire.
+    s.clock.jump(Duration::hours(2));
+    s.assert_quiet().await;
+
+    s.wake.send(()).unwrap();
+    assert_eq!(s.next().await.activity, RepoActivity::Inactive);
+}
+
+// ---- Core level ----
+
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(4)
+        .enable_all()
+        .build()
+        .unwrap()
+}
+
+fn options(clock: Arc<FakeClock>, terminals: Arc<dyn TerminalProvider>) -> CoreOptions {
+    CoreOptions {
+        tuning: Tuning {
+            debounce_quiet: StdDuration::from_millis(20),
+            debounce_max: StdDuration::from_millis(80),
+            ..Tuning::default()
+        },
+        clock,
+        terminals,
+        ..CoreOptions::default()
+    }
+}
+
+fn start(data_dir: &Path, sink: &Arc<RecordingSink>, opts: CoreOptions) -> Core {
+    Core::start_with(data_dir.to_path_buf(), sink.clone(), None, opts).expect("core starts")
+}
+
+fn add_one(core: &Core, root: &Path) -> RepoId {
+    let result = core.add_repos(&[root.to_path_buf()]);
+    assert_eq!(result.added.len(), 1, "{result:?}");
+    result.added[0].id
+}
+
+fn wait_fresh(sink: &RecordingSink, id: RepoId) -> RepoSnapshot {
+    let e = sink.wait_for(
+        |e| {
+            matches!(e, CoreEvent::RepoSnapshot(s)
+                if s.repo_id == id && s.status == SnapshotStatus::Fresh && !s.scanning)
+        },
+        WAIT,
+    );
+    match e {
+        CoreEvent::RepoSnapshot(s) => s,
+        _ => unreachable!(),
+    }
+}
+
+fn wait_activity(
+    sink: &RecordingSink,
+    start: usize,
+    id: RepoId,
+    pred: impl Fn(&RepoActivity) -> bool,
+) -> RepoActivity {
+    match sink.wait_for_after(
+        start,
+        |e| matches!(e, CoreEvent::RepoActivity(a) if a.repo_id == id && pred(&a.activity)),
+        WAIT,
+    ) {
+        CoreEvent::RepoActivity(a) => a.activity,
+        _ => unreachable!(),
+    }
+}
+
+#[test]
+fn added_repo_is_active_manual() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let repo = TestRepo::new();
+    repo.write("a.txt", "a\n");
+    let old = OffsetDateTime::now_utc() - Duration::days(30);
+    repo.commit_at("initial", &format!("@{} +0000", old.unix_timestamp()));
+    let data_dir = tempfile::tempdir().unwrap();
+    let clock = FakeClock::new(OffsetDateTime::now_utc());
+    let now = clock.now();
+
+    let sink = Arc::new(RecordingSink::new());
+    let core = start(
+        data_dir.path(),
+        &sink,
+        options(clock.clone(), Arc::new(NoTerminals)),
+    );
+    let id = add_one(&core, repo.path());
+    let manual = RepoActivity::Active {
+        reasons: vec![ActivityReason::Manual],
+        until: Some(now + Duration::days(2)),
+    };
+    assert_eq!(wait_activity(&sink, 0, id, |_| true), manual);
+    let fresh = wait_fresh(&sink, id);
+    let last = fresh.data.unwrap().last_activity.unwrap();
+    assert!(last < now - Duration::days(20), "backdated reflog: {last}");
+
+    assert_eq!(core.activity(id), Some(manual.clone()));
+    assert_eq!(
+        core.get_activity(),
+        vec![RepoActivityEntry {
+            repo_id: id,
+            activity: manual
+        }]
+    );
+    assert_eq!(
+        core.get_repo_state(id).unwrap().manual_activated_at,
+        Some(now)
+    );
+    rt.block_on(core.shutdown());
+}
+
+#[test]
+fn deactivate_closes_terminals_first() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let repo = TestRepo::new();
+    repo.write("a.txt", "a\n");
+    repo.commit("initial");
+    let data_dir = tempfile::tempdir().unwrap();
+    let clock = FakeClock::new(OffsetDateTime::now_utc());
+    let terminals = Arc::new(FakeTerminals::new());
+
+    let sink = Arc::new(RecordingSink::new());
+    let core = start(
+        data_dir.path(),
+        &sink,
+        options(clock.clone(), terminals.clone()),
+    );
+    let id = add_one(&core, repo.path());
+    wait_fresh(&sink, id);
+
+    let closed_at = Arc::new(Mutex::new(None));
+    {
+        let closed_at = closed_at.clone();
+        let sink = sink.clone();
+        terminals.set_on_close(move |_| *closed_at.lock().unwrap() = Some(sink.len()));
+    }
+    clock.advance(Duration::minutes(1));
+    let d = clock.now();
+    let start_len = sink.len();
+    let state = core.deactivate_repo(id).unwrap();
+    assert_eq!(state.manual_deactivated_at, Some(d));
+    assert_eq!(state.manual_activated_at, None);
+    assert_eq!(terminals.closed(), vec![id]);
+
+    let events = sink.events();
+    let changed_idx = events
+        .iter()
+        .enumerate()
+        .skip(start_len)
+        .find(|(_, e)| {
+            matches!(e, CoreEvent::RepoStateChanged { repo_id, state }
+                if *repo_id == id && state.manual_deactivated_at == Some(d))
+        })
+        .map(|(i, _)| i)
+        .expect("RepoStateChanged with manualDeactivatedAt");
+    let closed_idx = closed_at.lock().unwrap().expect("close_terminals called");
+    assert!(closed_idx <= changed_idx, "{closed_idx} > {changed_idx}");
+    wait_activity(&sink, start_len, id, |a| *a == RepoActivity::Inactive);
+
+    let start_len = sink.len();
+    let state = core.activate_repo(id).unwrap();
+    assert_eq!(state.manual_deactivated_at, None);
+    assert_eq!(state.manual_activated_at, Some(d));
+    wait_activity(
+        &sink,
+        start_len,
+        id,
+        |a| matches!(a, RepoActivity::Active { reasons, .. } if reasons.contains(&ActivityReason::Manual)),
+    );
+    rt.block_on(core.shutdown());
+}

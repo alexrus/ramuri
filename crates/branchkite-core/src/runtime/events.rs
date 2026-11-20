@@ -7,6 +7,7 @@ use time::OffsetDateTime;
 use crate::ids::RepoId;
 use crate::registry::{AddResult, RepoInfo};
 use crate::repo_state::RepoState;
+use crate::runtime::activity::RepoActivityEntry;
 use crate::settings::Settings;
 use crate::snapshot::RepoData;
 
@@ -130,6 +131,7 @@ pub enum CoreEvent {
     },
     ReposAdded(AddResult),
     ReposChanged(Vec<RepoInfo>),
+    RepoActivity(RepoActivityEntry),
     Fatal {
         message: String,
     },
@@ -174,6 +176,10 @@ mod tests {
                 persist_error: None,
             }),
             CoreEvent::ReposChanged(vec![]),
+            CoreEvent::RepoActivity(RepoActivityEntry {
+                repo_id: RepoId(3),
+                activity: crate::activity::RepoActivity::Inactive,
+            }),
             CoreEvent::Fatal {
                 message: "boom".into(),
             },

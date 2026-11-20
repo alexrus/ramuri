@@ -8,6 +8,7 @@ use std::process::Command;
 use tempfile::TempDir;
 
 pub mod sink;
+pub mod terminals;
 
 pub struct TestRepo {
     dir: TempDir,
@@ -67,6 +68,23 @@ impl TestRepo {
     pub fn commit(&self, msg: &str) -> String {
         self.git(&["add", "-A"]);
         self.git(&["commit", "-q", "--allow-empty", "-m", msg]);
+        self.git(&["rev-parse", "HEAD"])
+    }
+
+    /// Like [`Self::commit`], with author and committer dates (and so the
+    /// reflog entry) set to `date` (any format git accepts, e.g. RFC 2822).
+    pub fn commit_at(&self, msg: &str, date: &str) -> String {
+        self.git(&["add", "-A"]);
+        let out = git_cmd(&self.root, &["commit", "-q", "--allow-empty", "-m", msg])
+            .env("GIT_AUTHOR_DATE", date)
+            .env("GIT_COMMITTER_DATE", date)
+            .output()
+            .expect("spawn git commit");
+        assert!(
+            out.status.success(),
+            "git commit failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
         self.git(&["rev-parse", "HEAD"])
     }
 

@@ -1,6 +1,7 @@
 //! Runtime layer: events, snapshot cache, repo actors, watcher, write runner
 //! and versioned queries.
 
+pub mod activity;
 pub mod actor;
 pub mod cache;
 pub mod clock;
@@ -14,6 +15,7 @@ pub mod tuning;
 pub mod watch;
 
 pub use self::core::{Core, CoreOptions, RepoStateError, StartError, WallClock};
+pub use activity::{ActivityHandle, ActivityService, ActivityTee, RepoActivityEntry};
 pub use actor::{ActorCtx, RepoHandle, ScanFn, SharedRepoState};
 pub use clock::{BoxFuture, Clock, FakeClock, SystemClock};
 pub use debounce::Debouncer;

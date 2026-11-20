@@ -24,6 +24,7 @@ impl<R: Runtime> EventSink for TauriSink<R> {
             ),
             CoreEvent::ReposAdded(r) => app.emit("repos-added", r),
             CoreEvent::ReposChanged(list) => app.emit("repos-changed", list),
+            CoreEvent::RepoActivity(a) => app.emit("repo-activity", a),
             CoreEvent::Fatal { message } => app.emit("fatal-error", json!({ "message": message })),
         };
         if let Err(err) = result {
