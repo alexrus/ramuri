@@ -164,7 +164,7 @@ export function setTab(next: Tab): void {
 }
 
 export async function loadMoreHistory(): Promise<void> {
-  if (!cur || pageLoading || !history || history.nextCursor === null) return;
+  if (!cur || pageLoading || loadingHistory || !history || history.nextCursor === null) return;
   const key = branchKey;
   const gen = historyGen;
   const { repoId, name } = cur;
@@ -172,7 +172,7 @@ export async function loadMoreHistory(): Promise<void> {
   pageLoading = true;
   try {
     const r = await getBranchHistory(repoId, name, cursor);
-    if (key !== branchKey || gen !== historyGen || !history) return;
+    if (key !== branchKey || gen !== historyGen || !history || history.nextCursor !== cursor) return;
     const groups = history.groups.map((g) => ({ ...g, commits: [...g.commits] }));
     for (const g of r.groups) {
       const into = groups.find((x) => x.kind === g.kind);

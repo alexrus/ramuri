@@ -184,4 +184,26 @@ describe("BranchView", () => {
     fire();
     expect(branchView.tab).toBe("history");
   });
+
+  it("load_more_ignored_while_reload_in_flight", async () => {
+    setSnap(data());
+    ipc.getBranchHistory.mockResolvedValueOnce(paged("p1", "c1"));
+    openBranch(1, "a");
+    await waitFor(() => expect(branchView.history?.nextCursor).toBe("c1"));
+    let resolveReload: (v: any) => void = () => {};
+    ipc.getBranchHistory.mockReturnValueOnce(new Promise((r) => (resolveReload = r)));
+    const d = data();
+    d.localBranches[1].tipSha = "a2";
+    setSnap(d, 2);
+    fire();
+    ipc.getBranchHistory.mockClear();
+    let resolvePage: (v: any) => void = () => {};
+    ipc.getBranchHistory.mockReturnValue(new Promise((r) => (resolvePage = r)));
+    const p = loadMoreHistory();
+    resolveReload({ ...paged("fresh", null), version: 2 });
+    await waitFor(() => expect(branchView.history?.groups[0].commits[0].sha).toBe("fresh"));
+    resolvePage(paged("stale-page", null));
+    await p;
+    expect(branchView.history?.groups[0].commits.map((c: any) => c.sha)).toEqual(["fresh"]);
+  });
 });
