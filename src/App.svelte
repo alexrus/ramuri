@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import EmptyDetail from "./lib/EmptyDetail.svelte";
   import FatalError from "./lib/FatalError.svelte";
   import Sidebar from "./lib/sidebar/Sidebar.svelte";
   import TwoPane from "./lib/layout/TwoPane.svelte";
@@ -46,6 +47,6 @@
 {:else}
   <TwoPane>
     {#snippet sidebar()}<Sidebar />{/snippet}
-    {#snippet detail()}{/snippet}
+    {#snippet detail()}{#if selection.repos.length === 0}<EmptyDetail />{/if}{/snippet}
   </TwoPane>
 {/if}

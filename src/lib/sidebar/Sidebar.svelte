@@ -1,9 +1,15 @@
 <script lang="ts">
+  import { onMount } from "svelte";
+  import { getCurrentWebview } from "@tauri-apps/api/webview";
+  import type { AddResult } from "../generated/AddResult";
+  import EmptyState from "./EmptyState.svelte";
+  import DropOverlay from "./DropOverlay.svelte";
+  import AddedNotice from "./AddedNotice.svelte";
   import { activity } from "../stores/activity.svelte";
   import { runningTerminals } from "../stores/terminals.svelte";
   import { patchSettings, settings } from "../stores/settings.svelte";
   import { select, selection } from "../stores/selection.svelte";
-  import { activateRepo, deactivateRepo } from "../ipc";
+  import { activateRepo, deactivateRepo, on, pickAndAddRepos } from "../ipc";
   import type { RepoId } from "../generated/RepoId";
   import type { RepoInfo } from "../generated/RepoInfo";
   import { normalizeOrder, orderedSections, reorder } from "./order";
@@ -43,10 +49,55 @@
     };
   }
 
+  let dropCount = $state<number | null>(null);
+  let notice = $state<AddResult | null>(null);
+
+  // The single owner of "select the first added repo" (the drop itself is handled in windows.rs).
+  function onAdded(r: AddResult) {
+    if (r.added.length > 0) void select({ kind: "repo", repoId: r.added[0].id });
+    notice = r.skipped.length > 0 ? r : null;
+  }
+
+  onMount(() => {
+    let dead = false;
+    const offs: (() => void)[] = [];
+    const keep = (p: Promise<() => void>) =>
+      void p.then((off) => (dead ? off() : offs.push(off))).catch((e) => console.error("listen failed", e));
+    keep(on("repos-added", onAdded));
+    keep(
+      getCurrentWebview().onDragDropEvent((e) => {
+        const p = e.payload;
+        if (p.type === "enter") dropCount = p.paths.length;
+        else if (p.type === "leave" || p.type === "drop") dropCount = null;
+      }),
+    );
+    return () => {
+      dead = true;
+      offs.forEach((off) => off());
+    };
+  });
+
   const selectRepo = (repoId: RepoId) => void select({ kind: "repo", repoId });
 </script>
 
+<div class="sb-wrap">
+{#if dropCount !== null}<DropOverlay count={dropCount} />{/if}
 <div class="sidebar">
+  <div class="section-h">
+    Active repositories
+    <button
+      class="icon-btn"
+      data-no-drag
+      aria-label="Add repository"
+      title="Add repository (or drop folders here)"
+      onclick={() => void pickAndAddRepos()}
+      ><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14" /><path d="M5 12h14" /></svg></button
+    >
+  </div>
+  {#if notice}
+    <AddedNotice added={notice.added.length} skipped={notice.skipped} onDismiss={() => (notice = null)} />
+  {/if}
+  {#if selection.repos.length === 0}<EmptyState />{/if}
   <div class="active" use:dragReorder={{ ids: () => activeIds, onDrop: dropIn(activeIds) }}>
     {#each sections.active as r (r.id)}
       <RepoCard repo={r} onDeactivate={() => deactivate(r)} />
@@ -64,6 +115,7 @@
     />
   {/if}
 </div>
+</div>
 
 {#if pending}
   <DeactivateDialog
@@ -75,6 +127,42 @@
 {/if}
 
 <style>
+  .sb-wrap {
+    position: relative;
+    height: 100%;
+  }
+  .section-h {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 4px 0;
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+    font-weight: 600;
+  }
+  .icon-btn {
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    padding: 3px;
+    border-radius: 5px;
+    cursor: pointer;
+    display: inline-flex;
+  }
+  .icon-btn:hover {
+    background: var(--card-hover);
+    color: var(--text);
+  }
+  .i {
+    width: 14px;
+    height: 14px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+  }
   .sidebar {
     height: 100%;
     overflow-y: auto;

@@ -10,6 +10,7 @@
   import { allBranchesCount, inProgressRows } from "./inProgress";
   import { cardRows } from "./cardRows";
   import CardHeader from "./CardHeader.svelte";
+  import CardStates from "./CardStates.svelte";
   import BranchRow from "./BranchRow.svelte";
   import TerminalRow from "./TerminalRow.svelte";
   import InProgress from "./InProgress.svelte";
@@ -26,7 +27,11 @@
   let expanded = $state(false);
 
   const rs = $derived(repoStates.get(repo.id) ?? { cardCollapsed: false, grouping: false, collapsedFolders: [] as string[] });
+  const status = $derived(snapshots.get(repo.id)?.status ?? null);
   const data = $derived(snapshots.get(repo.id)?.data ?? null);
+  const missing = $derived(status?.kind === "error" && status.errorKind === "folderMissing");
+  const unreadable = $derived(status?.kind === "error" && status.errorKind === "unreadable");
+  const showStates = $derived(status?.kind === "firstLoad" ? !data : status?.kind === "error");
   const rows = $derived(data ? cardRows(data) : null);
   const terminals = $derived(terminalsFor(repo.id));
   const progress = $derived(
@@ -101,7 +106,7 @@
   };
 </script>
 
-<div class="card" class:busy class:collapsed={rs.cardCollapsed} data-repo-id={repo.id}>
+<div class="card" class:err-card={missing || unreadable} class:busy class:collapsed={rs.cardCollapsed} data-repo-id={repo.id}>
   <CardHeader
     name={repo.name}
     collapsed={rs.cardCollapsed}
@@ -110,7 +115,11 @@
     onSelect={() => void select({ kind: "repo", repoId: repo.id })}
     {onDeactivate}
   />
-  {#if rows}
+  {#if showStates && status && !rs.cardCollapsed}
+    <CardStates {repo} {status} />
+  {/if}
+  {#if rows && !missing}
+   <div class="last-good" class:dim={unreadable}>
     {#if rows.base && !rs.cardCollapsed}
       <BranchRow
         variant="base"
@@ -208,6 +217,7 @@
         </div>
       {/if}
     {/if}
+   </div>
   {/if}
   {#if busy}<div class="busy-bar" role="status" aria-label="Git operation running"></div>{/if}
   {#if menu}
@@ -231,6 +241,12 @@
 </div>
 
 <style>
+  .card.err-card {
+    border-color: color-mix(in srgb, var(--red) 45%, var(--border));
+  }
+  .last-good.dim {
+    opacity: 0.5;
+  }
   .card.busy {
     opacity: 0.85;
   }

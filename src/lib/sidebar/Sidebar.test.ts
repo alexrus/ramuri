@@ -48,7 +48,11 @@ vi.mock("../stores/terminals.svelte", () => ({
   terminalsFor: () => [],
   runningTerminals: (id: number) => h.running[id] ?? [],
 }));
+vi.mock("@tauri-apps/api/webview", () => ({
+  getCurrentWebview: () => ({ onDragDropEvent: async () => () => {} }),
+}));
 vi.mock("../ipc", () => ({
+  on: async () => () => {},
   activateRepo: (id: number) => activateRepo(id),
   deactivateRepo: (id: number) => deactivateRepo(id),
 }));
