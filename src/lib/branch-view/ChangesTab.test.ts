@@ -1,0 +1,231 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
+
+const h = vi.hoisted(() => ({
+  snaps: {} as Record<number, any>,
+  subs: new Set<() => void>(),
+  settings: null as any,
+}));
+const ipc = vi.hoisted(() => ({
+  getWorktreeFiles: vi.fn(),
+  getBranchHistory: vi.fn(),
+  getFileDiff: vi.fn(),
+  stage: vi.fn(),
+  unstage: vi.fn(),
+  discard: vi.fn(),
+  commit: vi.fn(),
+  getCommit: vi.fn(),
+  detectGenerators: vi.fn(),
+  generateCommitMessage: vi.fn(),
+  cancelGeneration: vi.fn(),
+  on: vi.fn(),
+}));
+vi.mock("../ipc", () => ipc);
+vi.mock("../stores/snapshots.svelte", () => ({
+  snapshots: { get: (id: number) => h.snaps[id] },
+  onSnapshotsChanged: (fn: () => void) => {
+    h.subs.add(fn);
+    return () => h.subs.delete(fn);
+  },
+}));
+vi.mock("../stores/selection.svelte", () => ({
+  selection: { repos: [{ id: 1, name: "repo" }] },
+}));
+vi.mock("../stores/settings.svelte", () => ({
+  settings: {
+    get value() {
+      return h.settings;
+    },
+  },
+}));
+
+import BranchView from "./BranchView.svelte";
+import { openBranch } from "../stores/branchView.svelte";
+
+const data = (over: any = {}): any => ({
+  head: { kind: "branch", name: "feat" },
+  operation: { kind: "none" },
+  base: null,
+  localBranches: [
+    { name: "feat", tipSha: "f1", upstream: null },
+    { name: "a", tipSha: "a1", upstream: null },
+  ],
+  remoteBranches: [],
+  worktree: { changedPaths: 1 },
+  ...over,
+});
+const wf = (path: string, over: any = {}): any => ({
+  path,
+  origPath: null,
+  status: "modified",
+  indexStatus: ".",
+  worktreeStatus: "M",
+  conflicted: false,
+  stagedLines: { added: 0, removed: 0 },
+  unstagedLines: { added: 2, removed: 1 },
+  binary: false,
+  group: 0,
+  ...over,
+});
+let version = 1;
+const setSnap = (d: any) => (h.snaps[1] = { repoId: 1, version: ++version, data: d });
+const fire = () => h.subs.forEach((f) => f());
+const setFiles = (files: any[]) => ipc.getWorktreeFiles.mockResolvedValue({ version: ++version, files });
+const list = (side: "changes" | "staged") => screen.getByTestId(`list-${side}`);
+const row = (side: "changes" | "staged", path: string) =>
+  list(side).querySelector(`[data-path="${CSS.escape(path)}"]`) as HTMLElement;
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  h.settings = null;
+  h.snaps = {};
+  setSnap(data());
+  ipc.getBranchHistory.mockResolvedValue({ version: 1, groups: [], nextCursor: null });
+  ipc.getFileDiff.mockReturnValue(new Promise(() => {}));
+  ipc.stage.mockResolvedValue({ exitCode: 0, stdout: "", stderr: "", cancelled: false, timedOut: false });
+  ipc.unstage.mockResolvedValue({ exitCode: 0, stdout: "", stderr: "", cancelled: false, timedOut: false });
+  ipc.discard.mockResolvedValue({ exitCode: 0, stdout: "", stderr: "", cancelled: false, timedOut: false });
+  ipc.detectGenerators.mockResolvedValue({ claude: null, codex: null });
+  ipc.on.mockResolvedValue(() => {});
+});
+afterEach(cleanup);
+
+describe("ChangesTab", () => {
+  it("partially_staged_in_both_lists", async () => {
+    setFiles([wf("p.txt", { indexStatus: "M", worktreeStatus: "M" })]);
+    render(BranchView, { repoId: 1, name: "feat" });
+    await waitFor(() => expect(row("changes", "p.txt")).toBeTruthy());
+    expect(row("staged", "p.txt")).toBeTruthy();
+    await fireEvent.click(within(row("changes", "p.txt")).getByRole("checkbox"));
+    expect(ipc.stage).toHaveBeenCalledWith(1, ["p.txt"]);
+    await fireEvent.click(within(row("staged", "p.txt")).getByRole("checkbox"));
+    expect(ipc.unstage).toHaveBeenCalledWith(1, ["p.txt"]);
+  });
+
+  it("stage_all_hidden_on_empty_list", async () => {
+    setFiles([wf("a.txt"), wf("b.txt", { origPath: "old.txt" })]);
+    render(BranchView, { repoId: 1, name: "feat" });
+    await waitFor(() => expect(row("changes", "a.txt")).toBeTruthy());
+    expect(screen.queryByRole("button", { name: "Unstage all" })).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "Stage all" }));
+    expect(ipc.stage).toHaveBeenCalledWith(1, ["a.txt", "b.txt", "old.txt"]);
+  });
+
+  it("groups_collapse_over_threshold_keep_toggle", async () => {
+    h.settings = {
+      stagedPosition: "below",
+      collapseThreshold: 10,
+      generator: "none",
+      fileGroups: [
+        { name: "Unit tests", patterns: [] },
+        { name: "Source", patterns: [] },
+      ],
+    };
+    const files = [...Array.from({ length: 11 }, (_, i) => wf(`t${i}_test.rs`)), wf("main.rs", { group: 1 })];
+    setFiles(files);
+    render(BranchView, { repoId: 1, name: "feat" });
+    const header = await screen.findByRole("button", { name: /Unit tests · 11/ });
+    expect(header.getAttribute("aria-expanded")).toBe("false");
+    expect(row("changes", "t0_test.rs")).toBeNull();
+    expect(screen.getByRole("button", { name: /Source · 1/ }).getAttribute("aria-expanded")).toBe("true");
+    await fireEvent.click(header);
+    expect(row("changes", "t0_test.rs")).toBeTruthy();
+    // a refresh keeps the hand-toggled state
+    setFiles(files);
+    setSnap(data());
+    fire();
+    await waitFor(() => expect(ipc.getWorktreeFiles).toHaveBeenCalledTimes(2));
+    await Promise.resolve();
+    expect(screen.getByRole("button", { name: /Unit tests · 11/ }).getAttribute("aria-expanded")).toBe("true");
+    // a branch change resets it
+    openBranch(1, "a");
+    openBranch(1, "feat");
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /Unit tests · 11/ }).getAttribute("aria-expanded")).toBe("false"),
+    );
+  });
+
+  it("staged_position_above", async () => {
+    h.settings = { stagedPosition: "above", collapseThreshold: 10, generator: "none", fileGroups: [] };
+    setFiles([wf("p.txt", { indexStatus: "M", worktreeStatus: "M" })]);
+    render(BranchView, { repoId: 1, name: "feat" });
+    await waitFor(() => expect(row("changes", "p.txt")).toBeTruthy());
+    const pos = list("staged").compareDocumentPosition(list("changes"));
+    expect(pos & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("staged_position_below_default", async () => {
+    setFiles([wf("p.txt", { indexStatus: "M", worktreeStatus: "M" })]);
+    render(BranchView, { repoId: 1, name: "feat" });
+    await waitFor(() => expect(row("changes", "p.txt")).toBeTruthy());
+    const pos = list("changes").compareDocumentPosition(list("staged"));
+    expect(pos & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("selection_follows_staged_file", async () => {
+    setFiles([wf("a.txt"), wf("u.txt", { indexStatus: "?", worktreeStatus: "?", status: "untracked" })]);
+    render(BranchView, { repoId: 1, name: "feat" });
+    await waitFor(() => expect(row("changes", "a.txt")?.getAttribute("aria-selected")).toBe("true"));
+    expect(ipc.getFileDiff).toHaveBeenLastCalledWith(1, "a.txt", null, "unstaged", false);
+    await fireEvent.click(row("changes", "u.txt"));
+    expect(row("changes", "u.txt").getAttribute("aria-selected")).toBe("true");
+    expect(ipc.getFileDiff).toHaveBeenLastCalledWith(1, "u.txt", null, "untracked", false);
+    // u.txt staged from elsewhere: the selection follows it to Staged
+    setFiles([wf("a.txt"), wf("u.txt", { indexStatus: "A", worktreeStatus: "." })]);
+    setSnap(data());
+    fire();
+    await waitFor(() => expect(row("staged", "u.txt")?.getAttribute("aria-selected")).toBe("true"));
+    expect(ipc.getFileDiff).toHaveBeenLastCalledWith(1, "u.txt", null, "staged", false);
+  });
+
+  it("conflicted_row_no_discard", async () => {
+    setSnap(data({ operation: { kind: "merge" } }));
+    setFiles([wf("c.txt", { indexStatus: "U", worktreeStatus: "U", conflicted: true, status: "conflicted" })]);
+    render(BranchView, { repoId: 1, name: "feat" });
+    await waitFor(() => expect(row("changes", "c.txt")).toBeTruthy());
+    expect(row("changes", "c.txt").querySelector(".st")?.textContent).toBe("C");
+    await fireEvent.contextMenu(row("changes", "c.txt"));
+    expect(screen.queryByRole("menuitem", { name: "Discard changes…" })).toBeNull();
+    await fireEvent.click(within(row("changes", "c.txt")).getByRole("checkbox"));
+    expect(ipc.stage).toHaveBeenCalledWith(1, ["c.txt"]);
+  });
+
+  it("discard_dialog_confirms_before_call", async () => {
+    setFiles([wf("u.txt", { indexStatus: "?", worktreeStatus: "?", status: "untracked" })]);
+    render(BranchView, { repoId: 1, name: "feat" });
+    await waitFor(() => expect(row("changes", "u.txt")).toBeTruthy());
+    await fireEvent.contextMenu(row("changes", "u.txt"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Discard changes…" }));
+    const dlg = screen.getByRole("dialog");
+    expect(dlg.textContent).toContain("u.txt");
+    expect(dlg.textContent).toContain("moved to the Trash");
+    await fireEvent.click(within(dlg).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(ipc.discard).not.toHaveBeenCalled();
+    await fireEvent.contextMenu(row("changes", "u.txt"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Discard changes…" }));
+    await fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Discard" }));
+    expect(ipc.discard).toHaveBeenCalledWith(1, "u.txt", null, "changes");
+  });
+
+  it("discard_from_staged_names_whole_file", async () => {
+    setFiles([wf("m.txt", { indexStatus: "M", worktreeStatus: "." })]);
+    render(BranchView, { repoId: 1, name: "feat" });
+    await waitFor(() => expect(row("staged", "m.txt")).toBeTruthy());
+    await fireEvent.contextMenu(row("staged", "m.txt"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Discard changes…" }));
+    expect(screen.getByRole("dialog").textContent).toContain("staged and unstaged");
+    await fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Discard" }));
+    expect(ipc.discard).toHaveBeenCalledWith(1, "m.txt", null, "staged");
+  });
+
+  it("write_error_shown_inline", async () => {
+    setFiles([wf("c.txt")]);
+    ipc.stage.mockRejectedValueOnce("index.lock exists");
+    render(BranchView, { repoId: 1, name: "feat" });
+    await waitFor(() => expect(row("changes", "c.txt")).toBeTruthy());
+    await fireEvent.click(within(row("changes", "c.txt")).getByRole("checkbox"));
+    await waitFor(() => expect(screen.getByTestId("action-error").textContent).toContain("index.lock exists"));
+  });
+});

@@ -7,11 +7,15 @@
   import { snapshots } from "../stores/snapshots.svelte";
   import { branchView, openBranch, retry, setTab } from "../stores/branchView.svelte";
   import { isCheckedOut, headerTitle } from "./logic";
+  import ChangesTab from "./ChangesTab.svelte";
 
   let {
     repoId,
     name,
     headerActions,
+    changesBanner,
+    commitAreaOverride,
+    conflictRowActions,
   }: {
     repoId: RepoId;
     name: string;
@@ -60,7 +64,7 @@
   {/if}
   <div class="body">
     {#if tab === "changes"}
-      <div data-testid="changes-body"></div>
+      <ChangesTab {repoId} {changesBanner} {commitAreaOverride} {conflictRowActions} />
     {:else}
       <div data-testid="history-body"></div>
     {/if}

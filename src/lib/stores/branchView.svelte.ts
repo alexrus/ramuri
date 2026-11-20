@@ -1,9 +1,43 @@
-import { getBranchHistory, getWorktreeFiles } from "../ipc";
+import { SvelteMap } from "svelte/reactivity";
+import {
+  cancelGeneration,
+  commit,
+  detectGenerators,
+  discard,
+  generateCommitMessage,
+  getBranchHistory,
+  getCommit,
+  getFileDiff,
+  getWorktreeFiles,
+  on,
+  stage,
+  unstage,
+} from "../ipc";
 import type { BranchHistory } from "../generated/BranchHistory";
+import type { DiffSide } from "../generated/DiffSide";
+import type { FileDiff } from "../generated/FileDiff";
+import type { GeneratorAvailability } from "../generated/GeneratorAvailability";
+import type { GeneratorJobEvent } from "../generated/GeneratorJobEvent";
+import type { GenPhase } from "../generated/GenPhase";
+import type { GitOutput } from "../generated/GitOutput";
+import type { JobId } from "../generated/JobId";
 import type { RepoId } from "../generated/RepoId";
 import type { WorktreeFile } from "../generated/WorktreeFile";
 import { accept, defaultTab, historyKey, isCheckedOut, type Held, type Tab } from "../branch-view/logic";
+import {
+  amendAllowed,
+  displayLists,
+  genErrorText,
+  isUntracked,
+  nextSelected,
+  splitLists,
+  stagePaths,
+  viewSettings,
+  type Selected,
+  type Side,
+} from "../branch-view/changes";
 import { onSnapshotsChanged, snapshots } from "./snapshots.svelte";
+import { settings } from "./settings.svelte";
 
 let tab = $state<Tab>("history");
 let files = $state<WorktreeFile[] | null>(null);
@@ -24,6 +58,44 @@ let pageLoading = false;
 let subscribed = false;
 // True until a snapshot with data picked the default tab (or the user picked one).
 let pendingDefault = false;
+
+// --- Changes tab (Task 10) ---
+type Cli = "claude" | "codex";
+interface Generation {
+  jobId: JobId | null;
+  startedAt: number;
+  prevText: string;
+  cli: Cli;
+  /** Cancel clicked before the job id was known. */
+  cancel: boolean;
+}
+export interface GenError {
+  cli: Cli;
+  text: string;
+  stderr: string;
+}
+
+let curRepoId = $state<RepoId | null>(null);
+/** Draft commit message per repo, for the app run. */
+const drafts = new SvelteMap<RepoId, string>();
+/** Amend is on for a repo while it has an entry: the field's text before Amend was checked. */
+const amendPrev = new SvelteMap<RepoId, string>();
+const generations = new SvelteMap<RepoId, Generation>();
+const genErrors = new SvelteMap<RepoId, GenError>();
+let toggledGroups = $state(new Map<string, boolean>());
+let selectedFile = $state<Selected | null>(null);
+let diff = $state<FileDiff | null>(null);
+let diffError = $state<string | null>(null);
+let loadingDiff = $state(false);
+let diffFull = false;
+let diffGen = 0;
+let commitError = $state<string | null>(null);
+let actionError = $state<string | null>(null);
+let committing = $state(false);
+let generators = $state<GeneratorAvailability | null>(null);
+let genListening: Promise<unknown> | null = null;
+/** Generator events that arrived before `generateCommitMessage` returned their job id. */
+let earlyEvents: GeneratorJobEvent[] = [];
 
 export const branchView = {
   get tab() {
@@ -47,6 +119,45 @@ export const branchView = {
   get loadingHistory() {
     return loadingHistory;
   },
+  get draft() {
+    return curRepoId === null ? "" : (drafts.get(curRepoId) ?? "");
+  },
+  get amend() {
+    return curRepoId !== null && amendPrev.has(curRepoId);
+  },
+  get toggledGroups() {
+    return toggledGroups;
+  },
+  get selectedFile() {
+    return selectedFile;
+  },
+  get diff() {
+    return diff;
+  },
+  get diffError() {
+    return diffError;
+  },
+  get loadingDiff() {
+    return loadingDiff;
+  },
+  get generation() {
+    return curRepoId === null ? null : (generations.get(curRepoId) ?? null);
+  },
+  get genError() {
+    return curRepoId === null ? null : (genErrors.get(curRepoId) ?? null);
+  },
+  get commitError() {
+    return commitError;
+  },
+  get actionError() {
+    return actionError;
+  },
+  get committing() {
+    return committing;
+  },
+  get generators() {
+    return generators;
+  },
 };
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : typeof e === "string" ? e : JSON.stringify(e));
@@ -68,6 +179,7 @@ async function loadFiles() {
     heldFiles = { key, version: r.version };
     files = r.files;
     filesError = null;
+    reselect();
   } catch (e) {
     if (key !== branchKey) return;
     filesError = msg(e);
@@ -129,7 +241,17 @@ export function openBranch(repoId: RepoId, name: string): void {
     onSnapshotsChanged(onSnapshot);
   }
   cur = { repoId, name };
+  curRepoId = repoId;
   branchKey = `${repoId}:${name}`;
+  toggledGroups = new Map();
+  selectedFile = null;
+  diff = null;
+  diffError = null;
+  loadingDiff = false;
+  diffFull = false;
+  diffGen++;
+  commitError = null;
+  actionError = null;
   const d = data();
   pendingDefault = !d;
   tab = d ? defaultTab(d, name) : "history";
@@ -192,4 +314,241 @@ export async function loadMoreHistory(): Promise<void> {
 export function retry(): void {
   if (filesError) void loadFiles();
   if (historyError) void loadHistory();
+}
+
+// --- Changes tab ---
+
+function currentLists() {
+  const vs = viewSettings(settings.value);
+  return displayLists(files ?? [], vs.stagedPosition, vs.groupNames);
+}
+
+function reselect() {
+  const next = nextSelected(selectedFile, currentLists());
+  const changed = next?.path !== selectedFile?.path || next?.side !== selectedFile?.side;
+  if (changed) {
+    selectedFile = next;
+    diff = null;
+    diffFull = false;
+  }
+  void loadDiff();
+}
+
+async function loadDiff() {
+  const gen = ++diffGen;
+  const sel = selectedFile;
+  const f = sel ? files?.find((x) => x.path === sel.path) : undefined;
+  if (!cur || !sel || !f) {
+    diff = null;
+    diffError = null;
+    loadingDiff = false;
+    return;
+  }
+  const key = branchKey;
+  const side: DiffSide = sel.side === "staged" ? "staged" : isUntracked(f) ? "untracked" : "unstaged";
+  loadingDiff = true;
+  try {
+    const r = await getFileDiff(cur.repoId, f.path, f.origPath, side, diffFull);
+    if (gen !== diffGen || key !== branchKey) return;
+    diff = r.diff;
+    diffError = null;
+  } catch (e) {
+    if (gen !== diffGen || key !== branchKey) return;
+    diff = null;
+    diffError = msg(e);
+  } finally {
+    if (gen === diffGen) loadingDiff = false;
+  }
+}
+
+export function selectFile(path: string, side: Side): void {
+  if (selectedFile?.path === path && selectedFile.side === side) return;
+  selectedFile = { path, side };
+  diff = null;
+  diffFull = false;
+  void loadDiff();
+}
+
+export function showFullDiff(): void {
+  diffFull = true;
+  void loadDiff();
+}
+
+export function toggleGroup(key: string, collapsedNow: boolean): void {
+  const next = new Map(toggledGroups);
+  next.set(key, !collapsedNow);
+  toggledGroups = next;
+}
+
+export function setDraft(text: string): void {
+  if (curRepoId !== null) drafts.set(curRepoId, text);
+}
+
+/** Runs a write; its result shows up through the next snapshot, errors inline. */
+async function write(run: () => Promise<GitOutput>): Promise<void> {
+  const key = branchKey;
+  actionError = null;
+  try {
+    const r = await run();
+    if (key === branchKey && r.exitCode !== 0) {
+      actionError = r.stderr.trim() || r.stdout.trim() || `git exited with ${r.exitCode ?? "a signal"}`;
+    }
+  } catch (e) {
+    if (key === branchKey) actionError = msg(e);
+  }
+}
+
+export function toggleFile(f: WorktreeFile, side: Side): Promise<void> {
+  if (!cur) return Promise.resolve();
+  const { repoId } = cur;
+  const paths = stagePaths(f);
+  return write(() => (side === "changes" ? stage(repoId, paths) : unstage(repoId, paths)));
+}
+
+export function stageAll(): Promise<void> {
+  if (!cur || !files) return Promise.resolve();
+  const { repoId } = cur;
+  const paths = splitLists(files).changes.flatMap(stagePaths);
+  if (paths.length === 0) return Promise.resolve();
+  return write(() => stage(repoId, paths));
+}
+
+export function unstageAll(): Promise<void> {
+  if (!cur || !files) return Promise.resolve();
+  const { repoId } = cur;
+  const paths = splitLists(files).staged.flatMap(stagePaths);
+  if (paths.length === 0) return Promise.resolve();
+  return write(() => unstage(repoId, paths));
+}
+
+export function discardFile(f: WorktreeFile, side: Side): Promise<void> {
+  if (!cur || f.conflicted) return Promise.resolve();
+  const { repoId } = cur;
+  return write(() => discard(repoId, f.path, f.origPath, side));
+}
+
+/** Amend as the commit will run it: on, and still allowed by the snapshot. */
+function amendFor(repoId: RepoId): boolean {
+  const d = snapshots.get(repoId)?.data;
+  return amendPrev.has(repoId) && !!d && amendAllowed(d);
+}
+
+export async function doCommit(): Promise<void> {
+  if (!cur || committing) return;
+  const repoId = cur.repoId;
+  const message = drafts.get(repoId) ?? "";
+  const amend = amendFor(repoId);
+  committing = true;
+  commitError = null;
+  try {
+    const r = await commit(repoId, message, amend);
+    if (r.exitCode === 0 && !r.cancelled && !r.timedOut) {
+      drafts.set(repoId, "");
+      amendPrev.delete(repoId);
+      if (curRepoId === repoId) commitError = null;
+    } else if (curRepoId === repoId) {
+      commitError =
+        r.stderr.trim() ||
+        r.stdout.trim() ||
+        (r.timedOut ? "git commit timed out" : `git commit exited with ${r.exitCode ?? "a signal"}`);
+    }
+  } catch (e) {
+    if (curRepoId === repoId) commitError = msg(e);
+  } finally {
+    committing = false;
+  }
+}
+
+/** On with an empty field: fill it with HEAD's full message. Off: restore the text from before. */
+export async function setAmend(on: boolean): Promise<void> {
+  if (curRepoId === null) return;
+  const repoId = curRepoId;
+  if (!on) {
+    if (!amendPrev.has(repoId)) return;
+    drafts.set(repoId, amendPrev.get(repoId) ?? "");
+    amendPrev.delete(repoId);
+    return;
+  }
+  if (amendPrev.has(repoId)) return;
+  const prev = drafts.get(repoId) ?? "";
+  amendPrev.set(repoId, prev);
+  if (prev.trim() !== "") return;
+  try {
+    const c = await getCommit(repoId, "HEAD");
+    if (!amendPrev.has(repoId) || (drafts.get(repoId) ?? "").trim() !== "") return;
+    drafts.set(repoId, c.body ? `${c.subject}\n\n${c.body}` : c.subject);
+  } catch (e) {
+    if (curRepoId === repoId) commitError = msg(e);
+  }
+}
+
+/** Re-detects the generator CLIs (cheap; picks up a CLI installed while the app runs). */
+export async function refreshGenerators(): Promise<void> {
+  try {
+    generators = await detectGenerators();
+  } catch {
+    // keep the last known availability
+  }
+}
+
+function applyGenPhase(repoId: RepoId, g: Generation, phase: GenPhase) {
+  if (phase.kind === "started") return;
+  generations.delete(repoId);
+  if (phase.kind === "finished") {
+    drafts.set(repoId, phase.message);
+    return;
+  }
+  // the field was locked meanwhile: it returns to what it had
+  drafts.set(repoId, g.prevText);
+  const text = genErrorText(phase.failKind, g.cli);
+  if (text !== null) genErrors.set(repoId, { cli: g.cli, text, stderr: phase.stderr });
+}
+
+function onGeneratorEvent(e: GeneratorJobEvent) {
+  const g = generations.get(e.repoId);
+  if (!g) return;
+  if (g.jobId === null) {
+    earlyEvents.push(e);
+    return;
+  }
+  if (g.jobId === e.jobId) applyGenPhase(e.repoId, g, e.phase);
+}
+
+export async function generate(): Promise<void> {
+  if (curRepoId === null) return;
+  const repoId = curRepoId;
+  const cli = viewSettings(settings.value).generator;
+  if (cli === "none" || generations.has(repoId)) return;
+  genErrors.delete(repoId);
+  const g: Generation = { jobId: null, startedAt: Date.now(), prevText: drafts.get(repoId) ?? "", cli, cancel: false };
+  generations.set(repoId, g);
+  try {
+    genListening ??= on("generator-job", onGeneratorEvent).catch((e) => {
+      genListening = null;
+      throw e;
+    });
+    await genListening;
+    const jobId = await generateCommitMessage(repoId, amendFor(repoId));
+    g.jobId = jobId;
+    const mine = earlyEvents.filter((e) => e.repoId === repoId);
+    earlyEvents = earlyEvents.filter((e) => e.repoId !== repoId);
+    for (const e of mine) {
+      if (e.jobId === jobId && generations.get(repoId) === g) applyGenPhase(repoId, g, e.phase);
+    }
+    if (g.cancel && generations.get(repoId) === g) await cancelGeneration(jobId).catch(() => {});
+  } catch (e) {
+    earlyEvents = earlyEvents.filter((x) => x.repoId !== repoId);
+    if (generations.get(repoId) === g) {
+      generations.delete(repoId);
+      genErrors.set(repoId, { cli, text: msg(e), stderr: "" });
+    }
+  }
+}
+
+export function cancelGenerate(): void {
+  if (curRepoId === null) return;
+  const g = generations.get(curRepoId);
+  if (!g) return;
+  if (g.jobId === null) g.cancel = true;
+  else void cancelGeneration(g.jobId).catch(() => {});
 }

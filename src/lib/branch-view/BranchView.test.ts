@@ -6,7 +6,12 @@ const h = vi.hoisted(() => ({
   snap: null as any,
   subs: new Set<() => void>(),
 }));
-const ipc = vi.hoisted(() => ({ getWorktreeFiles: vi.fn(), getBranchHistory: vi.fn() }));
+const ipc = vi.hoisted(() => ({
+  getWorktreeFiles: vi.fn(),
+  getBranchHistory: vi.fn(),
+  getFileDiff: vi.fn(() => new Promise(() => {})),
+  detectGenerators: vi.fn(async () => ({ claude: null, codex: null })),
+}));
 vi.mock("../ipc", () => ipc);
 vi.mock("../stores/snapshots.svelte", () => ({
   snapshots: { get: () => h.snap },
