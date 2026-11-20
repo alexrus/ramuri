@@ -159,6 +159,17 @@ describe("RepoCard", () => {
     expect(cardClasses(container).contains("err-card")).toBe(true);
   });
 
+  it("quiet_filter_body_excludes_fixed_overlays", async () => {
+    h.sel = { kind: "repo", repoId: 99 };
+    const { container } = render(RepoCard, { repo, onDeactivate });
+    const body = container.querySelector(".card > .body");
+    expect(body).not.toBeNull();
+    await fireEvent.contextMenu(screen.getByText("feat"));
+    const menu = container.querySelector(".ctx");
+    expect(menu).not.toBeNull();
+    expect(body!.contains(menu)).toBe(false);
+  });
+
   it("in_progress_hidden_when_empty", () => {
     h.data.localBranches = [lb("main"), lb("feat", "2026-01-02T00:00:00Z", true)];
     render(RepoCard, { repo, onDeactivate });

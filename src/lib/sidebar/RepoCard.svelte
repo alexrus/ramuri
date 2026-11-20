@@ -112,6 +112,9 @@
 </script>
 
 <div class="card" class:err-card={missing || unreadable} class:busy class:collapsed={rs.cardCollapsed} class:sel={isSel} class:quiet data-repo-id={repo.id}>
+  <!-- The quiet filter lives on .body, never on .card: a filter makes its element the
+       containing block for position: fixed children (BranchMenu, SwitchDialog). -->
+  <div class="body">
   <CardHeader
     name={repo.name}
     collapsed={rs.cardCollapsed}
@@ -225,6 +228,7 @@
    </div>
   {/if}
   {#if busy}<div class="busy-bar" role="status" aria-label="Git operation running"></div>{/if}
+  </div>
   {#if menu}
     {@const m = menu}
     <BranchMenu
@@ -297,8 +301,10 @@
       background 0.15s,
       border-color 0.15s,
       box-shadow 0.15s,
-      color 0.15s,
-      filter 0.15s;
+      color 0.15s;
+  }
+  .body {
+    transition: filter 0.15s;
   }
   .card.sel {
     border-color: var(--blue);
@@ -309,7 +315,7 @@
     color: var(--muted);
   }
   /* an error must stay visible, so error cards keep their colour */
-  .card.quiet:not(.err-card) {
+  .card.quiet:not(.err-card):not(:hover) > .body {
     filter: saturate(0);
   }
   .card.quiet :global(.row.active) {
@@ -319,7 +325,6 @@
   .card.quiet:hover {
     background: var(--card);
     color: var(--text);
-    filter: none;
   }
   .card.quiet:hover :global(.row.active) {
     background: var(--blue-bg);
