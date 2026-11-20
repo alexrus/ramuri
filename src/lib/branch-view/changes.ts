@@ -39,7 +39,7 @@ export function viewSettings(s: Settings | null): ViewSettings {
   return {
     stagedPosition: s?.stagedPosition ?? "below",
     groupNames: s?.fileGroups?.map((g) => g.name) ?? [],
-    threshold: s?.collapseThreshold ?? 10,
+    threshold: s?.fileGroupsCollapseThreshold ?? 10,
     generator: s?.generator ?? "none",
   };
 }

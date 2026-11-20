@@ -115,7 +115,7 @@ describe("ChangesTab", () => {
   it("groups_collapse_over_threshold_keep_toggle", async () => {
     h.settings = {
       stagedPosition: "below",
-      collapseThreshold: 10,
+      fileGroupsCollapseThreshold: 10,
       generator: "none",
       fileGroups: [
         { name: "Unit tests", patterns: [] },
@@ -147,7 +147,7 @@ describe("ChangesTab", () => {
   });
 
   it("staged_position_above", async () => {
-    h.settings = { stagedPosition: "above", collapseThreshold: 10, generator: "none", fileGroups: [] };
+    h.settings = { stagedPosition: "above", fileGroupsCollapseThreshold: 10, generator: "none", fileGroups: [] };
     setFiles([wf("p.txt", { indexStatus: "M", worktreeStatus: "M" })]);
     render(BranchView, { repoId: 1, name: "feat" });
     await waitFor(() => expect(row("changes", "p.txt")).toBeTruthy());

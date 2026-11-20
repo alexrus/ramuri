@@ -182,7 +182,7 @@ pub struct Settings {
     /// File groups, in display order; the last one is the catch-all.
     pub file_groups: Vec<FileGroup>,
     /// Files above which a group starts collapsed, clamped to `1..=999`.
-    pub collapse_threshold: u32,
+    pub file_groups_collapse_threshold: u32,
     /// CLI used to generate commit messages.
     pub generator: CommitGenerator,
     /// Model name per generator CLI.
@@ -197,7 +197,7 @@ impl Default for Settings {
             theme: Theme::default(),
             staged_position: StagedPosition::default(),
             file_groups: default_file_groups(),
-            collapse_threshold: COLLAPSE_THRESHOLD_DEFAULT,
+            file_groups_collapse_threshold: COLLAPSE_THRESHOLD_DEFAULT,
             generator: CommitGenerator::default(),
             generator_model: GeneratorModel::default(),
         }
@@ -242,8 +242,8 @@ impl Settings {
         self.activity_window_days = self
             .activity_window_days
             .clamp(ACTIVITY_WINDOW_MIN, ACTIVITY_WINDOW_MAX);
-        self.collapse_threshold = self
-            .collapse_threshold
+        self.file_groups_collapse_threshold = self
+            .file_groups_collapse_threshold
             .clamp(COLLAPSE_THRESHOLD_MIN, COLLAPSE_THRESHOLD_MAX);
         for g in &mut self.file_groups {
             g.patterns = g

@@ -82,7 +82,7 @@ const genEvent = (jobId: number, phase: any) => h.gen?.({ jobId, repoId: repo, p
 
 beforeEach(() => {
   vi.clearAllMocks();
-  h.settings = { stagedPosition: "below", collapseThreshold: 10, generator: "claude", fileGroups: [] };
+  h.settings = { stagedPosition: "below", fileGroupsCollapseThreshold: 10, generator: "claude", fileGroups: [] };
   ipc.getBranchHistory.mockResolvedValue({ version: 1, groups: [], nextCursor: null });
   ipc.getFileDiff.mockReturnValue(new Promise(() => {}));
   ipc.detectGenerators.mockResolvedValue({ claude: "/usr/local/bin/claude", codex: null });

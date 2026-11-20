@@ -29,7 +29,7 @@ fileGroups: Array<FileGroup>,
 /**
  * Files above which a group starts collapsed, clamped to `1..=999`.
  */
-collapseThreshold: number, 
+fileGroupsCollapseThreshold: number, 
 /**
  * CLI used to generate commit messages.
  */

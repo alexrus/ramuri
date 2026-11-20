@@ -149,7 +149,7 @@ mod branch_view {
     fn branch_view_defaults() {
         let s = Settings::default();
         assert_eq!(s.staged_position, StagedPosition::Below);
-        assert_eq!(s.collapse_threshold, 10);
+        assert_eq!(s.file_groups_collapse_threshold, 10);
         assert_eq!(s.generator, CommitGenerator::None);
         assert_eq!(
             names(&s),
@@ -164,7 +164,7 @@ mod branch_view {
         .unwrap();
         let old = branchkite_core::settings::load_settings(dir.path());
         assert_eq!(old.file_groups, s.file_groups);
-        assert_eq!(old.collapse_threshold, 10);
+        assert_eq!(old.file_groups_collapse_threshold, 10);
     }
 
     #[test]
@@ -195,10 +195,16 @@ mod branch_view {
 
     #[test]
     fn threshold_clamped() {
-        let s = patched(&Settings::default(), json!({"collapseThreshold": 0}));
-        assert_eq!(s.collapse_threshold, 1);
-        let s = patched(&Settings::default(), json!({"collapseThreshold": 5000}));
-        assert_eq!(s.collapse_threshold, 999);
+        let s = patched(
+            &Settings::default(),
+            json!({"fileGroupsCollapseThreshold": 0}),
+        );
+        assert_eq!(s.file_groups_collapse_threshold, 1);
+        let s = patched(
+            &Settings::default(),
+            json!({"fileGroupsCollapseThreshold": 5000}),
+        );
+        assert_eq!(s.file_groups_collapse_threshold, 999);
     }
 
     #[test]
