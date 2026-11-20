@@ -30,8 +30,9 @@ function reresolve() {
 }
 
 export async function select(sel: Selection): Promise<void> {
-  current = sel;
-  await setSelection(sel);
+  const resolved = resolveSelection(sel, repoList, snapshots.map);
+  current = resolved;
+  await setSelection(resolved);
 }
 
 /**
@@ -39,12 +40,16 @@ export async function select(sel: Selection): Promise<void> {
  * it is resolved once repos and snapshots are loaded.
  */
 export async function initSelection(lastSelection: unknown): Promise<void> {
+  let eventSeen = false;
   await on("repos-changed", (repos) => {
+    eventSeen = true;
     repoList = repos;
     reresolve();
   });
   onSnapshotsChanged(reresolve);
-  repoList = await listRepos();
+  const listed = await listRepos();
+  // a repos-changed event that landed meanwhile is newer
+  if (!eventSeen) repoList = listed;
   const restored = resolveSelection(parseSelection(lastSelection), repoList, snapshots.map);
   current = restored;
   // Core was started with the raw last repo; tell it the resolved selection.
