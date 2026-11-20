@@ -10,6 +10,18 @@ export const settings = {
   },
 };
 
+/** Listeners called after the settings value changes (event, fetch or patch result). */
+const subscribers = new Set<() => void>();
+export function onSettingsChanged(fn: () => void): () => void {
+  subscribers.add(fn);
+  return () => subscribers.delete(fn);
+}
+
+function set(s: Settings) {
+  current = s;
+  subscribers.forEach((fn) => fn());
+}
+
 let initPromise: Promise<Settings> | null = null;
 
 /** Idempotent: every caller shares one listener and one fetch. */
@@ -21,12 +33,12 @@ export function initSettings(): Promise<Settings> {
 async function load(): Promise<Settings> {
   await on("settings-changed", (s) => {
     eventCount++;
-    current = s;
+    set(s);
   });
   const s = await getSettings();
   // a settings-changed event that landed meanwhile is at least as new
-  current ??= s;
-  return current;
+  if (current === null) set(s);
+  return current ?? s;
 }
 
 /** RFC 7386 merge patch; the result also arrives via `settings-changed`. */
@@ -34,5 +46,5 @@ export async function patchSettings(patch: unknown): Promise<void> {
   const before = eventCount;
   const result = await updateSettings(patch);
   // the settings-changed event is authoritative; only assign if none arrived meanwhile
-  if (eventCount === before) current = result;
+  if (eventCount === before) set(result);
 }

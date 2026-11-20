@@ -6,6 +6,7 @@ const h = vi.hoisted(() => ({
   snaps: {} as Record<number, any>,
   subs: new Set<() => void>(),
   settings: null as any,
+  settingsSubs: new Set<() => void>(),
 }));
 const ipc = vi.hoisted(() => ({
   getWorktreeFiles: vi.fn(),
@@ -37,6 +38,10 @@ vi.mock("../stores/settings.svelte", () => ({
     get value() {
       return h.settings;
     },
+  },
+  onSettingsChanged: (fn: () => void) => {
+    h.settingsSubs.add(fn);
+    return () => h.settingsSubs.delete(fn);
   },
 }));
 
@@ -92,6 +97,42 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("ChangesTab", () => {
+  it("file_groups_change_reloads_files", async () => {
+    const s = (names: string[]) => ({
+      stagedPosition: "below",
+      fileGroupsCollapseThreshold: 10,
+      generator: "none",
+      fileGroups: names.map((name) => ({ name, patterns: [`${name}/**`] })),
+    });
+    h.settings = s(["docs"]);
+    setFiles([wf("a.txt")]);
+    render(BranchView, { repoId: 1, name: "feat" });
+    await waitFor(() => expect(row("changes", "a.txt")).toBeTruthy());
+    const calls = ipc.getWorktreeFiles.mock.calls.length;
+    // same groups by value: no reload
+    h.settings = s(["docs"]);
+    h.settingsSubs.forEach((f) => f());
+    await Promise.resolve();
+    expect(ipc.getWorktreeFiles).toHaveBeenCalledTimes(calls);
+    h.settings = s(["docs", "tests"]);
+    h.settingsSubs.forEach((f) => f());
+    await waitFor(() => expect(ipc.getWorktreeFiles).toHaveBeenCalledTimes(calls + 1));
+  });
+
+  it("unmount_stops_queries", async () => {
+    setFiles([wf("a.txt")]);
+    const view = render(BranchView, { repoId: 1, name: "feat" });
+    await waitFor(() => expect(row("changes", "a.txt")).toBeTruthy());
+    view.unmount();
+    ipc.getWorktreeFiles.mockClear();
+    ipc.getBranchHistory.mockClear();
+    setSnap(data({ worktree: { changedPaths: 2 } }));
+    fire();
+    await Promise.resolve();
+    expect(ipc.getWorktreeFiles).not.toHaveBeenCalled();
+    expect(ipc.getBranchHistory).not.toHaveBeenCalled();
+  });
+
   it("partially_staged_in_both_lists", async () => {
     setFiles([wf("p.txt", { indexStatus: "M", worktreeStatus: "M" })]);
     render(BranchView, { repoId: 1, name: "feat" });

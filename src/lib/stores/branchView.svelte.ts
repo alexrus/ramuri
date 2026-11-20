@@ -1,4 +1,4 @@
-import { SvelteMap } from "svelte/reactivity";
+import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import {
   cancelGeneration,
   commit,
@@ -41,7 +41,7 @@ import {
 } from "../branch-view/changes";
 import { mergePage } from "../branch-view/history";
 import { onSnapshotsChanged, snapshots } from "./snapshots.svelte";
-import { settings } from "./settings.svelte";
+import { onSettingsChanged, settings } from "./settings.svelte";
 
 let tab = $state<Tab>("history");
 let files = $state<WorktreeFile[] | null>(null);
@@ -59,7 +59,9 @@ let seenVersion = -1;
 let loadedHistoryKey: string | null = null;
 let historyGen = 0;
 let pageLoading = false;
-let subscribed = false;
+let unsubscribe: (() => void) | null = null;
+/** `fileGroups` the files were grouped with (by value): file `group` indexes depend on it. */
+let seenGroups = "";
 // True until a snapshot with data picked the default tab (or the user picked one).
 let pendingDefault = false;
 
@@ -93,7 +95,9 @@ let diffError = $state<string | null>(null);
 let loadingDiff = $state(false);
 let diffFull = false;
 let diffGen = 0;
-let commitError = $state<string | null>(null);
+/** Per repo: a commit started on one repo reports there even after switching away. */
+const commitErrors = new SvelteMap<RepoId, string>();
+const committing = new SvelteSet<RepoId>();
 // History tab: commit details
 let selectedCommit = $state<string | null>(null);
 let commitInfo = $state<CommitInfo | null>(null);
@@ -106,7 +110,6 @@ let commitDiffFull = false;
 let commitGen = 0;
 let commitDiffGen = 0;
 let actionError = $state<string | null>(null);
-let committing = $state(false);
 let generators = $state<GeneratorAvailability | null>(null);
 let genListening: Promise<unknown> | null = null;
 /** Generator events that arrived before `generateCommitMessage` returned their job id. */
@@ -183,13 +186,13 @@ export const branchView = {
     return curRepoId === null ? null : (genErrors.get(curRepoId) ?? null);
   },
   get commitError() {
-    return commitError;
+    return curRepoId === null ? null : (commitErrors.get(curRepoId) ?? null);
   },
   get actionError() {
     return actionError;
   },
   get committing() {
-    return committing;
+    return curRepoId !== null && committing.has(curRepoId);
   },
   get generators() {
     return generators;
@@ -250,6 +253,7 @@ async function loadHistory() {
 }
 
 function onSnapshot() {
+  dropUnavailableAmend();
   if (!cur) return;
   const snap = snapshots.get(cur.repoId);
   if (!snap || snap.version === seenVersion) return;
@@ -271,11 +275,26 @@ function onSnapshot() {
   if (tab === "history" && historyKey(d, cur.name) !== loadedHistoryKey) void loadHistory();
 }
 
+const groupsOf = () => JSON.stringify(settings.value?.fileGroups ?? null);
+
+function onSettings() {
+  const g = groupsOf();
+  if (g === seenGroups) return;
+  seenGroups = g;
+  if (tab === "changes") void loadFiles();
+}
+
 export function openBranch(repoId: RepoId, name: string): void {
-  if (!subscribed) {
-    subscribed = true;
-    onSnapshotsChanged(onSnapshot);
+  if (!unsubscribe) {
+    const offSnapshots = onSnapshotsChanged(onSnapshot);
+    const offSettings = onSettingsChanged(onSettings);
+    unsubscribe = () => {
+      offSnapshots();
+      offSettings();
+    };
   }
+  seenGroups = groupsOf();
+  dropUnavailableAmend();
   cur = { repoId, name };
   curRepoId = repoId;
   branchKey = `${repoId}:${name}`;
@@ -286,7 +305,6 @@ export function openBranch(repoId: RepoId, name: string): void {
   loadingDiff = false;
   diffFull = false;
   diffGen++;
-  commitError = null;
   actionError = null;
   resetCommit();
   const d = data();
@@ -307,6 +325,19 @@ export function openBranch(repoId: RepoId, name: string): void {
   if (pendingDefault) return;
   if (tab === "changes") void loadFiles();
   else void loadHistory();
+}
+
+/** The view is gone: stop listening and drop every in-flight result. */
+export function closeBranch(): void {
+  unsubscribe?.();
+  unsubscribe = null;
+  cur = null;
+  branchKey = "";
+  pendingDefault = false;
+  historyGen++;
+  diffGen++;
+  commitGen++;
+  commitDiffGen++;
 }
 
 export function setTab(next: Tab): void {
@@ -536,28 +567,45 @@ function amendFor(repoId: RepoId): boolean {
 }
 
 export async function doCommit(): Promise<void> {
-  if (!cur || committing) return;
+  if (!cur || committing.has(cur.repoId)) return;
   const repoId = cur.repoId;
   const message = drafts.get(repoId) ?? "";
   const amend = amendFor(repoId);
-  committing = true;
-  commitError = null;
+  committing.add(repoId);
+  commitErrors.delete(repoId);
   try {
     const r = await commit(repoId, message, amend);
     if (r.exitCode === 0 && !r.cancelled && !r.timedOut) {
-      drafts.set(repoId, "");
+      // text typed while the commit ran is kept
+      if ((drafts.get(repoId) ?? "") === message) drafts.set(repoId, "");
       amendPrev.delete(repoId);
-      if (curRepoId === repoId) commitError = null;
-    } else if (curRepoId === repoId) {
-      commitError =
+      commitErrors.delete(repoId);
+    } else {
+      commitErrors.set(
+        repoId,
         r.stderr.trim() ||
-        r.stdout.trim() ||
-        (r.timedOut ? "git commit timed out" : `git commit exited with ${r.exitCode ?? "a signal"}`);
+          r.stdout.trim() ||
+          (r.timedOut ? "git commit timed out" : `git commit exited with ${r.exitCode ?? "a signal"}`),
+      );
     }
   } catch (e) {
-    if (curRepoId === repoId) commitError = msg(e);
+    commitErrors.set(repoId, msg(e));
   } finally {
-    committing = false;
+    committing.delete(repoId);
+  }
+}
+
+/** Amend turned unavailable (HEAD pushed, unborn, an operation started): same restore as unchecking it. */
+function dropUnavailableAmend() {
+  for (const repoId of [...amendPrev.keys()]) {
+    const d = snapshots.get(repoId)?.data;
+    if (!d || (amendAllowed(d) && d.operation.kind === "none")) continue;
+    const prev = amendPrev.get(repoId) ?? "";
+    amendPrev.delete(repoId);
+    // a running generation owns the field: it restores `prevText` on failure
+    const g = generations.get(repoId);
+    if (g) g.prevText = prev;
+    else drafts.set(repoId, prev);
   }
 }
 
@@ -586,7 +634,7 @@ export async function setAmend(on: boolean): Promise<void> {
     if (!amendPrev.has(repoId) || (drafts.get(repoId) ?? "").trim() !== "") return;
     drafts.set(repoId, c.body ? `${c.subject}\n\n${c.body}` : c.subject);
   } catch (e) {
-    if (curRepoId === repoId) commitError = msg(e);
+    if (amendPrev.has(repoId)) commitErrors.set(repoId, msg(e));
   }
 }
 

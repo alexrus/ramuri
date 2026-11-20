@@ -6,6 +6,7 @@ const h = vi.hoisted(() => ({
   snaps: {} as Record<number, any>,
   subs: new Set<() => void>(),
   settings: null as any,
+  settingsSubs: new Set<() => void>(),
   gen: null as null | ((e: any) => void),
 }));
 const ipc = vi.hoisted(() => ({
@@ -36,6 +37,10 @@ vi.mock("../stores/settings.svelte", () => ({
     get value() {
       return h.settings;
     },
+  },
+  onSettingsChanged: (fn: () => void) => {
+    h.settingsSubs.add(fn);
+    return () => h.settingsSubs.delete(fn);
   },
 }));
 
@@ -317,6 +322,75 @@ describe("CommitArea", () => {
     await waitFor(() => expect(screen.getByTestId("commit-error").textContent).toContain("pre-commit hook failed"));
     expect(ipc.commit).toHaveBeenCalledWith(repo, "wip", false);
     expect(field().value).toBe("wip");
+  });
+
+  it("commit_error_kept_per_repo", async () => {
+    const view = setup();
+    await loaded();
+    const first = repo;
+    await fireEvent.input(field(), { target: { value: "wip" } });
+    let finish!: (r: any) => void;
+    ipc.commit.mockReturnValueOnce(new Promise((r) => (finish = r)));
+    await fireEvent.click(commitBtn());
+    expect(commitBtn().disabled).toBe(true);
+    // switch to another repo while the commit (and its hooks) run
+    const second = ++nextRepo;
+    h.snaps[second] = { repoId: second, version: 1, data: data() };
+    await view.rerender({ repoId: second, name: "feat" });
+    await loaded();
+    await fireEvent.input(field(), { target: { value: "other" } });
+    expect(commitBtn().disabled).toBe(false);
+    finish({ ...ok, exitCode: 1, stderr: "lint hook failed" });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(screen.queryByTestId("commit-error")).toBeNull();
+    expect(commitBtn().disabled).toBe(false);
+    await view.rerender({ repoId: first, name: "feat" });
+    await waitFor(() => expect(screen.getByTestId("commit-error").textContent).toContain("lint hook failed"));
+    expect(field().value).toBe("wip");
+  });
+
+  it("commit_success_keeps_text_typed_meanwhile", async () => {
+    setup();
+    await loaded();
+    await fireEvent.input(field(), { target: { value: "first" } });
+    let finish!: (r: any) => void;
+    ipc.commit.mockReturnValueOnce(new Promise((r) => (finish = r)));
+    await fireEvent.click(commitBtn());
+    await fireEvent.input(field(), { target: { value: "next one" } });
+    finish(ok);
+    await waitFor(() => expect(ipc.commit).toHaveBeenCalledTimes(1));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(field().value).toBe("next one");
+  });
+
+  it("amend_forced_off_restores_previous_text", async () => {
+    setup();
+    await loaded();
+    await fireEvent.input(field(), { target: { value: "" } });
+    ipc.getCommit.mockResolvedValue({ subject: "feat: head", body: "" });
+    await fireEvent.click(amendBox());
+    await waitFor(() => expect(field().value).toBe("feat: head"));
+    // HEAD lands in its upstream: Amend is no longer allowed
+    h.snaps[repo] = {
+      repoId: repo,
+      version: 2,
+      data: data({
+        localBranches: [
+          { name: "feat", tipSha: "f1", upstream: { refName: "refs/remotes/origin/feat", ahead: 0, behind: 0 } },
+        ],
+      }),
+    };
+    h.subs.forEach((f) => f());
+    await waitFor(() => expect(field().value).toBe(""));
+    expect(amendBox().checked).toBe(false);
+    // the upstream moves on again: Amend stays off, the field untouched
+    h.snaps[repo] = { repoId: repo, version: 3, data: data() };
+    h.subs.forEach((f) => f());
+    await Promise.resolve();
+    expect(amendBox().checked).toBe(false);
+    expect(field().value).toBe("");
   });
 
   it("commit_success_resets", async () => {

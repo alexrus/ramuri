@@ -5,7 +5,7 @@
   import type { WorktreeFile } from "../generated/WorktreeFile";
   import { selection } from "../stores/selection.svelte";
   import { snapshots } from "../stores/snapshots.svelte";
-  import { branchView, openBranch, retry, setTab } from "../stores/branchView.svelte";
+  import { branchView, closeBranch, openBranch, retry, setTab } from "../stores/branchView.svelte";
   import { isCheckedOut, headerTitle } from "./logic";
   import ChangesTab from "./ChangesTab.svelte";
   import HistoryTab from "./HistoryTab.svelte";
@@ -36,6 +36,7 @@
     const id = repoId;
     const n = name;
     untrack(() => openBranch(id, n));
+    return () => closeBranch();
   });
 
   const data = $derived(snapshots.get(repoId)?.data ?? null);
