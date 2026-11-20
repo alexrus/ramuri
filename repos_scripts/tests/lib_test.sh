@@ -211,6 +211,19 @@ test_generate_full_wipe_only_removes_generated_entries() {
   [ -d "$fix/repos/01-ok" ] || { echo "01-ok missing"; exit 1; }
 }
 
+test_start_in_nests_repo_under_wrapper() {
+  export REPOS_DIR="$TMP/startin/repos"; . "$SCRIPTS/lib.sh"
+  bk_start_in w1 project "nested scenario"
+  eq "$(basename "$PWD")" project "repo dir name"
+  eq "$(basename "$(dirname "$PWD")")" w1 "wrapper dir name"
+  eq "$(git status --porcelain)" "" status
+  eq "$(git log --oneline | wc -l | tr -d ' ')" 1 commits
+  contains "$(cat README.md)" "# w1/project" title
+  contains "$(cat README.md)" "**Scenario:** nested scenario" scenario
+  bk_start_in w1 project "again"
+  eq "$(git log --oneline | wc -l | tr -d ' ')" 1 "rerun wipes the wrapper"
+}
+
 test_all_scripts_parse_in_bin_bash() {
   local f
   for f in "$SCRIPTS"/*.sh "$SCRIPTS"/tests/*.sh; do
@@ -228,6 +241,7 @@ for t in \
   test_remote_advance_custom_file \
   test_sub_remote_creates_bare_repo_with_commit \
   test_reclone_replaces_repo_with_shallow_clone \
+  test_start_in_nests_repo_under_wrapper \
   test_assert_fails_on_mismatch \
   test_hostile_global_config_ignored \
   test_repos_dir_with_spaces \

@@ -103,6 +103,8 @@ Build: `bash repos_scripts/generate.sh` (all) or `bash repos_scripts/generate.sh
 | F83 | stale `index.lock` | `83-edge-index-lock` |
 | F84 | corrupted repository | `84-edge-corrupt` |
 | F85 | 5000-commit history | `85-edge-long-history` |
+| F86 | two repos with the same folder name in different parents (clean main one) | `86-edge-same-name-first` (repo at `86-edge-same-name-first/project`) |
+| F87 | two repos with the same folder name in different parents (dirty branch_a one) | `87-edge-same-name-second` (repo at `87-edge-same-name-second/project`) |
 
 ## Not covered yet
 

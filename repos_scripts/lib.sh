@@ -88,6 +88,20 @@ bk_start() {
   bk_commit "Initial commit"
 }
 
+# bk_start_in <wrapper> <subdir> <scenario> [details]: like bk_start, but the repo lives in
+# $REPOS_DIR/<wrapper>/<subdir>. BK_NAME becomes "<wrapper>/<subdir>" (not usable with remotes).
+bk_start_in() {
+  local wrapper=$1 sub=$2
+  shift 2
+  bk_wipe_repo "$wrapper"
+  BK_NAME="$wrapper/$sub"
+  mkdir -p "$REPOS_DIR/$BK_NAME" "$REMOTES_DIR"
+  cd "$REPOS_DIR/$BK_NAME" || return 1
+  git init -q -b main
+  bk_readme "$@"
+  bk_commit "Initial commit"
+}
+
 # --- Remotes ----------------------------------------------------------------
 
 bk_remote_path() {
