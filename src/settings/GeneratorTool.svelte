@@ -28,6 +28,18 @@
   const path = (cli: "claude" | "codex") => found?.[cli] ?? null;
   const missing = (cli: "claude" | "codex") => found !== null && found[cli] === null;
 
+  async function onGeneratorChange(value: string, e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    error = await trySave({ generator: value });
+    if (error) {
+      // `checked` does not re-render while the stored value is unchanged: resync the group.
+      input.checked = false;
+      const group = input.closest('[role="radiogroup"]');
+      const stored = group?.querySelector<HTMLInputElement>(`input[value="${generator}"]`);
+      if (stored) stored.checked = true;
+    }
+  }
+
   async function onModelChange(e: Event) {
     if (generator === "none") return;
     const input = e.currentTarget as HTMLInputElement;
@@ -49,7 +61,7 @@
             value={o.value}
             checked={generator === o.value}
             disabled={!ready || (o.value !== "none" && missing(o.value))}
-            onchange={async () => (error = await trySave({ generator: o.value }))} />{o.label}
+            onchange={(e) => onGeneratorChange(o.value, e)} />{o.label}
         </label>
       {/each}
     </span>

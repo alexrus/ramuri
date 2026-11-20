@@ -208,4 +208,16 @@ describe("errors and unloaded settings", () => {
     expect((screen.getByLabelText("Auto-collapse threshold") as HTMLInputElement).disabled).toBe(true);
     expect(h.patchSettings).not.toHaveBeenCalled();
   });
+
+  it("generator_radio_resets_after_failed_save", async () => {
+    h.patchSettings.mockRejectedValueOnce(new Error("disk full"));
+    render(GeneratorTool);
+    const claude = screen.getByRole("radio", { name: "Claude CLI" }) as HTMLInputElement;
+    const codex = screen.getByRole("radio", { name: "Codex CLI" }) as HTMLInputElement;
+    await waitFor(() => expect(codex.disabled).toBe(false));
+    await fireEvent.click(codex);
+    await waitFor(() => expect(screen.getByText("Couldn't save: disk full")).toBeTruthy());
+    expect(claude.checked).toBe(true);
+    expect(codex.checked).toBe(false);
+  });
 });
