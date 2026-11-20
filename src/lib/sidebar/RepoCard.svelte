@@ -26,7 +26,7 @@
   // "Show N more" is per card and in-memory only.
   let expanded = $state(false);
 
-  const rs = $derived(repoStates.get(repo.id) ?? { cardCollapsed: false, grouping: false, collapsedFolders: [] as string[] });
+  const rs = $derived(repoStates.get(repo.id) ?? { cardCollapsed: false, grouping: true, collapsedFolders: [] as string[] });
   const status = $derived(snapshots.get(repo.id)?.status ?? null);
   const data = $derived(snapshots.get(repo.id)?.data ?? null);
   const missing = $derived(status?.kind === "error" && status.errorKind === "folderMissing");
@@ -115,7 +115,7 @@
     onSelect={() => void select({ kind: "repo", repoId: repo.id })}
     {onDeactivate}
   />
-  {#if showStates && status && !rs.cardCollapsed}
+  {#if showStates && status && (!rs.cardCollapsed || status.kind === "error")}
     <CardStates {repo} {status} />
   {/if}
   {#if rows && !missing}

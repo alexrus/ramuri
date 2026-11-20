@@ -8,7 +8,7 @@
   import { initSettings, settings } from "./lib/stores/settings.svelte";
   import { initSnapshots, snapshots } from "./lib/stores/snapshots.svelte";
   import { initSelection, selection } from "./lib/stores/selection.svelte";
-  import { initActivity } from "./lib/stores/activity.svelte";
+  import { activity, initActivity } from "./lib/stores/activity.svelte";
   import { initRepoStates } from "./lib/stores/repoStates.svelte";
   import { initJobs } from "./lib/stores/jobs.svelte";
   import { initTerminals } from "./lib/stores/terminals.svelte";
@@ -21,7 +21,11 @@
     if (!isNewBranchShortcut(e)) return;
     if (isTypingElsewhere(document.activeElement)) return;
     const sel = selection.value;
-    const t = newBranchShortcutTarget(sel, sel.kind === "none" ? null : snapshots.get(sel.repoId)?.data);
+    const t = newBranchShortcutTarget(
+      sel,
+      sel.kind === "none" ? null : snapshots.get(sel.repoId)?.data,
+      sel.kind === "none" ? undefined : activity.get(sel.repoId),
+    );
     if (!t) return;
     e.preventDefault();
     newBranch.open(t.repoId, t.from);
@@ -34,8 +38,9 @@
       if (fatal) return;
       await initSettings();
       await initSnapshots();
-      await initSelection(settings.value?.ui.lastSelection ?? null);
-      await Promise.all([initActivity(), initRepoStates(), initJobs(), initTerminals()]);
+      // Activity loads alongside the repo list: sections must not render with unknown activity.
+      await Promise.all([initSelection(settings.value?.ui.lastSelection ?? null), initActivity()]);
+      await Promise.all([initRepoStates(), initJobs(), initTerminals()]);
     })();
   });
 </script>
@@ -47,6 +52,6 @@
 {:else}
   <TwoPane>
     {#snippet sidebar()}<Sidebar />{/snippet}
-    {#snippet detail()}{#if selection.repos.length === 0}<EmptyDetail />{/if}{/snippet}
+    {#snippet detail()}{#if selection.loaded && selection.repos.length === 0}<EmptyDetail />{/if}{/snippet}
   </TwoPane>
 {/if}

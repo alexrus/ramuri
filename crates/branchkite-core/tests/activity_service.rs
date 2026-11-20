@@ -8,7 +8,7 @@ use branchkite_core::providers::{NoTerminals, TerminalProvider};
 use branchkite_core::runtime::activity::{
     ActivityHandle, ActivityService, ActivityTee, RepoActivityEntry,
 };
-use branchkite_core::runtime::clock::{Clock, FakeClock};
+use branchkite_core::runtime::clock::{BoxFuture, Clock, FakeClock};
 use branchkite_core::runtime::{CoreEvent, EventSink, RepoSnapshot, SnapshotStatus};
 use branchkite_core::{
     ActivityReason, Core, CoreOptions, Head, Operation, RepoActivity, RepoData, RepoId, RepoState,
@@ -18,7 +18,7 @@ use support::sink::RecordingSink;
 use support::terminals::FakeTerminals;
 use support::TestRepo;
 use time::{Duration, OffsetDateTime};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, oneshot};
 
 const WAIT: StdDuration = StdDuration::from_secs(15);
 const ID: RepoId = RepoId(1);
@@ -312,6 +312,91 @@ async fn wake_recomputes() {
 
     s.wake.send(()).unwrap();
     assert_eq!(s.next().await.activity, RepoActivity::Inactive);
+}
+
+/// Like `SystemClock` on macOS: `sleep_until` turns the deadline into a
+/// relative wait at arm time, and the wait only counts down on `advance`
+/// (monotonic time), not on `jump` (a machine suspend moves the wall clock).
+struct MonotonicClock {
+    state: Mutex<(OffsetDateTime, Vec<(Duration, oneshot::Sender<()>)>)>,
+}
+
+impl MonotonicClock {
+    fn advance(&self, d: Duration) {
+        let mut s = self.state.lock().unwrap();
+        s.0 += d;
+        let (due, pending): (Vec<_>, Vec<_>) = std::mem::take(&mut s.1)
+            .into_iter()
+            .map(|(r, tx)| (r - d, tx))
+            .partition(|(r, _)| *r <= Duration::ZERO);
+        s.1 = pending;
+        drop(s);
+        for (_, tx) in due {
+            let _ = tx.send(());
+        }
+    }
+
+    fn jump(&self, d: Duration) {
+        self.state.lock().unwrap().0 += d;
+    }
+}
+
+impl Clock for MonotonicClock {
+    fn now(&self) -> OffsetDateTime {
+        self.state.lock().unwrap().0
+    }
+
+    fn sleep_until(&self, t: OffsetDateTime) -> BoxFuture<()> {
+        let mut s = self.state.lock().unwrap();
+        let wait = t - s.0;
+        if wait <= Duration::ZERO {
+            return Box::pin(std::future::ready(()));
+        }
+        let (tx, rx) = oneshot::channel();
+        s.1.push((wait, tx));
+        Box::pin(async move {
+            let _ = rx.await;
+        })
+    }
+}
+
+#[tokio::test]
+async fn wake_rearms_timer() {
+    let clock = Arc::new(MonotonicClock {
+        state: Mutex::new((t0(), Vec::new())),
+    });
+    let sink = Arc::new(RecordingSink::new());
+    let (wake, wake_rx) = broadcast::channel(4);
+    let (handle, _tee) = ActivityService::spawn(
+        clock.clone(),
+        sink,
+        Arc::new(NoTerminals),
+        // Expires at t0 + 1 h.
+        vec![(
+            ID,
+            RepoState::default(),
+            Some(snapshot(1, t0() - Duration::hours(47))),
+        )],
+        2,
+        wake_rx,
+    );
+    let mut events = handle.subscribe();
+    handle.settled().await;
+
+    // Suspend for 30 min: still before the deadline, so nothing is due, but
+    // the relative sleep did not count the suspend.
+    clock.jump(Duration::minutes(30));
+    wake.send(()).unwrap();
+    handle.settled().await;
+    assert!(events.try_recv().is_err());
+
+    // 30 min of awake time reach the deadline (t0 + 1 h on the wall clock).
+    clock.advance(Duration::minutes(30));
+    let e = tokio::time::timeout(WAIT, events.recv())
+        .await
+        .expect("timer fires on time")
+        .unwrap();
+    assert_eq!(e.activity, RepoActivity::Inactive);
 }
 
 // ---- Core level ----

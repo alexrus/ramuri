@@ -1,6 +1,7 @@
 import type { ChecksState } from "../generated/ChecksState";
 import type { LocalBranch } from "../generated/LocalBranch";
 import type { RepoData } from "../generated/RepoData";
+import { worstChecks } from "../stores/checks";
 import type { BranchGitHub } from "../stores/github.svelte";
 
 export type InProgressRow =
@@ -13,8 +14,6 @@ interface InProgressOpts {
   branch: (name: string) => BranchGitHub | null;
   expanded: boolean;
 }
-
-const SEVERITY: ChecksState[] = ["none", "passed", "running", "failed"];
 
 const time = (b: LocalBranch) => Date.parse(b.tipTime) || 0;
 
@@ -63,7 +62,7 @@ export function inProgressRows(
     const collapsed = opts.collapsedFolders.includes(u.prefix);
     let worst: ChecksState | null = null;
     if (collapsed) {
-      const top = u.members.map(checksOf).reduce((a, c) => (SEVERITY.indexOf(c) > SEVERITY.indexOf(a) ? c : a), "none" as ChecksState);
+      const top = worstChecks(u.members.map(checksOf));
       worst = top === "none" ? null : top;
     }
     rows.push({ kind: "folder", prefix: u.prefix, count: u.members.length, collapsed, worst });

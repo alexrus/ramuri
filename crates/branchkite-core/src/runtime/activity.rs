@@ -15,8 +15,8 @@
 //! except a RepoState change of `manual_activated_at` / `manual_deactivated_at`
 //! (user intent wins). Timer, window, wake and terminal changes do not move
 //! a frozen repo.
-//! The timer is re-armed only when its deadline changes, so a wall-clock
-//! jump (sleep) is caught by the wake input, not by re-arming.
+//! The timer is re-armed when its deadline changes and on every wake (the
+//! monotonic clock does not advance while the machine sleeps).
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -263,7 +263,12 @@ impl Service {
                     self.recompute_all();
                 }
                 w = wake.recv(), if wake_open => match w {
-                    Ok(()) | Err(broadcast::error::RecvError::Lagged(_)) => self.recompute_all(),
+                    Ok(()) | Err(broadcast::error::RecvError::Lagged(_)) => {
+                        // A relative (monotonic) sleep did not count the
+                        // suspend: drop it so the loop re-arms from `now`.
+                        armed = None;
+                        self.recompute_all();
+                    }
                     Err(broadcast::error::RecvError::Closed) => wake_open = false,
                 },
                 m = rx.recv() => match m {

@@ -109,6 +109,36 @@ fn get_fatal_is_none_when_healthy() {
     assert_eq!(invoke(&webview, "get_fatal", json!({})), Value::Null);
 }
 
+fn entry_of<'a>(activity: &'a Value, id: &Value) -> &'a Value {
+    activity
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| &e["repoId"] == id)
+        .expect("entry for the repo")
+}
+
+/// The service applies a patch asynchronously: poll (bounded) until the
+/// repo's activity has the expected kind.
+fn wait_for_kind(
+    webview: &WebviewWindow<tauri::test::MockRuntime>,
+    id: &Value,
+    kind: &str,
+) -> Value {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        let activity = invoke(webview, "get_activity", json!({}));
+        if entry_of(&activity, id)["activity"]["kind"] == json!(kind) {
+            return activity;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "activity never became {kind}: {activity}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 #[test]
 fn activate_then_get_activity() {
     let data = TempDir::new().unwrap();
@@ -119,24 +149,15 @@ fn activate_then_get_activity() {
     let id = result["added"][0]["id"].clone();
 
     invoke(&webview, "deactivate_repo", json!({ "repoId": id }));
-    let activity = invoke(&webview, "get_activity", json!({}));
-    let entry = activity
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|e| e["repoId"] == id)
-        .expect("entry for the repo");
-    assert_eq!(entry["activity"]["kind"], json!("inactive"), "{activity}");
+    let activity = wait_for_kind(&webview, &id, "inactive");
+    assert_eq!(
+        entry_of(&activity, &id)["activity"]["kind"],
+        json!("inactive")
+    );
 
     invoke(&webview, "activate_repo", json!({ "repoId": id }));
-    let activity = invoke(&webview, "get_activity", json!({}));
-    let entry = activity
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|e| e["repoId"] == id)
-        .unwrap();
-    assert_eq!(entry["activity"]["kind"], json!("active"), "{activity}");
+    let activity = wait_for_kind(&webview, &id, "active");
+    let entry = entry_of(&activity, &id);
     assert!(
         entry["activity"]["reasons"]
             .as_array()

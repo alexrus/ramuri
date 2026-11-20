@@ -115,6 +115,16 @@ describe("switchFlow", () => {
     expect(isTypingElsewhere(null)).toBe(false);
   });
 
+  it("shortcut_ignored_on_inactive_repo", () => {
+    const sel = { kind: "repo", repoId: 4 } as const;
+    expect(newBranchShortcutTarget(sel, null, { kind: "inactive" })).toBeNull();
+    expect(newBranchShortcutTarget(sel, null, { kind: "active", reasons: ["manual"], until: null })).toEqual({
+      repoId: 4,
+      from: null,
+    });
+    expect(newBranchShortcutTarget(sel, null, undefined)).toEqual({ repoId: 4, from: null });
+  });
+
   it("shortcut_targets_selected_repo", () => {
     expect(newBranchShortcutTarget({ kind: "branch", repoId: 4, name: "x" })).toEqual({ repoId: 4, from: null });
     expect(newBranchShortcutTarget({ kind: "terminal", repoId: 5, terminalId: "t" })).toEqual({ repoId: 5, from: null });

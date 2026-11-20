@@ -27,6 +27,9 @@ vi.mock("../stores/selection.svelte", () => ({
     get repos() {
       return h.repos;
     },
+    get loaded() {
+      return true;
+    },
     get value() {
       return { kind: "none" };
     },

@@ -30,12 +30,15 @@ describe("selection store", () => {
 
   it("repos_changed_before_list_repos_wins", async () => {
     const { selection, initSelection } = await import("./selection.svelte");
+    expect(selection.loaded).toBe(false);
     const init = initSelection(null);
     await vi.waitFor(() => expect(handlers.has("repos-changed")).toBe(true));
     await vi.waitFor(() => expect(calls.some(([c]) => c === "list_repos")).toBe(true));
+    expect(selection.loaded).toBe(false);
     handlers.get("repos-changed")!({ payload: [repo(1), repo(2)] });
     resolveList([repo(1)]);
     await init;
+    expect(selection.loaded).toBe(true);
     expect(selection.repos.map((r) => r.id)).toEqual([1, 2]);
   });
 

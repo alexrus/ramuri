@@ -16,16 +16,32 @@
     onPick: (id: MenuItem["id"]) => void;
     onClose: () => void;
   } = $props();
+
+  const MARGIN = 4;
+  let el = $state<HTMLElement | null>(null);
+  let size = $state({ w: 236, h: 0 });
+
+  // Measure after render (and when the items change) to keep the menu inside the window.
+  $effect(() => {
+    items;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    size = { w: r.width, h: r.height };
+  });
+
+  const left = $derived(Math.max(MARGIN, Math.min(x, window.innerWidth - size.w - MARGIN)));
+  const top = $derived(Math.max(MARGIN, Math.min(y, window.innerHeight - size.h - MARGIN)));
 </script>
 
 <svelte:window onkeydown={(e) => e.key === "Escape" && onClose()} onpointerdown={onClose} />
 
 <div
   class="ctx"
+  bind:this={el}
   role="menu"
   tabindex="-1"
   data-no-drag
-  style="left:{x}px;top:{y}px"
+  style="left:{left}px;top:{top}px"
   onpointerdown={(e) => e.stopPropagation()}
 >
   <div class="title">{title}</div>

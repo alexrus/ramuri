@@ -1,5 +1,6 @@
 import { createBranch, getWorktreeFiles, switchBranch } from "../ipc";
 import type { RepoData } from "../generated/RepoData";
+import type { RepoActivity } from "../generated/RepoActivity";
 import type { RepoId } from "../generated/RepoId";
 import type { SwitchError } from "../generated/SwitchError";
 import type { SwitchMode } from "../generated/SwitchMode";
@@ -118,8 +119,10 @@ export function confirmSwitch(req: SwitchRequest, mode: "stash" | "bringAlong", 
 export function newBranchShortcutTarget(
   sel: Selection,
   data?: RepoData | null,
+  repoActivity?: RepoActivity,
 ): { repoId: RepoId; from: null } | null {
-  if (sel.kind === "none" || data?.head.kind === "detached") return null;
+  // An inactive repo has no card to open the field in.
+  if (sel.kind === "none" || data?.head.kind === "detached" || repoActivity?.kind === "inactive") return null;
   return { repoId: sel.repoId, from: null };
 }
 

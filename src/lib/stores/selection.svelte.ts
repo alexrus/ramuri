@@ -12,6 +12,7 @@ import {
 
 let current = $state<Selection>(NONE);
 let repoList = $state<RepoInfo[]>([]);
+let reposLoaded = $state(false);
 
 export const selection = {
   get value(): Selection {
@@ -23,6 +24,10 @@ export const selection = {
    */
   get repos(): RepoInfo[] {
     return repoList;
+  },
+  /** True once the first repo list arrived (an empty `repos` before that is not "no repos"). */
+  get loaded(): boolean {
+    return reposLoaded;
   },
 };
 
@@ -51,12 +56,14 @@ export async function initSelection(lastSelection: unknown): Promise<void> {
   await on("repos-changed", (repos) => {
     eventSeen = true;
     repoList = repos;
+    reposLoaded = true;
     reresolve();
   });
   onSnapshotsChanged(reresolve);
   const listed = await listRepos();
   // a repos-changed event that landed meanwhile is newer
   if (!eventSeen) repoList = listed;
+  reposLoaded = true;
   const restored = resolveSelection(parseSelection(lastSelection), repoList, snapshots.map);
   current = restored;
   // Core was started with the raw last repo; tell it the resolved selection.

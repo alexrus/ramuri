@@ -4,8 +4,10 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 import { tick } from "svelte";
 
 const h = vi.hoisted(() => ({
+  loaded: true,
   repos: [] as { id: number; root: string; name: string; identity: string | null }[],
   snap: null as any,
+  state: undefined as any,
   handlers: {} as Record<string, (p: any) => void>,
   drag: null as ((e: { payload: any }) => void) | null,
 }));
@@ -22,6 +24,7 @@ vi.mock("../stores/settings.svelte", () => ({
 vi.mock("../stores/selection.svelte", () => ({
   selection: {
     get repos() { return h.repos; },
+    get loaded() { return h.loaded; },
     get value() { return { kind: "none" }; },
   },
   select: (s: unknown) => select(s),
@@ -31,7 +34,7 @@ vi.mock("../stores/activity.svelte", () => ({
 }));
 vi.mock("../stores/snapshots.svelte", () => ({ snapshots: { get: () => h.snap } }));
 vi.mock("../stores/repoStates.svelte", () => ({
-  repoStates: { get: () => undefined },
+  repoStates: { get: () => h.state },
   patchRepoState: vi.fn(async () => {}),
 }));
 vi.mock("../stores/github.svelte", () => ({ branchGitHub: () => null }));
@@ -67,6 +70,8 @@ const info = (id: number) => repo(id, `r${id}`);
 
 beforeEach(() => {
   h.repos = [];
+  h.loaded = true;
+  h.state = undefined;
   h.snap = null;
   h.handlers = {};
   h.drag = null;
@@ -90,6 +95,21 @@ describe("edge states", () => {
     expect(screen.getByText("Add your first repository")).toBeTruthy();
     await fireEvent.click(screen.getByRole("button", { name: "Add repository…" }));
     expect(pickAndAddRepos).toHaveBeenCalled();
+  });
+
+  it("no_empty_state_before_repos_loaded", () => {
+    h.loaded = false;
+    render(Sidebar);
+    expect(screen.queryByText("Drop Git folders here")).toBeNull();
+  });
+
+  it("collapsed_missing_card_keeps_error_actions", () => {
+    h.repos = [repo(1, "alpha")];
+    h.state = { cardCollapsed: true, grouping: true, collapsedFolders: [] };
+    h.snap = { status: { kind: "error", errorKind: "folderMissing", message: "" }, data: null };
+    render(Sidebar);
+    expect(screen.getByText("Folder not found")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Locate…" })).toBeTruthy();
   });
 
   it("added_notice_lists_skips", async () => {
