@@ -177,3 +177,35 @@ describe("GeneratorTool", () => {
     expect(model()).toBeNull();
   });
 });
+
+describe("errors and unloaded settings", () => {
+  it("detect_failure_shows_message", async () => {
+    h.detectGenerators.mockRejectedValue(new Error("boom"));
+    render(GeneratorTool);
+    await waitFor(() => expect(screen.getByText("Detection failed")).toBeTruthy());
+    expect((screen.getByRole("radio", { name: "Claude CLI" }) as HTMLInputElement).disabled).toBe(false);
+  });
+
+  it("save_failure_shows_error_and_resets_input", async () => {
+    h.patchSettings.mockRejectedValueOnce(new Error("disk full"));
+    render(FileGroups);
+    const input = screen.getByLabelText("Auto-collapse threshold") as HTMLInputElement;
+    await fireEvent.change(input, { target: { value: "50" } });
+    await waitFor(() => expect(screen.getByText("Couldn't save: disk full")).toBeTruthy());
+    expect(input.value).toBe("10");
+  });
+
+  it("controls_disabled_until_settings_loaded", async () => {
+    h.state.value = null;
+    render(FileGroups);
+    render(StagedPosition);
+    render(GeneratorTool);
+    const add = screen.getByRole("button", { name: "Add group" }) as HTMLButtonElement;
+    expect(add.disabled).toBe(true);
+    await fireEvent.click(add);
+    expect((screen.getByRole("button", { name: "Above changes" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("radio", { name: "None" }) as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByLabelText("Auto-collapse threshold") as HTMLInputElement).disabled).toBe(true);
+    expect(h.patchSettings).not.toHaveBeenCalled();
+  });
+});

@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { detectGenerators } from "../lib/ipc";
-  import { patchSettings, settings } from "../lib/stores/settings.svelte";
+  import { settings } from "../lib/stores/settings.svelte";
+  import { trySave } from "./save";
   import type { GeneratorAvailability } from "../lib/generated/GeneratorAvailability";
   import { MODEL_SUGGESTIONS } from "./generatorModels";
 
@@ -12,11 +13,14 @@
   ] as const;
 
   let found = $state<GeneratorAvailability | null>(null);
+  let detectFailed = $state(false);
+  let error = $state<string | null>(null);
+  const ready = $derived(settings.value !== null);
 
   onMount(() => {
     detectGenerators()
       .then((a) => (found = a))
-      .catch(() => (found = null));
+      .catch(() => (detectFailed = true));
   });
 
   const generator = $derived(settings.value?.generator ?? "none");
@@ -24,10 +28,11 @@
   const path = (cli: "claude" | "codex") => found?.[cli] ?? null;
   const missing = (cli: "claude" | "codex") => found !== null && found[cli] === null;
 
-  function onModelChange(e: Event) {
+  async function onModelChange(e: Event) {
     if (generator === "none") return;
-    const v = (e.currentTarget as HTMLInputElement).value.trim();
-    void patchSettings({ generatorModel: { [generator]: v } });
+    const input = e.currentTarget as HTMLInputElement;
+    error = await trySave({ generatorModel: { [generator]: input.value.trim() } });
+    if (error) input.value = model;
   }
 </script>
 
@@ -43,8 +48,8 @@
             name="generator"
             value={o.value}
             checked={generator === o.value}
-            disabled={o.value !== "none" && missing(o.value)}
-            onchange={() => void patchSettings({ generator: o.value })} />{o.label}
+            disabled={!ready || (o.value !== "none" && missing(o.value))}
+            onchange={async () => (error = await trySave({ generator: o.value }))} />{o.label}
         </label>
       {/each}
     </span>
@@ -56,6 +61,8 @@
         </span>
       {/if}
     {/each}
+    {#if detectFailed}<span class="det">Detection failed</span>{/if}
+    {#if error}<span class="err" role="alert">{error}</span>{/if}
   </span>
 </div>
 {#if generator !== "none"}
@@ -70,6 +77,7 @@
         placeholder="CLI default"
         spellcheck="false"
         value={model}
+        disabled={!ready}
         onchange={onModelChange} />
       <datalist id={`models-${generator}`}>
         {#each MODEL_SUGGESTIONS[generator] as m (m)}<option value={m}></option>{/each}
@@ -93,6 +101,7 @@
   .seg input { position: absolute; opacity: 0; width: 0; height: 0; }
   .seg label:has(input:focus-visible) { outline: 3px solid var(--blue-bg); }
   .det { font-size: 11.5px; color: var(--faint); }
+  .err { font-size: 11.5px; color: var(--red); }
   .det.ok { color: var(--green); }
   .inp { width: 170px; font: inherit; font-size: 12.5px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border-strong); background: var(--card); color: var(--text); }
   .inp:focus { outline: 3px solid var(--blue-bg); border-color: var(--blue); }

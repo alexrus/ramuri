@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { patchSettings, settings } from "../lib/stores/settings.svelte";
+  import { settings } from "../lib/stores/settings.svelte";
+  import { trySave } from "./save";
   import { dragReorder } from "../lib/sidebar/dragReorder";
   import type { FileGroup } from "../lib/generated/FileGroup";
 
@@ -11,10 +12,18 @@
   const groups = $derived<FileGroup[]>(settings.value?.fileGroups ?? []);
   // The last group (`Source`) is the catch-all: renamable, never draggable or deletable.
   const lastIndex = $derived(groups.length - 1);
+  let error = $state<string | null>(null);
+  // Editing before the settings load would patch an empty list and wipe the defaults.
+  const ready = $derived(settings.value !== null);
   const drafts = $state<Record<number, string>>({});
 
-  function save(next: FileGroup[]) {
-    void patchSettings({ fileGroups: next });
+  async function commit(patch: unknown, reset?: () => void) {
+    error = await trySave(patch);
+    if (error) reset?.();
+  }
+
+  function save(next: FileGroup[], reset?: () => void) {
+    void commit({ fileGroups: next }, reset);
   }
 
   function onThresholdChange(e: Event) {
@@ -27,7 +36,7 @@
     }
     const clamped = Math.min(MAX_THRESHOLD, Math.max(MIN_THRESHOLD, Math.round(n)));
     input.value = String(clamped);
-    void patchSettings({ fileGroupsCollapseThreshold: clamped });
+    void commit({ fileGroupsCollapseThreshold: clamped }, () => (input.value = String(threshold)));
   }
 
   function rename(i: number, e: Event) {
@@ -37,7 +46,10 @@
       input.value = groups[i].name;
       return;
     }
-    save(groups.map((g, j) => (j === i ? { ...g, name } : g)));
+    save(
+      groups.map((g, j) => (j === i ? { ...g, name } : g)),
+      () => (input.value = groups[i].name),
+    );
   }
 
   function removePattern(i: number, p: number) {
@@ -56,6 +68,7 @@
   }
 
   function addGroup() {
+    if (!ready) return;
     const next = [...groups];
     next.splice(Math.max(0, lastIndex), 0, { name: "New group", patterns: [] });
     save(next);
@@ -81,6 +94,7 @@
       inputmode="numeric"
       aria-label="Auto-collapse threshold"
       value={threshold}
+      disabled={!ready}
       onchange={onThresholdChange} />
     files
   </span>
@@ -95,6 +109,7 @@
         class="inp g-name"
         aria-label={`Group name ${g.name}`}
         value={g.name}
+        disabled={!ready}
         spellcheck="false"
         onchange={(e) => rename(i, e)} />
       {#if locked}
@@ -115,6 +130,7 @@
             spellcheck="false"
             aria-label={`Add pattern to ${g.name}`}
             bind:value={drafts[i]}
+            disabled={!ready}
             onkeydown={(e) => e.key === "Enter" && addPattern(i)}
             onblur={() => addPattern(i)} />
         </span>
@@ -129,7 +145,10 @@
     </div>
   {/each}
 </div>
-<div class="grps-f"><button type="button" class="btn" onclick={addGroup}>Add group</button></div>
+<div class="grps-f">
+  {#if error}<div class="err" role="alert">{error}</div>{/if}
+  <button type="button" class="btn" disabled={!ready} onclick={addGroup}>Add group</button>
+</div>
 
 <style>
   .field { display: grid; grid-template-columns: 1fr auto; gap: 4px 14px; align-items: center; padding: 10px 0; }
@@ -156,6 +175,7 @@
   .chip-add:focus { outline: none; border-style: solid; border-color: var(--blue); }
   .g-del { border: 0; background: transparent; margin-top: 2px; color: var(--faint); cursor: pointer; font: inherit; }
   .g-del:hover { color: var(--red); }
+  .err { font-size: 11.5px; color: var(--red); padding-bottom: 6px; }
   .grps-f { padding: 4px 14px 12px; }
   .btn { font: inherit; font-size: 12px; padding: 3px 10px; border-radius: 6px; border: 1px solid var(--border-strong); background: var(--card); color: var(--text); cursor: pointer; }
 </style>
