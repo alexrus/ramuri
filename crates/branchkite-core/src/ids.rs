@@ -8,7 +8,10 @@ use serde::{Deserialize, Serialize};
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, PartialOrd, Ord)]
 #[serde(transparent)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/", type = "number"))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "../../../src/lib/generated/", type = "number")
+)]
 pub struct RepoId(pub u64);
 
 impl fmt::Display for RepoId {

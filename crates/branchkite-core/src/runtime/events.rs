@@ -64,7 +64,10 @@ pub enum ErrorKind {
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, PartialOrd, Ord)]
 #[serde(transparent)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/", type = "number"))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "../../../src/lib/generated/", type = "number")
+)]
 pub struct JobId(pub u64);
 
 /// What a job does, set by the caller of `run_git`. A plain string on the wire.
