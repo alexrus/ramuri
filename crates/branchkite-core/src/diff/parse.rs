@@ -7,13 +7,30 @@ use super::{
 
 /// Parses `git diff` output of a single file. Empty input gives an empty
 /// diff. Without `full`, a diff over `LARGE_DIFF_LINES` lines keeps its
-/// `line_count` but drops the hunks.
+/// `line_count` but drops the hunks (lines past the limit are only counted).
+/// A combined diff (`diff --cc`, a conflicted path) gives status `U` and no
+/// hunks.
 pub fn parse_file_diff(raw: &[u8], full: bool) -> FileDiff {
     let mut d = FileDiff::empty();
     if raw.is_empty() {
         return d;
     }
     let text = String::from_utf8_lossy(raw);
+    if is_combined(&text) {
+        d.status = 'U';
+        d.new_path = text
+            .lines()
+            .next()
+            .and_then(|l| {
+                l.strip_prefix("diff --cc ")
+                    .or_else(|| l.strip_prefix("diff --combined "))
+            })
+            .map(unquote);
+        d.old_path = d.new_path.clone();
+        return d;
+    }
+    // Past the limit (and not `full`): lines are counted, not kept.
+    let mut capped = false;
     let mut in_hunk = false;
     let (mut old_no, mut new_no) = (0u32, 0u32);
     let (mut old_mode, mut new_mode): (Option<String>, Option<String>) = (None, None);
@@ -34,7 +51,7 @@ pub fn parse_file_diff(raw: &[u8], full: bool) -> FileDiff {
             let (o, n) = parse_hunk_start(line);
             old_no = o;
             new_no = n;
-            if !submodule {
+            if !submodule && !capped {
                 d.hunks.push(Hunk {
                     header: line.to_owned(),
                     lines: Vec::new(),
@@ -77,6 +94,13 @@ pub fn parse_file_diff(raw: &[u8], full: bool) -> FileDiff {
             }
             if kind != LineKind::NoNewline {
                 d.line_count += 1;
+            }
+            if !full && d.line_count > LARGE_DIFF_LINES {
+                if !capped {
+                    capped = true;
+                    d.hunks = Vec::new();
+                }
+                continue;
             }
             let (text, truncated) = cut(body);
             if let Some(h) = d.hunks.last_mut() {
@@ -157,6 +181,13 @@ pub fn parse_file_diff(raw: &[u8], full: bool) -> FileDiff {
         d.hunks.clear();
     }
     d
+}
+
+/// A combined diff: `diff --cc` / `diff --combined` header or a `@@@` hunk.
+fn is_combined(text: &str) -> bool {
+    text.lines().any(|l| {
+        l.starts_with("diff --cc ") || l.starts_with("diff --combined ") || l.starts_with("@@@")
+    })
 }
 
 /// Old and new start line of a `@@ -a[,b] +c[,d] @@` header.
@@ -410,6 +441,39 @@ mod tests {
         let f = parse_file_diff(s.as_bytes(), true);
         assert!(!f.too_large);
         assert_eq!(f.hunks[0].lines.len(), 5_001);
+    }
+
+    #[test]
+    fn over_limit_keeps_no_lines_but_counts() {
+        let mut s = String::from("diff --git a/f b/f\n--- a/f\n+++ b/f\n");
+        for h in 0..3 {
+            s.push_str(&format!("@@ -0,0 +{},3000 @@\n", h * 3_000 + 1));
+            for _ in 0..3_000 {
+                s.push_str("+x\n");
+            }
+        }
+        let d = parse(&s);
+        assert!(d.too_large);
+        assert!(d.hunks.is_empty());
+        assert_eq!(d.line_count, 9_000);
+        let f = parse_file_diff(s.as_bytes(), true);
+        assert_eq!(f.hunks.len(), 3);
+        assert_eq!(f.line_count, 9_000);
+    }
+
+    #[test]
+    fn combined_diff_is_conflicted() {
+        let d = parse(
+            "diff --cc c.txt\nindex 1111111,2222222..0000000\n--- a/c.txt\n+++ b/c.txt\n\
+@@@ -1,1 -1,1 +1,5 @@@\n++<<<<<<< HEAD\n +main\n++=======\n+ side\n++>>>>>>> side\n",
+        );
+        assert_eq!(d.status, 'U');
+        assert!(d.hunks.is_empty());
+        assert_eq!(d.line_count, 0);
+        assert!(!d.too_large);
+        assert_eq!(d.new_path.as_deref(), Some("c.txt"));
+        let d = parse("diff --combined c.txt\n");
+        assert_eq!(d.status, 'U');
     }
 
     #[test]

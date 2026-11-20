@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FileDiff } from "../generated/FileDiff";
-import { flattenDiff, specialState } from "./rows";
+import { flattenDiff, largeLabel, specialState } from "./rows";
 
 export function diff(over: Partial<FileDiff> = {}): FileDiff {
   return {
@@ -74,5 +74,19 @@ describe("specialState", () => {
       ),
     ).toBeNull();
     expect(specialState(diff({ tooLarge: true, lineCount: 6000 }))).toBeNull();
+  });
+});
+
+describe("conflicted and large", () => {
+  it("conflicted_file_special_state", () => {
+    expect(specialState(diff({ status: "U" }))).toBe("Conflicted file: resolve it in a terminal or editor");
+  });
+
+  it("large_label_lines_or_size", () => {
+    expect(largeLabel(diff({ tooLarge: true, lineCount: 6000 }))).toBe("Large diff (6000 lines)");
+    expect(largeLabel(diff({ tooLarge: true, lineCount: 0, binarySize: 9 * 1024 * 1024 }))).toBe(
+      "Large diff (9.0 MB)",
+    );
+    expect(largeLabel(diff({ tooLarge: true, lineCount: 0 }))).toBe("Large diff");
   });
 });

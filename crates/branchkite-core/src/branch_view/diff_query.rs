@@ -4,6 +4,7 @@ use std::ffi::OsStr;
 use std::io;
 
 use crate::diff::{parse_file_diff, DiffSide, FileDiff};
+use crate::queries::worktree_files::MAX_UNTRACKED_READ;
 use crate::runtime::QueryCtx;
 
 use super::git;
@@ -56,8 +57,11 @@ pub fn file_diff(
             &[]
         }
         DiffSide::Untracked => {
-            if std::fs::symlink_metadata(ctx.root.join(path)).is_err() {
+            let Ok(meta) = std::fs::symlink_metadata(ctx.root.join(path)) else {
                 return Ok(FileDiff::empty());
+            };
+            if !full && meta.is_file() && meta.len() > MAX_UNTRACKED_READ {
+                return Ok(unread_untracked(path, meta.len()));
             }
             args.push(OsStr::new("--no-index"));
             &[1]
@@ -131,6 +135,19 @@ pub fn commit_file_diff(
         };
     }
     Ok(diff)
+}
+
+/// Same rule as the listing: an untracked file this large is not read unless
+/// the full diff is asked for. Its line count is unknown (0); the UI shows
+/// the size from `binary_size`.
+fn unread_untracked(path: &str, size: u64) -> FileDiff {
+    FileDiff {
+        new_path: Some(path.to_owned()),
+        status: 'A',
+        binary_size: Some(size),
+        too_large: true,
+        ..FileDiff::empty()
+    }
 }
 
 fn file_size(ctx: &QueryCtx, rel: &str) -> Option<u64> {

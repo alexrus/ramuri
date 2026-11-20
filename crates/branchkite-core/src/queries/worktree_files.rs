@@ -67,7 +67,7 @@ pub struct WorktreeFiles {
 }
 
 /// Untracked files above this size are listed but never read.
-const MAX_UNTRACKED_READ: u64 = 8 * 1024 * 1024;
+pub(crate) const MAX_UNTRACKED_READ: u64 = 8 * 1024 * 1024;
 /// A NUL in this many leading bytes marks an untracked file binary.
 const BINARY_SNIFF: usize = 8_000;
 

@@ -33,6 +33,7 @@ const short = (sha: string | null) => (sha ? sha.slice(0, 7) : "none");
 
 /** Text for diffs that have no content rows; `null` when there is something to render. */
 export function specialState(diff: FileDiff): string | null {
+  if (diff.status === "U") return "Conflicted file: resolve it in a terminal or editor";
   if (diff.tooLarge) return null;
   if (diff.binary) {
     return diff.binarySize == null
@@ -48,4 +49,11 @@ export function specialState(diff: FileDiff): string | null {
     if (diff.status === "R" || diff.status === "C") return "Renamed without changes";
   }
   return null;
+}
+
+/** Placeholder text of a too-large diff: its line count, or its size when the file was not read. */
+export function largeLabel(diff: FileDiff): string {
+  if (diff.lineCount > 0) return `Large diff (${diff.lineCount} lines)`;
+  if (diff.binarySize != null) return `Large diff (${(diff.binarySize / (1024 * 1024)).toFixed(1)} MB)`;
+  return "Large diff";
 }

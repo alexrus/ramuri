@@ -171,3 +171,46 @@ fn user_diff_config_does_not_change_paths() {
     let d = diff(&repo, "t.txt", DiffSide::Staged, false);
     assert_eq!(d.new_path.as_deref(), Some("t.txt"));
 }
+
+#[test]
+fn huge_untracked_is_too_large_without_reading() {
+    let repo = base();
+    let size = 9 * 1024 * 1024;
+    let line = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde\n";
+    repo.write("huge.log", &line.repeat(size / line.len()));
+    let len = std::fs::metadata(repo.path().join("huge.log"))
+        .unwrap()
+        .len();
+    let start = std::time::Instant::now();
+    let d = diff(&repo, "huge.log", DiffSide::Untracked, false);
+    let took = start.elapsed();
+    assert!(d.too_large);
+    assert!(d.hunks.is_empty());
+    assert_eq!(d.line_count, 0);
+    assert_eq!(d.status, 'A');
+    assert_eq!(d.new_path.as_deref(), Some("huge.log"));
+    assert_eq!(d.binary_size, Some(len));
+    assert!(took < std::time::Duration::from_millis(500), "{took:?}");
+    // Show diff still reads it in full.
+    let f = diff(&repo, "huge.log", DiffSide::Untracked, true);
+    assert!(!f.too_large);
+    assert_eq!(f.line_count as usize, size / line.len());
+}
+
+#[test]
+fn conflicted_file_diff_is_marked() {
+    let repo = base();
+    repo.write("c.txt", "base\n");
+    repo.commit("c");
+    repo.git(&["checkout", "-q", "-b", "side"]);
+    repo.write("c.txt", "side\n");
+    repo.commit("side");
+    repo.git(&["checkout", "-q", "main"]);
+    repo.write("c.txt", "main\n");
+    repo.commit("main");
+    assert!(!repo.git_may_fail(&["merge", "-q", "side"]));
+    let d = diff(&repo, "c.txt", DiffSide::Unstaged, false);
+    assert_eq!(d.status, 'U');
+    assert!(d.hunks.is_empty());
+    assert!(!d.too_large);
+}

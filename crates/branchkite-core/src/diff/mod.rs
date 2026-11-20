@@ -74,11 +74,13 @@ pub struct FileDiff {
     pub old_path: Option<String>,
     /// `None` for a deleted file.
     pub new_path: Option<String>,
-    /// `A`dded, `D`eleted, `M`odified, `R`enamed, `C`opied; `' '` for an empty diff.
+    /// `A`dded, `D`eleted, `M`odified, `R`enamed, `C`opied, `U`nmerged (a
+    /// conflicted path: combined diff, no hunks); `' '` for an empty diff.
     #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub status: char,
     pub binary: bool,
-    /// Size in bytes of the new side (the old side when deleted); binary files only.
+    /// Size in bytes of the new side (the old side when deleted); binary files,
+    /// and untracked files too large to read (`too_large` with `line_count` 0).
     #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub binary_size: Option<u64>,
     pub submodule: Option<SubmoduleChange>,
@@ -87,6 +89,8 @@ pub struct FileDiff {
     /// Context + added + deleted lines.
     pub line_count: u32,
     /// Over `LARGE_DIFF_LINES` and not requested in full: `hunks` is empty.
+    /// An untracked file over the listing's read limit is not read at all:
+    /// `line_count` is 0 (unknown) and `binary_size` holds its size.
     pub too_large: bool,
 }
 

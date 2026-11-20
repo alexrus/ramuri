@@ -70,6 +70,15 @@ describe("DiffViewer", () => {
     expect(onShowFull).toHaveBeenCalledOnce();
   });
 
+  it("large_unread_file_shows_size", () => {
+    render(DiffViewer, {
+      diff: mk([], { tooLarge: true, lineCount: 0, binarySize: 9 * 1024 * 1024 }),
+      loading: false,
+      onShowFull: () => {},
+    });
+    expect(screen.getByText("Large diff (9.0 MB)")).toBeTruthy();
+  });
+
   it("plain_until_highlighter_ready", async () => {
     let resolve!: (h: any) => void;
     const highlighter = vi.fn(() => new Promise<any>((r) => (resolve = r)));

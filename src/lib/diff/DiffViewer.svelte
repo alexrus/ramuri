@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import type { FileDiff } from "../generated/FileDiff";
   import VirtualList from "./VirtualList.svelte";
-  import { flattenDiff, specialState } from "./rows";
+  import { flattenDiff, largeLabel, specialState } from "./rows";
   import {
     ensureLang,
     highlightHunk,
@@ -119,7 +119,7 @@
     <div class="note"></div>
   {:else if diff.tooLarge}
     <div class="note">
-      <span>Large diff ({diff.lineCount} lines)</span>
+      <span>{largeLabel(diff)}</span>
       <button type="button" onclick={onShowFull}>Show diff</button>
     </div>
   {:else if special}
