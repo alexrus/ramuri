@@ -52,6 +52,15 @@ Build: `bash repos_scripts/generate.sh` (all) or `bash repos_scripts/generate.sh
 
 | ID | Scenario | Repo(s) |
 |----|----------|---------|
+| C40 | merge stopped on a conflict | `40-op-merge-conflict` |
+| C41 | merge in progress, conflict resolved but not committed | `41-op-merge-resolved-uncommitted` |
+| C42 | rebase stopped on a conflict | `42-op-rebase-conflict` |
+| C43 | interactive rebase stopped at `edit` | `43-op-rebase-edit-stop` |
+| C44 | cherry-pick stopped on a conflict | `44-op-cherry-pick-conflict` |
+| C45 | revert stopped on a conflict | `45-op-revert-conflict` |
+| C46 | diverged with remote, a pull would conflict | `46-op-pull-would-conflict` |
+| C47 | merge conflict while a stash exists | `47-op-conflict-with-stash` |
+| C48 | UU, DU, UD and AA conflicts at once | `48-op-conflict-multiple-kinds` |
 
 ## D. Stash
 

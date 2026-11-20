@@ -168,6 +168,16 @@ test_remote_init_tracks_main_and_sets_head() {
   [ -d "$REPOS_DIR/remotes/t9--github.git" ] || { echo "bare remote missing"; exit 1; }
 }
 
+test_remote_advance_custom_file() {
+  export REPOS_DIR="$TMP/radv/repos"; . "$SCRIPTS/lib.sh"
+  bk_start t10 s
+  bk_write conflict.txt base; bk_commit "Add conflict.txt"
+  bk_remote_init origin
+  bk_remote_advance origin main "remote change" conflict.txt
+  git fetch -q origin
+  eq "$(git show origin/main:conflict.txt)" "remote change" "file content on remote"
+}
+
 test_all_scripts_parse_in_bin_bash() {
   local f
   for f in "$SCRIPTS"/*.sh "$SCRIPTS"/tests/*.sh; do
@@ -182,6 +192,7 @@ for t in \
   test_remote_advance_makes_behind \
   test_conflict_branches_conflict \
   test_remote_init_tracks_main_and_sets_head \
+  test_remote_advance_custom_file \
   test_assert_fails_on_mismatch \
   test_hostile_global_config_ignored \
   test_repos_dir_with_spaces \

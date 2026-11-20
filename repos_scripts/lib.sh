@@ -114,7 +114,8 @@ bk_remote_init() {
   git remote set-head "$1" main
 }
 
-# bk_remote_advance <remote> <branch> <message>: commit on the remote via a temp clone.
+# bk_remote_advance <remote> <branch> <message> [file]: commit on the remote via a temp clone.
+# Writes <message> into [file] (default: a new remote-<clock>.txt).
 bk_remote_advance() {
   local p tmp
   p=$(bk_remote_path "$1")
@@ -124,7 +125,7 @@ bk_remote_advance() {
   (
     cd "$tmp/c"
     git checkout -q "$2" 2>/dev/null || git checkout -q -b "$2"
-    printf '%s\n' "$3" > "remote-$BK_CLOCK.txt"
+    printf '%s\n' "$3" > "${4:-remote-$BK_CLOCK.txt}"
     git add -A
     git commit -q -m "$3"
     git push -q origin "$2"
