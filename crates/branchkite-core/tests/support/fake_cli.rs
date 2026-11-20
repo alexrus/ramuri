@@ -25,6 +25,15 @@ pub fn fake_cli(dir: &Path, name: &str, script: &str) -> PathBuf {
     path
 }
 
+/// Writes an executable `/bin/sh` script `dir/name` that only runs `script`:
+/// stdin is not saved first, so `cat` streams stdin straight to stdout.
+pub fn fake_cli_streaming(dir: &Path, name: &str, script: &str) -> PathBuf {
+    let path = dir.join(name);
+    fs::write(&path, format!("#!/bin/sh\n{script}\n")).expect("write fake cli");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("chmod fake cli");
+    path
+}
+
 /// The argv a fake CLI in `dir` recorded (without the program name).
 pub fn recorded_args(dir: &Path) -> Vec<String> {
     let raw = fs::read(dir.join("args.txt")).expect("read args.txt");

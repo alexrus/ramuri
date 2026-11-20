@@ -5,15 +5,21 @@
 //! from its own task while stdout and stderr drain, so a prompt or answer
 //! larger than a pipe buffer cannot deadlock. The CLI leads its own session
 //! like the runner's git children: cancel and timeout signal the whole group
-//! (SIGTERM, then SIGKILL after the grace period). One generation per repo.
+//! (SIGTERM, then SIGKILL after the grace period, also for a member that
+//! outlives the CLI). One generation per repo; core shutdown waits for the
+//! kills ([`GenRegistry::shutdown`]).
 
 use std::collections::HashMap;
 use std::ffi::OsString;
+use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{ExitStatus, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
+use nix::errno::Errno;
+use nix::sys::signal::{killpg, Signal};
+use nix::unistd::Pid;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, Command};
 use tokio::sync::oneshot;
@@ -91,6 +97,8 @@ pub fn cli_args(cli: &Cli, out_file: &Path) -> Vec<OsString> {
 #[derive(Debug, Default)]
 pub struct GenRegistry {
     jobs: Mutex<HashMap<RepoId, (JobId, oneshot::Sender<()>)>>,
+    /// The jobs' supervising tasks, awaited by [`Self::shutdown`].
+    tasks: Mutex<Vec<JoinHandle<()>>>,
 }
 
 impl GenRegistry {
@@ -117,6 +125,26 @@ impl GenRegistry {
         for (_, (_, tx)) in jobs {
             let _ = tx.send(());
         }
+    }
+
+    /// Core shutdown: cancels every running generation and waits, up to
+    /// `wait`, for their tasks, so each CLI's group gets SIGTERM and, after
+    /// the grace period, SIGKILL before the app exits. `wait` should exceed
+    /// the jobs' grace period.
+    pub async fn shutdown(&self, wait: Duration) {
+        self.cancel_all();
+        let tasks = std::mem::take(&mut *lock_tasks(&self.tasks));
+        let deadline = tokio::time::Instant::now() + wait;
+        for task in tasks {
+            let _ = tokio::time::timeout_at(deadline, task).await;
+        }
+    }
+
+    /// Keeps `task` for [`Self::shutdown`], dropping handles of ended jobs.
+    fn track(&self, task: JoinHandle<()>) {
+        let mut tasks = lock_tasks(&self.tasks);
+        tasks.retain(|t| !t.is_finished());
+        tasks.push(task);
     }
 
     /// Registers `job` for `repo`; false when the repo already runs one.
@@ -202,7 +230,7 @@ pub fn start(
         }
     };
     emitter.emit(GenPhase::Started);
-    tokio::spawn(supervise(Job {
+    let task = tokio::spawn(supervise(Job {
         reg: reg.clone(),
         emitter,
         child,
@@ -212,6 +240,7 @@ pub fn start(
         timeout,
         grace,
     }));
+    reg.track(task);
     job_id
 }
 
@@ -306,10 +335,10 @@ async fn supervise(mut job: Job) {
     let (status, end) = tokio::select! {
         status = job.child.wait() => (status, End::Exited),
         _ = &mut job.cancel => {
-            (kill_group(&mut job.child, pgid, job.grace).await, End::Cancelled)
+            (kill_tree(&mut job.child, pgid, job.grace).await, End::Cancelled)
         }
         () = tokio::time::sleep(job.timeout) => {
-            (kill_group(&mut job.child, pgid, job.grace).await, End::TimedOut)
+            (kill_tree(&mut job.child, pgid, job.grace).await, End::TimedOut)
         }
     };
     // Only a stray child that left the group can keep a pipe open past the
@@ -361,6 +390,43 @@ async fn supervise(mut job: Job) {
     job.emitter.emit(phase);
 }
 
+/// After SIGKILL, how long the group may take to disappear.
+const REAP_WAIT: Duration = Duration::from_millis(200);
+
+/// The runner's kill path ([`kill_group`]), then the rest of the group: a
+/// member still alive when `grace` (from the first SIGTERM) runs out gets
+/// SIGKILL too, even when the CLI itself exited on SIGTERM.
+async fn kill_tree(
+    child: &mut Child,
+    pgid: Option<u32>,
+    grace: Duration,
+) -> io::Result<ExitStatus> {
+    let deadline = tokio::time::Instant::now() + grace;
+    let status = kill_group(child, pgid, grace).await;
+    if let Some(pgid) = pgid.and_then(|p| i32::try_from(p).ok()).map(Pid::from_raw) {
+        if !group_gone(pgid, deadline).await {
+            // The group may already be gone.
+            let _ = killpg(pgid, Signal::SIGKILL);
+            group_gone(pgid, tokio::time::Instant::now() + REAP_WAIT).await;
+        }
+    }
+    status
+}
+
+/// Polls until no process is left in group `pgid`; false at `deadline`.
+async fn group_gone(pgid: Pid, deadline: tokio::time::Instant) -> bool {
+    loop {
+        // ESRCH: no member left. EPERM means a member exists.
+        if killpg(pgid, None) == Err(Errno::ESRCH) {
+            return true;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
 /// Reads `pipe` to the end into `buf`; with `keep`, only about the last
 /// `keep` bytes are kept.
 async fn drain(mut pipe: impl AsyncRead + Unpin, buf: Arc<Mutex<Vec<u8>>>, keep: Option<usize>) {
@@ -388,6 +454,10 @@ fn tail(bytes: &[u8], n: usize) -> &[u8] {
 
 fn take(buf: &Mutex<Vec<u8>>) -> Vec<u8> {
     std::mem::take(&mut *lock(buf))
+}
+
+fn lock_tasks(tasks: &Mutex<Vec<JoinHandle<()>>>) -> MutexGuard<'_, Vec<JoinHandle<()>>> {
+    tasks.lock().unwrap_or_else(|p| p.into_inner())
 }
 
 fn lock(buf: &Mutex<Vec<u8>>) -> MutexGuard<'_, Vec<u8>> {

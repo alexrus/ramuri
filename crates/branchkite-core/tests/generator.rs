@@ -13,7 +13,7 @@ use branchkite_core::generator::prompt::collect_prompt;
 use branchkite_core::generator::run::{start, Cli, GenRegistry};
 use branchkite_core::runtime::{GenFailKind, GenPhase, JobId};
 use branchkite_core::{CommitGenerator, CoreEvent, ProcEnv, RepoId};
-use support::fake_cli::{fake_cli, recorded_args, recorded_stdin};
+use support::fake_cli::{fake_cli, fake_cli_streaming, recorded_args, recorded_stdin};
 use support::sink::RecordingSink;
 use support::{with_ctx, TestRepo};
 
@@ -360,11 +360,18 @@ fn second_generation_same_repo_rejected() {
 #[test]
 fn large_prompt_and_output_no_deadlock() {
     let g = Gen::new();
-    let prompt: String = (0..8000).map(|i| format!("line {i:04}\n")).collect();
-    assert!(prompt.len() > 60 * 1024);
-    // Echoes the prompt, then floods stderr too: both pipes must drain.
+    // Well above a 64 KB pipe buffer on both sides.
+    let prompt: String = (0..40_000).map(|i| format!("line {i:05}\n")).collect();
+    assert!(prompt.len() > 4 * 64 * 1024);
+    // Streams stdin straight to stdout (no replay file): if stdin were
+    // written inline before stdout drains, `cat` would block on a full
+    // stdout and the write on a full stdin. Then floods stderr too.
     let script = "cat; head -c 200000 /dev/zero | tr '\\0' e >&2";
-    let cli = g.cli(CommitGenerator::Claude, "", script);
+    let cli = Cli {
+        kind: CommitGenerator::Claude,
+        path: fake_cli_streaming(g.dir(), "claude", script),
+        model: String::new(),
+    };
     let job = g.start(cli, &prompt, LONG);
     assert_eq!(
         g.end(job),
@@ -372,6 +379,49 @@ fn large_prompt_and_output_no_deadlock() {
             message: prompt.trim().to_owned()
         }
     );
+}
+
+#[test]
+fn shutdown_kills_running_generations() {
+    let g = Gen::new();
+    let script = r#"sleep 30 &
+echo $! > "$d/bg.pid"
+echo $$ > "$d/sh.pid"
+sleep 30"#;
+    let cli = g.cli(CommitGenerator::Claude, "", script);
+    g.start(cli, "p", LONG);
+    let bg = read_pid(&g.dir().join("bg.pid"));
+    let sh = read_pid(&g.dir().join("sh.pid"));
+    assert!(alive(&bg) && alive(&sh));
+
+    // As at app exit: nothing runs the jobs' tasks once shutdown returned.
+    let Gen { rt, reg, dir, .. } = g;
+    rt.block_on(reg.shutdown(GRACE + Duration::from_millis(500)));
+    rt.shutdown_background();
+    drop(dir);
+    assert!(!alive(&sh), "CLI {sh} survived shutdown");
+    assert!(!alive(&bg), "CLI child {bg} survived shutdown");
+}
+
+#[test]
+fn shutdown_sigkills_a_group_member_ignoring_sigterm() {
+    let g = Gen::new();
+    // The background child ignores SIGTERM; the CLI itself exits on it.
+    let script = r#"sh -c 'trap "" TERM; echo $$ > "$0/bg.pid"; while :; do sleep 1; done' "$d" &
+echo $$ > "$d/sh.pid"
+sleep 30"#;
+    let cli = g.cli(CommitGenerator::Claude, "", script);
+    g.start(cli, "p", LONG);
+    let bg = read_pid(&g.dir().join("bg.pid"));
+    let sh = read_pid(&g.dir().join("sh.pid"));
+
+    // As at app exit: nothing runs the jobs' tasks once shutdown returned.
+    let Gen { rt, reg, dir, .. } = g;
+    rt.block_on(reg.shutdown(GRACE + Duration::from_millis(500)));
+    rt.shutdown_background();
+    drop(dir);
+    assert!(!alive(&sh), "CLI {sh} survived shutdown");
+    assert!(!alive(&bg), "SIGTERM-ignoring child {bg} survived shutdown");
 }
 
 #[test]

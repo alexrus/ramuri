@@ -61,6 +61,9 @@ use crate::snapshot::scan_repo;
 /// Capacity of the wake broadcast; a lagging subscriber only misses wakes.
 const WAKE_CHANNEL_CAPACITY: usize = 16;
 
+/// Shutdown waits for generator kills this much past the cancel grace.
+const GENERATOR_SHUTDOWN_MARGIN: Duration = Duration::from_millis(500);
+
 /// Wall clock used by the wake detector.
 pub type WallClock = Arc<dyn Fn() -> SystemTime + Send + Sync>;
 
@@ -623,8 +626,14 @@ impl Core {
             task.abort();
         }
         self.inner.activity.stop();
-        // Generator CLIs are killed through their cancel path.
-        self.inner.generators.cancel_all();
+        // Generator CLIs are killed through their cancel path; wait for
+        // the kills (SIGKILL comes after the grace period), or a CLI would
+        // outlive the app.
+        let grace = self.inner.ctx.tuning.cancel_grace;
+        self.inner
+            .generators
+            .shutdown(grace + GENERATOR_SHUTDOWN_MARGIN)
+            .await;
         let entries = std::mem::take(&mut *lock(&self.inner.repos));
         let mut stopping = JoinSet::new();
         for (_, e) in entries {
