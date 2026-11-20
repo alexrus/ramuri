@@ -7,6 +7,7 @@ import {
   generateCommitMessage,
   getBranchHistory,
   getCommit,
+  getCommitFileDiff,
   getFileDiff,
   getWorktreeFiles,
   on,
@@ -14,6 +15,7 @@ import {
   unstage,
 } from "../ipc";
 import type { BranchHistory } from "../generated/BranchHistory";
+import type { CommitInfo } from "../generated/CommitInfo";
 import type { DiffSide } from "../generated/DiffSide";
 import type { FileDiff } from "../generated/FileDiff";
 import type { GeneratorAvailability } from "../generated/GeneratorAvailability";
@@ -36,6 +38,7 @@ import {
   type Selected,
   type Side,
 } from "../branch-view/changes";
+import { mergePage } from "../branch-view/history";
 import { onSnapshotsChanged, snapshots } from "./snapshots.svelte";
 import { settings } from "./settings.svelte";
 
@@ -90,6 +93,17 @@ let loadingDiff = $state(false);
 let diffFull = false;
 let diffGen = 0;
 let commitError = $state<string | null>(null);
+// History tab: commit details
+let selectedCommit = $state<string | null>(null);
+let commitInfo = $state<CommitInfo | null>(null);
+let detailsError = $state<string | null>(null);
+let selectedCommitFile = $state<string | null>(null);
+let commitDiff = $state<FileDiff | null>(null);
+let commitDiffError = $state<string | null>(null);
+let loadingCommitDiff = $state(false);
+let commitDiffFull = false;
+let commitGen = 0;
+let commitDiffGen = 0;
 let actionError = $state<string | null>(null);
 let committing = $state(false);
 let generators = $state<GeneratorAvailability | null>(null);
@@ -139,6 +153,27 @@ export const branchView = {
   },
   get loadingDiff() {
     return loadingDiff;
+  },
+  get selectedCommit() {
+    return selectedCommit;
+  },
+  get commitInfo() {
+    return commitInfo;
+  },
+  get detailsError() {
+    return detailsError;
+  },
+  get selectedCommitFile() {
+    return selectedCommitFile;
+  },
+  get commitDiff() {
+    return commitDiff;
+  },
+  get commitDiffError() {
+    return commitDiffError;
+  },
+  get loadingCommitDiff() {
+    return loadingCommitDiff;
   },
   get generation() {
     return curRepoId === null ? null : (generations.get(curRepoId) ?? null);
@@ -252,6 +287,7 @@ export function openBranch(repoId: RepoId, name: string): void {
   diffGen++;
   commitError = null;
   actionError = null;
+  resetCommit();
   const d = data();
   pendingDefault = !d;
   tab = d ? defaultTab(d, name) : "history";
@@ -295,20 +331,85 @@ export async function loadMoreHistory(): Promise<void> {
   try {
     const r = await getBranchHistory(repoId, name, cursor);
     if (key !== branchKey || gen !== historyGen || !history || history.nextCursor !== cursor) return;
-    const groups = history.groups.map((g) => ({ ...g, commits: [...g.commits] }));
-    for (const g of r.groups) {
-      const into = groups.find((x) => x.kind === g.kind);
-      if (into) {
-        into.commits.push(...g.commits);
-        into.total = g.total;
-      } else groups.push(g);
-    }
-    history = { groups, nextCursor: r.nextCursor };
+    history = mergePage(history, r);
   } catch (e) {
     if (key === branchKey && gen === historyGen) historyError = msg(e);
   } finally {
     if (key === branchKey && gen === historyGen) pageLoading = false;
   }
+}
+
+function resetCommit() {
+  commitGen++;
+  commitDiffGen++;
+  selectedCommit = null;
+  commitInfo = null;
+  detailsError = null;
+  selectedCommitFile = null;
+  commitDiff = null;
+  commitDiffError = null;
+  loadingCommitDiff = false;
+  commitDiffFull = false;
+}
+
+export function closeCommit(): void {
+  resetCommit();
+}
+
+export async function selectCommit(sha: string): Promise<void> {
+  if (!cur || selectedCommit === sha) return;
+  resetCommit();
+  selectedCommit = sha;
+  const gen = commitGen;
+  const key = branchKey;
+  try {
+    const info = await getCommit(cur.repoId, sha);
+    if (gen !== commitGen || key !== branchKey) return;
+    commitInfo = info;
+    const first = info.files[0];
+    if (first) selectCommitFile(first.path);
+  } catch (e) {
+    if (gen === commitGen && key === branchKey) detailsError = msg(e);
+  }
+}
+
+async function loadCommitDiff() {
+  const gen = ++commitDiffGen;
+  const sha = selectedCommit;
+  const f = commitInfo?.files.find((x) => x.path === selectedCommitFile);
+  if (!cur || !sha || !f) {
+    commitDiff = null;
+    commitDiffError = null;
+    loadingCommitDiff = false;
+    return;
+  }
+  const key = branchKey;
+  loadingCommitDiff = true;
+  try {
+    const d = await getCommitFileDiff(cur.repoId, sha, f.path, f.origPath, commitDiffFull);
+    if (gen !== commitDiffGen || key !== branchKey) return;
+    commitDiff = d;
+    commitDiffError = null;
+  } catch (e) {
+    if (gen !== commitDiffGen || key !== branchKey) return;
+    commitDiff = null;
+    commitDiffError = msg(e);
+  } finally {
+    if (gen === commitDiffGen) loadingCommitDiff = false;
+  }
+}
+
+export function selectCommitFile(path: string): void {
+  if (selectedCommitFile === path) return;
+  selectedCommitFile = path;
+  commitDiff = null;
+  commitDiffFull = false;
+  void loadCommitDiff();
+}
+
+export function showFullCommitDiff(): void {
+  commitDiffFull = true;
+  void loadCommitDiff();
 }
 
 export function retry(): void {

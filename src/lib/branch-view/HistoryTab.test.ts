@@ -1,0 +1,171 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { createRawSnippet } from "svelte";
+
+const h = vi.hoisted(() => ({ snap: null as any }));
+const ipc = vi.hoisted(() => ({
+  getWorktreeFiles: vi.fn(),
+  getBranchHistory: vi.fn(),
+  getFileDiff: vi.fn(() => new Promise(() => {})),
+  getCommit: vi.fn(),
+  getCommitFileDiff: vi.fn(),
+  detectGenerators: vi.fn(async () => ({ claude: null, codex: null })),
+}));
+vi.mock("../ipc", () => ipc);
+vi.mock("../stores/snapshots.svelte", () => ({
+  snapshots: { get: () => h.snap },
+  onSnapshotsChanged: () => () => {},
+}));
+vi.mock("../stores/selection.svelte", () => ({ selection: { repos: [{ id: 1, name: "repo" }] } }));
+
+import HistoryTab from "./HistoryTab.svelte";
+import { branchView, openBranch } from "../stores/branchView.svelte";
+
+const snapData: any = {
+  head: { kind: "branch", name: "feat" },
+  base: null,
+  localBranches: [{ name: "a", tipSha: "a1", upstream: null }],
+  remoteBranches: [],
+  worktree: { changedPaths: 0 },
+};
+const cm = (sha: string, subject = `subject ${sha}`) => ({
+  sha: sha.padEnd(40, "0"),
+  parents: [],
+  author: "Alex",
+  time: Math.floor(Date.now() / 1000) - 7200,
+  subject,
+});
+const grp = (kind: string, n: number, shas: string[]) => ({
+  kind,
+  total: n,
+  commits: shas.map((s) => cm(s)),
+});
+const diffOf = (path: string): any => ({
+  oldPath: path, newPath: path, status: "M", binary: false, binarySize: null, submodule: null,
+  modeChange: null, hunks: [], lineCount: 0, tooLarge: false,
+});
+const info = (sha: string, files: string[]): any => ({
+  sha, parents: ["p".repeat(40)], author: "Alex", email: "a@x", authorTime: 1_700_000_000,
+  commitTime: 1_700_000_000, subject: "the subject", body: "the body",
+  files: files.map((path) => ({ path, origPath: null, status: "M", added: 1, removed: 0, binary: false })),
+});
+
+async function mount(groups: any[], nextCursor: string | null = null, props: any = {}) {
+  h.snap = { repoId: 1, version: 1, data: snapData };
+  ipc.getBranchHistory.mockResolvedValue({ version: 1, groups, nextCursor });
+  openBranch(1, "a");
+  const r = render(HistoryTab, { repoId: 1, ...props });
+  await waitFor(() => expect(branchView.history).not.toBeNull());
+  return r;
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  Object.assign(navigator, { clipboard: { writeText: vi.fn(async () => {}) } });
+});
+afterEach(cleanup);
+
+describe("HistoryTab", () => {
+  it("groups_in_order_empty_hidden", async () => {
+    await mount([grp("notPushed", 1, ["a1"]), grp("pushed", 2, ["b1", "b2"])]);
+    const titles = screen.getAllByTestId("group-title").map((e) => e.textContent?.replace(/\s+/g, " ").trim());
+    expect(titles).toEqual(["Not pushed · 1", "Pushed · 2"]);
+    expect(screen.queryByText(/Not pulled/)).toBeNull();
+  });
+
+  it("not_pulled_rows_dimmed", async () => {
+    await mount([grp("notPulled", 1, ["c1"]), grp("pushed", 1, ["d1"])], null, {
+      notPulledAction: createRawSnippet(() => ({ render: () => `<button>Pull</button>` })),
+    });
+    expect(screen.getByText("subject c1").closest(".cm")!.classList.contains("incoming")).toBe(true);
+    expect(screen.getByText("subject d1").closest(".cm")!.classList.contains("incoming")).toBe(false);
+    expect(screen.getByRole("button", { name: "Pull" })).toBeTruthy();
+  });
+
+  it("loads_next_page_on_scroll_end", async () => {
+    ipc.getBranchHistory.mockResolvedValueOnce({ version: 1, groups: [grp("pushed", 3, ["a1"])], nextCursor: "pushed:1" });
+    ipc.getBranchHistory.mockResolvedValue({ version: 1, groups: [grp("pushed", 3, ["b1"])], nextCursor: null });
+    h.snap = { repoId: 1, version: 1, data: snapData };
+    openBranch(1, "a");
+    render(HistoryTab, { repoId: 1 });
+    await waitFor(() => expect(ipc.getBranchHistory).toHaveBeenCalledWith(1, "a", "pushed:1"));
+    const withCursor = ipc.getBranchHistory.mock.calls.filter((c: any[]) => c[2] !== null);
+    expect(withCursor).toHaveLength(1);
+  });
+
+  it("no_next_page_without_cursor", async () => {
+    await mount([grp("pushed", 1, ["a1"])], null);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(ipc.getBranchHistory.mock.calls.filter((c: any[]) => c[2] !== null)).toHaveLength(0);
+  });
+
+  it("all_dots_grey_without_provider", async () => {
+    await mount([grp("pushed", 2, ["a1", "b1"])]);
+    const dots = document.querySelectorAll(".cm .dot");
+    expect(dots).toHaveLength(2);
+    for (const d of dots) expect(d.classList.contains("none")).toBe(true);
+  });
+
+  it("dot_uses_commit_check_and_pr_separator", async () => {
+    await mount([grp("notPushed", 1, ["a1"]), grp("pushed", 1, ["b1"])], null, {
+      commitCheck: createRawSnippet((sha: () => string) => ({
+        render: () => `<span data-testid="chk">${sha().slice(0, 2)}</span>`,
+      })),
+      prSeparator: createRawSnippet(() => ({ render: () => `<div data-testid="pr">PR</div>` })),
+    });
+    expect(screen.getAllByTestId("chk").map((e) => e.textContent)).toEqual(["a1", "b1"]);
+    expect(screen.getAllByTestId("pr")).toHaveLength(1);
+    expect(document.querySelectorAll(".cm .dot")).toHaveLength(0);
+  });
+
+  it("details_selects_first_file", async () => {
+    const sha = cm("a1").sha;
+    ipc.getCommit.mockResolvedValue(info(sha, ["x.ts", "y.ts"]));
+    ipc.getCommitFileDiff.mockResolvedValue(diffOf("x.ts"));
+    await mount([grp("pushed", 1, ["a1"])]);
+    await fireEvent.click(screen.getByText("subject a1"));
+    await waitFor(() => expect(ipc.getCommitFileDiff).toHaveBeenCalledWith(1, sha, "x.ts", null, false));
+    expect(screen.getByRole("button", { name: /x\.ts/ }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByText("the body")).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: /y\.ts/ }));
+    await waitFor(() => expect(ipc.getCommitFileDiff).toHaveBeenCalledWith(1, sha, "y.ts", null, false));
+  });
+
+  it("copy_full_hash", async () => {
+    const sha = cm("a1").sha;
+    ipc.getCommit.mockResolvedValue(info(sha, ["x.ts"]));
+    ipc.getCommitFileDiff.mockResolvedValue(diffOf("x.ts"));
+    await mount([grp("pushed", 1, ["a1"])]);
+    await fireEvent.click(screen.getByText("subject a1"));
+    await fireEvent.click(await screen.findByRole("button", { name: "Copy hash" }));
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith(sha);
+  });
+
+  it("stale_commit_reply_dropped", async () => {
+    const s1 = cm("a1").sha;
+    const s2 = cm("b1").sha;
+    let res1: (v: any) => void = () => {};
+    ipc.getCommit.mockImplementation((_r: number, sha: string) =>
+      sha === s1 ? new Promise((r) => (res1 = r)) : Promise.resolve(info(s2, ["two.ts"])),
+    );
+    ipc.getCommitFileDiff.mockResolvedValue(diffOf("two.ts"));
+    await mount([grp("pushed", 2, ["a1", "b1"])]);
+    await fireEvent.click(screen.getByText("subject a1"));
+    await fireEvent.click(screen.getByText("subject b1"));
+    await screen.findByRole("button", { name: /two\.ts/ });
+    res1(info(s1, ["one.ts"]));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(screen.queryByRole("button", { name: /one\.ts/ })).toBeNull();
+    expect(ipc.getCommitFileDiff).not.toHaveBeenCalledWith(1, s1, "one.ts", null, false);
+  });
+
+  it("close_details", async () => {
+    ipc.getCommit.mockResolvedValue(info(cm("a1").sha, ["x.ts"]));
+    ipc.getCommitFileDiff.mockResolvedValue(diffOf("x.ts"));
+    await mount([grp("pushed", 1, ["a1"])]);
+    await fireEvent.click(screen.getByText("subject a1"));
+    await fireEvent.click(await screen.findByRole("button", { name: "Close details" }));
+    expect(screen.queryByRole("button", { name: "Copy hash" })).toBeNull();
+  });
+});

@@ -8,11 +8,15 @@
   import { branchView, openBranch, retry, setTab } from "../stores/branchView.svelte";
   import { isCheckedOut, headerTitle } from "./logic";
   import ChangesTab from "./ChangesTab.svelte";
+  import HistoryTab from "./HistoryTab.svelte";
 
   let {
     repoId,
     name,
     headerActions,
+    notPulledAction,
+    commitCheck,
+    prSeparator,
     changesBanner,
     commitAreaOverride,
     conflictRowActions,
@@ -66,7 +70,7 @@
     {#if tab === "changes"}
       <ChangesTab {repoId} {changesBanner} {commitAreaOverride} {conflictRowActions} />
     {:else}
-      <div data-testid="history-body"></div>
+      <HistoryTab {repoId} {notPulledAction} {commitCheck} {prSeparator} />
     {/if}
   </div>
 </section>
