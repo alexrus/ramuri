@@ -28,7 +28,7 @@ pub fn parse_file_diff(raw: &[u8], full: bool) -> FileDiff {
         new_sha: None,
     };
 
-    for line in text.lines() {
+    for line in text.split_terminator('\n') {
         if line.starts_with("@@") {
             in_hunk = true;
             let (o, n) = parse_hunk_start(line);
@@ -410,5 +410,13 @@ mod tests {
         let f = parse_file_diff(s.as_bytes(), true);
         assert!(!f.too_large);
         assert_eq!(f.hunks[0].lines.len(), 5_001);
+    }
+
+    #[test]
+    fn crlf_kept_in_text() {
+        let d = parse("diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1 +1 @@\n-x\n+x\r\n");
+        let lines = &d.hunks[0].lines;
+        assert_eq!(lines[0].text, "x");
+        assert_eq!(lines[1].text, "x\r");
     }
 }

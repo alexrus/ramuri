@@ -152,3 +152,22 @@ fn diff_of_vanished_path_is_empty() {
         assert!(d.hunks.is_empty(), "{side:?}");
     }
 }
+
+#[test]
+fn user_diff_config_does_not_change_paths() {
+    let repo = base();
+    repo.write("img.bin", "a\0b\n");
+    repo.commit("bin");
+    repo.git(&["config", "diff.mnemonicPrefix", "true"]);
+    repo.git(&["config", "diff.noprefix", "true"]);
+    repo.write("img.bin", "a\0c\0\n");
+    let d = diff(&repo, "img.bin", DiffSide::Unstaged, false);
+    assert!(d.binary);
+    assert_eq!(d.new_path.as_deref(), Some("img.bin"));
+    assert_eq!(d.old_path.as_deref(), Some("img.bin"));
+    assert_eq!(d.binary_size, Some(5));
+    repo.write("t.txt", "t\n");
+    repo.git(&["add", "t.txt"]);
+    let d = diff(&repo, "t.txt", DiffSide::Staged, false);
+    assert_eq!(d.new_path.as_deref(), Some("t.txt"));
+}

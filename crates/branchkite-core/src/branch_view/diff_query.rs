@@ -8,8 +8,19 @@ use crate::runtime::QueryCtx;
 
 use super::git;
 
-/// Flags shared by every diff: no color, no external drivers, renames, textconv.
-const COMMON: [&str; 5] = ["diff", "--no-color", "--no-ext-diff", "-M", "--textconv"];
+/// Flags shared by every diff: no color, no external drivers, renames,
+/// textconv, and prefixes / submodule format pinned against user config
+/// (`diff.noprefix`, `diff.mnemonicPrefix`, `diff.submodule`).
+const COMMON: [&str; 8] = [
+    "diff",
+    "--no-color",
+    "--no-ext-diff",
+    "-M",
+    "--textconv",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+    "--submodule=short",
+];
 
 fn run(ctx: &QueryCtx, args: &[&OsStr], ok_codes: &[i32]) -> io::Result<Vec<u8>> {
     // Unquoted paths in headers (only tab, quote, newline, backslash stay escaped).
