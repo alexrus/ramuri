@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
   terminals: [] as any[],
   data: null as any,
   sel: { kind: "none" } as any,
+  status: null as any,
 }));
 const onDeactivate = vi.fn();
 const select = vi.fn(async (_s: unknown) => {});
@@ -25,7 +26,7 @@ vi.mock("../stores/selection.svelte", () => ({
   select: (s: unknown) => select(s),
 }));
 vi.mock("../stores/snapshots.svelte", () => ({
-  snapshots: { get: () => (h.data ? { data: h.data } : undefined) },
+  snapshots: { get: () => (h.data ? { data: h.data, status: h.status } : undefined) },
 }));
 vi.mock("../stores/repoStates.svelte", () => ({
   repoStates: { get: () => h.state },
@@ -51,11 +52,13 @@ const lb = (name: string, t = "2026-01-01T00:00:00Z", isHead = false) => ({
   mergedIntoBase: false,
 });
 const repo = { id: 7, root: "/r/core", name: "core", identity: null };
+const cardClasses = (c: HTMLElement) => c.querySelector(".card")!.classList;
 
 beforeEach(() => {
   h.state = { cardCollapsed: false, grouping: false, collapsedFolders: [] };
   h.terminals = [];
   h.sel = { kind: "none" };
+  h.status = null;
   h.data = {
     head: { kind: "branch", name: "feat" },
     operation: { kind: "none" },
@@ -115,6 +118,45 @@ describe("RepoCard", () => {
     h.sel = { kind: "repo", repoId: 7 };
     const { container } = render(RepoCard, { repo, onDeactivate });
     expect(container.querySelector(".card-h")!.classList.contains("selected")).toBe(true);
+  });
+
+  it("card_sel_for_any_selection_kind_in_repo", () => {
+    for (const s of [
+      { kind: "repo", repoId: 7 },
+      { kind: "branch", repoId: 7, name: "feature/a" },
+      { kind: "terminal", repoId: 7, terminalId: "t1" },
+      { kind: "allBranches", repoId: 7 },
+    ]) {
+      h.sel = s;
+      const { container } = render(RepoCard, { repo, onDeactivate });
+      expect(cardClasses(container).contains("sel")).toBe(true);
+      expect(cardClasses(container).contains("quiet")).toBe(false);
+      expect(container.querySelector(".card-h")!.classList.contains("selected")).toBe(true);
+      cleanup();
+    }
+  });
+
+  it("card_quiet_when_other_repo_selected", () => {
+    h.sel = { kind: "branch", repoId: 99, name: "x" };
+    const { container } = render(RepoCard, { repo, onDeactivate });
+    expect(cardClasses(container).contains("quiet")).toBe(true);
+    expect(cardClasses(container).contains("sel")).toBe(false);
+    expect(container.querySelector(".card-h")!.classList.contains("selected")).toBe(false);
+  });
+
+  it("card_neutral_when_no_selection", () => {
+    h.sel = { kind: "none" };
+    const { container } = render(RepoCard, { repo, onDeactivate });
+    expect(cardClasses(container).contains("quiet")).toBe(false);
+    expect(cardClasses(container).contains("sel")).toBe(false);
+  });
+
+  it("quiet_error_card_keeps_err_class", () => {
+    h.sel = { kind: "repo", repoId: 99 };
+    h.status = { kind: "error", errorKind: "unreadable", message: "x" };
+    const { container } = render(RepoCard, { repo, onDeactivate });
+    expect(cardClasses(container).contains("quiet")).toBe(true);
+    expect(cardClasses(container).contains("err-card")).toBe(true);
   });
 
   it("in_progress_hidden_when_empty", () => {

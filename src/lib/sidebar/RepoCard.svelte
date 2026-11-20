@@ -4,6 +4,7 @@
   import { branchGitHub } from "../stores/github.svelte";
   import { patchRepoState, repoStates } from "../stores/repoStates.svelte";
   import { select, selection } from "../stores/selection.svelte";
+  import { selectionRepoId } from "../stores/selection-logic";
   import { snapshots } from "../stores/snapshots.svelte";
   import { jobs } from "../stores/jobs.svelte";
   import { terminalsFor } from "../stores/terminals.svelte";
@@ -49,6 +50,10 @@
       : null,
   );
   const sel = $derived(selection.value);
+  const selRepo = $derived(selectionRepoId(sel));
+  const isSel = $derived(selRepo === repo.id);
+  // Another repo owns the selection: this card steps back (but stays readable).
+  const quiet = $derived(selRepo !== null && !isSel);
   const selectedBranch = $derived(sel.kind === "branch" && sel.repoId === repo.id ? sel.name : null);
   const selectedTerminal = $derived(sel.kind === "terminal" && sel.repoId === repo.id ? sel.terminalId : null);
   const counts = (name: string) => {
@@ -106,11 +111,11 @@
   };
 </script>
 
-<div class="card" class:err-card={missing || unreadable} class:busy class:collapsed={rs.cardCollapsed} data-repo-id={repo.id}>
+<div class="card" class:err-card={missing || unreadable} class:busy class:collapsed={rs.cardCollapsed} class:sel={isSel} class:quiet data-repo-id={repo.id}>
   <CardHeader
     name={repo.name}
     collapsed={rs.cardCollapsed}
-    selected={sel.kind === "repo" && sel.repoId === repo.id}
+    selected={isSel}
     onToggleCollapsed={() => void patchRepoState(repo.id, { cardCollapsed: !rs.cardCollapsed })}
     onSelect={() => void select({ kind: "repo", repoId: repo.id })}
     {onDeactivate}
@@ -288,6 +293,37 @@
     user-select: none;
     color: var(--text);
     font-size: 13px;
+    transition:
+      background 0.15s,
+      border-color 0.15s,
+      box-shadow 0.15s,
+      color 0.15s,
+      filter 0.15s;
+  }
+  .card.sel {
+    border-color: var(--blue);
+    box-shadow: 0 0 0 1px var(--blue);
+  }
+  .card.quiet {
+    background: color-mix(in srgb, var(--card) 45%, var(--sidebar));
+    color: var(--muted);
+  }
+  /* an error must stay visible, so error cards keep their colour */
+  .card.quiet:not(.err-card) {
+    filter: saturate(0);
+  }
+  .card.quiet :global(.row.active) {
+    background: transparent;
+    border-color: var(--border-strong);
+  }
+  .card.quiet:hover {
+    background: var(--card);
+    color: var(--text);
+    filter: none;
+  }
+  .card.quiet:hover :global(.row.active) {
+    background: var(--blue-bg);
+    border-color: var(--blue);
   }
   .allb {
     display: flex;

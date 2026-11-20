@@ -57,7 +57,7 @@
     border-radius: 6px;
   }
   .card-h.selected {
-    background: var(--selected);
+    background: var(--blue-bg);
   }
   .name {
     font-weight: 650;
