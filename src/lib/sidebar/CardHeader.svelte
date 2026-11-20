@@ -1,0 +1,107 @@
+<script lang="ts">
+  import { features } from "../features";
+
+  let {
+    name,
+    collapsed,
+    selected = false,
+    onToggleCollapsed,
+    onSelect,
+    onNewTerminal,
+    onDeactivate,
+  }: {
+    name: string;
+    collapsed: boolean;
+    selected?: boolean;
+    onToggleCollapsed: () => void;
+    onSelect: () => void;
+    onNewTerminal?: () => void;
+    onDeactivate: () => void;
+  } = $props();
+</script>
+
+<div class="card-h" class:selected>
+  <button
+    class="chev"
+    class:collapsed
+    data-no-drag
+    aria-expanded={!collapsed}
+    aria-label={collapsed ? "Expand card" : "Collapse card"}
+    onclick={onToggleCollapsed}
+  >
+    <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+  </button>
+  <svg class="i" viewBox="0 0 24 24" aria-hidden="true"
+    ><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z" /><path d="M12 22V12" /><path d="m3.3 7 7.7 4.7a2 2 0 0 0 2 0L20.7 7" /></svg
+  >
+  <span class="name" role="link" tabindex="0" title={name} onclick={onSelect} onkeydown={(e) => e.key === "Enter" && onSelect()}
+    >{name}</span
+  >
+  {#if features.terminals}
+    <button class="icon-btn" data-no-drag aria-label="New terminal" title="New terminal" onclick={onNewTerminal}>
+      <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m4 17 6-6-6-6" /><path d="M12 19h8" /></svg>
+    </button>
+  {/if}
+  <button class="icon-btn" data-no-drag aria-label="Deactivate {name}" title="Deactivate" onclick={onDeactivate}>
+    <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v10" /><path d="M18.4 6.6a9 9 0 1 1-12.77.04" /></svg>
+  </button>
+</div>
+
+<style>
+  .card-h {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 2px 4px;
+    color: var(--text);
+    border-radius: 6px;
+  }
+  .card-h.selected {
+    background: var(--selected);
+  }
+  .name {
+    font-weight: 650;
+    font-size: 14px;
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .name:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .chev,
+  .icon-btn {
+    all: unset;
+    box-sizing: border-box;
+    color: var(--muted);
+    cursor: pointer;
+    display: inline-flex;
+    padding: 3px;
+    border-radius: 5px;
+  }
+  .chev {
+    padding: 0;
+    transition: transform 0.15s;
+  }
+  .chev.collapsed {
+    transform: rotate(-90deg);
+  }
+  .icon-btn:hover {
+    background: var(--card-hover);
+    color: var(--text);
+  }
+  .i {
+    width: 14px;
+    height: 14px;
+    flex: none;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+</style>

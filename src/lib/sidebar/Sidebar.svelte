@@ -8,6 +8,7 @@
   import type { RepoInfo } from "../generated/RepoInfo";
   import { normalizeOrder, orderedSections, reorder } from "./order";
   import { dragReorder } from "./dragReorder";
+  import RepoCard from "./RepoCard.svelte";
   import InactiveCard from "./InactiveCard.svelte";
   import DeactivateDialog from "./DeactivateDialog.svelte";
 
@@ -48,13 +49,7 @@
 <div class="sidebar">
   <div class="active" use:dragReorder={{ ids: () => activeIds, onDrop: dropIn(activeIds) }}>
     {#each sections.active as r (r.id)}
-      <!-- Task 8 replaces this inline row with RepoCard -->
-      <div class="repo" data-repo-id={r.id}>
-        <button class="name" onclick={() => selectRepo(r.id)}>{r.name}</button>
-        <button class="btn sm" data-no-drag aria-label="Deactivate {r.name}" onclick={() => deactivate(r)}>
-          Deactivate
-        </button>
-      </div>
+      <RepoCard repo={r} onDeactivate={() => deactivate(r)} />
     {/each}
   </div>
   {#if sections.inactive.length > 0}
@@ -99,40 +94,5 @@
   .spacer {
     flex: 1;
     min-height: 8px;
-  }
-  .repo {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 6px 8px;
-    background: var(--card);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    cursor: grab;
-    user-select: none;
-  }
-  .name {
-    all: unset;
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    color: var(--text);
-    font-weight: 600;
-    cursor: pointer;
-  }
-  .btn {
-    font: inherit;
-    font-size: 11.5px;
-    padding: 2px 8px;
-    border-radius: 6px;
-    border: 1px solid var(--border-strong);
-    background: var(--card);
-    color: var(--text);
-    cursor: pointer;
-  }
-  .btn:hover {
-    background: var(--card-hover);
   }
 </style>

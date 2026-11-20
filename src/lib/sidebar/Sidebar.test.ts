@@ -38,7 +38,14 @@ vi.mock("../stores/activity.svelte", () => ({
     get: (id: number) => (h.inactive.has(id) ? { kind: "inactive" } : { kind: "active", reasons: ["manual"], until: null }),
   },
 }));
+vi.mock("../stores/snapshots.svelte", () => ({ snapshots: { get: () => undefined } }));
+vi.mock("../stores/repoStates.svelte", () => ({
+  repoStates: { get: () => undefined },
+  patchRepoState: vi.fn(async () => {}),
+}));
+vi.mock("../stores/github.svelte", () => ({ branchGitHub: () => null }));
 vi.mock("../stores/terminals.svelte", () => ({
+  terminalsFor: () => [],
   runningTerminals: (id: number) => h.running[id] ?? [],
 }));
 vi.mock("../ipc", () => ({
