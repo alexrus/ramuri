@@ -61,6 +61,11 @@ impl ProcEnv {
             .arg("--no-optional-locks");
         cmd
     }
+
+    /// First executable regular file named `name` on the login-shell `PATH`.
+    pub fn find_executable(&self, name: &str) -> Option<PathBuf> {
+        find_on_path(&self.path, name)
+    }
 }
 
 /// Run `$SHELL -l -c` printing `PATH` between markers; `None` on any failure or timeout.

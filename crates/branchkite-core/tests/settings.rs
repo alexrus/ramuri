@@ -131,3 +131,84 @@ fn sidebar_defaults() {
     assert!(s.ui.repo_order.is_empty());
     assert!(s.ui.inactive_collapsed);
 }
+
+mod branch_view {
+    use branchkite_core::settings::{update_settings, CommitGenerator, Settings, StagedPosition};
+    use serde_json::json;
+
+    fn patched(current: &Settings, patch: serde_json::Value) -> Settings {
+        let dir = tempfile::tempdir().unwrap();
+        update_settings(dir.path(), current, patch).unwrap()
+    }
+
+    fn names(s: &Settings) -> Vec<&str> {
+        s.file_groups.iter().map(|g| g.name.as_str()).collect()
+    }
+
+    #[test]
+    fn branch_view_defaults() {
+        let s = Settings::default();
+        assert_eq!(s.staged_position, StagedPosition::Below);
+        assert_eq!(s.collapse_threshold, 10);
+        assert_eq!(s.generator, CommitGenerator::None);
+        assert_eq!(
+            names(&s),
+            ["Unit tests", "E2E tests", "Config", "Docs", "Source"]
+        );
+        assert!(s.file_groups[4].patterns.is_empty());
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("settings.json"),
+            r#"{"schema":1,"data":{"activityWindowDays":3}}"#,
+        )
+        .unwrap();
+        let old = branchkite_core::settings::load_settings(dir.path());
+        assert_eq!(old.file_groups, s.file_groups);
+        assert_eq!(old.collapse_threshold, 10);
+    }
+
+    #[test]
+    fn file_groups_patch_replaces_list() {
+        let s = patched(
+            &Settings::default(),
+            json!({"fileGroups": [{"name": "Web", "patterns": ["web/"]}, {"name": "Rest", "patterns": []}]}),
+        );
+        assert_eq!(names(&s), ["Web", "Rest"]);
+        assert_eq!(s.file_groups[0].patterns, ["web/"]);
+    }
+
+    #[test]
+    fn source_appended_when_last_has_patterns() {
+        let s = patched(
+            &Settings::default(),
+            json!({"fileGroups": [{"name": "Web", "patterns": ["web/"]}]}),
+        );
+        assert_eq!(names(&s), ["Web", "Source"]);
+        let s = patched(&Settings::default(), json!({"fileGroups": []}));
+        assert_eq!(s.file_groups, Settings::default().file_groups);
+        let s = patched(
+            &Settings::default(),
+            json!({"fileGroups": [{"name": "Docs", "patterns": ["  ", "*.md"]}]}),
+        );
+        assert_eq!(s.file_groups[0].patterns, ["*.md"]);
+    }
+
+    #[test]
+    fn threshold_clamped() {
+        let s = patched(&Settings::default(), json!({"collapseThreshold": 0}));
+        assert_eq!(s.collapse_threshold, 1);
+        let s = patched(&Settings::default(), json!({"collapseThreshold": 5000}));
+        assert_eq!(s.collapse_threshold, 999);
+    }
+
+    #[test]
+    fn generator_model_per_cli() {
+        let mut cur = Settings::default();
+        cur.generator_model.claude = "opus".into();
+        let s = patched(&cur, json!({"generatorModel": {"codex": "o4"}}));
+        assert_eq!(s.generator_model.claude, "opus");
+        assert_eq!(s.generator_model.codex, "o4");
+        let s = patched(&cur, json!({"generator": "gemini"}));
+        assert_eq!(s.generator, CommitGenerator::None);
+    }
+}

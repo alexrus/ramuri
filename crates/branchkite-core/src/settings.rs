@@ -30,6 +30,15 @@ pub const ACTIVITY_WINDOW_MIN: u32 = 1;
 /// Largest allowed activity window in days.
 pub const ACTIVITY_WINDOW_MAX: u32 = 30;
 
+/// Name of the locked catch-all file group.
+pub const SOURCE_GROUP: &str = "Source";
+/// Default number of files above which a group starts collapsed.
+pub const COLLAPSE_THRESHOLD_DEFAULT: u32 = 10;
+/// Smallest allowed collapse threshold.
+pub const COLLAPSE_THRESHOLD_MIN: u32 = 1;
+/// Largest allowed collapse threshold.
+pub const COLLAPSE_THRESHOLD_MAX: u32 = 999;
+
 /// Errors from updating settings (also reused by per-repo state).
 #[derive(Debug, thiserror::Error)]
 pub enum SettingsError {
@@ -67,6 +76,96 @@ impl<'de> Deserialize<'de> for Theme {
     }
 }
 
+/// Where the Staged list sits relative to Changes. Unknown strings fall back to `Below`.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
+pub enum StagedPosition {
+    /// Staged list below Changes.
+    #[default]
+    Below,
+    /// Staged list above Changes.
+    Above,
+}
+
+impl<'de> Deserialize<'de> for StagedPosition {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        Ok(match s.as_str() {
+            "above" => StagedPosition::Above,
+            _ => StagedPosition::Below,
+        })
+    }
+}
+
+/// CLI used to generate commit messages. Unknown strings fall back to `None`.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
+pub enum CommitGenerator {
+    /// Generator disabled.
+    #[default]
+    None,
+    /// Claude Code CLI.
+    Claude,
+    /// Codex CLI.
+    Codex,
+}
+
+impl<'de> Deserialize<'de> for CommitGenerator {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        Ok(match s.as_str() {
+            "claude" => CommitGenerator::Claude,
+            "codex" => CommitGenerator::Codex,
+            _ => CommitGenerator::None,
+        })
+    }
+}
+
+/// A named group of files matched by path patterns in the Changes / Staged lists.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase", default)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
+pub struct FileGroup {
+    pub name: String,
+    pub patterns: Vec<String>,
+}
+
+/// Model name passed to each generator CLI; empty means the CLI default.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase", default)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
+pub struct GeneratorModel {
+    pub claude: String,
+    pub codex: String,
+}
+
+fn group(name: &str, patterns: &[&str]) -> FileGroup {
+    FileGroup {
+        name: name.to_string(),
+        patterns: patterns.iter().map(|p| p.to_string()).collect(),
+    }
+}
+
+/// The built-in file groups; `Source` is the locked last catch-all.
+pub fn default_file_groups() -> Vec<FileGroup> {
+    vec![
+        group(
+            "Unit tests",
+            &["*_test.*", "*.test.*", "*.spec.*", "tests/"],
+        ),
+        group("E2E tests", &["e2e/", "*.e2e.*"]),
+        group("Config", &["*.json", "*.toml", "*.yaml", "*.yml", ".*rc"]),
+        group("Docs", &["*.md", "docs/"]),
+        group(SOURCE_GROUP, &[]),
+    ]
+}
+
 /// App-wide settings. Later specs add their own fields.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -78,6 +177,16 @@ pub struct Settings {
     pub activity_window_days: u32,
     /// Color theme preference.
     pub theme: Theme,
+    /// Where the Staged list sits relative to Changes.
+    pub staged_position: StagedPosition,
+    /// File groups, in display order; the last one is the catch-all.
+    pub file_groups: Vec<FileGroup>,
+    /// Files above which a group starts collapsed, clamped to `1..=999`.
+    pub collapse_threshold: u32,
+    /// CLI used to generate commit messages.
+    pub generator: CommitGenerator,
+    /// Model name per generator CLI.
+    pub generator_model: GeneratorModel,
 }
 
 impl Default for Settings {
@@ -86,6 +195,11 @@ impl Default for Settings {
             ui: UiSettings::default(),
             activity_window_days: ACTIVITY_WINDOW_DEFAULT,
             theme: Theme::default(),
+            staged_position: StagedPosition::default(),
+            file_groups: default_file_groups(),
+            collapse_threshold: COLLAPSE_THRESHOLD_DEFAULT,
+            generator: CommitGenerator::default(),
+            generator_model: GeneratorModel::default(),
         }
     }
 }
@@ -128,6 +242,26 @@ impl Settings {
         self.activity_window_days = self
             .activity_window_days
             .clamp(ACTIVITY_WINDOW_MIN, ACTIVITY_WINDOW_MAX);
+        self.collapse_threshold = self
+            .collapse_threshold
+            .clamp(COLLAPSE_THRESHOLD_MIN, COLLAPSE_THRESHOLD_MAX);
+        for g in &mut self.file_groups {
+            g.patterns = g
+                .patterns
+                .iter()
+                .map(|p| p.trim().to_string())
+                .filter(|p| !p.is_empty())
+                .collect();
+        }
+        if self.file_groups.is_empty() {
+            self.file_groups = default_file_groups();
+        } else if self
+            .file_groups
+            .last()
+            .is_some_and(|g| !g.patterns.is_empty())
+        {
+            self.file_groups.push(group(SOURCE_GROUP, &[]));
+        }
         self
     }
 }

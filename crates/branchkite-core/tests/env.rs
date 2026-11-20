@@ -40,3 +40,31 @@ fn git_read_sets_no_optional_locks() {
     let status = cmd.status().expect("git spawns");
     assert_eq!(status.code(), Some(1));
 }
+
+#[test]
+fn find_executable_finds_script() {
+    use branchkite_core::env::ProcEnv;
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("fakecli");
+    std::fs::write(&exe, "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(dir.path().join("plain"), "x").unwrap();
+    let env = ProcEnv {
+        path: format!("{}:/usr/bin", dir.path().display()).into(),
+        shell: "/bin/zsh".into(),
+        git: "/usr/bin/git".into(),
+    };
+    assert_eq!(env.find_executable("fakecli"), Some(exe));
+    assert_eq!(env.find_executable("plain"), None);
+}
+
+#[test]
+fn find_executable_missing_is_none() {
+    use branchkite_core::env::ProcEnv;
+    let env = ProcEnv {
+        path: "/usr/bin:/bin".into(),
+        shell: "/bin/zsh".into(),
+        git: "/usr/bin/git".into(),
+    };
+    assert_eq!(env.find_executable("definitely-not-a-cli"), None);
+}

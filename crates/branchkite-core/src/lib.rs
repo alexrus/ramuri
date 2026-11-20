@@ -35,7 +35,11 @@ pub use runtime::{
     GitOutput, JobId, JobKind, JobPhase, QueryCtx, RepoActivityEntry, RepoHandle, RepoSnapshot,
     RepoStateError, RunError, RunOpts, ScanFn, SnapshotStatus, StartError, Tuning, Versioned,
 };
-pub use settings::{load_settings, update_settings, Settings, SettingsError, Theme, UiSettings};
+pub use settings::{
+    default_file_groups, load_settings, update_settings, CommitGenerator, FileGroup,
+    GeneratorModel, Settings, SettingsError, StagedPosition, Theme, UiSettings,
+    COLLAPSE_THRESHOLD_DEFAULT, COLLAPSE_THRESHOLD_MAX, COLLAPSE_THRESHOLD_MIN, SOURCE_GROUP,
+};
 pub use snapshot::{
     scan_repo, BaseInfo, BaseSource, Head, LocalBranch, Operation, RemoteBranch, RepoData,
     ScanError, Upstream, WorktreeCounts,
