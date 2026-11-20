@@ -150,13 +150,15 @@ pub enum GenPhase {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
 pub enum GenFailKind {
-    /// The CLI exited non-zero (or was killed by a signal it did not get from us).
+    /// The CLI exited non-zero (or was killed by a signal it did not get from us), could not be
+    /// started for a reason other than a missing binary (e.g. permission denied), or printed more
+    /// stdout than the generator cap.
     Exit,
     /// Killed after the generator timeout.
     Timeout,
     /// The CLI succeeded but printed no message.
     Empty,
-    /// No generator is set, or its CLI cannot be found / started.
+    /// No generator is set, or its CLI binary cannot be found.
     NotFound,
     /// The repo already runs a generation.
     AlreadyRunning,
