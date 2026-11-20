@@ -279,3 +279,34 @@ fn not_pulled_commit_opens() {
     assert_eq!(shas(&h, GroupKind::NotPulled), [sha.clone()]);
     assert_eq!(info(&clone, &sha).subject, "theirs");
 }
+
+#[test]
+fn unrelated_upstream_has_no_pushed_group() {
+    let origin = TestRepo::new();
+    origin.write("seed.txt", "seed\n");
+    origin.commit("seed");
+    let clone = TestRepo::clone_of(&origin);
+    clone.git(&["checkout", "-q", "--orphan", "other"]);
+    clone.commit("unrelated");
+    clone.git(&["push", "-q", "origin", "other"]);
+    clone.git(&["checkout", "-q", "-f", "main"]);
+    clone.git(&["checkout", "-q", "-b", "feature"]);
+    clone.commit("mine");
+    clone.git(&["branch", "-q", "-u", "origin/other"]);
+    let h = history(&clone, "feature", None);
+    assert_eq!(kinds(&h), [GroupKind::NotPushed, GroupKind::NotPulled]);
+}
+
+#[test]
+fn base_unrelated_to_origin_base_has_no_pushed_group() {
+    let origin = TestRepo::new();
+    origin.write("seed.txt", "seed\n");
+    origin.commit("seed");
+    let clone = TestRepo::clone_of(&origin);
+    clone.git(&["checkout", "-q", "--orphan", "fresh"]);
+    clone.commit("unrelated");
+    clone.git(&["branch", "-q", "-D", "main"]);
+    clone.git(&["branch", "-q", "-m", "main"]);
+    let h = history(&clone, "main", None);
+    assert_eq!(kinds(&h), [GroupKind::NotPushed, GroupKind::NotPulled]);
+}

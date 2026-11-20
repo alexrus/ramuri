@@ -201,10 +201,13 @@ fn ranges(ctx: &QueryCtx, input: &HistoryInput) -> io::Result<Vec<Range>> {
                 kind: GroupKind::NotPulled,
                 args: vec![format!("{tip}..{o}")],
             });
-            out.push(Range {
-                kind: GroupKind::Pushed,
-                args: merge_bases(ctx, tip, o)?,
-            });
+            let args = merge_bases(ctx, tip, o)?;
+            if !args.is_empty() {
+                out.push(Range {
+                    kind: GroupKind::Pushed,
+                    args,
+                });
+            }
         }
         HistoryMode::Upstream => match &input.upstream {
             Some(u) => {
@@ -216,12 +219,15 @@ fn ranges(ctx: &QueryCtx, input: &HistoryInput) -> io::Result<Vec<Range>> {
                     kind: GroupKind::NotPulled,
                     args: vec![format!("{tip}..{u}")],
                 });
+                // No merge base: nothing is in both, so no Pushed group.
                 let mut args = merge_bases(ctx, tip, u)?;
-                args.extend(excluded(input));
-                out.push(Range {
-                    kind: GroupKind::Pushed,
-                    args,
-                });
+                if !args.is_empty() {
+                    args.extend(excluded(input));
+                    out.push(Range {
+                        kind: GroupKind::Pushed,
+                        args,
+                    });
+                }
             }
             None => out.push(Range {
                 kind: GroupKind::NotPushed,
@@ -232,6 +238,17 @@ fn ranges(ctx: &QueryCtx, input: &HistoryInput) -> io::Result<Vec<Range>> {
         },
     }
     Ok(out)
+}
+
+/// `rev-list --count` output; anything else is an error, not an empty group.
+fn parse_count(raw: &[u8]) -> io::Result<u32> {
+    let text = String::from_utf8_lossy(raw);
+    text.trim().parse().map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("bad rev-list count: {text:?}"),
+        )
+    })
 }
 
 fn parse_cursor(cursor: &str) -> io::Result<(GroupKind, usize)> {
@@ -292,7 +309,7 @@ pub fn branch_history(
     let mut past_cursor = cursor.is_none();
     for range in ranges(ctx, input)? {
         let count = rev_list(ctx, &range.args, &["--count"])?;
-        let total: u32 = String::from_utf8_lossy(&count).trim().parse().unwrap_or(0);
+        let total = parse_count(&count)?;
         if total == 0 {
             continue;
         }
@@ -336,4 +353,17 @@ pub fn branch_history(
         groups,
         next_cursor,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_count;
+
+    #[test]
+    fn count_parses_and_rejects_garbage() {
+        assert_eq!(parse_count(b"42\n").unwrap(), 42);
+        let e = parse_count(b"oops\n").unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::InvalidData);
+        assert!(e.to_string().contains("oops"));
+    }
 }
