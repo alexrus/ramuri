@@ -41,6 +41,8 @@ describe("history", () => {
     expect(relativeTime(now - 5 * 60, now)).toBe("5 min ago");
     expect(relativeTime(now - 3 * 3600, now)).toBe("3 h ago");
     expect(relativeTime(now - 2 * 86400, now)).toBe("2 days ago");
+    expect(relativeTime(now - 86400, now)).toBe("1 day ago");
+    expect(relativeTime(now - 36 * 3600, now)).toBe("1 day ago");
     const old = now - 30 * 86400;
     expect(relativeTime(old, now)).toBe(formatDate(old).slice(0, 10));
     expect(relativeTime(old, now)).toMatch(/^\d{4}-\d{2}-\d{2}$/);

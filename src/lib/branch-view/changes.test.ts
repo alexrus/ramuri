@@ -5,6 +5,8 @@ import {
   commitState,
   genErrorText,
   groupFiles,
+  clampMenu,
+  displayLists,
   nextSelected,
   rowLetter,
   splitLists,
@@ -121,6 +123,36 @@ describe("changes logic", () => {
     expect(a.generateDisabled).toBe(false);
     expect(commitState({ ...base, stagedCount: 2 }).commitLabel).toBe("Commit 2 files");
     expect(commitState({ ...base, stagedCount: 1 }).commitLabel).toBe("Commit 1 file");
+  });
+
+  it("commit_label_amend_without_staged_files", () => {
+    const a = commitState({ ...base, stagedCount: 0, amend: true });
+    expect(a.commitLabel).toBe("Amend last commit");
+    expect(commitState({ ...base, stagedCount: 2, amend: true }).commitLabel).toBe("Commit 2 files");
+  });
+
+  it("default_selection_skips_collapsed_groups", () => {
+    const names = ["Tests", "Source"];
+    const files = [
+      ...Array.from({ length: 3 }, (_, i) => f(`t${i}.test.ts`, { group: 0 })),
+      f("main.rs", { group: 1 }),
+    ];
+    // threshold 2: Tests (3 files) is collapsed, Source (1) is expanded
+    const lists = displayLists(files, "below", names, 2, new Map());
+    expect(nextSelected(null, lists)).toEqual({ path: "main.rs", side: "changes" });
+    // hand-expanded group counts as expanded
+    const open = displayLists(files, "below", names, 2, new Map([["changes:Tests", false]]));
+    expect(nextSelected(null, open)).toEqual({ path: "t0.test.ts", side: "changes" });
+    // everything collapsed: fall back to the first file
+    const all = displayLists(files.slice(0, 3), "below", names, 2, new Map());
+    expect(nextSelected(null, all)).toEqual({ path: "t0.test.ts", side: "changes" });
+  });
+
+  it("clamp_menu_keeps_inside_viewport", () => {
+    expect(clampMenu(10, 20, 200, 100, 800, 600)).toEqual({ x: 10, y: 20 });
+    expect(clampMenu(790, 20, 200, 100, 800, 600)).toEqual({ x: 592, y: 20 });
+    expect(clampMenu(10, 590, 200, 100, 800, 600)).toEqual({ x: 10, y: 492 });
+    expect(clampMenu(5, 5, 900, 700, 800, 600)).toEqual({ x: 8, y: 8 });
   });
 
   it("commit_disabled_empty_message", () => {

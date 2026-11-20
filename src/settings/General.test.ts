@@ -42,4 +42,22 @@ describe("General", () => {
     expect(patchSettings).not.toHaveBeenCalled();
     expect(input.value).toBe("2");
   });
+
+  it("save_error_shown", async () => {
+    patchSettings.mockRejectedValueOnce(new Error("disk full"));
+    render(General);
+
+    await fireEvent.click(screen.getByRole("button", { name: "Dark" }));
+
+    expect((await screen.findByRole("alert")).textContent).toContain("disk full");
+  });
+
+  it("activity_window_save_error_shown", async () => {
+    patchSettings.mockRejectedValueOnce("nope");
+    render(General);
+
+    await fireEvent.change(screen.getByLabelText("Activity window days"), { target: { value: "5" } });
+
+    expect((await screen.findByRole("alert")).textContent).toContain("nope");
+  });
 });

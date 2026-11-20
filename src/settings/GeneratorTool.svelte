@@ -17,11 +17,16 @@
   let error = $state<string | null>(null);
   const ready = $derived(settings.value !== null);
 
-  onMount(() => {
+  function detect() {
     detectGenerators()
-      .then((a) => (found = a))
+      .then((a) => {
+        found = a;
+        detectFailed = false;
+      })
       .catch(() => (detectFailed = true));
-  });
+  }
+
+  onMount(detect);
 
   const generator = $derived(settings.value?.generator ?? "none");
   const model = $derived(generator === "none" ? "" : (settings.value?.generatorModel?.[generator] ?? ""));
@@ -47,6 +52,9 @@
     if (error) input.value = model;
   }
 </script>
+
+<!-- A CLI installed while Settings stays open is picked up when the window gets focus again. -->
+<svelte:window onfocus={detect} />
 
 <div class="field">
   <span class="k">Commit message generator</span>

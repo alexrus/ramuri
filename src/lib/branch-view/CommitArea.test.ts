@@ -405,4 +405,28 @@ describe("CommitArea", () => {
     expect(amendBox().checked).toBe(false);
     expect(screen.queryByTestId("commit-error")).toBeNull();
   });
+
+  it("cancel_error_surfaced", async () => {
+    setup();
+    await loaded();
+    ipc.generateCommitMessage.mockResolvedValue(12);
+    ipc.cancelGeneration.mockRejectedValueOnce("cancel failed");
+    await fireEvent.click(await screen.findByRole("button", { name: "Generate" }));
+    await waitFor(() => expect(field().readOnly).toBe(true));
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.getByTestId("action-error").textContent).toContain("cancel failed"));
+  });
+
+  it("detection_error_surfaced", async () => {
+    ipc.detectGenerators.mockRejectedValue("detect failed");
+    setup();
+    await waitFor(() => expect(screen.getByTestId("action-error").textContent).toContain("detect failed"));
+  });
+
+  it("commit_label_amend_with_nothing_staged", async () => {
+    setup({}, []);
+    await waitFor(() => expect(commitBtn().textContent).toContain("Nothing staged"));
+    await fireEvent.click(amendBox());
+    await waitFor(() => expect(commitBtn().textContent).toBe("Amend last commit"));
+  });
 });

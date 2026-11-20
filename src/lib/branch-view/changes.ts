@@ -93,7 +93,7 @@ export function groupFiles(
 /** Keeps the selection on its side, else follows the file to the other side, else the first file shown. */
 export function nextSelected(
   prev: Selected | null,
-  lists: { side: Side; files: WorktreeFile[] }[],
+  lists: { side: Side; files: WorktreeFile[]; visible?: WorktreeFile[] }[],
 ): Selected | null {
   if (prev) {
     const same = lists.find((l) => l.side === prev.side);
@@ -104,6 +104,9 @@ export function nextSelected(
       }
     }
   }
+  // Prefer a file in an expanded group; only if every group is collapsed take the first file.
+  const shown = lists.find((l) => (l.visible ?? l.files).length > 0);
+  if (shown) return { path: (shown.visible ?? shown.files)[0].path, side: shown.side };
   const first = lists.find((l) => l.files.length > 0);
   return first ? { path: first.files[0].path, side: first.side } : null;
 }
@@ -113,12 +116,18 @@ export function displayLists(
   files: WorktreeFile[],
   stagedPosition: StagedPosition,
   groupNames: string[],
-): { side: Side; files: WorktreeFile[] }[] {
+  threshold = Infinity,
+  toggled: Map<string, boolean> = new Map(),
+): { side: Side; files: WorktreeFile[]; visible: WorktreeFile[] }[] {
   const { changes, staged } = splitLists(files);
-  const flat = (side: Side, fs: WorktreeFile[]) => ({
-    side,
-    files: groupFiles(fs, groupNames, Infinity, new Map(), side).flatMap((g) => g.files),
-  });
+  const flat = (side: Side, fs: WorktreeFile[]) => {
+    const groups = groupFiles(fs, groupNames, threshold, toggled, side);
+    return {
+      side,
+      files: groups.flatMap((g) => g.files),
+      visible: groups.filter((g) => !g.collapsed).flatMap((g) => g.files),
+    };
+  };
   const lists = [flat("changes", changes), flat("staged", staged)];
   return stagedPosition === "above" ? lists.reverse() : lists;
 }
@@ -173,7 +182,11 @@ export function commitState(i: CommitInputs): CommitView {
   const n = i.stagedCount;
   return {
     commitDisabled: !!guard || nothing || i.generating || i.message.trim() === "",
-    commitLabel: nothing ? "Nothing staged" : `Commit ${n} ${n === 1 ? "file" : "files"}`,
+    commitLabel: nothing
+      ? "Nothing staged"
+      : n === 0
+        ? "Amend last commit"
+        : `Commit ${n} ${n === 1 ? "file" : "files"}`,
     amendDisabled: !!guard || i.unborn || i.pushed || i.generating,
     amendTooltip: i.pushed ? AMEND_PUSHED_TIP : null,
     generateVisible: i.generator !== "none" && i.generatorFound,
@@ -200,3 +213,19 @@ export function genErrorText(kind: GenFailKind, cli: "claude" | "codex"): string
 }
 
 export const cliLabel = (cli: "claude" | "codex") => (cli === "claude" ? "Claude CLI" : "Codex CLI");
+
+/** Top-left corner for a fixed-position menu of `w` x `h` so it stays inside the viewport. */
+export function clampMenu(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  vw: number,
+  vh: number,
+  margin = 8,
+): { x: number; y: number } {
+  return {
+    x: Math.max(margin, Math.min(x, vw - w - margin)),
+    y: Math.max(margin, Math.min(y, vh - h - margin)),
+  };
+}

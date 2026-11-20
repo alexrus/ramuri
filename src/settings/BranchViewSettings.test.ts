@@ -221,3 +221,15 @@ describe("errors and unloaded settings", () => {
     expect(codex.checked).toBe(false);
   });
 });
+
+describe("GeneratorTool detection refresh", () => {
+  it("redetects_on_window_focus", async () => {
+    h.detectGenerators.mockResolvedValue({ claude: null, codex: null });
+    render(GeneratorTool);
+    await waitFor(() => expect(screen.getAllByText("Not found on PATH")).toHaveLength(2));
+    h.detectGenerators.mockResolvedValue({ claude: "/bin/claude", codex: null });
+    window.dispatchEvent(new Event("focus"));
+    await waitFor(() => expect(screen.getByText("Found at /bin/claude")).toBeTruthy());
+    expect(h.detectGenerators).toHaveBeenCalledTimes(2);
+  });
+});

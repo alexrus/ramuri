@@ -21,9 +21,16 @@
   } = $props();
 
   const items = $derived(flattenHistory(branchView.history, !!prSeparator));
+  const nowSec = () => Math.floor(Date.now() / 1000);
+  // One minute timer for every row: relative times keep up while the tab stays open.
+  let tick = $state(nowSec());
+  $effect(() => {
+    const t = setInterval(() => (tick = nowSec()), 60_000);
+    return () => clearInterval(t);
+  });
   const now = $derived.by(() => {
     void branchView.history;
-    return Math.floor(Date.now() / 1000);
+    return Math.max(tick, nowSec());
   });
   const open = $derived(branchView.selectedCommit !== null);
 </script>

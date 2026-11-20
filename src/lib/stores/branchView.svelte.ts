@@ -439,6 +439,11 @@ export function selectCommitFile(path: string): void {
   void loadCommitDiff();
 }
 
+export function retryCommitDiff(): void {
+  commitDiffError = null;
+  void loadCommitDiff();
+}
+
 export function showFullCommitDiff(): void {
   commitDiffFull = true;
   void loadCommitDiff();
@@ -453,7 +458,7 @@ export function retry(): void {
 
 function currentLists() {
   const vs = viewSettings(settings.value);
-  return displayLists(files ?? [], vs.stagedPosition, vs.groupNames);
+  return displayLists(files ?? [], vs.stagedPosition, vs.groupNames, vs.threshold, toggledGroups);
 }
 
 function reselect() {
@@ -499,6 +504,11 @@ export function selectFile(path: string, side: Side): void {
   selectedFile = { path, side };
   diff = null;
   diffFull = false;
+  void loadDiff();
+}
+
+export function retryDiff(): void {
+  diffError = null;
   void loadDiff();
 }
 
@@ -642,8 +652,9 @@ export async function setAmend(on: boolean): Promise<void> {
 export async function refreshGenerators(): Promise<void> {
   try {
     generators = await detectGenerators();
-  } catch {
-    // keep the last known availability
+  } catch (e) {
+    // keep the last known availability, but say detection failed
+    actionError = `Couldn't detect generator CLIs: ${msg(e)}`;
   }
 }
 
@@ -696,7 +707,7 @@ export async function generate(): Promise<void> {
     for (const e of mine) {
       if (e.jobId === jobId && generations.get(repoId) === g) applyGenPhase(repoId, g, e.phase);
     }
-    if (g.cancel && generations.get(repoId) === g) await cancelGeneration(jobId).catch(() => {});
+    if (g.cancel && generations.get(repoId) === g) await cancelGeneration(jobId).catch((e) => reportCancelError(repoId, e));
   } catch (e) {
     earlyEvents = earlyEvents.filter((x) => x.repoId !== repoId);
     if (generations.get(repoId) === g) {
@@ -708,8 +719,13 @@ export async function generate(): Promise<void> {
 
 export function cancelGenerate(): void {
   if (curRepoId === null) return;
-  const g = generations.get(curRepoId);
+  const repoId = curRepoId;
+  const g = generations.get(repoId);
   if (!g) return;
   if (g.jobId === null) g.cancel = true;
-  else void cancelGeneration(g.jobId).catch(() => {});
+  else void cancelGeneration(g.jobId).catch((e) => reportCancelError(repoId, e));
+}
+
+function reportCancelError(repoId: RepoId | null, e: unknown) {
+  if (repoId !== null && repoId === curRepoId) actionError = `Couldn't cancel generation: ${msg(e)}`;
 }

@@ -10,6 +10,7 @@
     branchView,
     discardFile,
     refreshGenerators,
+    retryDiff,
     selectFile,
     showFullDiff,
     stageAll,
@@ -17,7 +18,7 @@
     toggleGroup,
     unstageAll,
   } from "../stores/branchView.svelte";
-  import { splitLists, viewSettings, type Side } from "./changes";
+  import { clampMenu, splitLists, viewSettings, type Side } from "./changes";
   import CommitArea from "./CommitArea.svelte";
   import DiscardDialog from "./DiscardDialog.svelte";
   import FileList from "./FileList.svelte";
@@ -43,6 +44,17 @@
   const inOperation = $derived((data?.operation?.kind ?? "none") !== "none");
 
   let menu = $state<{ x: number; y: number; file: WorktreeFile; side: Side } | null>(null);
+  let menuEl = $state<HTMLElement | null>(null);
+  let menuPos = $state<{ x: number; y: number } | null>(null);
+  // Measure the open menu and pull it back inside the window.
+  $effect(() => {
+    if (!menu || !menuEl) {
+      menuPos = null;
+      return;
+    }
+    const r = menuEl.getBoundingClientRect();
+    menuPos = clampMenu(menu.x, menu.y, r.width, r.height, window.innerWidth, window.innerHeight);
+  });
   let discarding = $state<{ file: WorktreeFile; side: Side } | null>(null);
 </script>
 
@@ -83,7 +95,10 @@
   </div>
   <div class="diff">
     {#if branchView.diffError}
-      <div class="action-error">{branchView.diffError}</div>
+      <div class="action-error" data-testid="diff-error">
+        {branchView.diffError}
+        <button class="retry" onclick={retryDiff}>Retry</button>
+      </div>
     {/if}
     <DiffViewer diff={branchView.diff} loading={branchView.loadingDiff} onShowFull={showFullDiff} />
   </div>
@@ -94,7 +109,8 @@
     class="ctx"
     role="menu"
     tabindex="-1"
-    style="left:{menu.x}px;top:{menu.y}px"
+    bind:this={menuEl}
+    style="left:{menuPos?.x ?? menu.x}px;top:{menuPos?.y ?? menu.y}px"
     onpointerdown={(e) => e.stopPropagation()}
   >
     <div class="title">{menu.file.path}</div>
@@ -132,6 +148,7 @@
   .lists { flex: 1; min-height: 0; overflow: auto; }
   .diff { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
   .action-error { padding: 4px 10px; font-size: 11.5px; color: var(--red, #c0392b); white-space: pre-wrap; }
+  .retry { margin-left: 6px; font: inherit; font-size: 11.5px; padding: 1px 8px; border-radius: 5px; border: 1px solid var(--border-strong, #ccc); background: var(--card, transparent); color: var(--text, inherit); cursor: pointer; }
   .ctx {
     position: fixed;
     z-index: 90;

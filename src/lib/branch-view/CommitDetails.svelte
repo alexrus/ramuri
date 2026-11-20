@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import DiffViewer from "../diff/DiffViewer.svelte";
-  import { branchView, closeCommit, selectCommitFile, showFullCommitDiff } from "../stores/branchView.svelte";
+  import { branchView, closeCommit, retryCommitDiff, selectCommitFile, showFullCommitDiff } from "../stores/branchView.svelte";
   import { formatDate } from "./history";
 
   const info = $derived(branchView.commitInfo);
@@ -62,7 +62,10 @@
     </div>
     <div class="diff">
       {#if branchView.commitDiffError}
-        <div class="err" role="alert">{branchView.commitDiffError}</div>
+        <div class="err" role="alert">
+          {branchView.commitDiffError}
+          <button class="retry" onclick={retryCommitDiff}>Retry</button>
+        </div>
       {:else}
         <DiffViewer diff={branchView.commitDiff} loading={branchView.loadingCommitDiff} onShowFull={showFullCommitDiff} />
       {/if}
@@ -77,6 +80,7 @@
   .t { font-weight: 600; }
   .b { white-space: pre-wrap; color: var(--muted, #777); font-size: 12.5px; }
   .m { font-size: 12px; color: var(--muted, #777); }
+  .retry { margin-left: 6px; font: inherit; font-size: 11.5px; padding: 1px 8px; border-radius: 5px; border: 1px solid var(--border-strong, #ccc); background: var(--card, transparent); color: var(--text, inherit); cursor: pointer; }
   .mono { font-family: ui-monospace, monospace; }
   .copy { border: 0; background: transparent; color: var(--blue, #2f6fed); cursor: pointer; font-size: 12px; }
   .files { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 16px; border-bottom: 1px solid var(--border, #ddd); }

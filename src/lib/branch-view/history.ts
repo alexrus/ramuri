@@ -41,7 +41,10 @@ export function relativeTime(unix: number, now: number): string {
   if (s < 60) return "just now";
   if (s < 3600) return `${Math.floor(s / 60)} min ago`;
   if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
-  if (s < 7 * 86400) return `${Math.floor(s / 86400)} days ago`;
+  if (s < 7 * 86400) {
+    const d = Math.floor(s / 86400);
+    return `${d} ${d === 1 ? "day" : "days"} ago`;
+  }
   return formatDate(unix).slice(0, 10);
 }
 

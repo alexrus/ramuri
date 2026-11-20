@@ -281,4 +281,54 @@ describe("ChangesTab", () => {
     await fireEvent.click(within(row("changes", "c.txt")).getByRole("checkbox"));
     await waitFor(() => expect(screen.getByTestId("action-error").textContent).toContain("index.lock exists"));
   });
+
+  it("diff_error_has_retry", async () => {
+    setFiles([wf("c.txt")]);
+    ipc.getFileDiff.mockReset();
+    ipc.getFileDiff.mockRejectedValueOnce("boom");
+    ipc.getFileDiff.mockReturnValue(new Promise(() => {}));
+    render(BranchView, { repoId: 1, name: "feat" });
+    await waitFor(() => expect(screen.getByTestId("diff-error").textContent).toContain("boom"));
+    await fireEvent.click(within(screen.getByTestId("diff-error")).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(ipc.getFileDiff).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByTestId("diff-error")).toBeNull());
+  });
+
+  it("context_menu_clamped_to_viewport", async () => {
+    setFiles([wf("c.txt")]);
+    const spy = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockReturnValue({ width: 200, height: 80, x: 0, y: 0, top: 0, left: 0, right: 200, bottom: 80, toJSON() {} } as DOMRect);
+    try {
+      render(BranchView, { repoId: 1, name: "feat" });
+      await waitFor(() => expect(row("changes", "c.txt")).toBeTruthy());
+      await fireEvent.contextMenu(row("changes", "c.txt"), {
+        clientX: window.innerWidth - 5,
+        clientY: window.innerHeight - 5,
+      });
+      const menu = screen.getByRole("menu");
+      await waitFor(() => {
+        expect(menu.style.left).toBe(`${window.innerWidth - 200 - 8}px`);
+        expect(menu.style.top).toBe(`${window.innerHeight - 80 - 8}px`);
+      });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("default_selection_in_expanded_group", async () => {
+    h.settings = {
+      stagedPosition: "below",
+      fileGroupsCollapseThreshold: 2,
+      generator: "none",
+      fileGroups: [
+        { name: "Tests", patterns: [] },
+        { name: "Source", patterns: [] },
+      ],
+    };
+    setFiles([...Array.from({ length: 3 }, (_, i) => wf(`t${i}.test.ts`)), wf("main.rs", { group: 1 })]);
+    render(BranchView, { repoId: 1, name: "feat" });
+    await waitFor(() => expect(ipc.getFileDiff).toHaveBeenCalled());
+    expect(ipc.getFileDiff.mock.calls[0][1]).toBe("main.rs");
+  });
 });

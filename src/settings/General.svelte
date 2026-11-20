@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { patchSettings, settings } from "../lib/stores/settings.svelte";
+  import { settings } from "../lib/stores/settings.svelte";
+  import { trySave } from "./save";
 
   // Mirrors the Rust bounds for `activityWindowDays`.
   const MIN_ACTIVITY_DAYS = 1;
@@ -14,7 +15,9 @@
   const theme = $derived(settings.value?.theme ?? "system");
   const days = $derived(settings.value?.activityWindowDays ?? 2);
 
-  function onDaysChange(e: Event) {
+  let error = $state<string | null>(null);
+
+  async function onDaysChange(e: Event) {
     const input = e.currentTarget as HTMLInputElement;
     const raw = input.value.trim();
     const n = Number(raw);
@@ -24,7 +27,8 @@
     }
     const clamped = Math.min(MAX_ACTIVITY_DAYS, Math.max(MIN_ACTIVITY_DAYS, Math.round(n)));
     input.value = String(clamped);
-    void patchSettings({ activityWindowDays: clamped });
+    error = await trySave({ activityWindowDays: clamped });
+    if (error) input.value = String(days);
   }
 </script>
 
@@ -37,7 +41,7 @@
         type="button"
         class:on={theme === t.value}
         aria-pressed={theme === t.value}
-        onclick={() => void patchSettings({ theme: t.value })}>{t.label}</button>
+        onclick={async () => (error = await trySave({ theme: t.value }))}>{t.label}</button>
     {/each}
   </span>
 </div>
@@ -55,6 +59,7 @@
     days
   </span>
 </div>
+{#if error}<div class="err" role="alert">{error}</div>{/if}
 
 <style>
   .field { display: grid; grid-template-columns: 1fr auto; gap: 4px 14px; align-items: center; padding: 10px 0; }
@@ -67,5 +72,6 @@
   .seg button.on { background: var(--blue); color: #fff; }
   .num { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text); }
   .inp { width: 52px; text-align: right; font: inherit; font-size: 12.5px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border-strong); background: var(--card); color: var(--text); }
+  .err { font-size: 11.5px; color: var(--red); padding-bottom: 6px; }
   .inp:focus { outline: 3px solid var(--blue-bg); border-color: var(--blue); }
 </style>

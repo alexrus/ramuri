@@ -179,4 +179,30 @@ describe("HistoryTab", () => {
     await fireEvent.click(await screen.findByRole("button", { name: "Close details" }));
     expect(screen.queryByRole("button", { name: "Copy hash" })).toBeNull();
   });
+
+  it("commit_diff_error_has_retry", async () => {
+    const sha = cm("a1").sha;
+    ipc.getCommit.mockResolvedValue(info(sha, ["x.ts"]));
+    ipc.getCommitFileDiff.mockRejectedValueOnce("diff boom");
+    ipc.getCommitFileDiff.mockResolvedValue(diffOf("x.ts"));
+    await mount([grp("pushed", 1, ["a1"])]);
+    await fireEvent.click(screen.getByText("subject a1"));
+    await waitFor(() => expect(screen.getByText("diff boom")).toBeTruthy());
+    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(ipc.getCommitFileDiff).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByText("diff boom")).toBeNull());
+  });
+
+  it("relative_times_tick", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    try {
+      await mount([grp("pushed", 1, ["a1"])]);
+      const when = () => document.querySelector(".cm .when")!.textContent;
+      expect(when()).toBe("2 h ago");
+      await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 61_000);
+      await waitFor(() => expect(when()).toBe("3 h ago"));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
