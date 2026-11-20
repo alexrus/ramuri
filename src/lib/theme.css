@@ -1,0 +1,30 @@
+:root {
+  --bg: #f3f3f5; --window: #fbfbfc; --sidebar: #eeeef1; --card: #ffffff; --card-hover: #f4f5f7;
+  --border: #dcdce1; --border-strong: #c7c8ce; --text: #1d1d1f; --muted: #6e6e76; --faint: #9a9aa2;
+  --blue: #0a64d8; --blue-bg: #e6effc; --green: #1a7f37; --red: #cf222e; --yellow: #b07800;
+  --badge: #ececf0; --selected: #e3ecfa; --diff-add: #e6f6ea; --diff-del: #fde8ea; --diff-hunk: #eef1f6;
+  --shadow: 0 20px 50px rgba(0,0,0,.15);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #111214; --window: #1e1f22; --sidebar: #19191c; --card: #232428; --card-hover: #2a2b30;
+    --border: #34353b; --border-strong: #45464d; --text: #e7e7ea; --muted: #8e9099; --faint: #666870;
+    --blue: #5b9bff; --blue-bg: #1f2b40; --green: #3fb950; --red: #f2555a; --yellow: #d6a531;
+    --badge: #2e2f35; --selected: #263247; --diff-add: #1b2e22; --diff-del: #3a1f23; --diff-hunk: #262a33;
+    --shadow: 0 20px 50px rgba(0,0,0,.5);
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #111214; --window: #1e1f22; --sidebar: #19191c; --card: #232428; --card-hover: #2a2b30;
+  --border: #34353b; --border-strong: #45464d; --text: #e7e7ea; --muted: #8e9099; --faint: #666870;
+  --blue: #5b9bff; --blue-bg: #1f2b40; --green: #3fb950; --red: #f2555a; --yellow: #d6a531;
+  --badge: #2e2f35; --selected: #263247; --diff-add: #1b2e22; --diff-del: #3a1f23; --diff-hunk: #262a33;
+  --shadow: 0 20px 50px rgba(0,0,0,.5);
+}
+:root { color-scheme: light; --scroll: rgba(0,0,0,.22); --scroll-hover: rgba(0,0,0,.38); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { color-scheme: dark; --scroll: rgba(255,255,255,.18); --scroll-hover: rgba(255,255,255,.32); } }
+:root[data-theme="dark"] { color-scheme: dark; --scroll: rgba(255,255,255,.18); --scroll-hover: rgba(255,255,255,.32); }
+* { box-sizing: border-box; }
+html, body, #app { height: 100%; }
+body { margin: 0; background: var(--window); color: var(--text);
+  font: 13px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif; }
