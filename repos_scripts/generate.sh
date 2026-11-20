@@ -25,7 +25,8 @@ fi
 
 mkdir -p "$REPOS_DIR"
 if [ -z "$PREFIX" ]; then
-  for p in "$REPOS_DIR"/*; do
+  # Only generated entries: NN-* repos (and their --wt- siblings) and remotes/.
+  for p in "$REPOS_DIR"/[0-9][0-9]-* "$REPOS_DIR/remotes"; do
     if [ -e "$p" ] || [ -L "$p" ]; then
       chmod -R u+w "$p" 2>/dev/null || true
       rm -rf "$p"

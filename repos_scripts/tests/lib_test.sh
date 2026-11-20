@@ -200,6 +200,17 @@ test_reclone_replaces_repo_with_shallow_clone() {
   eq "$(bk_ahead_behind main)" "0 0" "ahead behind"
 }
 
+test_generate_full_wipe_only_removes_generated_entries() {
+  local fix="$TMP/gen5"; make_fixture "$fix"
+  rm "$fix/repos_scripts/02-fail.sh"
+  mkdir -p "$fix/repos/keepdir" "$fix/repos/99-stale" "$fix/repos/remotes"
+  echo keep > "$fix/repos/keep.txt"; echo keep > "$fix/repos/keepdir/f"
+  /bin/bash "$fix/repos_scripts/generate.sh" >/dev/null 2>&1 || { echo "generate failed"; exit 1; }
+  [ -f "$fix/repos/keep.txt" ] && [ -f "$fix/repos/keepdir/f" ] || { echo "unrelated entries were deleted"; exit 1; }
+  [ ! -e "$fix/repos/99-stale" ] || { echo "stale generated dir survived"; exit 1; }
+  [ -d "$fix/repos/01-ok" ] || { echo "01-ok missing"; exit 1; }
+}
+
 test_all_scripts_parse_in_bin_bash() {
   local f
   for f in "$SCRIPTS"/*.sh "$SCRIPTS"/tests/*.sh; do
@@ -224,6 +235,7 @@ for t in \
   test_generate_prefix_filter_and_no_match \
   test_generate_rerun_wipes_populated_tree \
   test_generate_warns_missing_from_scenarios \
+  test_generate_full_wipe_only_removes_generated_entries \
   test_all_scripts_parse_in_bin_bash
 do
   run_test "$t"
