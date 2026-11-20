@@ -1,10 +1,12 @@
 //! BranchKite core: repo registry, snapshots, settings, persistence.
 
 pub mod activity;
+pub mod branch_ops;
 pub mod env;
 pub mod ids;
 pub mod persist;
 pub mod providers;
+pub mod queries;
 pub mod registry;
 pub mod repo_state;
 pub mod runtime;
@@ -14,6 +16,7 @@ pub mod snapshot;
 pub use activity::{
     compute_activity, ActivityInputs, ActivityReason, RepoActivity, DEACTIVATION_GRACE,
 };
+pub use branch_ops::{create_branch, switch_branch, SwitchError, SwitchMode};
 pub use env::{resolve_login_env, EnvError, ProcEnv};
 pub use ids::RepoId;
 pub use persist::{quarantine, read_json, write_json_atomic, LoadOutcome};
@@ -21,6 +24,7 @@ pub use providers::{
     BranchPrState, ChecksState, ExitMarker, Foreground, NoPrStatus, NoTerminals, PrStatusProvider,
     RepoPrState, TerminalInfo, TerminalList, TerminalProvider,
 };
+pub use queries::{check_name, worktree_files, FileStatus, NameCheck, WorktreeFile, WorktreeFiles};
 pub use registry::{AddResult, Registry, RegistryError, RepoInfo, SkipReason, Skipped};
 pub use repo_state::{
     base_override_changed, delete_repo_files, load_repo_state, repo_dir, update_repo_state,

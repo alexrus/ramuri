@@ -32,11 +32,13 @@ use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
 
 use crate::activity::RepoActivity;
+use crate::branch_ops::{self, SwitchError, SwitchMode};
 use crate::env::{resolve_login_env, EnvError};
 use crate::ids::RepoId;
 use crate::providers::{
     NoPrStatus, NoTerminals, PrStatusProvider, RepoPrState, TerminalList, TerminalProvider,
 };
+use crate::queries::{check_name, worktree_files, NameCheck, WorktreeFiles};
 use crate::registry::{AddResult, Registry, RegistryError, RepoInfo};
 use crate::repo_state::{load_repo_state, update_repo_state, RepoState};
 use crate::runtime::activity::{ActivityHandle, ActivityService, RepoActivityEntry};
@@ -46,6 +48,7 @@ use crate::runtime::events::{
     CoreEvent, ErrorKind, EventSink, JobId, RepoSnapshot, SnapshotStatus,
 };
 use crate::runtime::limiter::ScanLimiter;
+use crate::runtime::query::Versioned;
 use crate::runtime::runner::{RunError, WriteLocks};
 use crate::runtime::tuning::Tuning;
 use crate::settings::{load_settings, update_settings, Settings, SettingsError};
@@ -433,6 +436,64 @@ impl Core {
     /// Every activity change (also emitted as `CoreEvent::RepoActivity`).
     pub fn subscribe_activity(&self) -> broadcast::Receiver<RepoActivityEntry> {
         self.inner.activity.subscribe()
+    }
+
+    /// Re-reads the repo from scratch (priority scan), e.g. after the user
+    /// asked for a refresh. `RunError::RepoRemoved` for an unknown id.
+    pub fn rescan_repo(&self, id: RepoId) -> Result<(), RunError> {
+        self.handle(id).ok_or(RunError::RepoRemoved)?.reconcile();
+        Ok(())
+    }
+
+    /// The work tree's changed files (query through the repo's actor).
+    /// Git failures surface as `RunError::Spawn`.
+    pub fn get_worktree_files(&self, id: RepoId) -> Result<Versioned<WorktreeFiles>, RunError> {
+        let h = self.handle(id).ok_or(RunError::RepoRemoved)?;
+        let got = self.inner.rt.block_on(h.query(worktree_files))?;
+        let files = got.value.map_err(RunError::Spawn)?;
+        Ok(Versioned {
+            version: got.version,
+            value: files,
+        })
+    }
+
+    /// Validates a new branch name (query through the repo's actor).
+    pub fn check_branch_name(&self, id: RepoId, name: &str) -> Result<NameCheck, RunError> {
+        let h = self.handle(id).ok_or(RunError::RepoRemoved)?;
+        let name = name.to_owned();
+        let got = self
+            .inner
+            .rt
+            .block_on(h.query(move |ctx| check_name(ctx, &name)))?;
+        got.value.map_err(RunError::Spawn)
+    }
+
+    /// Switches to branch `name`; see [`crate::branch_ops`].
+    pub fn switch_branch(
+        &self,
+        id: RepoId,
+        name: &str,
+        mode: SwitchMode,
+    ) -> Result<(), SwitchError> {
+        let h = self.handle(id).ok_or(RunError::RepoRemoved)?;
+        self.inner
+            .rt
+            .block_on(branch_ops::switch_branch(&h, name, mode))
+    }
+
+    /// Creates branch `name` (from `from`, or the active branch) and
+    /// switches to it; see [`crate::branch_ops`].
+    pub fn create_branch(
+        &self,
+        id: RepoId,
+        name: &str,
+        from: Option<String>,
+        mode: SwitchMode,
+    ) -> Result<(), SwitchError> {
+        let h = self.handle(id).ok_or(RunError::RepoRemoved)?;
+        self.inner
+            .rt
+            .block_on(branch_ops::create_branch(&h, name, from.as_deref(), mode))
     }
 
     pub fn list_terminals(&self) -> TerminalList {
