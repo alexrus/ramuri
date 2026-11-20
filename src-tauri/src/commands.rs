@@ -8,7 +8,7 @@ use branchkite_core::{
     AddResult, Core, JobId, RepoId, RepoInfo, RepoSnapshot, RepoState, Settings,
 };
 use serde_json::{json, Value};
-use tauri::State;
+use tauri::{AppHandle, Runtime, State};
 
 use crate::{AppState, Ready};
 
@@ -136,4 +136,12 @@ pub async fn get_fatal(state: State<'_, AppState>) -> Result<Option<String>, Str
         Ready::Core(_) => None,
         Ready::Fatal(fatal) => Some(fatal.0),
     })
+}
+
+/// Focuses the Settings window, or opens it (same as ⌘, in the app menu).
+#[tauri::command]
+pub async fn open_settings<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
+    crate::windows::open_settings(&app)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }

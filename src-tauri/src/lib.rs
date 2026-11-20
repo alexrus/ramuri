@@ -2,9 +2,12 @@
 //! command per `Core` method and forwards core events to every window.
 
 pub mod commands;
+pub mod menu;
 pub mod sink;
+pub mod windows;
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use branchkite_core::{load_settings, Core, RepoId};
@@ -29,9 +32,34 @@ pub struct FatalState(pub String);
 /// Managed state: empty until `Core::start` finishes on its blocking thread.
 pub struct AppState {
     ready: watch::Receiver<Option<Ready>>,
+    /// Set by the first [`AppState::shutdown_blocking`]; exit events can repeat.
+    shut_down: AtomicBool,
 }
 
 impl AppState {
+    fn new(ready: watch::Receiver<Option<Ready>>) -> Self {
+        AppState {
+            ready,
+            shut_down: AtomicBool::new(false),
+        }
+    }
+
+    /// Runs `Core::shutdown` once, blocking the caller. Waits for a startup
+    /// still in progress first (the login env can take seconds); a fatal
+    /// startup has nothing to shut down. Later calls return at once.
+    ///
+    /// Must not run inside an async task (it blocks on the runtime).
+    pub fn shutdown_blocking(&self) {
+        if self.shut_down.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        tauri::async_runtime::block_on(async {
+            if let Ready::Core(core) = self.ready().await {
+                core.shutdown().await;
+            }
+        });
+    }
+
     /// Waits until the core started (or failed to).
     pub async fn ready(&self) -> Ready {
         let mut rx = self.ready.clone();
@@ -59,7 +87,7 @@ impl AppState {
 /// the first scan.
 pub fn setup_core<R: Runtime>(app: &AppHandle<R>, data_dir: PathBuf) {
     let (tx, rx) = watch::channel(None);
-    app.manage(AppState { ready: rx });
+    app.manage(AppState::new(rx));
     let sink = Arc::new(TauriSink(app.clone()));
     // `Core::start` needs the multi-thread runtime but must not run inside
     // an async task; Tauri's runtime blocking pool satisfies both.
@@ -94,6 +122,7 @@ pub fn invoke_handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync 
         commands::set_selection,
         commands::cancel_git_job,
         commands::get_fatal,
+        commands::open_settings,
     ]
 }
 
@@ -106,7 +135,7 @@ mod tests {
         let (_tx, rx) = watch::channel(Some(Ready::Fatal(FatalState(
             "git was not found on PATH".into(),
         ))));
-        let state = AppState { ready: rx };
+        let state = AppState::new(rx);
 
         let core = tauri::async_runtime::block_on(state.core());
 
@@ -115,5 +144,51 @@ mod tests {
             Ready::Fatal(FatalState(message)) => assert_eq!(message, "git was not found on PATH"),
             Ready::Core(_) => panic!("expected fatal"),
         }
+    }
+
+    /// Runs `f` on its own thread; `None` when it does not finish in time.
+    fn finishes_within<F: FnOnce() + Send + 'static>(f: F) -> bool {
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            f();
+            let _ = done_tx.send(());
+        });
+        done_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .is_ok()
+    }
+
+    #[test]
+    fn shutdown_waits_for_startup_then_skips_fatal() {
+        let (tx, rx) = watch::channel(None);
+        let state = Arc::new(AppState::new(rx));
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+
+        let waiter = Arc::clone(&state);
+        let finished = std::thread::spawn(move || {
+            finishes_within(move || {
+                started_tx.send(()).unwrap();
+                waiter.shutdown_blocking();
+            })
+        });
+        started_rx.recv().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        tx.send_replace(Some(Ready::Fatal(FatalState("git missing".into()))));
+
+        assert!(
+            finished.join().unwrap(),
+            "shutdown should finish once startup is fatal"
+        );
+    }
+
+    #[test]
+    fn shutdown_runs_once() {
+        // Startup never finishes: only the guard keeps the second call from waiting.
+        let (_tx, rx) = watch::channel(None);
+        let state = Arc::new(AppState::new(rx));
+        state.shut_down.store(true, Ordering::SeqCst);
+
+        let again = Arc::clone(&state);
+        assert!(finishes_within(move || again.shutdown_blocking()));
     }
 }

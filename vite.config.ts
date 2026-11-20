@@ -9,6 +9,12 @@ export default defineConfig(({ mode }) => ({
     strictPort: true,
     watch: { ignored: ["**/src-tauri/**", "**/crates/**"] },
   },
+  build: {
+    rollupOptions: {
+      // Two pages: the main window and the Settings window (paths relative to the root).
+      input: { main: "index.html", settings: "settings.html" },
+    },
+  },
   resolve: mode === "test" ? { conditions: ["browser"] } : undefined,
   test: {
     passWithNoTests: true,
