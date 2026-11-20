@@ -19,6 +19,8 @@ pub const REGISTRY_SCHEMA: u32 = 1;
 /// One tracked repo (a work tree; a linked worktree is its own entry).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
 pub struct RepoInfo {
     pub id: RepoId,
     /// Canonical work-tree root.
@@ -32,6 +34,8 @@ pub struct RepoInfo {
 /// Why a path passed to [`Registry::add_repos`] was not added.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
 pub enum SkipReason {
     NotGit,
     Bare,
@@ -42,6 +46,8 @@ pub enum SkipReason {
 /// A path that was not added, with the reason.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
 pub struct Skipped {
     pub path: PathBuf,
     pub reason: SkipReason,
@@ -50,6 +56,8 @@ pub struct Skipped {
 /// Outcome of [`Registry::add_repos`].
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
 pub struct AddResult {
     pub added: Vec<RepoInfo>,
     pub skipped: Vec<Skipped>,

@@ -13,9 +13,12 @@ use crate::snapshot::RepoData;
 /// The whole state of one repo as published to the UI.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
 pub struct RepoSnapshot {
     pub repo_id: RepoId,
     /// Per repo, strictly increasing within one run. The cached snapshot is version 1.
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub version: u64,
     pub status: SnapshotStatus,
     /// A scan is running or pending.
@@ -24,11 +27,14 @@ pub struct RepoSnapshot {
     pub data: Option<RepoData>,
     /// When `data` was scanned.
     #[serde(with = "time::serde::rfc3339::option")]
+    #[cfg_attr(feature = "ts", ts(type = "string | null"))]
     pub scanned_at: Option<OffsetDateTime>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
 pub enum SnapshotStatus {
     /// Never read.
     FirstLoad,
@@ -45,6 +51,8 @@ pub enum SnapshotStatus {
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
 pub enum ErrorKind {
     /// The repo's root folder is gone.
     FolderMissing,
@@ -55,11 +63,15 @@ pub enum ErrorKind {
 /// Id of one `run_git` job, unique within a run.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, PartialOrd, Ord)]
 #[serde(transparent)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/", type = "number"))]
 pub struct JobId(pub u64);
 
 /// What a job does, set by the caller of `run_git`. A plain string on the wire.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
 pub enum JobKind {
     Fetch,
     Push,
@@ -69,6 +81,8 @@ pub enum JobKind {
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
 pub struct GitJobEvent {
     pub job_id: JobId,
     pub repo_id: RepoId,
@@ -80,6 +94,8 @@ pub struct GitJobEvent {
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
 pub enum JobPhase {
     Started,
     /// One stderr progress line.

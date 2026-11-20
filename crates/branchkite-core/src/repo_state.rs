@@ -22,11 +22,14 @@ pub const REPO_STATE_SCHEMA: u32 = 1;
 /// Per-repo state. Later specs add their own fields.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(rename_all = "camelCase", default)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
 pub struct RepoState {
     /// User-chosen base branch, overriding auto-detection.
     pub base_override: Option<String>,
     /// Last time the file watcher saw activity in this repo.
     #[serde(with = "time::serde::rfc3339::option")]
+    #[cfg_attr(feature = "ts", ts(type = "string | null"))]
     pub watcher_activity_at: Option<OffsetDateTime>,
 }
 

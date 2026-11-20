@@ -36,6 +36,8 @@ pub enum SettingsError {
 /// App-wide settings. Later specs add their own fields.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(rename_all = "camelCase", default)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
 pub struct Settings {
     pub ui: UiSettings,
 }
@@ -43,10 +45,13 @@ pub struct Settings {
 /// UI settings.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
 pub struct UiSettings {
     /// Sidebar width in px, clamped to `260..=560`.
     pub sidebar_width: u32,
     /// Last selection, stored opaquely; plan 1c owns its type.
+    #[cfg_attr(feature = "ts", ts(type = "unknown | null"))]
     pub last_selection: Option<serde_json::Value>,
 }
 

@@ -6,6 +6,8 @@ use time::OffsetDateTime;
 /// Everything the UI shows about one repo, as of one scan.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
 pub struct RepoData {
     pub head: Head,
     pub operation: Operation,
@@ -16,11 +18,14 @@ pub struct RepoData {
     pub stash_count: u32,
     /// Time of the newest `HEAD` reflog entry; `None` when there is no reflog.
     #[serde(with = "time::serde::rfc3339::option")]
+    #[cfg_attr(feature = "ts", ts(type = "string | null"))]
     pub last_activity: Option<OffsetDateTime>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
 pub enum Head {
     /// On a branch (short name, e.g. `main`).
     Branch { name: String },
@@ -33,6 +38,8 @@ pub enum Head {
 /// An operation in progress, as left in the git dir.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
 pub enum Operation {
     None,
     Merge,
@@ -43,6 +50,8 @@ pub enum Operation {
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
 pub struct BaseInfo {
     /// Local branch name used as the base.
     pub name: String,
@@ -51,6 +60,8 @@ pub struct BaseInfo {
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
 pub enum BaseSource {
     Auto,
     Override,
@@ -58,10 +69,13 @@ pub enum BaseSource {
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
 pub struct LocalBranch {
     pub name: String,
     pub tip_sha: String,
     #[serde(with = "time::serde::rfc3339")]
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub tip_time: OffsetDateTime,
     pub is_head: bool,
     pub upstream: Option<Upstream>,
@@ -70,6 +84,8 @@ pub struct LocalBranch {
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
 pub struct Upstream {
     /// Full ref name, e.g. `refs/remotes/origin/main`.
     pub ref_name: String,
@@ -79,17 +95,22 @@ pub struct Upstream {
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
 pub struct RemoteBranch {
     pub remote: String,
     pub name: String,
     pub tip_sha: String,
     #[serde(with = "time::serde::rfc3339")]
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub tip_time: OffsetDateTime,
     pub has_local: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
 pub struct WorktreeCounts {
     pub staged: u32,
     pub unstaged: u32,
