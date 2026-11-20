@@ -256,5 +256,11 @@ fn history_wire_shape() {
     assert_eq!(groups.len(), 1, "{history}");
     assert_eq!(groups[0]["kind"], json!("log"), "{history}");
     assert_eq!(groups[0]["total"], json!(1), "{history}");
-    assert_eq!(groups[0]["commits"].as_array().unwrap().len(), 1);
+    let commits = groups[0]["commits"].as_array().unwrap();
+    assert_eq!(commits.len(), 1);
+    let c = commits[0].as_object().unwrap();
+    for k in ["sha", "parents", "subject", "authorName", "authorTime"] {
+        assert!(c.contains_key(k), "missing {k}: {history}");
+    }
+    assert_eq!(c.len(), 5, "{history}");
 }

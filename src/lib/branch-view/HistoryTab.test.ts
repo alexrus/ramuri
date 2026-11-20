@@ -32,8 +32,8 @@ const snapData: any = {
 const cm = (sha: string, subject = `subject ${sha}`) => ({
   sha: sha.padEnd(40, "0"),
   parents: [],
-  author: "Alex",
-  time: Math.floor(Date.now() / 1000) - 7200,
+  authorName: "Alex",
+  authorTime: Math.floor(Date.now() / 1000) - 7200,
   subject,
 });
 const grp = (kind: string, n: number, shas: string[]) => ({
@@ -46,8 +46,8 @@ const diffOf = (path: string): any => ({
   modeChange: null, hunks: [], lineCount: 0, tooLarge: false,
 });
 const info = (sha: string, files: string[]): any => ({
-  sha, parents: ["p".repeat(40)], author: "Alex", email: "a@x", authorTime: 1_700_000_000,
-  commitTime: 1_700_000_000, subject: "the subject", body: "the body",
+  sha, parents: ["p".repeat(40)], authorName: "Alex", authorEmail: "a@x", authorTime: 1_700_000_000,
+  committerTime: 1_700_000_000, subject: "the subject", body: "the body",
   files: files.map((path) => ({ path, origPath: null, status: "M", added: 1, removed: 0, binary: false })),
 });
 

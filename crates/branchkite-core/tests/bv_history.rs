@@ -264,8 +264,8 @@ fn subject_and_body_split() {
     let c = info(&repo, &sha);
     assert_eq!(c.subject, "feat: x");
     assert_eq!(c.body, "line 1\nline 2");
-    assert_eq!(c.author, "BranchKite Test");
-    assert_eq!(c.email, "test@branchkite.invalid");
+    assert_eq!(c.author_name, "BranchKite Test");
+    assert_eq!(c.author_email, "test@branchkite.invalid");
 }
 
 #[test]

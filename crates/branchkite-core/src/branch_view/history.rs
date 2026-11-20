@@ -51,14 +51,14 @@ impl GroupKind {
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
-pub struct CommitSummary {
+pub struct HistoryCommit {
     pub sha: String,
     pub parents: Vec<String>,
-    pub author: String,
+    pub subject: String,
+    pub author_name: String,
     /// Author time, unix seconds.
     #[cfg_attr(feature = "ts", ts(type = "number"))]
-    pub time: i64,
-    pub subject: String,
+    pub author_time: i64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -69,7 +69,7 @@ pub struct HistoryGroup {
     pub kind: GroupKind,
     /// All commits in the group, not just this page.
     pub total: u32,
-    pub commits: Vec<CommitSummary>,
+    pub commits: Vec<HistoryCommit>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -259,7 +259,7 @@ fn parse_cursor(cursor: &str) -> io::Result<(GroupKind, usize)> {
 }
 
 /// One page of `range`, starting at `offset`.
-fn page(ctx: &QueryCtx, args: &[String], offset: usize) -> io::Result<Vec<CommitSummary>> {
+fn page(ctx: &QueryCtx, args: &[String], offset: usize) -> io::Result<Vec<HistoryCommit>> {
     let skip = format!("--skip={offset}");
     let max = format!("--max-count={PAGE}");
     let mut all: Vec<&OsStr> = [
@@ -283,14 +283,14 @@ fn page(ctx: &QueryCtx, args: &[String], offset: usize) -> io::Result<Vec<Commit
         .collect())
 }
 
-fn parse_commit(rec: &[u8]) -> Option<CommitSummary> {
+fn parse_commit(rec: &[u8]) -> Option<HistoryCommit> {
     let text = String::from_utf8_lossy(rec);
     let mut f = text.trim_start_matches('\n').split('\x1f');
-    Some(CommitSummary {
+    Some(HistoryCommit {
         sha: f.next()?.to_owned(),
         parents: f.next()?.split_whitespace().map(str::to_owned).collect(),
-        author: f.next()?.to_owned(),
-        time: f.next()?.parse().ok()?,
+        author_name: f.next()?.to_owned(),
+        author_time: f.next()?.parse().ok()?,
         subject: f.next()?.to_owned(),
     })
 }

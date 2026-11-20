@@ -1,5 +1,5 @@
 import type { BranchHistory } from "../generated/BranchHistory";
-import type { CommitSummary } from "../generated/CommitSummary";
+import type { HistoryCommit } from "../generated/HistoryCommit";
 import type { GroupKind } from "../generated/GroupKind";
 
 /** Appends the page's commits to the same-kind group (new kinds are added) and takes its cursor. */
@@ -48,7 +48,7 @@ export function relativeTime(unix: number, now: number): string {
 export type HistoryItem =
   | { type: "header"; kind: GroupKind; total: number }
   | { type: "pr" }
-  | { type: "commit"; kind: GroupKind; commit: CommitSummary };
+  | { type: "commit"; kind: GroupKind; commit: HistoryCommit };
 
 /** Flat row list for the virtual list; `pr` marks the first remote group when `withPr`. */
 export function flattenHistory(h: BranchHistory | null, withPr: boolean): HistoryItem[] {

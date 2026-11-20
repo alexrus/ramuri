@@ -33,14 +33,14 @@ pub struct CommitFile {
 pub struct CommitInfo {
     pub sha: String,
     pub parents: Vec<String>,
-    pub author: String,
-    pub email: String,
+    pub author_name: String,
+    pub author_email: String,
     /// Unix seconds.
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub author_time: i64,
     /// Unix seconds.
     #[cfg_attr(feature = "ts", ts(type = "number"))]
-    pub commit_time: i64,
+    pub committer_time: i64,
     pub subject: String,
     pub body: String,
     /// Changes against the first parent (the empty tree for a root).
@@ -77,10 +77,10 @@ pub fn commit_info(ctx: &QueryCtx, sha: &str) -> io::Result<CommitInfo> {
     let mut next = || f.next().ok_or_else(|| bad("truncated commit header"));
     let full = next()?.to_owned();
     let parents = next()?.split_whitespace().map(str::to_owned).collect();
-    let author = next()?.to_owned();
-    let email = next()?.to_owned();
+    let author_name = next()?.to_owned();
+    let author_email = next()?.to_owned();
     let author_time = next()?.parse().map_err(|_| bad("author time"))?;
-    let commit_time = next()?.parse().map_err(|_| bad("commit time"))?;
+    let committer_time = next()?.parse().map_err(|_| bad("commit time"))?;
     let message = next()?;
     let subject = message.lines().next().unwrap_or("").trim().to_owned();
     let body = message
@@ -106,10 +106,10 @@ pub fn commit_info(ctx: &QueryCtx, sha: &str) -> io::Result<CommitInfo> {
     Ok(CommitInfo {
         sha: full,
         parents,
-        author,
-        email,
+        author_name,
+        author_email,
         author_time,
-        commit_time,
+        committer_time,
         subject,
         body,
         files: parse_files(&diff),

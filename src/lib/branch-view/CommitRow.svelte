@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import type { CommitSummary } from "../generated/CommitSummary";
+  import type { HistoryCommit } from "../generated/HistoryCommit";
   import { relativeTime } from "./history";
 
   let {
@@ -12,7 +12,7 @@
     check,
     onSelect,
   }: {
-    commit: CommitSummary;
+    commit: HistoryCommit;
     incoming?: boolean;
     selected?: boolean;
     compact?: boolean;
@@ -38,8 +38,8 @@
     <span class="dot none"></span>
   {/if}
   <span class="t" title={commit.subject}>{commit.subject}</span>
-  {#if !compact}<span class="who">{commit.author}</span>{/if}
-  <span class="when">{relativeTime(commit.time, now)}</span>
+  {#if !compact}<span class="who">{commit.authorName}</span>{/if}
+  <span class="when">{relativeTime(commit.authorTime, now)}</span>
   {#if !compact}<span class="h mono">{commit.sha.slice(0, 7)}</span>{/if}
 </div>
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { BranchHistory } from "../generated/BranchHistory";
 import { formatDate, groupTitle, mergePage, relativeTime } from "./history";
 
-const c = (sha: string) => ({ sha, parents: [], author: "a", time: 0, subject: sha });
+const c = (sha: string) => ({ sha, parents: [], subject: sha, authorName: "a", authorTime: 0 });
 
 describe("history", () => {
   it("merge_page_appends", () => {
