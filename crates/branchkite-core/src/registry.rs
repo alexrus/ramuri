@@ -278,7 +278,7 @@ impl Registry {
         write_json_atomic(&self.dir.join(REGISTRY_FILE), REGISTRY_SCHEMA, &self.data)
     }
 
-    /// Canonicalizes `path` and resolves it to its canonical work-tree root.
+    /// Canonicalizes `path`; it resolves only if it is exactly a work-tree root.
     fn resolve_root(&self, path: &Path) -> Resolved {
         let canonical = match fs::canonicalize(path) {
             Ok(p) => p,
@@ -307,9 +307,10 @@ impl Registry {
         }
         match lines.next().filter(|l| !l.is_empty()) {
             // Canonicalize again: git may report /var where the canonical form is /private/var.
+            // Only the root itself counts: a folder inside a repo is not a repo.
             Some(top) => match fs::canonicalize(top) {
-                Ok(root) => Resolved::Root(root),
-                Err(_) => Resolved::Skip(SkipReason::NotGit),
+                Ok(root) if root == canonical => Resolved::Root(root),
+                _ => Resolved::Skip(SkipReason::NotGit),
             },
             None => Resolved::Skip(SkipReason::NotGit),
         }

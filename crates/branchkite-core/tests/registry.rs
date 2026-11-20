@@ -39,15 +39,72 @@ fn add_root() {
 }
 
 #[test]
-fn add_subfolder_resolves_to_root() {
+fn add_subfolder_is_not_git() {
     let repo = TestRepo::new();
     repo.write("a/b/file.txt", "x");
     repo.commit("init");
     let dir = data_dir();
     let mut reg = Registry::load(dir.path(), env());
-    let res = reg.add_repos(&[repo.path().join("a/b")]);
+    let sub = repo.path().join("a/b");
+    let res = reg.add_repos(std::slice::from_ref(&sub));
+    assert!(res.added.is_empty());
+    assert_eq!(res.skipped.len(), 1);
+    assert_eq!(res.skipped[0].path, sub);
+    assert_eq!(res.skipped[0].reason, SkipReason::NotGit);
+    assert!(reg.list_repos().is_empty());
+}
+
+#[test]
+fn add_plain_folder_inside_repo_is_not_git() {
+    // Untracked folder with no files of its own (the repos/75-edge-not-a-repo case).
+    let repo = TestRepo::new();
+    repo.commit("init");
+    let plain = repo.path().join("plain");
+    fs::create_dir(&plain).unwrap();
+    let dir = data_dir();
+    let mut reg = Registry::load(dir.path(), env());
+    let res = reg.add_repos(std::slice::from_ref(&plain));
+    assert!(res.added.is_empty());
+    assert_eq!(res.skipped[0].reason, SkipReason::NotGit);
+}
+
+#[test]
+fn add_dot_git_dir_is_not_git() {
+    let repo = TestRepo::new();
+    repo.commit("init");
+    let dir = data_dir();
+    let mut reg = Registry::load(dir.path(), env());
+    let res = reg.add_repos(&[repo.path().join(".git")]);
+    assert!(res.added.is_empty());
+    assert_eq!(res.skipped[0].reason, SkipReason::NotGit);
+}
+
+#[cfg(unix)]
+#[test]
+fn add_symlink_to_root_ok() {
+    let repo = TestRepo::new();
+    repo.commit("init");
+    let holder = tempfile::tempdir().unwrap();
+    let link = holder.path().join("link");
+    std::os::unix::fs::symlink(repo.path(), &link).unwrap();
+    let dir = data_dir();
+    let mut reg = Registry::load(dir.path(), env());
+    let res = reg.add_repos(&[link]);
     assert_eq!(res.added.len(), 1);
     assert_eq!(res.added[0].root, canon(repo.path()));
+}
+
+#[test]
+fn locate_subfolder_rejected() {
+    let repo = TestRepo::new();
+    repo.write("a/file.txt", "x");
+    repo.commit("init");
+    let dir = data_dir();
+    let mut reg = Registry::load(dir.path(), env());
+    let id = reg.add_repos(&[repo.path().to_path_buf()]).added[0].id;
+    let err = reg.locate_repo(id, &repo.path().join("a")).unwrap_err();
+    assert!(matches!(err, RegistryError::NotGit), "{err:?}");
+    assert_eq!(reg.list_repos()[0].root, canon(repo.path()));
 }
 
 #[test]
