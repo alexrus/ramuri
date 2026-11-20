@@ -1,0 +1,85 @@
+<script lang="ts">
+  let {
+    repoName,
+    processes,
+    onCancel,
+    onConfirm,
+  }: {
+    repoName: string;
+    processes: string[];
+    onCancel: () => void;
+    onConfirm: () => void;
+  } = $props();
+</script>
+
+<div class="scrim">
+  <div class="dialog" role="dialog" aria-modal="true" aria-label="Deactivate {repoName}">
+    <h3>Deactivate {repoName}?</h3>
+    {#each processes as p}
+      <p><code>{p}</code> is running and will be stopped.</p>
+    {/each}
+    <div class="actions">
+      <button class="btn" onclick={onCancel}>Cancel</button>
+      <button class="btn danger-fill" onclick={onConfirm}>Deactivate</button>
+    </div>
+  </div>
+</div>
+
+<style>
+  .scrim {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.35);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 100;
+  }
+  .dialog {
+    background: var(--window);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    box-shadow: var(--shadow);
+    padding: 16px 18px;
+    min-width: 320px;
+    max-width: 460px;
+  }
+  h3 {
+    margin: 0 0 8px;
+    font-size: 14px;
+  }
+  p {
+    margin: 4px 0;
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+  code {
+    font-family: ui-monospace, monospace;
+    color: var(--text);
+  }
+  .actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 14px;
+  }
+  .btn {
+    font: inherit;
+    font-size: 12px;
+    padding: 4px 12px;
+    border-radius: 6px;
+    border: 1px solid var(--border-strong);
+    background: var(--card);
+    color: var(--text);
+    cursor: pointer;
+  }
+  .btn:hover {
+    background: var(--card-hover);
+  }
+  .danger-fill {
+    background: var(--red);
+    border-color: var(--red);
+    color: var(--card);
+  }
+</style>

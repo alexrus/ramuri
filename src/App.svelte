@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import FatalError from "./lib/FatalError.svelte";
+  import Sidebar from "./lib/sidebar/Sidebar.svelte";
   import TwoPane from "./lib/layout/TwoPane.svelte";
   import { getFatal, on } from "./lib/ipc";
   import { initSettings, settings } from "./lib/stores/settings.svelte";
@@ -30,7 +31,7 @@
   <FatalError message={fatal} />
 {:else}
   <TwoPane>
-    {#snippet sidebar()}{/snippet}
+    {#snippet sidebar()}<Sidebar />{/snippet}
     {#snippet detail()}{/snippet}
   </TwoPane>
 {/if}
