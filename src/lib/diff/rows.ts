@@ -44,7 +44,8 @@ export function specialState(diff: FileDiff): string | null {
   }
   if (diff.hunks.length === 0) {
     if (diff.modeChange) return `File mode ${diff.modeChange.old} → ${diff.modeChange.new}`;
-    return "Empty file";
+    if (diff.status === "A" || diff.status === "D") return "Empty file";
+    if (diff.status === "R" || diff.status === "C") return "Renamed without changes";
   }
   return null;
 }

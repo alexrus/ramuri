@@ -48,6 +48,8 @@
 
   const rows = $derived(diff && !diff.tooLarge ? flattenDiff(diff) : []);
   const special = $derived(diff ? specialState(diff) : null);
+  // File identity: a refresh of the same file keeps the scroll position, a new file resets it.
+  const fileKey = $derived(diff ? `${diff.oldPath ?? ""}\0${diff.newPath ?? ""}` : "");
   const lang = $derived(diff ? langFromPath(diff.newPath ?? diff.oldPath ?? "") : null);
 
   // Highlighter + grammar become ready asynchronously; rows stay plain until then.
@@ -123,6 +125,7 @@
   {:else if special}
     <div class="note">{special}</div>
   {:else}
+    {#key fileKey}
     <VirtualList count={rows.length} rowHeight={ROW_HEIGHT}>
       {#snippet row(i)}
         {@const r = rows[i]}
@@ -143,6 +146,7 @@
         {/if}
       {/snippet}
     </VirtualList>
+    {/key}
   {/if}
 </div>
 

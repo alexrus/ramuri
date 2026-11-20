@@ -58,6 +58,11 @@ describe("specialState", () => {
       "File mode 100644 → 100755",
     );
     expect(specialState(diff({ status: "A" }))).toBe("Empty file");
+    expect(specialState(diff({ status: "D" }))).toBe("Empty file");
+    expect(specialState(diff({ status: "R" }))).toBe("Renamed without changes");
+    expect(specialState(diff({ status: "C" }))).toBe("Renamed without changes");
+    expect(specialState(diff({ status: " " }))).toBeNull();
+    expect(specialState(diff({ status: "M" }))).toBeNull();
     expect(
       specialState(
         diff({

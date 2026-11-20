@@ -130,4 +130,22 @@ describe("DiffViewer", () => {
     });
     expect(screen.getByText("Binary file, 2 KB")).toBeTruthy();
   });
+
+  it("scroll_resets_on_new_file_but_kept_on_refresh", async () => {
+    const lines = Array.from({ length: 1000 }, (_, i) => line(i + 1));
+    const a = mk(lines, { oldPath: "a.xyz", newPath: "a.xyz" });
+    const { container, rerender } = render(DiffViewer, { diff: a, loading: false, onShowFull: () => {} });
+    await tick();
+    const first = () => Number(container.querySelector("[data-row]")?.getAttribute("data-row"));
+    const scroller = () => container.querySelector(".scroller") as HTMLElement;
+    scroller().scrollTop = 4000;
+    await fireEvent.scroll(scroller());
+    expect(first()).toBe(200 - 20);
+    await rerender({ diff: mk(lines, { oldPath: "a.xyz", newPath: "a.xyz" }) });
+    await tick();
+    expect(first()).toBe(200 - 20);
+    await rerender({ diff: mk(lines, { oldPath: "b.xyz", newPath: "b.xyz" }) });
+    await tick();
+    expect(first()).toBe(0);
+  });
 });
