@@ -141,6 +141,10 @@ describe("changes logic", () => {
     expect(commitState(base).amendTooltip).toBeNull();
   });
 
+  it("amend_disabled_while_generating", () => {
+    expect(commitState({ ...base, generating: true }).amendDisabled).toBe(true);
+  });
+
   it("amend_disabled_on_unborn", () => {
     expect(commitState({ ...base, unborn: true }).amendDisabled).toBe(true);
     expect(commitState(base).amendDisabled).toBe(false);

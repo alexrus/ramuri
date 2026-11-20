@@ -40,6 +40,7 @@ vi.mock("../stores/settings.svelte", () => ({
 }));
 
 import BranchView from "./BranchView.svelte";
+import { generate, setAmend } from "../stores/branchView.svelte";
 
 const data = (over: any = {}): any => ({
   head: { kind: "branch", name: "feat" },
@@ -229,6 +230,54 @@ describe("CommitArea", () => {
     await waitFor(() => expect(field().readOnly).toBe(false));
     expect(field().value).toBe("keep");
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
+  it("amend_locked_while_generating", async () => {
+    setup();
+    await loaded();
+    ipc.getCommit.mockResolvedValue({ subject: "feat: head", body: "" });
+    ipc.generateCommitMessage.mockResolvedValue(12);
+    await fireEvent.click(await screen.findByRole("button", { name: "Generate" }));
+    await waitFor(() => expect(field().readOnly).toBe(true));
+    expect(amendBox().disabled).toBe(true);
+    await setAmend(true);
+    expect(ipc.getCommit).not.toHaveBeenCalled();
+    expect(amendBox().checked).toBe(false);
+    genEvent(12, { kind: "finished", message: "feat: generated" });
+    await waitFor(() => expect(field().value).toBe("feat: generated"));
+    expect(amendBox().checked).toBe(false);
+    expect(amendBox().disabled).toBe(false);
+  });
+
+  it("retry_respects_merge_guard", async () => {
+    setup();
+    await loaded();
+    ipc.generateCommitMessage.mockResolvedValue(13);
+    await fireEvent.click(await screen.findByRole("button", { name: "Generate" }));
+    await waitFor(() => expect(field().readOnly).toBe(true));
+    genEvent(13, { kind: "failed", failKind: "exit", stderr: "" });
+    await screen.findByRole("button", { name: "Retry" });
+    ipc.generateCommitMessage.mockClear();
+    // a merge starts: the panel reopens on the new snapshot
+    cleanup();
+    h.snaps[repo] = { repoId: repo, version: 2, data: data({ operation: { kind: "merge" } }) };
+    render(BranchView, { repoId: repo, name: "feat" });
+    await loaded();
+    expect(screen.getByText(/Run `claude` once in a terminal to log in/)).toBeTruthy();
+    const retry = screen.queryByRole("button", { name: "Retry" }) as HTMLButtonElement | null;
+    if (retry) {
+      expect(retry.disabled).toBe(true);
+      await fireEvent.click(retry);
+    }
+    await generate();
+    expect(ipc.generateCommitMessage).not.toHaveBeenCalled();
+  });
+
+  it("generate_refuses_nothing_staged_without_amend", async () => {
+    setup({}, [wf("w.txt", { indexStatus: ".", worktreeStatus: "M" })]);
+    await waitFor(() => expect(commitBtn().textContent).toContain("Nothing staged"));
+    await generate();
+    expect(ipc.generateCommitMessage).not.toHaveBeenCalled();
   });
 
   it("generate_hidden_when_none_or_missing", async () => {

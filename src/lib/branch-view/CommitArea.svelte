@@ -61,6 +61,7 @@
         startedAt={generation?.startedAt ?? 0}
         error={branchView.genError}
         onCancel={cancelGenerate}
+        retryDisabled={cs.generateDisabled}
         onRetry={() => void generate()}
       />
     {/if}

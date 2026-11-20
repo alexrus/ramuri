@@ -463,6 +463,8 @@ export async function doCommit(): Promise<void> {
 export async function setAmend(on: boolean): Promise<void> {
   if (curRepoId === null) return;
   const repoId = curRepoId;
+  // the field is locked while a generation runs, and the job was started for the current scope
+  if (generations.has(repoId)) return;
   if (!on) {
     if (!amendPrev.has(repoId)) return;
     drafts.set(repoId, amendPrev.get(repoId) ?? "");
@@ -519,6 +521,11 @@ export async function generate(): Promise<void> {
   const repoId = curRepoId;
   const cli = viewSettings(settings.value).generator;
   if (cli === "none" || generations.has(repoId)) return;
+  // same rule as the Generate button: no merge in progress, something staged unless amending
+  const d = snapshots.get(repoId)?.data;
+  if (!d || d.operation.kind !== "none") return;
+  if (cur?.repoId !== repoId || !files) return;
+  if (splitLists(files).staged.length === 0 && !amendFor(repoId)) return;
   genErrors.delete(repoId);
   const g: Generation = { jobId: null, startedAt: Date.now(), prevText: drafts.get(repoId) ?? "", cli, cancel: false };
   generations.set(repoId, g);

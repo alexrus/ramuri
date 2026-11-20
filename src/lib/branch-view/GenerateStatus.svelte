@@ -7,6 +7,7 @@
     stagedCount = 0,
     startedAt = 0,
     error = null,
+    retryDisabled = false,
     onCancel,
     onRetry,
   }: {
@@ -15,6 +16,7 @@
     stagedCount?: number;
     startedAt?: number;
     error?: { text: string; stderr: string } | null;
+    retryDisabled?: boolean;
     onCancel: () => void;
     onRetry: () => void;
   } = $props();
@@ -50,7 +52,7 @@
     <span>{cliLabel(cli)} failed{reason ? `: ${reason}` : ""}.</span>
     <span>{error.text}</span>
     <span class="spacer"></span>
-    <button class="btn" onclick={onRetry}>Retry</button>
+    <button class="btn" disabled={retryDisabled} onclick={onRetry}>Retry</button>
   </div>
 {/if}
 

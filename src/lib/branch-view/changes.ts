@@ -161,7 +161,7 @@ export function commitState(i: CommitInputs): CommitView {
   return {
     commitDisabled: !!guard || nothing || i.generating || i.message.trim() === "",
     commitLabel: nothing ? "Nothing staged" : `Commit ${n} ${n === 1 ? "file" : "files"}`,
-    amendDisabled: !!guard || i.unborn || i.pushed,
+    amendDisabled: !!guard || i.unborn || i.pushed || i.generating,
     amendTooltip: i.pushed ? AMEND_PUSHED_TIP : null,
     generateVisible: i.generator !== "none" && i.generatorFound,
     generateDisabled: !!guard || nothing || i.generating,
