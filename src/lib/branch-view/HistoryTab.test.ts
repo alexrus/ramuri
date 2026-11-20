@@ -142,6 +142,17 @@ describe("HistoryTab", () => {
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith(sha);
   });
 
+  it("copy_failure_shown", async () => {
+    const sha = cm("a1").sha;
+    ipc.getCommit.mockResolvedValue(info(sha, ["x.ts"]));
+    ipc.getCommitFileDiff.mockResolvedValue(diffOf("x.ts"));
+    (navigator.clipboard.writeText as any).mockRejectedValue(new Error("denied"));
+    await mount([grp("pushed", 1, ["a1"])]);
+    await fireEvent.click(screen.getByText("subject a1"));
+    await fireEvent.click(await screen.findByRole("button", { name: "Copy hash" }));
+    await waitFor(() => expect(screen.getByText("Copy failed")).toBeTruthy());
+  });
+
   it("stale_commit_reply_dropped", async () => {
     const s1 = cm("a1").sha;
     const s2 = cm("b1").sha;

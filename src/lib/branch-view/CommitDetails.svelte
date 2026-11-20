@@ -1,21 +1,25 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import DiffViewer from "../diff/DiffViewer.svelte";
   import { branchView, closeCommit, selectCommitFile, showFullCommitDiff } from "../stores/branchView.svelte";
   import { formatDate } from "./history";
 
   const info = $derived(branchView.commitInfo);
   const name = (p: string) => p.slice(p.lastIndexOf("/") + 1);
-  let copied = $state(false);
+  let copyState = $state<"idle" | "copied" | "failed">("idle");
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  onDestroy(() => clearTimeout(timer));
 
   async function copy() {
     if (!info) return;
     try {
       await navigator.clipboard.writeText(info.sha);
-      copied = true;
-      setTimeout(() => (copied = false), 1500);
+      copyState = "copied";
     } catch {
-      // clipboard unavailable: nothing to do
+      copyState = "failed";
     }
+    clearTimeout(timer);
+    timer = setTimeout(() => (copyState = "idle"), 1500);
   }
 </script>
 
@@ -32,7 +36,7 @@
       <span class="m">
         {info.author} · {formatDate(info.authorTime)} ·
         <span class="mono">{info.sha}</span>
-        <button class="copy" aria-label="Copy hash" title="Copy hash" onclick={copy}>{copied ? "Copied" : "Copy"}</button>
+        <button class="copy" aria-label="Copy hash" title="Copy hash" onclick={copy}>{copyState === "copied" ? "Copied" : copyState === "failed" ? "Copy failed" : "Copy"}</button>
         {#if info.parents.length > 0}
           · {info.parents.length > 1 ? "parents" : "parent"}
           {#each info.parents as p (p)}<span class="mono"> {p.slice(0, 7)}</span>{/each}
