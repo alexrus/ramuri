@@ -85,6 +85,4 @@ Plans, specs, mocks and the implementation handoff live in `docs/superpowers/` (
 
 ## Bugs
 
-daca tragi un folder care nu e git (sau e bare repo) sa iti dea err
-
 repo-ul activ sa se vada mult mai bine, restul sa para cuva disabled, muted, etc
