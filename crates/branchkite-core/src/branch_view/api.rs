@@ -4,7 +4,9 @@ use crate::diff::{DiffSide, FileDiff, FileDiffResult};
 use crate::ids::RepoId;
 use crate::runtime::{Core, GitOutput, RunError, Versioned};
 
+use super::commit::{commit_info, CommitInfo};
 use super::diff_query::{commit_file_diff, file_diff};
+use super::history::{branch_history, history_input, BranchHistory};
 use super::writes::{self, DiscardSide};
 
 impl Core {
@@ -76,5 +78,42 @@ impl Core {
     pub fn commit(&self, id: RepoId, message: String, amend: bool) -> Result<GitOutput, RunError> {
         let h = self.handle(id).ok_or(RunError::RepoRemoved)?;
         self.block_on(writes::commit(&h, message, amend))
+    }
+
+    /// Grouped history of a local branch (`"HEAD"` while detached), one page;
+    /// see [`branch_history`]. No snapshot data yet gives no groups.
+    pub fn get_branch_history(
+        &self,
+        id: RepoId,
+        branch: &str,
+        cursor: Option<&str>,
+    ) -> Result<Versioned<BranchHistory>, RunError> {
+        let h = self.handle(id).ok_or(RunError::RepoRemoved)?;
+        let snap = h.current();
+        let Some(data) = snap.data else {
+            return Ok(Versioned {
+                version: snap.version,
+                value: BranchHistory {
+                    groups: Vec::new(),
+                    next_cursor: None,
+                },
+            });
+        };
+        let input = history_input(&data, branch);
+        let cursor = cursor.map(str::to_owned);
+        let got =
+            self.block_on(h.query(move |ctx| branch_history(ctx, &input, cursor.as_deref())))?;
+        Ok(Versioned {
+            version: got.version,
+            value: got.value.map_err(RunError::Spawn)?,
+        })
+    }
+
+    /// Message, authorship and changed files of one commit.
+    pub fn get_commit(&self, id: RepoId, sha: &str) -> Result<CommitInfo, RunError> {
+        let h = self.handle(id).ok_or(RunError::RepoRemoved)?;
+        let sha = sha.to_owned();
+        let got = self.block_on(h.query(move |ctx| commit_info(ctx, &sha)))?;
+        got.value.map_err(RunError::Spawn)
     }
 }

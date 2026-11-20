@@ -89,6 +89,23 @@ pub fn file_diff(
     Ok(diff)
 }
 
+/// What a commit is diffed against: its first parent, or the empty tree for
+/// a root commit.
+pub(super) fn diff_base(ctx: &QueryCtx, sha: &str) -> io::Result<String> {
+    let parent_spec = format!("{sha}^1");
+    let parent = git::read_allow(
+        ctx,
+        &os(&["rev-parse", "--verify", "-q", &parent_spec]),
+        &[1],
+    )?;
+    let parent = String::from_utf8_lossy(&parent).trim().to_owned();
+    if parent.is_empty() {
+        git::empty_tree(ctx)
+    } else {
+        Ok(parent)
+    }
+}
+
 /// Diff of one file in a commit against its first parent (the empty tree for
 /// a root commit).
 pub fn commit_file_diff(
@@ -98,18 +115,7 @@ pub fn commit_file_diff(
     orig_path: Option<&str>,
     full: bool,
 ) -> io::Result<FileDiff> {
-    let parent_spec = format!("{sha}^1");
-    let parent = git::read_allow(
-        ctx,
-        &os(&["rev-parse", "--verify", "-q", &parent_spec]),
-        &[1],
-    )?;
-    let parent = String::from_utf8_lossy(&parent).trim().to_owned();
-    let base = if parent.is_empty() {
-        git::empty_tree(ctx)?
-    } else {
-        parent
-    };
+    let base = diff_base(ctx, sha)?;
     let mut args = os(&COMMON);
     args.push(OsStr::new(&base));
     args.push(OsStr::new(sha));
