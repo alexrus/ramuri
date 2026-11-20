@@ -4,8 +4,13 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 import { createRawSnippet, tick } from "svelte";
 
 const patchSettings = vi.fn(async (_patch: unknown) => {});
+const mockState = vi.hoisted(() => ({ width: 350 }));
 vi.mock("../stores/settings.svelte", () => ({
-  settings: { value: { ui: { sidebarWidth: 350, lastSelection: null } } },
+  settings: {
+    get value() {
+      return { ui: { sidebarWidth: mockState.width, lastSelection: null } };
+    },
+  },
   patchSettings: (p: unknown) => patchSettings(p),
 }));
 
@@ -28,6 +33,7 @@ beforeAll(() => {
 
 afterEach(() => {
   cleanup();
+  mockState.width = 350;
   patchSettings.mockClear();
 });
 
@@ -114,5 +120,42 @@ describe("TwoPane", () => {
     expect(err).toHaveBeenCalled();
     expect(sidebar.style.width).toBe("350px");
     err.mockRestore();
+  });
+
+  it("returning to the start width while an earlier patch is pending still persists it", async () => {
+    let resolveA!: () => void;
+    patchSettings.mockImplementationOnce(() => new Promise<void>((r) => (resolveA = r)));
+    const { handle, sidebar } = setup();
+    await fireEvent.pointerDown(handle, { clientX: 100, pointerId: 1 });
+    await fireEvent.pointerMove(handle, { clientX: 140, pointerId: 1 });
+    await fireEvent.pointerUp(handle, { clientX: 140, pointerId: 1 }); // A: 390 pending
+    await fireEvent.pointerDown(handle, { clientX: 200, pointerId: 1 });
+    await fireEvent.pointerMove(handle, { clientX: 160, pointerId: 1 });
+    await fireEvent.pointerUp(handle, { clientX: 160, pointerId: 1 }); // B: back to 350
+    expect(patchSettings).toHaveBeenLastCalledWith({ ui: { sidebarWidth: 350 } });
+    resolveA();
+    await tick();
+    expect(sidebar.style.width).toBe("350px");
+  });
+
+  it("double click while a drag patch is pending is not clobbered by the stale persist", async () => {
+    mockState.width = 300;
+    let resolveA!: () => void;
+    let resolveB!: () => void;
+    patchSettings
+      .mockImplementationOnce(() => new Promise<void>((r) => (resolveA = r)))
+      .mockImplementationOnce(() => new Promise<void>((r) => (resolveB = r)));
+    const { handle, sidebar } = setup();
+    expect(sidebar.style.width).toBe("300px");
+    await fireEvent.pointerDown(handle, { clientX: 100, pointerId: 1 });
+    await fireEvent.pointerMove(handle, { clientX: 160, pointerId: 1 });
+    await fireEvent.pointerUp(handle, { clientX: 160, pointerId: 1 }); // A pending
+    await fireEvent.dblClick(handle); // B pending
+    expect(sidebar.style.width).toBe("350px");
+    resolveA();
+    await tick();
+    expect(sidebar.style.width).toBe("350px");
+    resolveB();
+    await tick();
   });
 });

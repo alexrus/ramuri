@@ -32,7 +32,7 @@
   function up(e: PointerEvent) {
     if (live === null) return;
     const final = clampWidth(startWidth + e.clientX - startX);
-    if (final === persisted) {
+    if (final === startWidth) {
       live = null;
       return;
     }
