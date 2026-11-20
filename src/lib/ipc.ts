@@ -2,6 +2,15 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { AddResult } from "./generated/AddResult";
+import type { BranchHistory } from "./generated/BranchHistory";
+import type { CommitInfo } from "./generated/CommitInfo";
+import type { DiffSide } from "./generated/DiffSide";
+import type { DiscardSide } from "./generated/DiscardSide";
+import type { FileDiff } from "./generated/FileDiff";
+import type { FileDiffResult } from "./generated/FileDiffResult";
+import type { GeneratorAvailability } from "./generated/GeneratorAvailability";
+import type { GeneratorJobEvent } from "./generated/GeneratorJobEvent";
+import type { GitOutput } from "./generated/GitOutput";
 import type { GitJobEvent } from "./generated/GitJobEvent";
 import type { JobId } from "./generated/JobId";
 import type { NameCheck } from "./generated/NameCheck";
@@ -22,6 +31,7 @@ import { selectionRepoId } from "./stores/selection-logic";
 export interface EventMap {
   "repo-snapshot": RepoSnapshot;
   "git-job": GitJobEvent;
+  "generator-job": GeneratorJobEvent;
   "settings-changed": Settings;
   "repo-state-changed": { repoId: RepoId; state: RepoState };
   "repos-added": AddResult;
@@ -85,3 +95,45 @@ export async function pickAndAddRepos(): Promise<AddResult | null> {
   if (!picked) return null;
   return addRepos(Array.isArray(picked) ? picked : [picked]);
 }
+
+export const getFileDiff = (
+  repoId: RepoId,
+  path: string,
+  origPath: string | null,
+  side: DiffSide,
+  full: boolean,
+) =>
+  invoke<{ version: number } & FileDiffResult>("get_file_diff", {
+    repoId,
+    path,
+    origPath,
+    side,
+    full,
+  });
+export const getBranchHistory = (repoId: RepoId, branch: string, cursor: string | null) =>
+  invoke<{ version: number } & BranchHistory>("get_branch_history", { repoId, branch, cursor });
+export const getCommit = (repoId: RepoId, sha: string) =>
+  invoke<CommitInfo>("get_commit", { repoId, sha });
+export const getCommitFileDiff = (
+  repoId: RepoId,
+  sha: string,
+  path: string,
+  origPath: string | null,
+  full: boolean,
+) => invoke<FileDiff>("get_commit_file_diff", { repoId, sha, path, origPath, full });
+export const stage = (repoId: RepoId, paths: string[]) =>
+  invoke<GitOutput>("stage", { repoId, paths });
+export const unstage = (repoId: RepoId, paths: string[]) =>
+  invoke<GitOutput>("unstage", { repoId, paths });
+export const discard = (
+  repoId: RepoId,
+  path: string,
+  origPath: string | null,
+  side: DiscardSide,
+) => invoke<GitOutput>("discard", { repoId, path, origPath, side });
+export const commit = (repoId: RepoId, message: string, amend: boolean) =>
+  invoke<GitOutput>("commit", { repoId, message, amend });
+export const detectGenerators = () => invoke<GeneratorAvailability>("detect_generators");
+export const generateCommitMessage = (repoId: RepoId, amend: boolean) =>
+  invoke<JobId>("generate_commit_message", { repoId, amend });
+export const cancelGeneration = (jobId: JobId) => invoke<void>("cancel_generation", { jobId });

@@ -15,8 +15,25 @@ pub const MAIN: &str = "main";
 /// Label of the Settings window (listed in `capabilities/default.json`).
 pub const SETTINGS: &str = "settings";
 
-/// Focuses the Settings window, or builds it when none is open.
+/// Re-detects the commit generators in the background, so the Settings
+/// window shows fresh availability. No-op without a running core.
+fn refresh_generators<R: Runtime>(app: &AppHandle<R>) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let Some(state) = app.try_state::<AppState>() else {
+            return;
+        };
+        let Ok(core) = state.core().await else {
+            return;
+        };
+        let _ = tauri::async_runtime::spawn_blocking(move || core.refresh_generators()).await;
+    });
+}
+
+/// Focuses the Settings window, or builds it when none is open. Also
+/// refreshes generator availability in the background (never awaited).
 pub fn open_settings<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWindow<R>> {
+    refresh_generators(app);
     if let Some(window) = app.get_webview_window(SETTINGS) {
         window.unminimize()?;
         window.show()?;

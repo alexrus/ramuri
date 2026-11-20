@@ -166,3 +166,95 @@ fn activate_then_get_activity() {
         "{activity}"
     );
 }
+
+#[test]
+fn stage_then_worktree_files() {
+    let data = TempDir::new().unwrap();
+    let repo = TempDir::new().unwrap();
+    git_repo(repo.path());
+    std::fs::write(repo.path().join("new.txt"), "new\n").unwrap();
+    let (_app, webview) = app(data.path());
+    let result = invoke(&webview, "add_repos", json!({ "paths": [repo.path()] }));
+    let id = result["added"][0]["id"].clone();
+
+    let out = invoke(
+        &webview,
+        "stage",
+        json!({ "repoId": id, "paths": ["new.txt"] }),
+    );
+    assert_eq!(out["exitCode"], json!(0), "{out}");
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let files = invoke(&webview, "get_worktree_files", json!({ "repoId": id }));
+        let staged = files["files"]
+            .as_array()
+            .and_then(|f| f.iter().find(|f| f["path"] == json!("new.txt")))
+            .is_some_and(|f| f["indexStatus"] == json!("A"));
+        if staged {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "never staged: {files}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn generator_job_event_emitted() {
+    let data = TempDir::new().unwrap();
+    let repo = TempDir::new().unwrap();
+    git_repo(repo.path());
+    let (app, webview) = app(data.path());
+    let (tx, rx) = mpsc::channel::<Value>();
+    app.listen_any("generator-job", move |event| {
+        let payload = serde_json::from_str(event.payload()).expect("payload is JSON");
+        let _ = tx.send(payload);
+    });
+    let result = invoke(&webview, "add_repos", json!({ "paths": [repo.path()] }));
+    let id = result["added"][0]["id"].clone();
+
+    invoke(
+        &webview,
+        "generate_commit_message",
+        json!({ "repoId": id, "amend": false }),
+    );
+
+    let event = rx.recv_timeout(TIMEOUT).expect("generator-job emitted");
+    assert_eq!(event["phase"]["kind"], json!("failed"), "{event}");
+    assert_eq!(event["phase"]["failKind"], json!("notFound"), "{event}");
+}
+
+#[test]
+fn history_wire_shape() {
+    let data = TempDir::new().unwrap();
+    let repo = TempDir::new().unwrap();
+    git_repo(repo.path());
+    let (_app, webview) = app(data.path());
+    let result = invoke(&webview, "add_repos", json!({ "paths": [repo.path()] }));
+    let id = result["added"][0]["id"].clone();
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let history = loop {
+        let h = invoke(
+            &webview,
+            "get_branch_history",
+            json!({ "repoId": id, "branch": "main", "cursor": null }),
+        );
+        if !h["groups"].as_array().unwrap().is_empty() {
+            break h;
+        }
+        assert!(std::time::Instant::now() < deadline, "no history: {h}");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+
+    assert!(history["version"].is_number(), "{history}");
+    assert_eq!(history["nextCursor"], Value::Null, "{history}");
+    let groups = history["groups"].as_array().unwrap();
+    assert_eq!(groups.len(), 1, "{history}");
+    assert_eq!(groups[0]["kind"], json!("log"), "{history}");
+    assert_eq!(groups[0]["total"], json!(1), "{history}");
+    assert_eq!(groups[0]["commits"].as_array().unwrap().len(), 1);
+}

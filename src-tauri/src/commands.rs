@@ -4,10 +4,14 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use branchkite_core::branch_view::commit::CommitInfo;
+use branchkite_core::branch_view::history::BranchHistory;
+use branchkite_core::branch_view::writes::DiscardSide;
+use branchkite_core::diff::{DiffSide, FileDiff, FileDiffResult};
 use branchkite_core::{
-    AddResult, Core, JobId, NameCheck, RepoActivityEntry, RepoId, RepoInfo, RepoPrState,
-    RepoSnapshot, RepoState, Settings, SwitchError, SwitchMode, TerminalList, Versioned,
-    WorktreeFiles,
+    AddResult, Core, GeneratorAvailability, GitOutput, JobId, NameCheck, RepoActivityEntry, RepoId,
+    RepoInfo, RepoPrState, RepoSnapshot, RepoState, Settings, SwitchError, SwitchMode,
+    TerminalList, Versioned, WorktreeFiles,
 };
 use serde_json::{json, Value};
 use tauri::{AppHandle, Runtime, State};
@@ -174,6 +178,146 @@ pub async fn get_worktree_files(
 ) -> Result<Versioned<WorktreeFiles>, String> {
     with_core(&state, move |core| {
         core.get_worktree_files(repo_id).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn get_file_diff(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+    path: String,
+    orig_path: Option<String>,
+    side: DiffSide,
+    full: bool,
+) -> Result<Versioned<FileDiffResult>, String> {
+    with_core(&state, move |core| {
+        core.get_file_diff(repo_id, &path, orig_path.as_deref(), side, full)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn get_commit_file_diff(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+    sha: String,
+    path: String,
+    orig_path: Option<String>,
+    full: bool,
+) -> Result<FileDiff, String> {
+    with_core(&state, move |core| {
+        core.get_commit_file_diff(repo_id, &sha, &path, orig_path.as_deref(), full)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn stage(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+    paths: Vec<String>,
+) -> Result<GitOutput, String> {
+    with_core(&state, move |core| {
+        core.stage(repo_id, paths).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn unstage(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+    paths: Vec<String>,
+) -> Result<GitOutput, String> {
+    with_core(&state, move |core| {
+        core.unstage(repo_id, paths).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn discard(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+    path: String,
+    orig_path: Option<String>,
+    side: DiscardSide,
+) -> Result<GitOutput, String> {
+    with_core(&state, move |core| {
+        core.discard(repo_id, path, orig_path, side)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn commit(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+    message: String,
+    amend: bool,
+) -> Result<GitOutput, String> {
+    with_core(&state, move |core| {
+        core.commit(repo_id, message, amend)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn get_branch_history(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+    branch: String,
+    cursor: Option<String>,
+) -> Result<Versioned<BranchHistory>, String> {
+    with_core(&state, move |core| {
+        core.get_branch_history(repo_id, &branch, cursor.as_deref())
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn get_commit(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+    sha: String,
+) -> Result<CommitInfo, String> {
+    with_core(&state, move |core| {
+        core.get_commit(repo_id, &sha).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn detect_generators(
+    state: State<'_, AppState>,
+) -> Result<GeneratorAvailability, String> {
+    with_core(&state, |core| Ok(core.detect_generators())).await
+}
+
+#[tauri::command]
+pub async fn generate_commit_message(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+    amend: bool,
+) -> Result<JobId, String> {
+    with_core(&state, move |core| {
+        core.generate_commit_message(repo_id, amend)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn cancel_generation(state: State<'_, AppState>, job_id: JobId) -> Result<(), String> {
+    with_core(&state, move |core| {
+        core.cancel_generation(job_id);
+        Ok(())
     })
     .await
 }
