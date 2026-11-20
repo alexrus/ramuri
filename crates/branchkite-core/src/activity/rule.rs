@@ -1,0 +1,88 @@
+//! Pure activity rule. No I/O, no clock: callers pass `now`.
+
+use serde::{Deserialize, Serialize};
+use time::{Duration, OffsetDateTime};
+
+/// Activity right after a manual deactivation is ignored for this long, to
+/// absorb file events from the terminals Deactivate just closed.
+pub const DEACTIVATION_GRACE: Duration = Duration::seconds(10);
+
+/// Why a repo is active.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
+pub enum ActivityReason {
+    Recent,
+    Terminal,
+    Manual,
+}
+
+/// Activity state of one repo.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
+pub enum RepoActivity {
+    Active {
+        reasons: Vec<ActivityReason>,
+        /// Latest expiry of the time-based reasons; `None` while a terminal runs.
+        #[serde(with = "time::serde::rfc3339::option")]
+        #[cfg_attr(feature = "ts", ts(type = "string | null"))]
+        until: Option<OffsetDateTime>,
+    },
+    Inactive,
+}
+
+/// Per-repo inputs of the rule.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ActivityInputs {
+    pub last_activity: Option<OffsetDateTime>,
+    pub manual_activated_at: Option<OffsetDateTime>,
+    pub manual_deactivated_at: Option<OffsetDateTime>,
+    pub terminal_running: bool,
+}
+
+/// Computes the activity of a repo at `now` with a window of `window_days`.
+pub fn compute_activity(
+    inputs: &ActivityInputs,
+    now: OffsetDateTime,
+    window_days: u32,
+) -> RepoActivity {
+    if let Some(d) = inputs.manual_deactivated_at {
+        let still_deactivated = match inputs.last_activity {
+            None => true,
+            Some(last) => last <= d + DEACTIVATION_GRACE,
+        };
+        if still_deactivated {
+            return RepoActivity::Inactive;
+        }
+    }
+
+    let window = Duration::days(i64::from(window_days));
+    let expiry = |t: Option<OffsetDateTime>| t.map(|t| t + window).filter(|end| now < *end);
+
+    let recent = expiry(inputs.last_activity);
+    let manual = expiry(inputs.manual_activated_at);
+
+    let mut reasons = Vec::new();
+    if recent.is_some() {
+        reasons.push(ActivityReason::Recent);
+    }
+    if inputs.terminal_running {
+        reasons.push(ActivityReason::Terminal);
+    }
+    if manual.is_some() {
+        reasons.push(ActivityReason::Manual);
+    }
+    if reasons.is_empty() {
+        return RepoActivity::Inactive;
+    }
+
+    let until = if inputs.terminal_running {
+        None
+    } else {
+        recent.max(manual)
+    };
+    RepoActivity::Active { reasons, until }
+}

@@ -1,5 +1,6 @@
 //! BranchKite core: repo registry, snapshots, settings, persistence.
 
+pub mod activity;
 pub mod env;
 pub mod ids;
 pub mod persist;
@@ -9,6 +10,9 @@ pub mod runtime;
 pub mod settings;
 pub mod snapshot;
 
+pub use activity::{
+    compute_activity, ActivityInputs, ActivityReason, RepoActivity, DEACTIVATION_GRACE,
+};
 pub use env::{resolve_login_env, EnvError, ProcEnv};
 pub use ids::RepoId;
 pub use persist::{quarantine, read_json, write_json_atomic, LoadOutcome};

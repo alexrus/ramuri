@@ -3,6 +3,7 @@
 
 pub mod actor;
 pub mod cache;
+pub mod clock;
 pub mod core;
 pub mod debounce;
 pub mod events;
@@ -14,6 +15,7 @@ pub mod watch;
 
 pub use self::core::{Core, CoreOptions, RepoStateError, StartError, WallClock};
 pub use actor::{ActorCtx, RepoHandle, ScanFn, SharedRepoState};
+pub use clock::{BoxFuture, Clock, FakeClock, SystemClock};
 pub use debounce::Debouncer;
 pub use events::{
     CoreEvent, ErrorKind, EventSink, GitJobEvent, JobId, JobKind, JobPhase, RepoSnapshot,
