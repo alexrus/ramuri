@@ -45,4 +45,21 @@ describe("selection store", () => {
     const last = calls.filter(([c]) => c === "set_selection").at(-1)!;
     expect(last[1]).toEqual({ selection: { kind: "repo", repoId: 1 }, repoId: 1 });
   });
+
+  it("select_unknown_repo_kept_until_repos_changed", async () => {
+    const { selection, select, initSelection } = await import("./selection.svelte");
+    const init = initSelection(null);
+    await vi.waitFor(() => expect(handlers.has("repos-changed")).toBe(true));
+    await vi.waitFor(() => expect(calls.some(([c]) => c === "list_repos")).toBe(true));
+    resolveList([repo(1)]);
+    await init;
+    calls.length = 0;
+    // repos-added can arrive before repos-changed: repo 99 is not in the list yet
+    await select({ kind: "repo", repoId: 99 });
+    expect(selection.value).toEqual({ kind: "repo", repoId: 99 });
+    const last = calls.filter(([c]) => c === "set_selection").at(-1)!;
+    expect(last[1]).toEqual({ selection: { kind: "repo", repoId: 99 }, repoId: 99 });
+    handlers.get("repos-changed")!({ payload: [repo(1)] });
+    expect(selection.value).toEqual({ kind: "none" });
+  });
 });

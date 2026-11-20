@@ -48,6 +48,14 @@ export function resolveSelection(
 ): Selection {
   if (sel.kind === "none") return sel;
   if (!repos.some((r) => r.id === sel.repoId)) return NONE;
+  return narrowSelection(sel, snaps);
+}
+
+/**
+ * The terminal -> repo and missing-branch -> repo rules only; never applies the
+ * "removed repo -> none" rule (used when the repo list may be stale).
+ */
+export function narrowSelection(sel: Selection, snaps: Map<RepoId, RepoSnapshot>): Selection {
   if (sel.kind === "terminal") return { kind: "repo", repoId: sel.repoId };
   if (sel.kind === "branch") {
     const data = snaps.get(sel.repoId)?.data;

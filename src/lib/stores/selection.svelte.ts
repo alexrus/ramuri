@@ -3,6 +3,7 @@ import type { RepoInfo } from "../generated/RepoInfo";
 import { snapshots, onSnapshotsChanged } from "./snapshots.svelte";
 import {
   NONE,
+  narrowSelection,
   parseSelection,
   resolveSelection,
   sameSelection,
@@ -16,6 +17,10 @@ export const selection = {
   get value(): Selection {
     return current;
   },
+  /**
+   * The app's repo list (from `list_repos` + `repos-changed`); the sidebar
+   * should render from this.
+   */
   get repos(): RepoInfo[] {
     return repoList;
   },
@@ -25,12 +30,14 @@ function reresolve() {
   const next = resolveSelection(current, repoList, snapshots.map);
   if (!sameSelection(next, current)) {
     current = next;
-    void setSelection(next).catch(() => {});
+    void setSelection(next).catch((e) => console.error("set_selection failed", e));
   }
 }
 
 export async function select(sel: Selection): Promise<void> {
-  const resolved = resolveSelection(sel, repoList, snapshots.map);
+  // repoList may be stale (repos-added precedes repos-changed): keep an unknown
+  // repo; removal is handled by `reresolve` on repos-changed.
+  const resolved = narrowSelection(sel, snapshots.map);
   current = resolved;
   await setSelection(resolved);
 }
@@ -54,6 +61,6 @@ export async function initSelection(lastSelection: unknown): Promise<void> {
   current = restored;
   // Core was started with the raw last repo; tell it the resolved selection.
   if (!sameSelection(restored, parseSelection(lastSelection))) {
-    void setSelection(restored).catch(() => {});
+    void setSelection(restored).catch((e) => console.error("set_selection failed", e));
   }
 }
