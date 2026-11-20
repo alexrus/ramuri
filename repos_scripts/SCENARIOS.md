@@ -66,11 +66,22 @@ Build: `bash repos_scripts/generate.sh` (all) or `bash repos_scripts/generate.sh
 
 | ID | Scenario | Repo(s) |
 |----|----------|---------|
+| D50 | one stash, clean tree | `50-stash-one` |
+| D51 | several stashes | `51-stash-many` |
+| D52 | stash plus dirty tree | `52-stash-and-dirty` |
+| D53 | stash pop stopped on a conflict | `53-stash-pop-conflict` |
+| D54 | stash containing untracked files | `54-stash-untracked` |
 
 ## E. Worktrees
 
 | ID | Scenario | Repo(s) |
 |----|----------|---------|
+| E60 | linked worktree, clean | `60-wt-linked-clean` |
+| E61 | linked worktree, dirty | `61-wt-linked-dirty` |
+| E62 | branch checked out in another worktree | `62-wt-branch-in-other-wt` |
+| E63 | linked worktree directory deleted (prunable) | `63-wt-prunable` |
+| E64 | several linked worktrees | `64-wt-several` |
+| E65 | linked worktree with detached HEAD | `65-wt-detached` |
 
 ## F. Edge cases
 
