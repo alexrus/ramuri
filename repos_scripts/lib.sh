@@ -107,6 +107,13 @@ bk_remote_add() {
   git remote add "$1" "$p"
 }
 
+# bk_remote_init <remote>: bk_remote_add, push main with upstream, set <remote>/HEAD (like a clone).
+bk_remote_init() {
+  bk_remote_add "$1"
+  git push -q -u "$1" main
+  git remote set-head "$1" main
+}
+
 # bk_remote_advance <remote> <branch> <message>: commit on the remote via a temp clone.
 bk_remote_advance() {
   local p tmp

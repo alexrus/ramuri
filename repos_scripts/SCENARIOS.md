@@ -32,6 +32,21 @@ Build: `bash repos_scripts/generate.sh` (all) or `bash repos_scripts/generate.sh
 
 | ID | Scenario | Repo(s) |
 |----|----------|---------|
+| B20 | in sync with upstream | `20-remote-in-sync` |
+| B21 | ahead of upstream | `21-remote-ahead` |
+| B22 | behind upstream (fetched) | `22-remote-behind` |
+| B23 | diverged, clean merge | `23-remote-diverged` |
+| B24 | local branch without upstream | `24-remote-no-upstream` |
+| B25 | upstream gone (deleted on remote) | `25-remote-upstream-gone` |
+| B26 | remote-only branches, no local counterpart | `26-remote-only-branches` |
+| B27 | many branches, each in a different sync state | `27-remote-mixed-branches` |
+| B28 | ahead plus dirty working tree | `28-remote-ahead-dirty` |
+| B29 | two remotes | `29-remote-two-remotes` |
+| B30 | only remote not named origin | `30-remote-not-origin` |
+| B31 | remote directory deleted | `31-remote-deleted` |
+| B32 | remote URL unreachable | `32-remote-unreachable` |
+| B33 | remote has new commits, not fetched | `33-remote-behind-not-fetched` |
+| B34 | local branch tracks a differently named remote branch | `34-remote-tracks-renamed` |
 
 ## C. Operations and conflicts
 

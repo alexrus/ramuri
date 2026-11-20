@@ -158,6 +158,16 @@ test_generate_warns_missing_from_scenarios() {
   contains "$out" "01-ok not in SCENARIOS.md" warning
 }
 
+test_remote_init_tracks_main_and_sets_head() {
+  export REPOS_DIR="$TMP/rinit/repos"; . "$SCRIPTS/lib.sh"
+  bk_start t9 s
+  bk_remote_init github
+  eq "$(bk_ahead_behind main)" "0 0" "ahead behind"
+  eq "$(git rev-parse --abbrev-ref main@{upstream})" github/main upstream
+  eq "$(git rev-parse --abbrev-ref github/HEAD)" github/main "remote HEAD"
+  [ -d "$REPOS_DIR/remotes/t9--github.git" ] || { echo "bare remote missing"; exit 1; }
+}
+
 test_all_scripts_parse_in_bin_bash() {
   local f
   for f in "$SCRIPTS"/*.sh "$SCRIPTS"/tests/*.sh; do
@@ -171,6 +181,7 @@ for t in \
   test_clock_is_monotonic_and_deterministic \
   test_remote_advance_makes_behind \
   test_conflict_branches_conflict \
+  test_remote_init_tracks_main_and_sets_head \
   test_assert_fails_on_mismatch \
   test_hostile_global_config_ignored \
   test_repos_dir_with_spaces \
