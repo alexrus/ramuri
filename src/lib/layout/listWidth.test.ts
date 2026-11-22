@@ -12,7 +12,7 @@ describe("clampListWidth", () => {
 
 describe("list width defaults", () => {
   it("history_300_min_200", () => expect([historyListWidth.default, historyListWidth.min]).toEqual([300, 200]));
-  it("history_details_300_min_240", () =>
-    expect([historyDetailsWidth.default, historyDetailsWidth.min]).toEqual([300, 240]));
+  it("history_details_335_min_335", () =>
+    expect([historyDetailsWidth.default, historyDetailsWidth.min]).toEqual([335, 335]));
   it("changes_340_min_270", () => expect([changesListWidth.default, changesListWidth.min]).toEqual([340, 270]));
 });
