@@ -19,6 +19,7 @@
   import NewBranchField from "./NewBranchField.svelte";
   import BranchMenu from "./BranchMenu.svelte";
   import CardToast from "./CardToast.svelte";
+  import DeleteBranchDialog from "../remote/DeleteBranchDialog.svelte";
   import { remoteOps } from "../remote/remoteOps.svelte";
   import { branchMenuItems, type MenuItem } from "./menu";
   import { newBranch } from "./newBranchState.svelte";
@@ -71,6 +72,7 @@
     open: (req) => (dialog = req),
     close: () => (dialog = null),
   };
+  let deleting = $state<string | null>(null);
   let menu = $state<{ name: string; x: number; y: number } | null>(null);
   const activeName = $derived(rows?.active.selectName ?? null);
   const fieldOpen = $derived(newBranch.value?.repoId === repo.id);
@@ -106,6 +108,7 @@
     else if (id === "push") push(name);
     else if (id === "delete") {
       // Task 13 wires DeleteBranchDialog here.
+      deleting = name;
     } else if (id === "copyName") void navigator.clipboard?.writeText(name);
   };
   const submitNew = async (name: string) => {
@@ -257,6 +260,9 @@
       onPick={(id) => pickMenu(m.name, id)}
       onClose={() => (menu = null)}
     />
+  {/if}
+  {#if deleting}
+    <DeleteBranchDialog repoId={repo.id} branch={deleting} base={rows?.base?.name ?? null} onClose={() => (deleting = null)} />
   {/if}
   {#if dialog}
     <SwitchDialog

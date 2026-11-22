@@ -3,21 +3,51 @@
   import StagedPosition from "./StagedPosition.svelte";
   import FileGroups from "./FileGroups.svelte";
   import GeneratorTool from "./GeneratorTool.svelte";
+  import FetchPull from "./FetchPull.svelte";
+  import ExternalEditor from "./ExternalEditor.svelte";
+  import { onMount } from "svelte";
+  import { on } from "../lib/ipc";
 
   // Section titles only; Spec 2 and later fill each section.
   const sections = ["General", "File groups", "Fetch & pull", "GitHub", "Tools"];
+
+  const slug = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+
+  // Matches a section id or title, so `#tools` and `#Fetch & pull` both work.
+  function scrollToSection(section: string) {
+    const wanted = slug(decodeURIComponent(section));
+    const title = sections.find((t) => slug(t) === wanted);
+    if (title) document.getElementById(slug(title))?.scrollIntoView({ block: "start" });
+  }
+
+  // A just-shown window can miss the event, so the hash covers the first open.
+  onMount(() => {
+    if (location.hash.length > 1) scrollToSection(location.hash.slice(1));
+    let unlisten: (() => void) | undefined;
+    let disposed = false;
+    on("settings-focus-section", (p) => scrollToSection(p.section))
+      .then((u) => (disposed ? u() : (unlisten = u)))
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  });
 </script>
 
 <main class="settings">
   {#each sections as title (title)}
-    <section>
+    <section id={slug(title)}>
       <h2>{title}</h2>
       {#if title === "General"}
         <General />
         <StagedPosition />
       {:else if title === "File groups"}
         <FileGroups />
+      {:else if title === "Fetch & pull"}
+        <FetchPull />
       {:else if title === "Tools"}
+        <ExternalEditor />
         <GeneratorTool />
       {/if}
     </section>
