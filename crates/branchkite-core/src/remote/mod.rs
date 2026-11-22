@@ -1,6 +1,7 @@
 //! Remote operations: fetch, pull, push and their error types.
 
 mod api;
+pub mod autofetch;
 pub mod classify;
 pub mod error;
 pub mod fetch;

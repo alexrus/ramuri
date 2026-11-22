@@ -44,6 +44,7 @@ use crate::providers::{
 };
 use crate::queries::{check_name, worktree_files, NameCheck, WorktreeFiles};
 use crate::registry::{AddResult, Registry, RegistryError, RepoInfo};
+use crate::remote::autofetch::{self, AutoFetch, AutoFetchHandle, AutoFetchInput, CoreHost};
 use crate::remote::{self, OpError};
 use crate::repo_state::{load_repo_state, update_repo_state, FetchFailure, LastFetch, RepoState};
 use crate::runtime::activity::{ActivityHandle, ActivityService, RepoActivityEntry};
@@ -157,6 +158,7 @@ pub(crate) struct Inner {
 pub struct Core {
     inner: Arc<Inner>,
     wake_task: Mutex<Option<JoinHandle<()>>>,
+    autofetch: AutoFetchHandle,
 }
 
 impl Core {
@@ -267,9 +269,19 @@ impl Core {
         }
 
         let wake_task = rt.spawn(wake_loop(inner.clone(), options.wall_clock));
+        let autofetch = {
+            let _context = rt.enter();
+            AutoFetch::spawn(
+                inner.clock.clone(),
+                Arc::new(CoreHost(Arc::downgrade(&inner))),
+                inner.activity.subscribe(),
+                inner.wake.subscribe(),
+            )
+        };
         Ok(Core {
             inner,
             wake_task: Mutex::new(Some(wake_task)),
+            autofetch,
         })
     }
 
@@ -385,6 +397,7 @@ impl Core {
             next
         };
         self.inner.emit(CoreEvent::SettingsChanged(next.clone()));
+        self.autofetch.poke();
         Ok(next)
     }
 
@@ -403,7 +416,9 @@ impl Core {
         id: RepoId,
         patch: serde_json::Value,
     ) -> Result<RepoState, RepoStateError> {
-        self.inner.update_repo_state(id, patch)
+        let next = self.inner.update_repo_state(id, patch)?;
+        self.autofetch.poke();
+        Ok(next)
     }
 
     /// Marks the repo active for the activity window; clears a manual
@@ -659,14 +674,16 @@ impl Core {
         self.inner.wake.subscribe()
     }
 
-    /// Stops the wake task and every actor (each flushes its activity time).
-    /// Idempotent. Other calls after it start no actor.
+    /// Stops the wake task, auto-fetch (dropping its running fetches) and
+    /// every actor (each flushes its activity time). Idempotent. Other calls
+    /// after it start no actor.
     pub async fn shutdown(&self) {
         self.inner.closed.store(true, Ordering::SeqCst);
         let task = lock(&self.wake_task).take();
         if let Some(task) = task {
             task.abort();
         }
+        self.autofetch.stop();
         self.inner.activity.stop();
         // Generator CLIs are killed through their cancel path; wait for
         // the kills (SIGKILL comes after the grace period), or a CLI would
@@ -702,6 +719,7 @@ impl Drop for Core {
         if let Some(task) = lock(&self.wake_task).take() {
             task.abort();
         }
+        self.autofetch.stop();
         self.inner.activity.stop();
     }
 }
@@ -764,6 +782,28 @@ impl Inner {
         // The repo may have been removed meanwhile; nothing to record then.
         let _ = self.update_repo_state(id, patch);
         result
+    }
+
+    /// What auto-fetch needs about every running repo.
+    pub(crate) fn auto_fetch_inputs(&self) -> Vec<AutoFetchInput> {
+        let entries: Vec<Entry> = lock(&self.repos).values().cloned().collect();
+        entries
+            .into_iter()
+            .map(|e| {
+                let state = lock(&e.state);
+                AutoFetchInput {
+                    id: e.info.id,
+                    active: autofetch::is_active(self.activity.get(e.info.id).as_ref()),
+                    enabled: state.auto_fetch_enabled,
+                    last_at: state.last_fetch.as_ref().map(|lf| lf.at),
+                    busy: e.handle.write_busy(),
+                }
+            })
+            .collect()
+    }
+
+    pub(crate) fn auto_fetch_interval(&self) -> u32 {
+        lock(&self.settings).auto_fetch_interval_min
     }
 
     /// Spawns the repo's actor (first snapshot `prev_version + 1`) unless

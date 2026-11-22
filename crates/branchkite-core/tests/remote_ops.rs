@@ -67,6 +67,10 @@ fn open(repo: &TestRepo) -> Fixture {
         let _guard = rt.enter();
         Core::start_with(data.path().to_path_buf(), sink.clone(), None, options).unwrap()
     };
+    // No unrequested fetch job racing this file's job and lastFetch assertions
+    // (auto-fetch has its own tests).
+    core.update_settings(serde_json::json!({ "autoFetchIntervalMin": 0 }))
+        .unwrap();
     let result = core.add_repos(&[repo.path().to_path_buf()]);
     assert_eq!(result.added.len(), 1, "{result:?}");
     let id = result.added[0].id;
