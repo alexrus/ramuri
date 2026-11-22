@@ -18,4 +18,4 @@ export function clampListWidth(px: number, containerWidth: number, min: number):
 export const historyListWidth: ListWidth = $state({ value: 300, default: 300, min: 200 });
 
 /** Changes tab: file lists + commit area next to the diff. */
-export const changesListWidth: ListWidth = $state({ value: 340, default: 340, min: 240 });
+export const changesListWidth: ListWidth = $state({ value: 340, default: 340, min: 320 });
