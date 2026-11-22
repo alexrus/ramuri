@@ -846,6 +846,7 @@ impl Inner {
                 kind: e.kind,
                 message: e.message.clone(),
                 stderr: e.stderr.clone(),
+                remote: e.remote.clone(),
             }),
         };
         let patch = serde_json::json!({ "lastFetch": last });

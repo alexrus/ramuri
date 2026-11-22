@@ -3,9 +3,16 @@
   import { errorAction } from "./errorText";
   import { remoteOps, type Scope } from "./remoteOps.svelte";
 
-  let { scope, repoId }: { scope: Scope; repoId: RepoId } = $props();
+  let { scope, repoId, branch }: { scope: Scope; repoId: RepoId; branch?: string } = $props();
 
-  const entry = $derived(remoteOps.error(scope, repoId));
+  // Panel: an error belongs to its branch (or the repo); a failed fetch shows in the banner.
+  const entry = $derived.by(() => {
+    const e = remoteOps.error(scope, repoId);
+    if (!e || scope !== "panel") return e;
+    if (e.op === "fetch") return null;
+    if (e.branch !== "" && branch !== undefined && e.branch !== branch) return null;
+    return e;
+  });
   const action = $derived(entry ? errorAction(entry.error) : "none");
   let details = $state(false);
   $effect(() => {

@@ -165,7 +165,9 @@ fn fetch_failure_sets_last_fetch_error() {
     assert_eq!(err.kind, GitErrorKind::Network);
     let last = f.core.get_repo_state(f.id).unwrap().last_fetch.unwrap();
     assert!(!last.ok);
-    assert_eq!(last.error.unwrap().kind, GitErrorKind::Network);
+    let failure = last.error.unwrap();
+    assert_eq!(failure.kind, GitErrorKind::Network);
+    assert_eq!(failure.remote.as_deref(), Some("origin"));
     f.shutdown();
 }
 

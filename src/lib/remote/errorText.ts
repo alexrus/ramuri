@@ -1,3 +1,4 @@
+import type { FetchFailure } from "../generated/FetchFailure";
 import type { LastFetch } from "../generated/LastFetch";
 import type { OpError } from "../generated/OpError";
 
@@ -29,8 +30,15 @@ export function ago(at: string, now: number): string {
   return h < 24 ? `${h} h ago` : `${Math.floor(h / 24)} d ago`;
 }
 
+function bannerReason(e: FetchFailure): string {
+  // Other: git's raw text; the banner keeps one line, Details has the rest.
+  const msg =
+    e.kind === "other" ? (e.message.split("\n").find((l) => l.trim() !== "")?.trim() ?? e.message) : e.message;
+  return e.remote ? `${e.remote}: ${msg}` : msg;
+}
+
 export function fetchBannerText(lf: LastFetch, now: number): string {
   const head = lf.auto ? "Auto-fetch failed" : "Fetch failed";
-  const reason = lf.error ? `origin: ${lf.error.message} · ` : "";
+  const reason = lf.error ? `${bannerReason(lf.error)} · ` : "";
   return `${head} · ${reason}${ago(lf.at, now)}`;
 }

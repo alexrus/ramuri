@@ -29,6 +29,9 @@ pub struct FetchFailure {
     pub kind: GitErrorKind,
     pub message: String,
     pub stderr: String,
+    /// Remote the fetch failed on, when known.
+    #[serde(default)]
+    pub remote: Option<String>,
 }
 
 /// Outcome of the most recent fetch.

@@ -4,4 +4,8 @@ import type { GitErrorKind } from "./GitErrorKind";
 /**
  * Why the last fetch failed.
  */
-export type FetchFailure = { kind: GitErrorKind, message: string, stderr: string, };
+export type FetchFailure = { kind: GitErrorKind, message: string, stderr: string, 
+/**
+ * Remote the fetch failed on, when known.
+ */
+remote: string | null, };

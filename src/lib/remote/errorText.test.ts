@@ -21,10 +21,25 @@ describe("errorText", () => {
       at,
       ok: false,
       auto,
-      error: { kind: "network", message: "Can't reach origin", stderr: "" },
+      error: { kind: "network", message: "Can't reach origin", stderr: "", remote: "origin" },
     });
     expect(fetchBannerText(lf(true), now)).toBe("Auto-fetch failed · origin: Can't reach origin · 3 min ago");
     expect(fetchBannerText(lf(false), now)).toBe("Fetch failed · origin: Can't reach origin · 3 min ago");
     expect(fetchBannerText(lf(false), Date.parse(at) + 10_000)).toContain("just now");
+  });
+
+  it("banner_remote_prefix_and_other_first_line", () => {
+    const at = "2026-11-19T10:00:00Z";
+    const now = Date.parse(at) + 2 * 60_000;
+    const mk = (error: any): any => ({ at, ok: false, auto: false, error });
+    expect(fetchBannerText(mk({ kind: "network", message: "Can't reach upstream", stderr: "", remote: "upstream" }), now)).toBe(
+      "Fetch failed · upstream: Can't reach upstream · 2 min ago",
+    );
+    expect(fetchBannerText(mk({ kind: "network", message: "Can't reach the remote", stderr: "", remote: null }), now)).toBe(
+      "Fetch failed · Can't reach the remote · 2 min ago",
+    );
+    expect(fetchBannerText(mk({ kind: "other", message: "\n\nfatal: boom\nmore lines", stderr: "", remote: null }), now)).toBe(
+      "Fetch failed · fatal: boom · 2 min ago",
+    );
   });
 });

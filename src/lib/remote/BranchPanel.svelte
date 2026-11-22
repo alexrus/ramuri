@@ -17,16 +17,21 @@
   let remotes = $state<string[]>([]);
   $effect(() => {
     const id = repoId;
+    remotes = [];
     getRemoteNames(id)
-      .then((r) => id === repoId && (remotes = r))
-      .catch(() => (remotes = []));
+      .then((r) => {
+        if (id === repoId) remotes = r;
+      })
+      .catch(() => {
+        if (id === repoId) remotes = [];
+      });
   });
   const pull = $derived(data ? remoteButtons(data, name, remotes).pull : null);
 </script>
 
 <div class="panel">
   <FetchBanner {repoId} {lastFetch} />
-  <OpErrorLine scope="panel" {repoId} />
+  <OpErrorLine scope="panel" {repoId} branch={name} />
   <div class="view">
     <BranchView {repoId} {name}>
       {#snippet headerActions()}

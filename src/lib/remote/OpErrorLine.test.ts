@@ -43,6 +43,22 @@ describe("OpErrorLine", () => {
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   });
 
+  it("panel_error_hidden_on_other_branch", async () => {
+    ipc.pushBranch.mockRejectedValueOnce(oe("auth"));
+    await remoteOps.push(1, "feat", "panel");
+    const { rerender } = render(OpErrorLine, { scope: "panel", repoId: 1, branch: "feat" });
+    expect(screen.getByRole("alert")).toBeTruthy();
+    await rerender({ scope: "panel", repoId: 1, branch: "main" });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("panel_fetch_error_not_inline", async () => {
+    ipc.fetchRepo.mockRejectedValueOnce(oe("network"));
+    await remoteOps.fetch(1, "panel");
+    render(OpErrorLine, { scope: "panel", repoId: 1, branch: "feat" });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("renders_nothing_without_error", () => {
     render(OpErrorLine, { scope: "panel", repoId: 1 });
     expect(screen.queryByRole("alert")).toBeNull();
