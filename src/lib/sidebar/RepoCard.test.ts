@@ -12,6 +12,14 @@ const h = vi.hoisted(() => ({
   data: null as any,
   sel: { kind: "none" } as any,
   status: null as any,
+  lastFetch: null as any,
+}));
+const ipc = vi.hoisted(() => ({
+  fetchRepo: vi.fn(),
+  pullBranch: vi.fn(),
+  pushBranch: vi.fn(),
+  mergeIntoActive: vi.fn(),
+  getWorktreeFiles: vi.fn(),
 }));
 const onDeactivate = vi.fn();
 const select = vi.fn(async (_s: unknown) => {});
@@ -29,26 +37,27 @@ vi.mock("../stores/snapshots.svelte", () => ({
   snapshots: { get: () => (h.data ? { data: h.data, status: h.status } : undefined) },
 }));
 vi.mock("../stores/repoStates.svelte", () => ({
-  repoStates: { get: () => h.state },
+  repoStates: { get: () => ({ ...h.state, lastFetch: h.lastFetch }) },
   patchRepoState: (id: number, p: unknown) => patchRepoState(id, p),
 }));
 vi.mock("../stores/terminals.svelte", () => ({
   terminalsFor: () => h.terminals,
 }));
 vi.mock("../stores/jobs.svelte", () => ({ jobs: { busy: () => false } }));
-vi.mock("../ipc", () => ({}));
+vi.mock("../ipc", () => ipc);
 vi.mock("../stores/github.svelte", () => ({
   branchGitHub: () => null,
 }));
 
 import RepoCard from "./RepoCard.svelte";
+import { remoteOps } from "../remote/remoteOps.svelte";
 
-const lb = (name: string, t = "2026-01-01T00:00:00Z", isHead = false) => ({
+const lb = (name: string, t = "2026-01-01T00:00:00Z", isHead = false, upstream: any = null) => ({
   name,
   tipSha: "b".repeat(40),
   tipTime: t,
   isHead,
-  upstream: null,
+  upstream,
   mergedIntoBase: false,
 });
 const repo = { id: 7, root: "/r/core", name: "core", identity: null };
@@ -59,6 +68,7 @@ beforeEach(() => {
   h.terminals = [];
   h.sel = { kind: "none" };
   h.status = null;
+  h.lastFetch = null;
   h.data = {
     head: { kind: "branch", name: "feat" },
     operation: { kind: "none" },
@@ -174,5 +184,67 @@ describe("RepoCard", () => {
     h.data.localBranches = [lb("main"), lb("feat", "2026-01-02T00:00:00Z", true)];
     render(RepoCard, { repo, onDeactivate });
     expect(screen.queryByText(/In progress/)).toBeNull();
+  });
+
+  describe("remote arrows", () => {
+    const up = (ahead: number, behind: number) => ({ refName: "refs/remotes/origin/feat", ahead, behind });
+    const withUpstream = (ahead: number, behind: number) => {
+      h.data.localBranches = [lb("main"), lb("feat", "2026-01-02T00:00:00Z", true, up(ahead, behind))];
+    };
+
+    it("arrow_up_calls_push", async () => {
+      withUpstream(2, 0);
+      ipc.pushBranch.mockResolvedValue(undefined);
+      render(RepoCard, { repo, onDeactivate });
+      await fireEvent.click(screen.getByRole("button", { name: /Push 2 commits/ }));
+      expect(ipc.pushBranch).toHaveBeenCalledWith(7, "feat");
+    });
+
+    it("arrow_down_calls_pull", async () => {
+      withUpstream(0, 3);
+      ipc.pullBranch.mockResolvedValue(undefined);
+      render(RepoCard, { repo, onDeactivate });
+      await fireEvent.click(screen.getByRole("button", { name: /Pull 3 commits/ }));
+      expect(ipc.pullBranch).toHaveBeenCalledWith(7, "feat", false);
+    });
+
+    it("arrow_click_does_not_select", async () => {
+      withUpstream(2, 0);
+      ipc.pushBranch.mockResolvedValue(undefined);
+      render(RepoCard, { repo, onDeactivate });
+      await fireEvent.click(screen.getByRole("button", { name: /Push 2 commits/ }));
+      expect(select).not.toHaveBeenCalled();
+    });
+
+    it("arrow_error_shows_toast_on_card", async () => {
+      withUpstream(2, 0);
+      ipc.pushBranch.mockRejectedValue({ kind: "network", message: "Could not reach origin", stderr: "x", remote: "origin" });
+      render(RepoCard, { repo, onDeactivate });
+      await fireEvent.click(screen.getByRole("button", { name: /Push 2 commits/ }));
+      expect(await screen.findByText("Could not reach origin")).toBeTruthy();
+      await fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+      expect(screen.queryByText("Could not reach origin")).toBeNull();
+    });
+
+    it("arrow_local_changes_opens_stash_dialog", async () => {
+      withUpstream(0, 1);
+      ipc.pullBranch.mockRejectedValue({ kind: "localChanges", message: "local changes", stderr: "x", remote: null });
+      ipc.getWorktreeFiles.mockResolvedValue({ files: [] });
+      render(RepoCard, { repo, onDeactivate });
+      await fireEvent.click(screen.getByRole("button", { name: /Pull 1 commit/ }));
+      await vi.waitFor(() => expect(remoteOps.stashDialog).toMatchObject({ repoId: 7, branch: "feat", op: "pull" }));
+      remoteOps.cancelStash();
+    });
+
+    it("stale_marker_until_success", () => {
+      withUpstream(1, 0);
+      h.lastFetch = { at: "2026-11-19T10:00:00Z", ok: false, auto: true, error: null };
+      const { unmount } = render(RepoCard, { repo, onDeactivate });
+      expect(screen.getByTitle("Last fetch failed: values may be stale")).toBeTruthy();
+      unmount();
+      h.lastFetch = { at: "2026-11-19T10:05:00Z", ok: true, auto: true, error: null };
+      render(RepoCard, { repo, onDeactivate });
+      expect(screen.queryByTitle("Last fetch failed: values may be stale")).toBeNull();
+    });
   });
 });

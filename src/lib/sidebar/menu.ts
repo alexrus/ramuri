@@ -26,7 +26,11 @@ export function branchMenuItems(ctx: MenuCtx, f: Pick<typeof features, "remote" 
   const items: MenuItem[] = [];
   const busy = ctx.operationBusy ? { disabled: true, tooltip: BUSY_TIP } : {};
   if (!ctx.isActive) items.push({ id: "switch", label: "Switch", ...busy });
-  items.push({ id: "newBranch", label: "New branch from this…" });
+  items.push({
+    id: "newBranch",
+    label: "New branch from this…",
+    ...(ctx.operationBusy && !ctx.isActive ? { disabled: true, tooltip: BUSY_TIP } : {}),
+  });
   if (f.remote && !ctx.isActive) {
     items.push({ id: "merge", label: `Merge into ${ctx.activeName ?? "active branch"}`, ...busy });
   }
@@ -39,6 +43,6 @@ export function branchMenuItems(ctx: MenuCtx, f: Pick<typeof features, "remote" 
   }
   if (f.remote && ctx.ahead > 0) items.push({ id: "push", label: "Push" });
   items.push({ id: "copyName", label: "Copy name" });
-  if (f.remote && !ctx.isBase) items.push({ id: "delete", label: "Delete…" });
+  if (f.remote && !ctx.isBase && !ctx.isActive) items.push({ id: "delete", label: "Delete…" });
   return items;
 }

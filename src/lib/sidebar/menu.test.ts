@@ -19,6 +19,33 @@ describe("menu", () => {
     expect(ids(ctx)).toContain("delete");
   });
 
+  it("menu_shows_remote_after_spec_4", () => {
+    const r = ids({ ...ctx, ahead: 1 });
+    expect(r).toContain("merge");
+    expect(r).toContain("push");
+    expect(r).toContain("delete");
+  });
+
+  it("menu_merge_hidden_on_active_disabled_during_operation", () => {
+    expect(ids({ ...ctx, isActive: true })).not.toContain("merge");
+    const m = branchMenuItems({ ...ctx, operationBusy: true }, all).find((i) => i.id === "merge")!;
+    expect(m.disabled).toBe(true);
+    expect(m.tooltip).toBeTruthy();
+  });
+
+  it("menu_delete_hidden_on_base_and_active", () => {
+    expect(ids({ ...ctx, isBase: true })).not.toContain("delete");
+    expect(ids({ ...ctx, isActive: true })).not.toContain("delete");
+  });
+
+  it("new_branch_from_other_disabled_during_operation", () => {
+    const find = (c: Parameters<typeof branchMenuItems>[0]) => branchMenuItems(c, all).find((i) => i.id === "newBranch")!;
+    const other = find({ ...ctx, operationBusy: true });
+    expect(other.disabled).toBe(true);
+    expect(other.tooltip).toBeTruthy();
+    expect(find({ ...ctx, isActive: true, operationBusy: true }).disabled).toBeUndefined();
+  });
+
   it("menu_hides_unbuilt_specs", () => {
     expect(ids(ctx, none)).toEqual(["switch", "newBranch", "copyName"]);
   });

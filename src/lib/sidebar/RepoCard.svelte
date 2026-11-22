@@ -18,6 +18,8 @@
   import SwitchDialog from "./SwitchDialog.svelte";
   import NewBranchField from "./NewBranchField.svelte";
   import BranchMenu from "./BranchMenu.svelte";
+  import CardToast from "./CardToast.svelte";
+  import { remoteOps } from "../remote/remoteOps.svelte";
   import { branchMenuItems, type MenuItem } from "./menu";
   import { newBranch } from "./newBranchState.svelte";
   import { confirmSwitch, startCreate, startSwitch, type SwitchRequest, type SwitchUi } from "./switchFlow";
@@ -91,11 +93,19 @@
       pr: branchGitHub(repo.id, name),
       activeName: activeName ?? undefined,
     });
+  const scope = $derived(`card:${repo.id}` as const);
+  const stale = $derived(repoStates.get(repo.id)?.lastFetch?.ok === false);
+  const push = (name: string) => void remoteOps.push(repo.id, name, scope);
+  const pull = (name: string) => void remoteOps.pull(repo.id, name, scope);
   const pickMenu = (name: string, id: MenuItem["id"]) => {
     if (id === "switch") openSwitch(name);
     else if (id === "newBranch") {
       if (name === activeName && !rows?.active.canNewBranch) return;
       newBranch.open(repo.id, name === activeName ? null : name);
+    } else if (id === "merge") void remoteOps.merge(repo.id, name, scope);
+    else if (id === "push") push(name);
+    else if (id === "delete") {
+      // Task 13 wires DeleteBranchDialog here.
     } else if (id === "copyName") void navigator.clipboard?.writeText(name);
   };
   const submitNew = async (name: string) => {
@@ -141,6 +151,8 @@
         onSelect={() => selectBranch(rows.base!.name)}
         onOpen={() => openSwitch(rows.base!.name)}
         onContextMenu={(e) => openMenu(rows.base!.name, e)}
+        onPush={() => push(rows.base!.name)}
+        onPull={() => pull(rows.base!.name)}
       />
     {/if}
     <BranchRow
@@ -156,6 +168,9 @@
       selected={selectedBranch === rows.active.selectName}
       onSelect={() => selectBranch(rows.active.selectName)}
       onContextMenu={(e) => openMenu(rows.active.selectName, e)}
+      onPush={() => push(rows.active.selectName)}
+      onPull={() => pull(rows.active.selectName)}
+      {stale}
     >
       {#snippet trailing()}
         {#if rows.active.canNewBranch}
@@ -203,6 +218,8 @@
           onSelectBranch={selectBranch}
           onOpenBranch={openSwitch}
           onBranchMenu={openMenu}
+          onPush={push}
+          onPull={pull}
           onMore={() => (expanded = true)}
         />
       {/if}
@@ -229,6 +246,7 @@
   {/if}
   {#if busy}<div class="busy-bar" role="status" aria-label="Git operation running"></div>{/if}
   </div>
+  <CardToast repoId={repo.id} />
   {#if menu}
     {@const m = menu}
     <BranchMenu

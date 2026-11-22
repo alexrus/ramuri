@@ -27,6 +27,9 @@
     onSelect,
     onOpen,
     onContextMenu,
+    onPush,
+    onPull,
+    stale = false,
     trailing,
   }: {
     label: string;
@@ -47,13 +50,19 @@
     onOpen?: () => void;
     /** Hook for Task 9 (context menu). */
     onContextMenu?: (e: MouseEvent) => void;
+    /** When set, the ↑ counter is a button. */
+    onPush?: () => void;
+    /** When set, the ↓ counter is a button. */
+    onPull?: () => void;
+    /** Last fetch failed: the counters may be out of date. */
+    stale?: boolean;
     /** Hook for Task 9 (new-branch button on the active row). */
     trailing?: Snippet;
   } = $props();
 
   const tone = $derived(variant === "list" && iconTone === "none" ? checks : iconTone);
-  // Read-only until Spec 7 wires push/pull: plain spans, never buttons.
   const remoteInteractive = features.remote;
+  const plural = (n: number) => `${n} commit${n === 1 ? "" : "s"}`;
 </script>
 
 <div
@@ -79,8 +88,41 @@
   <span class="meta">
     {#if added > 0}<span class="add">+{added}</span>{/if}
     {#if removed > 0}<span class="del">&minus;{removed}</span>{/if}
-    {#if ahead > 0}<span class="ab" data-interactive={remoteInteractive}>&uarr;{ahead}</span>{/if}
-    {#if behind > 0}<span class="ab" data-interactive={remoteInteractive}>&darr;{behind}</span>{/if}
+    {#if ahead > 0}
+      {#if onPush}
+        <button
+          class="ab"
+          data-interactive={remoteInteractive}
+          data-no-drag
+          aria-label="Push {plural(ahead)}"
+          title="Push {plural(ahead)}"
+          onclick={(e) => {
+            e.stopPropagation();
+            onPush();
+          }}
+          ondblclick={(e) => e.stopPropagation()}
+          onkeydown={(e) => e.stopPropagation()}>&uarr;{ahead}</button
+        >
+      {:else}<span class="ab" data-interactive={remoteInteractive}>&uarr;{ahead}</span>{/if}
+    {/if}
+    {#if behind > 0}
+      {#if onPull}
+        <button
+          class="ab"
+          data-interactive={remoteInteractive}
+          data-no-drag
+          aria-label="Pull {plural(behind)}"
+          title="Pull {plural(behind)}"
+          onclick={(e) => {
+            e.stopPropagation();
+            onPull();
+          }}
+          ondblclick={(e) => e.stopPropagation()}
+          onkeydown={(e) => e.stopPropagation()}>&darr;{behind}</button
+        >
+      {:else}<span class="ab" data-interactive={remoteInteractive}>&darr;{behind}</span>{/if}
+    {/if}
+    {#if stale && (ahead > 0 || behind > 0)}<span class="stale" title="Last fetch failed: values may be stale">&#9888;</span>{/if}
     {#if checks === "running"}<span class="ci yellow" title="Checks running"></span>{/if}
     {#if checks === "passed"}<span class="ci-ok" title="Checks passed">&#10003;</span>{/if}
     {#if checks === "failed"}<span class="ci-bad" title="Checks failed">&#10007;</span>{/if}
@@ -186,6 +228,19 @@
     color: var(--muted);
     border: 1px solid var(--border);
     flex: none;
+  }
+  button.ab {
+    all: unset;
+    cursor: pointer;
+    border-radius: 4px;
+    padding: 0 2px;
+  }
+  button.ab:hover {
+    background: var(--card-hover);
+    color: var(--text);
+  }
+  .stale {
+    color: var(--yellow);
   }
   .add {
     color: var(--green);
