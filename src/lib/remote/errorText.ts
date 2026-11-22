@@ -1,0 +1,36 @@
+import type { LastFetch } from "../generated/LastFetch";
+import type { OpError } from "../generated/OpError";
+
+export type ErrorAction = "details" | "retry" | "pull" | "stash" | "conflict" | "none";
+
+export function errorAction(e: OpError): ErrorAction {
+  switch (e.kind) {
+    case "auth":
+    case "other":
+      return "details";
+    case "network":
+      return "retry";
+    case "rejected":
+      return "pull";
+    case "localChanges":
+      return "stash";
+    case "conflicts":
+      return "conflict";
+    case "diverged":
+      return "none";
+  }
+}
+
+export function ago(at: string, now: number): string {
+  const min = Math.floor((now - Date.parse(at)) / 60_000);
+  if (!(min >= 1)) return "just now";
+  if (min < 60) return `${min} min ago`;
+  const h = Math.floor(min / 60);
+  return h < 24 ? `${h} h ago` : `${Math.floor(h / 24)} d ago`;
+}
+
+export function fetchBannerText(lf: LastFetch, now: number): string {
+  const head = lf.auto ? "Auto-fetch failed" : "Fetch failed";
+  const reason = lf.error ? `origin: ${lf.error.message} · ` : "";
+  return `${head} · ${reason}${ago(lf.at, now)}`;
+}

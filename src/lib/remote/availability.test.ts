@@ -1,0 +1,45 @@
+import { describe, expect, it } from "vitest";
+import { remoteButtons } from "./availability";
+
+const data = (over: any = {}, upstream: any = { refName: "origin/feat", ahead: 0, behind: 0 }): any => ({
+  operation: { kind: "none" },
+  localBranches: [{ name: "feat", upstream }],
+  ...over,
+});
+
+describe("remoteButtons", () => {
+  it("push_label_hides_zero", () => {
+    const up = (ahead: number) => ({ refName: "origin/feat", ahead, behind: 0 });
+    expect(remoteButtons(data({}, up(2)), "feat", ["origin"]).push.label).toBe("Push 2");
+    expect(remoteButtons(data({}, up(0)), "feat", ["origin"]).push.label).toBe("Push");
+    expect(remoteButtons(data({}, null), "feat", ["origin"]).push.label).toBe("Push");
+  });
+
+  it("push_disabled_ahead_zero_with_upstream", () => {
+    const b = remoteButtons(data(), "feat", ["origin"]);
+    expect(b.push.disabled).toBe(true);
+  });
+
+  it("pull_disabled_no_upstream", () => {
+    const b = remoteButtons(data({}, null), "feat", ["origin"]);
+    expect(b.pull).toEqual({ disabled: true, tooltip: "No upstream" });
+  });
+
+  it("push_disabled_no_origin", () => {
+    const b = remoteButtons(data({}, null), "feat", ["upstream"]);
+    expect(b.push).toEqual({ disabled: true, tooltip: "No origin remote", label: "Push" });
+    expect(remoteButtons(data({}, null), "feat", ["origin"]).push.disabled).toBe(false);
+  });
+
+  it("pull_enabled_behind_zero", () => {
+    const b = remoteButtons(data(), "feat", ["origin"]);
+    expect(b.pull).toEqual({ disabled: false, tooltip: null });
+  });
+
+  it("pull_disabled_during_operation_push_enabled", () => {
+    const d = data({ operation: { kind: "rebase" } }, { refName: "origin/feat", ahead: 1, behind: 0 });
+    const b = remoteButtons(d, "feat", ["origin"]);
+    expect(b.pull).toEqual({ disabled: true, tooltip: "A merge or rebase is in progress" });
+    expect(b.push.disabled).toBe(false);
+  });
+});
