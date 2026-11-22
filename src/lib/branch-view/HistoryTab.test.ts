@@ -137,6 +137,47 @@ describe("HistoryTab", () => {
     await waitFor(() => expect(ipc.getCommitFileDiff).toHaveBeenCalledWith(1, sha, "y.ts", null, false));
   });
 
+  it("file_rows_show_dir_and_counts", async () => {
+    const sha = cm("a1").sha;
+    const i = info(sha, ["src/lib/x.ts"]);
+    i.files[0].added = 3;
+    i.files[0].removed = 2;
+    ipc.getCommit.mockResolvedValue(i);
+    ipc.getCommitFileDiff.mockResolvedValue(diffOf("src/lib/x.ts"));
+    await mount([grp("pushed", 1, ["a1"])]);
+    await fireEvent.click(screen.getByText("subject a1"));
+    const row = await screen.findByRole("button", { name: /x\.ts/ });
+    expect(row.textContent).toContain("src/lib");
+    expect(row.textContent).toContain("+3");
+    expect(row.textContent).toContain("−2");
+  });
+
+  it("rename_row_shows_old_name", async () => {
+    const sha = cm("a1").sha;
+    const i = info(sha, ["src/new.ts"]);
+    Object.assign(i.files[0], { origPath: "src/old.ts", status: "R" });
+    ipc.getCommit.mockResolvedValue(i);
+    ipc.getCommitFileDiff.mockResolvedValue(diffOf("src/new.ts"));
+    await mount([grp("pushed", 1, ["a1"])]);
+    await fireEvent.click(screen.getByText("subject a1"));
+    const row = await screen.findByRole("button", { name: /new\.ts/ });
+    expect(row.textContent).toMatch(/old\.ts\s*→\s*new\.ts/);
+    expect(row.getAttribute("title")).toBe("src/old.ts → src/new.ts");
+  });
+
+  it("binary_row_shows_bin", async () => {
+    const sha = cm("a1").sha;
+    const i = info(sha, ["img.png"]);
+    Object.assign(i.files[0], { binary: true, added: 0, removed: 0 });
+    ipc.getCommit.mockResolvedValue(i);
+    ipc.getCommitFileDiff.mockResolvedValue(diffOf("img.png"));
+    await mount([grp("pushed", 1, ["a1"])]);
+    await fireEvent.click(screen.getByText("subject a1"));
+    const row = await screen.findByRole("button", { name: /img\.png/ });
+    expect(row.textContent).toContain("bin");
+    expect(row.textContent).not.toMatch(/[+−]\d/);
+  });
+
   it("copy_full_hash", async () => {
     const sha = cm("a1").sha;
     ipc.getCommit.mockResolvedValue(info(sha, ["x.ts"]));
