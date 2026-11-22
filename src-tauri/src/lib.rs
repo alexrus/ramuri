@@ -145,6 +145,22 @@ pub fn invoke_handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync 
         commands::get_github_statuses,
         commands::get_fatal,
         commands::open_settings,
+        commands::fetch_repo,
+        commands::pull_branch,
+        commands::push_branch,
+        commands::merge_into_active,
+        commands::continue_rebase,
+        commands::abort_operation,
+        commands::delete_branch,
+        commands::apply_stash,
+        commands::drop_stash,
+        commands::get_remote_names,
+        commands::get_operation_info,
+        commands::get_conflict_file,
+        commands::get_delete_impact,
+        commands::list_stashes,
+        commands::detect_editors,
+        commands::open_in_editor,
     ]
 }
 

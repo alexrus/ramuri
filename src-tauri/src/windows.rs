@@ -3,8 +3,9 @@
 
 use std::path::PathBuf;
 
+use serde_json::json;
 use tauri::{
-    AppHandle, DragDropEvent, Manager, RunEvent, Runtime, WebviewUrl, WebviewWindow,
+    AppHandle, DragDropEvent, Emitter, Manager, RunEvent, Runtime, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder, Window, WindowEvent,
 };
 
@@ -33,14 +34,30 @@ fn refresh_generators<R: Runtime>(app: &AppHandle<R>) {
 /// Focuses the Settings window, or builds it when none is open. Also
 /// refreshes generator availability in the background (never awaited).
 pub fn open_settings<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWindow<R>> {
+    open_settings_at(app, None)
+}
+
+/// [`open_settings`], pointed at `section`: a new window loads
+/// `settings.html#<section>`; an open one gets `settings-focus-section`.
+pub fn open_settings_at<R: Runtime>(
+    app: &AppHandle<R>,
+    section: Option<&str>,
+) -> tauri::Result<WebviewWindow<R>> {
     refresh_generators(app);
     if let Some(window) = app.get_webview_window(SETTINGS) {
         window.unminimize()?;
         window.show()?;
         window.set_focus()?;
+        if let Some(section) = section {
+            window.emit("settings-focus-section", json!({ "section": section }))?;
+        }
         return Ok(window);
     }
-    WebviewWindowBuilder::new(app, SETTINGS, WebviewUrl::App("settings.html".into()))
+    let page = match section {
+        Some(section) => format!("settings.html#{section}"),
+        None => "settings.html".to_owned(),
+    };
+    WebviewWindowBuilder::new(app, SETTINGS, WebviewUrl::App(page.into()))
         .title("Settings")
         .inner_size(640.0, 720.0)
         .resizable(true)

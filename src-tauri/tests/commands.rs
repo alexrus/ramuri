@@ -32,6 +32,18 @@ fn app(
 }
 
 fn invoke(webview: &WebviewWindow<tauri::test::MockRuntime>, cmd: &str, args: Value) -> Value {
+    match try_invoke(webview, cmd, args) {
+        Ok(body) => body,
+        Err(err) => panic!("{cmd} failed: {err}"),
+    }
+}
+
+/// Like [`invoke`], but returns the command's error payload as JSON.
+fn try_invoke(
+    webview: &WebviewWindow<tauri::test::MockRuntime>,
+    cmd: &str,
+    args: Value,
+) -> Result<Value, Value> {
     let response = get_ipc_response(
         webview,
         tauri::webview::InvokeRequest {
@@ -44,10 +56,7 @@ fn invoke(webview: &WebviewWindow<tauri::test::MockRuntime>, cmd: &str, args: Va
             invoke_key: INVOKE_KEY.to_string(),
         },
     );
-    match response {
-        Ok(body) => body.deserialize().expect("response is JSON"),
-        Err(err) => panic!("{cmd} failed: {err}"),
-    }
+    response.map(|body| body.deserialize().expect("response is JSON"))
 }
 
 /// A repo with one commit, built with isolated git config.
@@ -263,4 +272,120 @@ fn history_wire_shape() {
         assert!(c.contains_key(k), "missing {k}: {history}");
     }
     assert_eq!(c.len(), 5, "{history}");
+}
+
+/// Polls until the repo's first scan has produced snapshot data.
+fn wait_for_data(webview: &WebviewWindow<tauri::test::MockRuntime>, id: &Value) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let snapshots = invoke(webview, "get_snapshots", json!({}));
+        let loaded = snapshots
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| &s["repoId"] == id && !s["data"].is_null());
+        if loaded {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "never scanned: {snapshots}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Runs git in `dir` with isolated config.
+fn git_in(dir: &Path, args: &[&str]) {
+    let status = Command::new("git")
+        .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .status()
+        .expect("git runs");
+    assert!(status.success(), "git {args:?} failed");
+}
+
+#[test]
+fn push_then_snapshot_ahead_zero() {
+    let data = TempDir::new().unwrap();
+    let repo = TempDir::new().unwrap();
+    let origin = TempDir::new().unwrap();
+    git_repo(repo.path());
+    git_in(origin.path(), &["init", "-q", "--bare", "-b", "main"]);
+    let origin_path = origin.path().to_str().unwrap();
+    git_in(repo.path(), &["remote", "add", "origin", origin_path]);
+    git_in(repo.path(), &["push", "-q", "-u", "origin", "main"]);
+    std::fs::write(repo.path().join("more.txt"), "more\n").unwrap();
+    git_in(repo.path(), &["add", "more.txt"]);
+    git_in(repo.path(), &["commit", "-q", "-m", "more"]);
+    let (app, webview) = app(data.path());
+    let (tx, rx) = mpsc::channel::<Value>();
+    app.listen_any("repo-snapshot", move |event| {
+        let payload = serde_json::from_str(event.payload()).expect("payload is JSON");
+        let _ = tx.send(payload);
+    });
+    let result = invoke(&webview, "add_repos", json!({ "paths": [repo.path()] }));
+    let id = result["added"][0]["id"].clone();
+    wait_for_data(&webview, &id);
+
+    invoke(
+        &webview,
+        "push_branch",
+        json!({ "repoId": id, "branch": "main" }),
+    );
+
+    let deadline = std::time::Instant::now() + TIMEOUT;
+    loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        let snapshot = rx.recv_timeout(left).expect("snapshot with ahead 0");
+        let main = snapshot["data"]["localBranches"]
+            .as_array()
+            .and_then(|b| b.iter().find(|b| b["name"] == json!("main")));
+        if main.is_some_and(|b| b["upstream"]["ahead"] == json!(0)) {
+            return;
+        }
+    }
+}
+
+#[test]
+fn op_error_wire_shape() {
+    let data = TempDir::new().unwrap();
+    let repo = TempDir::new().unwrap();
+    git_repo(repo.path());
+    let (_app, webview) = app(data.path());
+    let result = invoke(&webview, "add_repos", json!({ "paths": [repo.path()] }));
+    let id = result["added"][0]["id"].clone();
+    wait_for_data(&webview, &id);
+
+    let err = try_invoke(
+        &webview,
+        "pull_branch",
+        json!({ "repoId": id, "branch": "main", "stashFirst": false }),
+    )
+    .expect_err("no upstream");
+
+    assert_eq!(
+        err,
+        json!({ "kind": "other", "message": "No upstream", "stderr": "", "remote": null })
+    );
+}
+
+#[test]
+fn open_settings_with_section_emits_event() {
+    let data = TempDir::new().unwrap();
+    let (app, webview) = app(data.path());
+    let (tx, rx) = mpsc::channel::<Value>();
+    app.listen_any("settings-focus-section", move |event| {
+        let payload = serde_json::from_str(event.payload()).expect("payload is JSON");
+        let _ = tx.send(payload);
+    });
+    invoke(&webview, "open_settings", json!({}));
+
+    invoke(&webview, "open_settings", json!({ "section": "tools" }));
+
+    let payload = rx.recv_timeout(TIMEOUT).expect("event emitted");
+    assert_eq!(payload, json!({ "section": "tools" }));
 }

@@ -8,10 +8,12 @@ use branchkite_core::branch_view::commit::CommitInfo;
 use branchkite_core::branch_view::history::BranchHistory;
 use branchkite_core::branch_view::writes::DiscardSide;
 use branchkite_core::diff::{DiffSide, FileDiff, FileDiffResult};
+use branchkite_core::merge::{ConflictFile, OperationInfo};
 use branchkite_core::{
-    AddResult, Core, GeneratorAvailability, GitOutput, JobId, NameCheck, RepoActivityEntry, RepoId,
-    RepoInfo, RepoPrState, RepoSnapshot, RepoState, Settings, SwitchError, SwitchMode,
-    TerminalList, Versioned, WorktreeFiles,
+    AddResult, Core, DeleteImpact, DeleteResult, GeneratorAvailability, GitOutput, JobId,
+    KnownEditor, NameCheck, OpError, RepoActivityEntry, RepoId, RepoInfo, RepoPrState,
+    RepoSnapshot, RepoState, Settings, StashList, SwitchError, SwitchMode, TerminalList, Versioned,
+    WorktreeFiles,
 };
 use serde_json::{json, Value};
 use tauri::{AppHandle, Runtime, State};
@@ -28,6 +30,18 @@ where
     tauri::async_runtime::spawn_blocking(move || f(&core))
         .await
         .map_err(|err| err.to_string())?
+}
+
+/// Like [`with_core`], for operations whose error is the tagged [`OpError`].
+async fn with_op_core<T, F>(state: &AppState, f: F) -> Result<T, OpError>
+where
+    T: Send + 'static,
+    F: FnOnce(&Core) -> Result<T, OpError> + Send + 'static,
+{
+    let core: Arc<Core> = state.core().await.map_err(OpError::other)?;
+    tauri::async_runtime::spawn_blocking(move || f(&core))
+        .await
+        .map_err(|err| OpError::other(err.to_string()))?
 }
 
 #[tauri::command]
@@ -391,6 +405,169 @@ pub async fn get_github_statuses(state: State<'_, AppState>) -> Result<Vec<RepoP
     with_core(&state, |core| Ok(core.get_github_statuses())).await
 }
 
+/// Remote and merge operations: the error is the tagged [`OpError`] object.
+#[tauri::command]
+pub async fn fetch_repo(state: State<'_, AppState>, repo_id: RepoId) -> Result<(), OpError> {
+    with_op_core(&state, move |core| core.fetch_repo(repo_id)).await
+}
+
+#[tauri::command]
+pub async fn pull_branch(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+    branch: String,
+    stash_first: bool,
+) -> Result<(), OpError> {
+    with_op_core(&state, move |core| {
+        core.pull_branch(repo_id, &branch, stash_first)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn push_branch(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+    branch: String,
+) -> Result<(), OpError> {
+    with_op_core(&state, move |core| core.push_branch(repo_id, &branch)).await
+}
+
+#[tauri::command]
+pub async fn merge_into_active(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+    branch: String,
+    stash_first: bool,
+) -> Result<(), OpError> {
+    with_op_core(&state, move |core| {
+        core.merge_into_active(repo_id, &branch, stash_first)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn continue_rebase(state: State<'_, AppState>, repo_id: RepoId) -> Result<(), OpError> {
+    with_op_core(&state, move |core| core.continue_rebase(repo_id)).await
+}
+
+#[tauri::command]
+pub async fn abort_operation(state: State<'_, AppState>, repo_id: RepoId) -> Result<(), OpError> {
+    with_op_core(&state, move |core| core.abort_operation(repo_id)).await
+}
+
+#[tauri::command]
+pub async fn delete_branch(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+    branch: String,
+    also_remote: bool,
+) -> Result<DeleteResult, OpError> {
+    with_op_core(&state, move |core| {
+        core.delete_branch(repo_id, &branch, also_remote)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn apply_stash(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+    index: u32,
+    sha: String,
+) -> Result<(), OpError> {
+    with_op_core(&state, move |core| core.apply_stash(repo_id, index, &sha)).await
+}
+
+#[tauri::command]
+pub async fn drop_stash(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+    index: u32,
+    sha: String,
+) -> Result<(), OpError> {
+    with_op_core(&state, move |core| core.drop_stash(repo_id, index, &sha)).await
+}
+
+#[tauri::command]
+pub async fn get_remote_names(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+) -> Result<Vec<String>, String> {
+    with_core(&state, move |core| {
+        core.get_remote_names(repo_id).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn get_operation_info(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+) -> Result<Versioned<OperationInfo>, String> {
+    with_core(&state, move |core| {
+        core.get_operation_info(repo_id).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn get_conflict_file(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+    path: String,
+) -> Result<Versioned<ConflictFile>, String> {
+    with_core(&state, move |core| {
+        core.get_conflict_file(repo_id, &path)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn get_delete_impact(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+    branch: String,
+    also_remote: bool,
+) -> Result<Versioned<DeleteImpact>, String> {
+    with_core(&state, move |core| {
+        core.get_delete_impact(repo_id, &branch, also_remote)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn list_stashes(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+) -> Result<Versioned<StashList>, String> {
+    with_core(&state, move |core| {
+        core.list_stashes(repo_id).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn detect_editors(state: State<'_, AppState>) -> Result<Vec<KnownEditor>, String> {
+    with_core(&state, |core| Ok(core.detect_editors())).await
+}
+
+/// `path` is relative to the repo root.
+#[tauri::command]
+pub async fn open_in_editor(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+    path: String,
+) -> Result<(), String> {
+    with_core(&state, move |core| {
+        core.open_in_editor(repo_id, std::path::Path::new(&path))
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
 /// The startup failure message, or `None` once the core runs. Waits for
 /// startup to finish, so the answer is definite.
 #[tauri::command]
@@ -401,10 +578,14 @@ pub async fn get_fatal(state: State<'_, AppState>) -> Result<Option<String>, Str
     })
 }
 
-/// Focuses the Settings window, or opens it (same as "Settings…" in the app menu).
+/// Focuses the Settings window, or opens it (same as "Settings…" in the app
+/// menu). With `section`, the window also scrolls to that section.
 #[tauri::command]
-pub async fn open_settings<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
-    crate::windows::open_settings(&app)
+pub async fn open_settings<R: Runtime>(
+    app: AppHandle<R>,
+    section: Option<String>,
+) -> Result<(), String> {
+    crate::windows::open_settings_at(&app, section.as_deref())
         .map(|_| ())
         .map_err(|e| e.to_string())
 }

@@ -4,6 +4,9 @@ import { open } from "@tauri-apps/plugin-dialog";
 import type { AddResult } from "./generated/AddResult";
 import type { BranchHistory } from "./generated/BranchHistory";
 import type { CommitInfo } from "./generated/CommitInfo";
+import type { ConflictFile } from "./generated/ConflictFile";
+import type { DeleteImpact } from "./generated/DeleteImpact";
+import type { DeleteResult } from "./generated/DeleteResult";
 import type { DiffSide } from "./generated/DiffSide";
 import type { DiscardSide } from "./generated/DiscardSide";
 import type { FileDiff } from "./generated/FileDiff";
@@ -13,7 +16,11 @@ import type { GeneratorJobEvent } from "./generated/GeneratorJobEvent";
 import type { GitOutput } from "./generated/GitOutput";
 import type { GitJobEvent } from "./generated/GitJobEvent";
 import type { JobId } from "./generated/JobId";
+import type { KnownEditor } from "./generated/KnownEditor";
 import type { NameCheck } from "./generated/NameCheck";
+import type { OpError } from "./generated/OpError";
+import type { OperationInfo } from "./generated/OperationInfo";
+import type { StashList } from "./generated/StashList";
 import type { RepoActivityEntry } from "./generated/RepoActivityEntry";
 import type { RepoPrState } from "./generated/RepoPrState";
 import type { SwitchMode } from "./generated/SwitchMode";
@@ -40,6 +47,7 @@ export interface EventMap {
   "terminals-changed": TerminalList;
   "github-status": GitHubRepoStatus;
   "fatal-error": { message: string };
+  "settings-focus-section": { section: string };
 }
 
 export function on<E extends keyof EventMap>(
@@ -87,7 +95,8 @@ export const listTerminals = () => invoke<TerminalList>("list_terminals");
 export const closeTerminals = (repoId: RepoId) => invoke<void>("close_terminals", { repoId });
 export const getGithubStatuses = () => invoke<RepoPrState[]>("get_github_statuses");
 export const getFatal = () => invoke<string | null>("get_fatal");
-export const openSettings = () => invoke<void>("open_settings");
+export const openSettings = (section?: string) =>
+  invoke<void>("open_settings", { section: section ?? null });
 
 /** Folder picker, then `add_repos`. Null when the dialog was cancelled. */
 export async function pickAndAddRepos(): Promise<AddResult | null> {
@@ -137,3 +146,42 @@ export const detectGenerators = () => invoke<GeneratorAvailability>("detect_gene
 export const generateCommitMessage = (repoId: RepoId, amend: boolean) =>
   invoke<JobId>("generate_commit_message", { repoId, amend });
 export const cancelGeneration = (jobId: JobId) => invoke<void>("cancel_generation", { jobId });
+
+/** Rejects with an `OpError` object (tagged by `kind`). */
+export const fetchRepo = (repoId: RepoId) => invoke<void>("fetch_repo", { repoId });
+/** Rejects with an `OpError` object. */
+export const pullBranch = (repoId: RepoId, branch: string, stashFirst: boolean) =>
+  invoke<void>("pull_branch", { repoId, branch, stashFirst });
+/** Rejects with an `OpError` object. */
+export const pushBranch = (repoId: RepoId, branch: string) =>
+  invoke<void>("push_branch", { repoId, branch });
+/** Rejects with an `OpError` object. */
+export const mergeIntoActive = (repoId: RepoId, branch: string, stashFirst: boolean) =>
+  invoke<void>("merge_into_active", { repoId, branch, stashFirst });
+/** Rejects with an `OpError` object. */
+export const continueRebase = (repoId: RepoId) => invoke<void>("continue_rebase", { repoId });
+/** Rejects with an `OpError` object. */
+export const abortOperation = (repoId: RepoId) => invoke<void>("abort_operation", { repoId });
+/** Rejects with an `OpError` object. */
+export const deleteBranch = (repoId: RepoId, branch: string, alsoRemote: boolean) =>
+  invoke<DeleteResult>("delete_branch", { repoId, branch, alsoRemote });
+/** Rejects with an `OpError` object. */
+export const applyStash = (repoId: RepoId, index: number, sha: string) =>
+  invoke<void>("apply_stash", { repoId, index, sha });
+/** Rejects with an `OpError` object. */
+export const dropStash = (repoId: RepoId, index: number, sha: string) =>
+  invoke<void>("drop_stash", { repoId, index, sha });
+export const getRemoteNames = (repoId: RepoId) => invoke<string[]>("get_remote_names", { repoId });
+export const getOperationInfo = (repoId: RepoId) =>
+  invoke<{ version: number } & OperationInfo>("get_operation_info", { repoId });
+export const getConflictFile = (repoId: RepoId, path: string) =>
+  invoke<{ version: number } & ConflictFile>("get_conflict_file", { repoId, path });
+export const getDeleteImpact = (repoId: RepoId, branch: string, alsoRemote: boolean) =>
+  invoke<{ version: number } & DeleteImpact>("get_delete_impact", { repoId, branch, alsoRemote });
+export const listStashes = (repoId: RepoId) =>
+  invoke<{ version: number } & StashList>("list_stashes", { repoId });
+export const detectEditors = () => invoke<KnownEditor[]>("detect_editors");
+export const openInEditor = (repoId: RepoId, path: string) =>
+  invoke<void>("open_in_editor", { repoId, path });
+
+export type { OpError };
