@@ -140,3 +140,20 @@ fn classify_conflicts_from_index() {
     let err = fail(&repo, OpKind::Merge, &["merge", "feat"], OpOpts::default());
     assert_eq!(err.kind, GitErrorKind::Conflicts, "{err:?}");
 }
+
+#[test]
+fn classify_fetch_network_during_conflict() {
+    let repo = TestRepo::new();
+    repo.write("a.txt", "base\n");
+    repo.commit("base");
+    repo.git(&["checkout", "-q", "-b", "feat"]);
+    repo.write("a.txt", "feat\n");
+    repo.commit("feat");
+    repo.git(&["checkout", "-q", "main"]);
+    repo.write("a.txt", "main\n");
+    repo.commit("main");
+    assert!(!repo.git_may_fail(&["merge", "feat"]));
+    repo.git(&["remote", "add", "origin", "https://127.0.0.1:9/x.git"]);
+    let err = fail(&repo, OpKind::Fetch, &["fetch", "origin"], origin_opts());
+    assert_eq!(err.kind, GitErrorKind::Network, "{err:?}");
+}

@@ -44,7 +44,8 @@ fn has_any(stderr: &str, needles: &[&str]) -> bool {
 }
 
 /// Classifies a failed git run. `unmerged`: the index has unmerged entries
-/// after the failure (a merge or rebase stopped on conflicts).
+/// after the failure (a merge or rebase stopped on conflicts); `run_op` only
+/// computes it for `Pull`, `Merge` and `Other` and passes `false` otherwise.
 pub fn classify(kind: OpKind, stderr: &str, unmerged: bool) -> GitErrorKind {
     if unmerged {
         return GitErrorKind::Conflicts;
@@ -87,10 +88,11 @@ pub fn message_for(
             upstream.unwrap_or("upstream")
         ),
         GitErrorKind::Other => {
+            // Progress output rewrites its line with `\r`: split on both.
             let lines: Vec<&str> = stderr
-                .lines()
-                .map(str::trim_end)
-                .filter(|l| !l.trim().is_empty())
+                .split(['\n', '\r'])
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
                 .collect();
             lines[lines.len().saturating_sub(5)..].join("\n")
         }
@@ -155,6 +157,16 @@ mod tests {
         assert_eq!(classify(OpKind::Other, s, false), GitErrorKind::Other);
         let msg = message_for(GitErrorKind::Other, None, None, s);
         assert_eq!(msg, "line 8\nline 9\nline 10\nline 11\nline 12");
+    }
+
+    #[test]
+    fn classify_other_splits_progress_cr() {
+        let s = "Receiving objects:  10%\rReceiving objects:  50%\rReceiving objects: 100%\r\nfatal: a\n\nfatal: b\nfatal: c\nfatal: d\n";
+        let msg = message_for(GitErrorKind::Other, None, None, s);
+        assert_eq!(
+            msg,
+            "Receiving objects: 100%\nfatal: a\nfatal: b\nfatal: c\nfatal: d"
+        );
     }
 
     #[test]

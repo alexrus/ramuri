@@ -66,7 +66,8 @@ fn other(message: &str, remote: &Option<String>) -> OpError {
 }
 
 /// Runs git through the repo's write queue; non-zero exits become a
-/// classified [`OpError`].
+/// classified [`OpError`]. The index is checked for unmerged entries (-> `Conflicts`)
+/// only for `Pull`, `Merge` and `Other`; never for `Fetch`, `PullNonActive`, `Push`.
 pub async fn run_op(
     h: &RepoHandle,
     op: OpKind,
@@ -84,19 +85,36 @@ pub async fn run_op(
     if out.exit_code == Some(0) {
         return Ok(out);
     }
-    let unmerged = h
-        .query(has_unmerged)
-        .await
-        .map(|v| v.value)
-        .unwrap_or(false);
+    // Only ops that can leave a merge or rebase stopped look at the index: for
+    // fetch / push, an index already mid-merge must not turn a network or auth
+    // failure into `Conflicts`.
+    let unmerged = matches!(op, OpKind::Pull | OpKind::Merge | OpKind::Other)
+        && h.query(has_unmerged)
+            .await
+            .map(|v| v.value)
+            // A failed query (e.g. repo removed) only loses the Conflicts hint;
+            // the stderr classification still applies.
+            .unwrap_or(false);
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
     let kind = classify(op, &stderr, unmerged);
+    let mut message = message_for(kind, o.remote.as_deref(), o.upstream.as_deref(), &stderr);
+    if message.is_empty() {
+        message = exit_message(out.exit_code);
+    }
     Err(OpError {
         kind,
-        message: message_for(kind, o.remote.as_deref(), o.upstream.as_deref(), &stderr),
+        message,
         stderr,
         remote: o.remote,
     })
+}
+
+/// Message for a failure with no stderr.
+fn exit_message(exit_code: Option<i32>) -> String {
+    match exit_code {
+        Some(code) => format!("git exited with code {code}"),
+        None => "git was terminated".to_string(),
+    }
 }
 
 /// True when the index has unmerged entries.
@@ -112,6 +130,12 @@ fn has_unmerged(ctx: &crate::runtime::QueryCtx) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exit_message_fallbacks() {
+        assert_eq!(exit_message(Some(128)), "git exited with code 128");
+        assert_eq!(exit_message(None), "git was terminated");
+    }
 
     #[test]
     fn lc_all_c_set() {
