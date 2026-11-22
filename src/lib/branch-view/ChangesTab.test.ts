@@ -375,11 +375,11 @@ describe("ChangesTab resizable split", () => {
     expect(historyListWidth.value).toBe(300);
   });
 
-  it("changes_drag_clamps_min_265", async () => {
+  it("changes_drag_clamps_min_270", async () => {
     await mountChanges();
     await fireEvent.pointerDown(handle(), { clientX: 340, pointerId: 1 });
     await fireEvent.pointerMove(handle(), { clientX: 0, pointerId: 1 });
-    expect(body().style.gridTemplateColumns).toBe("265px 1fr");
+    expect(body().style.gridTemplateColumns).toBe("270px 1fr");
   });
 
   it("changes_dblclick_resets_to_340", async () => {
