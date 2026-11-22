@@ -4,6 +4,7 @@ pub mod activity;
 pub mod branch_ops;
 pub mod branch_view;
 pub mod diff;
+pub mod editor;
 pub mod env;
 pub mod generator;
 pub mod ids;
@@ -26,6 +27,7 @@ pub use branch_ops::{
     create_branch, switch_branch, DeleteImpact, DeleteResult, SwitchError, SwitchMode,
 };
 pub use branch_view::FileGroupMatcher;
+pub use editor::{EditorError, KnownEditor};
 pub use env::{resolve_login_env, EnvError, ProcEnv};
 pub use generator::GeneratorAvailability;
 pub use ids::RepoId;

@@ -35,6 +35,9 @@ use time::OffsetDateTime;
 use crate::activity::RepoActivity;
 use crate::branch_ops::{self, SwitchError, SwitchMode};
 use crate::branch_view::groups::FileGroupMatcher;
+use crate::editor::{
+    default_app_dirs, detect_with, editor_argv, spawn_detached, EditorError, KnownEditor,
+};
 use crate::env::{resolve_login_env, EnvError};
 use crate::generator::detect::{detect, GeneratorAvailability};
 use crate::generator::run::GenRegistry;
@@ -57,7 +60,7 @@ use crate::runtime::limiter::ScanLimiter;
 use crate::runtime::query::Versioned;
 use crate::runtime::runner::{RunError, WriteLocks};
 use crate::runtime::tuning::Tuning;
-use crate::settings::{load_settings, update_settings, Settings, SettingsError};
+use crate::settings::{load_settings, update_settings, ExternalEditor, Settings, SettingsError};
 use crate::snapshot::scan_repo;
 
 /// Capacity of the wake broadcast; a lagging subscriber only misses wakes.
@@ -89,6 +92,9 @@ pub struct CoreOptions {
     pub pr_status: Arc<dyn PrStatusProvider>,
     /// Defaults to the macOS Trash ([`trash::delete`]).
     pub trash: TrashFn,
+    /// Applications dirs searched for editor bundles. Defaults to
+    /// `/Applications` and `~/Applications`.
+    pub editor_app_dirs: Vec<PathBuf>,
 }
 
 impl Default for CoreOptions {
@@ -101,6 +107,7 @@ impl Default for CoreOptions {
             terminals: Arc::new(NoTerminals),
             pr_status: Arc::new(NoPrStatus),
             trash: Arc::new(|path: &Path| trash::delete(path).map_err(io::Error::other)),
+            editor_app_dirs: default_app_dirs(),
         }
     }
 }
@@ -146,6 +153,7 @@ pub(crate) struct Inner {
     terminals: Arc<dyn TerminalProvider>,
     pr_status: Arc<dyn PrStatusProvider>,
     trash: TrashFn,
+    editor_app_dirs: Vec<PathBuf>,
     /// Running commit message generations, one per repo.
     generators: Arc<GenRegistry>,
     /// Generator CLIs found at start or by the last refresh.
@@ -255,6 +263,7 @@ impl Core {
             terminals: options.terminals,
             pr_status: options.pr_status,
             trash: options.trash,
+            editor_app_dirs: options.editor_app_dirs,
             generators: Arc::new(GenRegistry::default()),
             generators_found: Mutex::new(generators_found),
             closed: AtomicBool::new(false),
@@ -278,11 +287,59 @@ impl Core {
                 inner.wake.subscribe(),
             )
         };
-        Ok(Core {
+        let core = Core {
             inner,
             wake_task: Mutex::new(Some(wake_task)),
             autofetch,
-        })
+        };
+        core.fill_unset_editor();
+        Ok(core)
+    }
+
+    /// Never-set editor: take the first detected known editor, else store
+    /// an explicit `None` so detection runs only once.
+    fn fill_unset_editor(&self) {
+        if self.get_settings().external_editor.is_some() {
+            return;
+        }
+        let first = self.detect_editors().into_iter().find(|e| e.found);
+        let editor = first.map_or(ExternalEditor::None, |e| ExternalEditor::Known { id: e.id });
+        // A failed write leaves it unset; the next start retries.
+        if let Ok(value) = serde_json::to_value(editor) {
+            let _ = self.update_settings(serde_json::json!({ "externalEditor": value }));
+        }
+    }
+
+    /// The known editors and whether each is installed (stats only).
+    pub fn detect_editors(&self) -> Vec<KnownEditor> {
+        let inner = &self.inner;
+        detect_with(&inner.ctx.env, &inner.editor_app_dirs)
+            .into_iter()
+            .map(|(e, _)| e)
+            .collect()
+    }
+
+    /// Opens `path` (relative to the repo root) in the configured editor,
+    /// detached. `Spawn` for an unknown repo.
+    pub fn open_in_editor(&self, id: RepoId, path: &Path) -> Result<(), EditorError> {
+        let root = lock(&self.inner.repos)
+            .get(&id)
+            .map(|e| e.info.root.clone())
+            .ok_or_else(|| EditorError::Spawn("Repository not found".into()))?;
+        let editor = self
+            .get_settings()
+            .external_editor
+            .unwrap_or(ExternalEditor::None);
+        let env = &self.inner.ctx.env;
+        let resolved = match &editor {
+            ExternalEditor::Known { id } => detect_with(env, &self.inner.editor_app_dirs)
+                .into_iter()
+                .find(|(e, _)| e.id == *id)
+                .and_then(|(_, p)| p),
+            _ => None,
+        };
+        let argv = editor_argv(&editor, resolved.as_deref(), &root.join(path))?;
+        spawn_detached(env, &root, &argv)
     }
 
     /// Adds every path that resolves to a new work tree (runs git) and

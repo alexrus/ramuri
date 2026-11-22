@@ -18,6 +18,7 @@ ts-rs = { version = "12", optional = true }
 time = { version = "0.3", features = ["serde-well-known"] }
 trash = "5.4.0"
 tokio = { version = "1", features = ["rt-multi-thread", "time", "process", "sync", "macros", "io-util"] }
+shell-words = "=1.1.1"
 
 [features]
 ts = ["dep:ts-rs"]
