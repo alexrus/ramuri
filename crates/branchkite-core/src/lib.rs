@@ -22,7 +22,9 @@ pub mod stash;
 pub use activity::{
     compute_activity, ActivityInputs, ActivityReason, RepoActivity, DEACTIVATION_GRACE,
 };
-pub use branch_ops::{create_branch, switch_branch, SwitchError, SwitchMode};
+pub use branch_ops::{
+    create_branch, switch_branch, DeleteImpact, DeleteResult, SwitchError, SwitchMode,
+};
 pub use branch_view::FileGroupMatcher;
 pub use env::{resolve_login_env, EnvError, ProcEnv};
 pub use generator::GeneratorAvailability;

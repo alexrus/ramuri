@@ -555,6 +555,59 @@ impl Core {
             .block_on(branch_ops::create_branch(&h, name, from.as_deref(), mode))
     }
 
+    /// What deleting `branch` would lose; see [`branch_ops::delete_impact`].
+    pub fn get_delete_impact(
+        &self,
+        id: RepoId,
+        branch: &str,
+        also_remote: bool,
+    ) -> Result<Versioned<branch_ops::DeleteImpact>, RunError> {
+        let h = self.handle(id).ok_or(RunError::RepoRemoved)?;
+        let data = h.current().data;
+        let base = data
+            .as_ref()
+            .and_then(|d| d.base.as_ref().map(|b| b.name.clone()));
+        let merged_into_base = data
+            .as_ref()
+            .and_then(|d| d.local_branches.iter().find(|b| b.name == branch))
+            .is_some_and(|b| b.merged_into_base);
+        let b = branch.to_owned();
+        let got = self.inner.rt.block_on(h.query(move |ctx| {
+            let lost = branch_ops::delete_impact(ctx, &b, base.as_deref(), also_remote)?;
+            let origin_exists = ctx
+                .env
+                .git_read(ctx.root)
+                .args(["show-ref", "--verify", "-q"])
+                .arg(format!("refs/remotes/origin/{b}"))
+                .status()?
+                .success();
+            io::Result::Ok((lost, origin_exists))
+        }))?;
+        let (lost_commits, origin_exists) = got.value.map_err(RunError::Spawn)?;
+        Ok(Versioned {
+            version: got.version,
+            value: branch_ops::DeleteImpact {
+                lost_commits,
+                merged_into_base,
+                origin_exists,
+            },
+        })
+    }
+
+    /// Deletes `branch`, and `origin`'s copy when `also_remote`; see
+    /// [`branch_ops::delete_branch`].
+    pub fn delete_branch(
+        &self,
+        id: RepoId,
+        branch: &str,
+        also_remote: bool,
+    ) -> Result<branch_ops::DeleteResult, crate::remote::OpError> {
+        let h = self.handle(id).ok_or(RunError::RepoRemoved)?;
+        self.inner
+            .rt
+            .block_on(branch_ops::delete_branch(&h, branch, also_remote))
+    }
+
     pub fn list_terminals(&self) -> TerminalList {
         self.inner.terminals.list()
     }

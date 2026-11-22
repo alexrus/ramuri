@@ -12,6 +12,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::remote::{run_op, OpError, OpKind, OpOpts};
 use crate::runtime::{GitOutput, JobKind, QueryCtx, RepoHandle, RunError, RunOpts};
 use crate::snapshot::Operation;
 
@@ -240,4 +241,125 @@ fn stderr_of(out: &GitOutput) -> String {
     } else {
         format!("git exited with {:?}", out.exit_code)
     }
+}
+
+/// What deleting a branch would lose.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
+pub struct DeleteImpact {
+    /// Commits reachable from the branch only (not from the base or any remote).
+    pub lost_commits: u32,
+    pub merged_into_base: bool,
+    pub origin_exists: bool,
+}
+
+/// Outcome of a delete; the local delete succeeded when this is returned.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
+pub struct DeleteResult {
+    /// Set when `also_remote` and the remote delete failed.
+    pub remote_error: Option<OpError>,
+}
+
+fn ref_exists(ctx: &QueryCtx, name: &str) -> io::Result<bool> {
+    Ok(
+        read(ctx.env, ctx.root, &["show-ref", "--verify", "-q", name])?
+            .status
+            .success(),
+    )
+}
+
+/// Counts the commits only `branch` holds: not in the base (local or
+/// `origin`) nor any remote-tracking ref. With `also_remote`,
+/// `origin/<branch>` does not count as a safe copy, as it goes too.
+pub fn delete_impact(
+    ctx: &QueryCtx,
+    branch: &str,
+    base: Option<&str>,
+    also_remote: bool,
+) -> io::Result<u32> {
+    let mut args: Vec<String> = vec![
+        "rev-list".into(),
+        "--count".into(),
+        format!("refs/heads/{branch}"),
+        "--not".into(),
+    ];
+    if let Some(base) = base {
+        for r in [
+            format!("refs/heads/{base}"),
+            format!("refs/remotes/origin/{base}"),
+        ] {
+            if ref_exists(ctx, &r)? {
+                args.push(r);
+            }
+        }
+    }
+    if also_remote {
+        args.push(
+            // Relative to `refs/remotes/`, as git requires for `--remotes`.
+            format!("--exclude=origin/{branch}"),
+        );
+    }
+    args.push("--remotes".into());
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = read(ctx.env, ctx.root, &args)?;
+    if !out.status.success() {
+        return Err(io::Error::other(
+            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+        ));
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .trim()
+        .parse()
+        .map_err(io::Error::other)
+}
+
+/// Deletes the local `branch` (`branch -D`), then `origin`'s copy when
+/// `also_remote`. A failing remote delete is reported, not an error.
+pub async fn delete_branch(
+    h: &RepoHandle,
+    branch: &str,
+    also_remote: bool,
+) -> Result<DeleteResult, OpError> {
+    let Some(data) = h.current().data else {
+        return Err(OpError::other("Repository not loaded yet"));
+    };
+    if matches!(&data.head, crate::snapshot::Head::Branch { name } if name == branch) {
+        return Err(OpError::other("Can't delete the checked-out branch"));
+    }
+    if data.base.as_ref().is_some_and(|b| b.name == branch) {
+        return Err(OpError::other("Can't delete the base branch"));
+    }
+    run_op(
+        h,
+        OpKind::Other,
+        vec!["branch".into(), "-D".into(), branch.into()],
+        OpOpts::default(),
+    )
+    .await?;
+    let mut result = DeleteResult { remote_error: None };
+    if also_remote {
+        result.remote_error = run_op(
+            h,
+            OpKind::Other,
+            vec![
+                "push".into(),
+                "--progress".into(),
+                "origin".into(),
+                "--delete".into(),
+                branch.into(),
+            ],
+            OpOpts {
+                remote: Some("origin".into()),
+                ..OpOpts::default()
+            },
+        )
+        .await
+        .err();
+    }
+    Ok(result)
 }
