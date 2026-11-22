@@ -30,11 +30,13 @@
     changesBanner,
     commitAreaOverride,
     conflictRowActions,
+    conflictDiff,
   }: {
     repoId: RepoId;
     changesBanner?: Snippet;
     commitAreaOverride?: Snippet;
     conflictRowActions?: Snippet<[WorktreeFile]>;
+    conflictDiff?: Snippet<[WorktreeFile]>;
   } = $props();
 
   onMount(() => void refreshGenerators());
@@ -43,6 +45,9 @@
   const vs = $derived(viewSettings(settings.value));
   const lists = $derived(splitLists(branchView.files ?? []));
   const order = $derived<Side[]>(vs.stagedPosition === "above" ? ["staged", "changes"] : ["changes", "staged"]);
+  const selectedConflict = $derived(
+    branchView.files?.find((f) => f.path === branchView.selectedFile?.path && f.conflicted) ?? null,
+  );
   const inOperation = $derived((data?.operation?.kind ?? "none") !== "none");
 
   let menu = $state<{ x: number; y: number; file: WorktreeFile; side: Side } | null>(null);
@@ -105,7 +110,11 @@
           <button class="retry" onclick={retryDiff}>Retry</button>
         </div>
       {/if}
-      <DiffViewer diff={branchView.diff} loading={branchView.loadingDiff} onShowFull={showFullDiff} />
+      {#if conflictDiff && selectedConflict}
+        {@render conflictDiff(selectedConflict)}
+      {:else}
+        <DiffViewer diff={branchView.diff} loading={branchView.loadingDiff} onShowFull={showFullDiff} />
+      {/if}
     </div>
   {/snippet}
 </ResizableSplit>

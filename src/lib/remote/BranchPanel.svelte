@@ -1,9 +1,15 @@
 <script lang="ts">
   import BranchView from "../branch-view/BranchView.svelte";
-  import { getRemoteNames } from "../ipc";
+  import { getOperationInfo, getRemoteNames } from "../ipc";
+  import ConflictBanner from "../merge/ConflictBanner.svelte";
+  import ConflictDiff from "../merge/ConflictDiff.svelte";
+  import MergeCommitArea from "../merge/MergeCommitArea.svelte";
+  import OpenInEditor from "../merge/OpenInEditor.svelte";
+  import RebaseContinueArea from "../merge/RebaseContinueArea.svelte";
+  import type { OperationInfo } from "../generated/OperationInfo";
   import type { RepoId } from "../generated/RepoId";
   import { repoStates } from "../stores/repoStates.svelte";
-  import { snapshots } from "../stores/snapshots.svelte";
+  import { onSnapshotsChanged, snapshots } from "../stores/snapshots.svelte";
   import { remoteButtons } from "./availability";
   import FetchBanner from "./FetchBanner.svelte";
   import OpErrorLine from "./OpErrorLine.svelte";
@@ -26,6 +32,31 @@
         if (id === repoId) remotes = [];
       });
   });
+  const opKind = $derived(data?.operation?.kind ?? "none");
+  // Bumps on every applied snapshot, so the info reloads even when the version read is not tracked.
+  let tick = $state(0);
+  $effect(() => onSnapshotsChanged(() => tick++));
+  let loaded = $state<{ repoId: RepoId; info: OperationInfo } | null>(null);
+  let opGen = 0;
+  // While an operation runs, reload its info on every new snapshot (a rebase can stop again).
+  $effect(() => {
+    const id = repoId;
+    void tick;
+    const mine = ++opGen;
+    if (opKind === "none") {
+      loaded = null;
+      return;
+    }
+    getOperationInfo(id)
+      .then((i) => {
+        if (mine === opGen) loaded = { repoId: id, info: i };
+      })
+      .catch(() => {
+        if (mine === opGen) loaded = null;
+      });
+  });
+  const info = $derived(loaded && loaded.repoId === repoId && loaded.info.kind.kind === opKind ? loaded.info : null);
+  const hasOverride = $derived(opKind === "merge" || opKind === "rebase");
   const pull = $derived(data ? remoteButtons(data, name, remotes).pull : null);
 </script>
 
@@ -33,9 +64,18 @@
   <FetchBanner {repoId} {lastFetch} />
   <OpErrorLine scope="panel" {repoId} branch={name} />
   <div class="view">
-    <BranchView {repoId} {name}>
+    <BranchView {repoId} {name} commitAreaOverride={hasOverride ? commitArea : undefined}>
       {#snippet headerActions()}
         {#if data}<RemoteButtons {repoId} branch={name} {data} {remotes} />{/if}
+      {/snippet}
+      {#snippet changesBanner()}
+        {#if info}<ConflictBanner {repoId} {info} active={name} />{/if}
+      {/snippet}
+      {#snippet conflictRowActions(file)}
+        <OpenInEditor {repoId} path={file.path} />
+      {/snippet}
+      {#snippet conflictDiff(file)}
+        <ConflictDiff {repoId} {file} />
       {/snippet}
       {#snippet notPulledAction()}
         <button class="btn sm" disabled={pull?.disabled ?? true} title={pull?.tooltip ?? undefined} onclick={() => remoteOps.pull(repoId, name, "panel")}>Pull</button>
@@ -43,6 +83,14 @@
     </BranchView>
   </div>
 </div>
+
+{#snippet commitArea()}
+  {#if opKind === "merge"}
+    <MergeCommitArea {repoId} {info} />
+  {:else}
+    <RebaseContinueArea {repoId} {info} />
+  {/if}
+{/snippet}
 
 <style>
   .panel { display: flex; flex-direction: column; height: 100%; min-width: 0; }

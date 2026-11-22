@@ -4,6 +4,7 @@
   --blue: #0a64d8; --blue-bg: #e6effc; --green: #1a7f37; --red: #cf222e; --yellow: #b07800;
   --badge: #ececf0; --selected: #e3ecfa; --diff-add: #e6f6ea; --diff-del: #fde8ea; --diff-hunk: #eef1f6;
   --shadow: 0 20px 50px rgba(0,0,0,.15);
+  --conflict-ours: #e6effc; --conflict-theirs: #e6f6ea;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -12,6 +13,7 @@
     --blue: #5b9bff; --blue-bg: #1f2b40; --green: #3fb950; --red: #f2555a; --yellow: #d6a531;
     --badge: #2e2f35; --selected: #263247; --diff-add: #1b2e22; --diff-del: #3a1f23; --diff-hunk: #262a33;
     --shadow: 0 20px 50px rgba(0,0,0,.5);
+    --conflict-ours: #1f2b40; --conflict-theirs: #1b2e22;
   }
 }
 :root[data-theme="dark"] {
@@ -20,6 +22,7 @@
   --blue: #5b9bff; --blue-bg: #1f2b40; --green: #3fb950; --red: #f2555a; --yellow: #d6a531;
   --badge: #2e2f35; --selected: #263247; --diff-add: #1b2e22; --diff-del: #3a1f23; --diff-hunk: #262a33;
   --shadow: 0 20px 50px rgba(0,0,0,.5);
+  --conflict-ours: #1f2b40; --conflict-theirs: #1b2e22;
 }
 :root { color-scheme: light; --scroll: rgba(0,0,0,.22); --scroll-hover: rgba(0,0,0,.38); }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { color-scheme: dark; --scroll: rgba(255,255,255,.18); --scroll-hover: rgba(255,255,255,.32); } }

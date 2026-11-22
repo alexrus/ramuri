@@ -20,6 +20,7 @@
     changesBanner,
     commitAreaOverride,
     conflictRowActions,
+    conflictDiff,
   }: {
     repoId: RepoId;
     name: string;
@@ -28,6 +29,7 @@
     changesBanner?: Snippet;
     commitAreaOverride?: Snippet;
     conflictRowActions?: Snippet<[WorktreeFile]>;
+    conflictDiff?: Snippet<[WorktreeFile]>;
     commitCheck?: Snippet<[string]>;
     prSeparator?: Snippet;
   } = $props();
@@ -69,7 +71,7 @@
   {/if}
   <div class="body">
     {#if tab === "changes"}
-      <ChangesTab {repoId} {changesBanner} {commitAreaOverride} {conflictRowActions} />
+      <ChangesTab {repoId} {changesBanner} {commitAreaOverride} {conflictRowActions} {conflictDiff} />
     {:else}
       <HistoryTab {repoId} {notPulledAction} {commitCheck} {prSeparator} />
     {/if}
