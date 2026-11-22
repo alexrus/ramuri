@@ -17,5 +17,5 @@ export function clampListWidth(px: number, containerWidth: number, min: number):
 /** History tab: commit list next to commit details. */
 export const historyListWidth: ListWidth = $state({ value: 300, default: 300, min: 200 });
 
-/** Changes tab: file lists + commit area next to the diff. */
-export const changesListWidth: ListWidth = $state({ value: 340, default: 340, min: 320 });
+/** Changes tab: file lists + commit area next to the diff. min 300: widest commit row ("Amend last commit" checkbox + "Amend last commit" button) measured 272px + 20px padding + 1px border, rounded up. */
+export const changesListWidth: ListWidth = $state({ value: 340, default: 340, min: 300 });
