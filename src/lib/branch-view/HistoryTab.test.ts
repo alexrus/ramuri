@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
-import { createRawSnippet } from "svelte";
+import { createRawSnippet, tick } from "svelte";
 
 const h = vi.hoisted(() => ({ snap: null as any }));
 const ipc = vi.hoisted(() => ({
@@ -225,6 +225,27 @@ describe("HistoryTab resizable split", () => {
     }
   });
 
+  // jsdom has no ResizeObserver; collect callbacks so tests can fire them.
+  const roCallbacks: Array<() => void> = [];
+  beforeEach(() => {
+    roCallbacks.length = 0;
+    (globalThis as any).ResizeObserver = class {
+      constructor(cb: () => void) {
+        roCallbacks.push(cb);
+      }
+      observe() {}
+      disconnect() {}
+    };
+  });
+  afterEach(() => {
+    delete (globalThis as any).ResizeObserver;
+  });
+  const resizeBody = async (w: number) => {
+    Object.defineProperty(body(), "clientWidth", { configurable: true, value: w });
+    roCallbacks.forEach((cb) => cb());
+    await tick();
+  };
+
   const body = () => screen.getByTestId("history-body") as HTMLElement;
   const handle = () => screen.getByRole("separator", { name: "Resize commit list" });
   async function openDetails() {
@@ -273,10 +294,39 @@ describe("HistoryTab resizable split", () => {
   it("window_shrink_reclamps_display_only", async () => {
     historyListWidth.value = 600;
     await openDetails();
-    Object.defineProperty(body(), "clientWidth", { configurable: true, value: 800 });
-    await fireEvent(window, new Event("resize"));
+    await resizeBody(800);
     expect(body().style.gridTemplateColumns).toBe("480px 1fr");
     expect(historyListWidth.value).toBe(600);
+  });
+
+  it("container_resize_without_window_resize_reclamps", async () => {
+    // e.g. sidebar drag: .history shrinks, window does not
+    historyListWidth.value = 700;
+    await openDetails();
+    await resizeBody(1040);
+    expect(body().style.gridTemplateColumns).toBe("700px 1fr");
+    await resizeBody(740);
+    expect(body().style.gridTemplateColumns).toBe("420px 1fr");
+    await resizeBody(1040);
+    expect(body().style.gridTemplateColumns).toBe("700px 1fr");
+  });
+
+  it("click_without_move_keeps_stored_width", async () => {
+    historyListWidth.value = 600;
+    await openDetails();
+    await resizeBody(800);
+    await fireEvent.pointerDown(handle(), { clientX: 300, pointerId: 1 });
+    await fireEvent.pointerUp(handle(), { clientX: 300, pointerId: 1 });
+    expect(historyListWidth.value).toBe(600);
+    expect(body().classList.contains("resizing")).toBe(false);
+  });
+
+  it("drag_blocks_text_selection_page_wide", async () => {
+    await openDetails();
+    await fireEvent.pointerDown(handle(), { clientX: 300, pointerId: 1 });
+    expect(document.body.style.userSelect).toBe("none");
+    await fireEvent.pointerUp(handle(), { clientX: 320, pointerId: 1 });
+    expect(document.body.style.userSelect).toBe("");
   });
 
   it("pointercancel_ends_drag", async () => {

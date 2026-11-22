@@ -41,21 +41,27 @@
   let containerWidth = $state(0);
   let live = $state<number | null>(null);
   let resizing = $state(false);
-  const measure = () => (containerWidth = el?.clientWidth ?? 0);
+  // Observe the element itself: it also resizes on sidebar drags, not only on window resizes.
   $effect(() => {
-    void open;
+    if (!el) return;
+    const node = el;
+    const measure = () => (containerWidth = node.clientWidth);
     measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(node);
+    return () => ro.disconnect();
   });
   // Display-time clamp only: a smaller window never overwrites the stored width.
   const listWidth = $derived(clampHistoryListWidth(live ?? historyListWidth.value, containerWidth));
   const clampLive = (px: number) => clampHistoryListWidth(px, el?.clientWidth ?? 0);
-  function endResize(px: number) {
-    historyListWidth.value = px;
+  function endResize(px: number, changed: boolean) {
+    // A click without movement must not store the (possibly window-clamped) display width.
+    if (changed) historyListWidth.value = px;
     live = null;
   }
 </script>
 
-<svelte:window onresize={measure} />
 
 <div
   class="history"
