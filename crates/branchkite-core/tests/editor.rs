@@ -5,7 +5,7 @@ mod support;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use branchkite_core::editor::{detect_with, editor_argv, spawn_detached, EditorError};
@@ -143,33 +143,24 @@ fn unbalanced_quote_is_a_spawn_error() {
     assert!(matches!(err, EditorError::Spawn(_)), "{err:?}");
 }
 
-/// `Core::start_with` reads `$SHELL` for its `PATH`; serialize the tests that swap it.
-static SHELL_LOCK: Mutex<()> = Mutex::new(());
-
-/// Starts a core whose login-shell PATH is `bin` plus the real PATH, with no app dirs.
+/// Starts a core with `bin` as the whole editor search path (plus system dirs for git)
+/// and no app dirs, so the machine's real editors never leak in.
 fn start_core(data: &Path, bin: &Path) -> (tokio::runtime::Runtime, Core) {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
         .build()
         .unwrap();
-    let path = format!(
-        "{}:{}",
-        bin.display(),
-        std::env::var("PATH").unwrap_or_default()
-    );
-    let shell = bin.join("fake-shell");
-    fs::write(
-        &shell,
-        format!("#!/bin/sh\nprintf '__BK__%s__BK__' '{path}'\n"),
-    )
-    .unwrap();
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&shell, fs::Permissions::from_mode(0o755)).unwrap();
-    }
-    let _guard = SHELL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    std::env::set_var("SHELL", &shell);
+    let git = ["/usr/bin/git", "/opt/homebrew/bin/git"]
+        .iter()
+        .map(PathBuf::from)
+        .find(|p| p.is_file())
+        .expect("git installed");
+    let env = ProcEnv {
+        path: OsString::from(format!("{}:/usr/bin:/bin", bin.display())),
+        shell: PathBuf::from("/bin/sh"),
+        git,
+    };
     let core = {
         let _enter = rt.enter();
         Core::start_with(
@@ -178,6 +169,7 @@ fn start_core(data: &Path, bin: &Path) -> (tokio::runtime::Runtime, Core) {
             None,
             CoreOptions {
                 editor_app_dirs: vec![],
+                env: Some(env),
                 ..CoreOptions::default()
             },
         )
@@ -240,7 +232,7 @@ fn open_in_editor_runs_in_repo_root() {
         let r = core.add_repos(&[repo.path().to_path_buf()]);
         r.added[0].id
     };
-    // No editor set yet -> NotSet.
+    // Explicitly no editor -> NotSet.
     core.update_settings(serde_json::json!({ "externalEditor": { "kind": "none" } }))
         .unwrap();
     let err = core
@@ -263,6 +255,10 @@ fn open_in_editor_runs_in_repo_root() {
     {
         assert!(start.elapsed() < WAIT, "no cwd recorded");
         std::thread::sleep(Duration::from_millis(20));
+    }
+    for bad in ["/etc/passwd", "../x", "a/../../x"] {
+        let err = core.open_in_editor(id, Path::new(bad)).unwrap_err();
+        assert_eq!(err.to_string(), "Path outside repository", "{bad}");
     }
     let cwd = fs::read_to_string(bin.path().join("cwd.txt")).unwrap();
     assert_eq!(Path::new(cwd.trim()).canonicalize().unwrap(), repo.path());

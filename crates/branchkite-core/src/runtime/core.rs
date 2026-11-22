@@ -19,7 +19,7 @@
 
 use std::collections::BTreeMap;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
@@ -36,9 +36,10 @@ use crate::activity::RepoActivity;
 use crate::branch_ops::{self, SwitchError, SwitchMode};
 use crate::branch_view::groups::FileGroupMatcher;
 use crate::editor::{
-    default_app_dirs, detect_with, editor_argv, spawn_detached, EditorError, KnownEditor,
+    default_app_dirs, detect_with, editor_argv, resolve_known, spawn_detached, EditorError,
+    KnownEditor,
 };
-use crate::env::{resolve_login_env, EnvError};
+use crate::env::{resolve_login_env, EnvError, ProcEnv};
 use crate::generator::detect::{detect, GeneratorAvailability};
 use crate::generator::run::GenRegistry;
 use crate::ids::RepoId;
@@ -95,6 +96,9 @@ pub struct CoreOptions {
     /// Applications dirs searched for editor bundles. Defaults to
     /// `/Applications` and `~/Applications`.
     pub editor_app_dirs: Vec<PathBuf>,
+    /// Test hook: use this process environment instead of resolving the
+    /// login shell's. `None` resolves it.
+    pub env: Option<ProcEnv>,
 }
 
 impl Default for CoreOptions {
@@ -108,6 +112,7 @@ impl Default for CoreOptions {
             pr_status: Arc::new(NoPrStatus),
             trash: Arc::new(|path: &Path| trash::delete(path).map_err(io::Error::other)),
             editor_app_dirs: default_app_dirs(),
+            env: None,
         }
     }
 }
@@ -196,7 +201,11 @@ impl Core {
         options: CoreOptions,
     ) -> Result<Core, StartError> {
         let rt = Handle::current();
-        let env = match resolve_login_env() {
+        let resolved = match options.env.clone() {
+            Some(env) => Ok(env),
+            None => resolve_login_env(),
+        };
+        let env = match resolved {
             Ok(env) => env,
             Err(EnvError::GitNotFound) => {
                 let err = StartError::GitNotFound;
@@ -305,8 +314,9 @@ impl Core {
         let first = self.detect_editors().into_iter().find(|e| e.found);
         let editor = first.map_or(ExternalEditor::None, |e| ExternalEditor::Known { id: e.id });
         // A failed write leaves it unset; the next start retries.
-        if let Ok(value) = serde_json::to_value(editor) {
-            let _ = self.update_settings(serde_json::json!({ "externalEditor": value }));
+        let value = serde_json::json!(editor);
+        if let Err(e) = self.update_settings(serde_json::json!({ "externalEditor": value })) {
+            eprintln!("could not store the detected external editor: {e}");
         }
     }
 
@@ -322,6 +332,12 @@ impl Core {
     /// Opens `path` (relative to the repo root) in the configured editor,
     /// detached. `Spawn` for an unknown repo.
     pub fn open_in_editor(&self, id: RepoId, path: &Path) -> Result<(), EditorError> {
+        if !path
+            .components()
+            .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+        {
+            return Err(EditorError::Spawn("Path outside repository".into()));
+        }
         let root = lock(&self.inner.repos)
             .get(&id)
             .map(|e| e.info.root.clone())
@@ -332,10 +348,7 @@ impl Core {
             .unwrap_or(ExternalEditor::None);
         let env = &self.inner.ctx.env;
         let resolved = match &editor {
-            ExternalEditor::Known { id } => detect_with(env, &self.inner.editor_app_dirs)
-                .into_iter()
-                .find(|(e, _)| e.id == *id)
-                .and_then(|(_, p)| p),
+            ExternalEditor::Known { id } => resolve_known(env, &self.inner.editor_app_dirs, id),
             _ => None,
         };
         let argv = editor_argv(&editor, resolved.as_deref(), &root.join(path))?;

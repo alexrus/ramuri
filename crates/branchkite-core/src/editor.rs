@@ -73,18 +73,28 @@ pub fn default_app_dirs() -> Vec<PathBuf> {
     dirs
 }
 
+fn resolve_spec(env: &ProcEnv, app_dirs: &[PathBuf], spec: &EditorSpec) -> Option<PathBuf> {
+    env.find_executable(spec.id).or_else(|| {
+        app_dirs
+            .iter()
+            .map(|d| d.join(spec.bundle_cli))
+            .find(|p| p.is_file())
+    })
+}
+
+/// The CLI of the known editor `id`, if installed.
+pub fn resolve_known(env: &ProcEnv, app_dirs: &[PathBuf], id: &str) -> Option<PathBuf> {
+    let spec = KNOWN_EDITORS.iter().find(|s| s.id == id)?;
+    resolve_spec(env, app_dirs, spec)
+}
+
 /// Each known editor with its CLI: on `env.path` first, then the app bundle
 /// under each of `app_dirs`. Stats only, runs nothing.
 pub fn detect_with(env: &ProcEnv, app_dirs: &[PathBuf]) -> Vec<(KnownEditor, Option<PathBuf>)> {
     KNOWN_EDITORS
         .iter()
         .map(|spec| {
-            let resolved = env.find_executable(spec.id).or_else(|| {
-                app_dirs
-                    .iter()
-                    .map(|d| d.join(spec.bundle_cli))
-                    .find(|p| p.is_file())
-            });
+            let resolved = resolve_spec(env, app_dirs, spec);
             let editor = KnownEditor {
                 id: spec.id.into(),
                 name: spec.name.into(),
