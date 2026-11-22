@@ -42,6 +42,18 @@ pub struct OpError {
     pub remote: Option<String>,
 }
 
+impl OpError {
+    /// An `Other` error with only a message.
+    pub fn other(message: impl Into<String>) -> OpError {
+        OpError {
+            kind: GitErrorKind::Other,
+            message: message.into(),
+            stderr: String::new(),
+            remote: None,
+        }
+    }
+}
+
 impl From<RunError> for OpError {
     fn from(err: RunError) -> OpError {
         OpError {

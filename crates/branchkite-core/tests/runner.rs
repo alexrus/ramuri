@@ -673,3 +673,32 @@ fn run_local_error_maps_to_local() {
     );
     rt.block_on(handle.shutdown());
 }
+
+#[test]
+fn write_busy_true_while_queued() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let repo = repo_with_commit();
+    let data = tempfile::tempdir().unwrap();
+    let sink = Arc::new(TimedSink::default());
+    let handle = spawn(&ctx(data.path(), &sink), repo.path(), RepoId(30));
+    settled(&sink, RepoId(30));
+    assert!(!handle.write_busy());
+
+    let (a_args, a_opts) = slow_commit();
+    let (a, a_done) = handle.run_git(a_args, a_opts);
+    let (b_args, b_opts) = slow_commit();
+    let (_, b_done) = handle.run_git(b_args, b_opts);
+    sink.wait_for(
+        |e| matches!(e, CoreEvent::GitJob(j) if j.job_id == a && j.phase == JobPhase::Started),
+    );
+    // The first runs, the second is queued behind it.
+    assert!(handle.write_busy());
+
+    ok(&rt.block_on(a_done).unwrap());
+    // One write is still queued.
+    assert!(handle.write_busy());
+    ok(&rt.block_on(b_done).unwrap());
+    assert!(!handle.write_busy());
+    rt.block_on(handle.shutdown());
+}

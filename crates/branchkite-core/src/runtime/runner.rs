@@ -15,7 +15,7 @@ use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::{ExitStatus, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -159,6 +159,26 @@ pub(crate) struct WriteRequest {
     pub work: WriteWork,
     pub opts: RunOpts,
     pub reply: oneshot::Sender<Result<GitOutput, RunError>>,
+    /// Counts the request in [`RepoHandle::write_busy`](super::actor::RepoHandle::write_busy)
+    /// until it is answered (or dropped).
+    pub busy: BusyGuard,
+}
+
+/// One unit of a repo's write-busy counter; releases it on drop.
+#[derive(Debug)]
+pub(crate) struct BusyGuard(Arc<AtomicUsize>);
+
+impl BusyGuard {
+    pub fn new(counter: &Arc<AtomicUsize>) -> BusyGuard {
+        counter.fetch_add(1, Ordering::SeqCst);
+        BusyGuard(counter.clone())
+    }
+}
+
+impl Drop for BusyGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 type LockFuture = Pin<Box<dyn Future<Output = OwnedMutexGuard<()>> + Send>>;
@@ -391,13 +411,22 @@ async fn run_job(
     spawned: Arc<AtomicBool>,
     guard: OwnedMutexGuard<()>,
 ) {
-    let result = match req.work {
-        WriteWork::Git(args) => execute(&ctx, req.id, args, req.opts, cancel, &spawned).await,
+    let WriteRequest {
+        id,
+        work,
+        opts,
+        reply,
+        busy,
+    } = req;
+    let result = match work {
+        WriteWork::Git(args) => execute(&ctx, id, args, opts, cancel, &spawned).await,
         // Never marked spawned, so cancel stays a no-op for it.
         WriteWork::Local(f) => run_local_fn(&ctx.root, f).await,
     };
     drop(guard);
-    let _ = req.reply.send(result);
+    // Released before the reply, so a caller woken by it sees the counter down.
+    drop(busy);
+    let _ = reply.send(result);
 }
 
 async fn execute(

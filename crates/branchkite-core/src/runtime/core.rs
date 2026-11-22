@@ -44,7 +44,8 @@ use crate::providers::{
 };
 use crate::queries::{check_name, worktree_files, NameCheck, WorktreeFiles};
 use crate::registry::{AddResult, Registry, RegistryError, RepoInfo};
-use crate::repo_state::{load_repo_state, update_repo_state, RepoState};
+use crate::remote::{self, OpError};
+use crate::repo_state::{load_repo_state, update_repo_state, FetchFailure, LastFetch, RepoState};
 use crate::runtime::activity::{ActivityHandle, ActivityService, RepoActivityEntry};
 use crate::runtime::actor::{lock, ActorCtx, RepoHandle, ScanFn, SharedRepoState};
 use crate::runtime::clock::{Clock, SystemClock};
@@ -127,7 +128,7 @@ struct Entry {
 }
 
 /// State shared by the facade and its wake task.
-struct Inner {
+pub(crate) struct Inner {
     /// Captured at start; actors are spawned and awaited through it.
     rt: Handle,
     data_dir: PathBuf,
@@ -402,23 +403,7 @@ impl Core {
         id: RepoId,
         patch: serde_json::Value,
     ) -> Result<RepoState, RepoStateError> {
-        let (handle, state) = {
-            let repos = lock(&self.inner.repos);
-            let e = repos.get(&id).ok_or(RepoStateError::UnknownId(id))?;
-            (e.handle.clone(), e.state.clone())
-        };
-        let next = {
-            let mut current = lock(&state);
-            let next = update_repo_state(&self.inner.data_dir, id, &current, patch)?;
-            *current = next.clone();
-            next
-        };
-        handle.state_changed(next.clone());
-        self.inner.emit(CoreEvent::RepoStateChanged {
-            repo_id: id,
-            state: next.clone(),
-        });
-        Ok(next)
+        self.inner.update_repo_state(id, patch)
     }
 
     /// Marks the repo active for the activity window; clears a manual
@@ -465,6 +450,10 @@ impl Core {
     pub fn rescan_repo(&self, id: RepoId) -> Result<(), RunError> {
         self.handle(id).ok_or(RunError::RepoRemoved)?.reconcile();
         Ok(())
+    }
+
+    pub(crate) fn inner(&self) -> &Arc<Inner> {
+        &self.inner
     }
 
     /// Runs a future to completion on the core's runtime (blocking threads only).
@@ -672,6 +661,56 @@ fn rfc3339(t: OffsetDateTime) -> String {
 impl Inner {
     fn emit(&self, e: CoreEvent) {
         self.ctx.sink.emit(e);
+    }
+
+    /// Body of [`Core::update_repo_state`].
+    pub(crate) fn update_repo_state(
+        &self,
+        id: RepoId,
+        patch: serde_json::Value,
+    ) -> Result<RepoState, RepoStateError> {
+        let (handle, state) = {
+            let repos = lock(&self.repos);
+            let e = repos.get(&id).ok_or(RepoStateError::UnknownId(id))?;
+            (e.handle.clone(), e.state.clone())
+        };
+        let next = {
+            let mut current = lock(&state);
+            let next = update_repo_state(&self.data_dir, id, &current, patch)?;
+            *current = next.clone();
+            next
+        };
+        handle.state_changed(next.clone());
+        self.emit(CoreEvent::RepoStateChanged {
+            repo_id: id,
+            state: next.clone(),
+        });
+        Ok(next)
+    }
+
+    /// Fetches the repo, then records `lastFetch` whatever the result (the
+    /// auto-fetch timer reuses this). The patch carries the whole object,
+    /// `error: null` included: a merge patch would otherwise keep a stale error.
+    pub(crate) async fn fetch(self: &Arc<Self>, id: RepoId, auto: bool) -> Result<(), OpError> {
+        let handle = lock(&self.repos).get(&id).map(|e| e.handle.clone());
+        let Some(handle) = handle else {
+            return Err(RunError::RepoRemoved.into());
+        };
+        let result = remote::fetch::fetch(&handle, auto).await;
+        let last = LastFetch {
+            at: self.clock.now(),
+            ok: result.is_ok(),
+            auto,
+            error: result.as_ref().err().map(|e| FetchFailure {
+                kind: e.kind,
+                message: e.message.clone(),
+                stderr: e.stderr.clone(),
+            }),
+        };
+        let patch = serde_json::json!({ "lastFetch": last });
+        // The repo may have been removed meanwhile; nothing to record then.
+        let _ = self.update_repo_state(id, patch);
+        result
     }
 
     /// Spawns the repo's actor (first snapshot `prev_version + 1`) unless

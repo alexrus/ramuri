@@ -26,6 +26,7 @@ use std::future::Future;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use notify::RecommendedWatcher;
@@ -47,8 +48,8 @@ use crate::runtime::events::{
 use crate::runtime::limiter::{ScanLimiter, ScanPermit};
 use crate::runtime::query::{QueryCtx, QueryInputs, QueryJob, Versioned};
 use crate::runtime::runner::{
-    next_job_id, GitOutput, JobCtx, RunError, RunOpts, WriteEvent, WriteLocks, WriteQueue,
-    WriteRequest, WriteWork,
+    next_job_id, BusyGuard, GitOutput, JobCtx, RunError, RunOpts, WriteEvent, WriteLocks,
+    WriteQueue, WriteRequest, WriteWork,
 };
 use crate::runtime::tuning::Tuning;
 use crate::runtime::watch::{
@@ -122,6 +123,8 @@ pub struct RepoHandle {
     id: RepoId,
     tx: mpsc::UnboundedSender<ActorMsg>,
     snapshot: watch::Receiver<RepoSnapshot>,
+    /// Queued plus running writes (`run_git` / `run_local`).
+    busy: Arc<AtomicUsize>,
 }
 
 impl RepoHandle {
@@ -203,6 +206,7 @@ impl RepoHandle {
             id,
             tx,
             snapshot: snap_rx,
+            busy: Arc::new(AtomicUsize::new(0)),
         }
     }
 
@@ -249,6 +253,7 @@ impl RepoHandle {
             work: WriteWork::Git(args),
             opts,
             reply,
+            busy: BusyGuard::new(&self.busy),
         }));
         (
             id,
@@ -272,8 +277,16 @@ impl RepoHandle {
             work: WriteWork::Local(Box::new(f)),
             opts: RunOpts::default(),
             reply,
+            busy: BusyGuard::new(&self.busy),
         }));
         async move { rx.await.unwrap_or(Err(RunError::RepoRemoved)).map(|_| ()) }
+    }
+
+    /// True while a write is queued or running: it was submitted and its
+    /// reply was not sent yet (finished, failed, cancelled or dropped at
+    /// shutdown). Auto-fetch skips a repo that is busy.
+    pub fn write_busy(&self) -> bool {
+        self.busy.load(Ordering::SeqCst) > 0
     }
 
     /// Cancels `job` if it is this repo's running job. Queued and unknown

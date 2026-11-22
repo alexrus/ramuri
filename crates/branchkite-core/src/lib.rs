@@ -16,6 +16,7 @@ pub mod repo_state;
 pub mod runtime;
 pub mod settings;
 pub mod snapshot;
+pub mod stash;
 
 pub use activity::{
     compute_activity, ActivityInputs, ActivityReason, RepoActivity, DEACTIVATION_GRACE,
