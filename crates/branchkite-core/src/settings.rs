@@ -39,6 +39,11 @@ pub const COLLAPSE_THRESHOLD_MIN: u32 = 1;
 /// Largest allowed collapse threshold.
 pub const COLLAPSE_THRESHOLD_MAX: u32 = 999;
 
+/// Allowed auto-fetch intervals in minutes; `0` disables auto-fetch.
+pub const AUTO_FETCH_INTERVALS: [u32; 6] = [0, 1, 5, 10, 15, 30];
+/// Default auto-fetch interval in minutes.
+pub const AUTO_FETCH_INTERVAL_DEFAULT: u32 = 5;
+
 /// Errors from updating settings (also reused by per-repo state).
 #[derive(Debug, thiserror::Error)]
 pub enum SettingsError {
@@ -125,6 +130,43 @@ impl<'de> Deserialize<'de> for CommitGenerator {
     }
 }
 
+/// How `pull` integrates upstream changes. Unknown strings fall back to `Merge`.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
+pub enum PullMode {
+    /// Merge upstream into the current branch.
+    #[default]
+    Merge,
+    /// Rebase the current branch onto upstream.
+    Rebase,
+}
+
+impl<'de> Deserialize<'de> for PullMode {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        Ok(match s.as_str() {
+            "rebase" => PullMode::Rebase,
+            _ => PullMode::Merge,
+        })
+    }
+}
+
+/// Editor used to open files externally.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
+pub enum ExternalEditor {
+    /// Explicitly no editor.
+    None,
+    /// One of the built-in known editors.
+    Known { id: String },
+    /// A user-supplied command template.
+    Custom { command: String },
+}
+
 /// A named group of files matched by path patterns in the Changes / Staged lists.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase", default)]
@@ -187,6 +229,12 @@ pub struct Settings {
     pub generator: CommitGenerator,
     /// Model name per generator CLI.
     pub generator_model: GeneratorModel,
+    /// Auto-fetch interval in minutes; one of `AUTO_FETCH_INTERVALS`.
+    pub auto_fetch_interval_min: u32,
+    /// How pull integrates upstream changes.
+    pub pull_mode: PullMode,
+    /// External editor; `None` means never set.
+    pub external_editor: Option<ExternalEditor>,
 }
 
 impl Default for Settings {
@@ -200,6 +248,9 @@ impl Default for Settings {
             file_groups_collapse_threshold: COLLAPSE_THRESHOLD_DEFAULT,
             generator: CommitGenerator::default(),
             generator_model: GeneratorModel::default(),
+            auto_fetch_interval_min: AUTO_FETCH_INTERVAL_DEFAULT,
+            pull_mode: PullMode::default(),
+            external_editor: None,
         }
     }
 }
@@ -245,6 +296,9 @@ impl Settings {
         self.file_groups_collapse_threshold = self
             .file_groups_collapse_threshold
             .clamp(COLLAPSE_THRESHOLD_MIN, COLLAPSE_THRESHOLD_MAX);
+        if !AUTO_FETCH_INTERVALS.contains(&self.auto_fetch_interval_min) {
+            self.auto_fetch_interval_min = AUTO_FETCH_INTERVAL_DEFAULT;
+        }
         for g in &mut self.file_groups {
             g.patterns = g
                 .patterns

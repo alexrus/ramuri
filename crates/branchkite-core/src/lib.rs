@@ -11,6 +11,7 @@ pub mod persist;
 pub mod providers;
 pub mod queries;
 pub mod registry;
+pub mod remote;
 pub mod repo_state;
 pub mod runtime;
 pub mod settings;
@@ -33,9 +34,10 @@ pub use queries::{
     check_name, worktree_files, FileStatus, LineCounts, NameCheck, WorktreeFile, WorktreeFiles,
 };
 pub use registry::{AddResult, Registry, RegistryError, RepoInfo, SkipReason, Skipped};
+pub use remote::{GitErrorKind, OpError};
 pub use repo_state::{
     base_override_changed, delete_repo_files, load_repo_state, repo_dir, update_repo_state,
-    RepoState,
+    FetchFailure, LastFetch, RepoState,
 };
 pub use runtime::{
     Core, CoreEvent, CoreOptions, ErrorKind as SnapshotErrorKind, EventSink, GenFailKind, GenPhase,
@@ -44,9 +46,10 @@ pub use runtime::{
     SnapshotStatus, StartError, Tuning, Versioned,
 };
 pub use settings::{
-    default_file_groups, load_settings, update_settings, CommitGenerator, FileGroup,
-    GeneratorModel, Settings, SettingsError, StagedPosition, Theme, UiSettings,
-    COLLAPSE_THRESHOLD_DEFAULT, COLLAPSE_THRESHOLD_MAX, COLLAPSE_THRESHOLD_MIN, SOURCE_GROUP,
+    default_file_groups, load_settings, update_settings, CommitGenerator, ExternalEditor,
+    FileGroup, GeneratorModel, PullMode, Settings, SettingsError, StagedPosition, Theme,
+    UiSettings, AUTO_FETCH_INTERVALS, AUTO_FETCH_INTERVAL_DEFAULT, COLLAPSE_THRESHOLD_DEFAULT,
+    COLLAPSE_THRESHOLD_MAX, COLLAPSE_THRESHOLD_MIN, SOURCE_GROUP,
 };
 pub use snapshot::{
     scan_repo, BaseInfo, BaseSource, Head, LocalBranch, Operation, RemoteBranch, RepoData,

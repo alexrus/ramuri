@@ -10,6 +10,7 @@ use time::OffsetDateTime;
 
 use crate::ids::RepoId;
 use crate::persist::{quarantine, read_json, write_json_atomic, LoadOutcome};
+use crate::remote::GitErrorKind;
 use crate::settings::{merge_patch, SettingsError};
 
 /// Directory (inside the persistence dir) holding one subdir per repo.
@@ -18,6 +19,32 @@ pub const REPOS_DIR: &str = "repos";
 pub const REPO_STATE_FILE: &str = "state.json";
 /// Newest repo-state schema this build understands.
 pub const REPO_STATE_SCHEMA: u32 = 1;
+
+/// Why the last fetch failed.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
+pub struct FetchFailure {
+    pub kind: GitErrorKind,
+    pub message: String,
+    pub stderr: String,
+}
+
+/// Outcome of the most recent fetch.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
+pub struct LastFetch {
+    #[serde(with = "time::serde::rfc3339")]
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
+    pub at: OffsetDateTime,
+    pub ok: bool,
+    /// True when started by the auto-fetch timer.
+    pub auto: bool,
+    pub error: Option<FetchFailure>,
+}
 
 /// Per-repo state. Later specs add their own fields.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -45,6 +72,10 @@ pub struct RepoState {
     pub grouping: bool,
     /// Folder groups the user collapsed.
     pub collapsed_folders: Vec<String>,
+    /// Whether the auto-fetch timer runs for this repo.
+    pub auto_fetch_enabled: bool,
+    /// Outcome of the most recent fetch, if any.
+    pub last_fetch: Option<LastFetch>,
 }
 
 impl Default for RepoState {
@@ -57,6 +88,8 @@ impl Default for RepoState {
             card_collapsed: false,
             grouping: true,
             collapsed_folders: Vec::new(),
+            auto_fetch_enabled: true,
+            last_fetch: None,
         }
     }
 }
