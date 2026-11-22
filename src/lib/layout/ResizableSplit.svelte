@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import ResizeHandle from "./ResizeHandle.svelte";
-  import { clampListWidth, type ListWidth } from "./listWidth.svelte";
+  import { clampListWidth, MIN_DETAILS_WIDTH, type ListWidth } from "./listWidth.svelte";
 
   // Two-column grid: `list` | `detail`, with a drag handle on the boundary.
   // Snippets render as direct grid items; the handle sits in an out-of-flow slot.
@@ -9,6 +9,7 @@
     width,
     label,
     open = true,
+    detailMin = MIN_DETAILS_WIDTH,
     testid,
     list,
     detail,
@@ -17,6 +18,8 @@
     label: string;
     /** false: `list` takes the whole row, no handle, `detail` not rendered. */
     open?: boolean;
+    /** Room `detail` always keeps; the list shrinks first. */
+    detailMin?: number;
     testid?: string;
     list: Snippet;
     detail?: Snippet;
@@ -41,8 +44,8 @@
   });
 
   // Display-time clamp only: a smaller container never overwrites the stored width.
-  const shown = $derived(clampListWidth(live ?? width.value, containerWidth, width.min));
-  const clampLive = (px: number) => clampListWidth(px, el?.clientWidth ?? 0, width.min);
+  const shown = $derived(clampListWidth(live ?? width.value, containerWidth, width.min, detailMin));
+  const clampLive = (px: number) => clampListWidth(px, el?.clientWidth ?? 0, width.min, detailMin);
 
   function end(px: number, changed: boolean) {
     // A click without movement must not store the (possibly container-clamped) display width.
@@ -76,7 +79,7 @@
 </div>
 
 <style>
-  .split { position: relative; display: grid; height: 100%; min-height: 0; }
+  .split { position: relative; display: grid; height: 100%; min-height: 0; min-width: 0; }
   .split.resizing { cursor: col-resize; user-select: none; }
   /* Zero-width marker on the column boundary; ResizeHandle centers itself on its right edge. */
   .slot { position: absolute; top: 0; bottom: 0; width: 0; }

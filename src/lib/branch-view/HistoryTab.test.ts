@@ -21,7 +21,7 @@ vi.mock("../stores/selection.svelte", () => ({ selection: { repos: [{ id: 1, nam
 
 import HistoryTab from "./HistoryTab.svelte";
 import { branchView, openBranch } from "../stores/branchView.svelte";
-import { historyListWidth } from "../layout/listWidth.svelte";
+import { historyDetailsWidth, historyListWidth } from "../layout/listWidth.svelte";
 
 const snapData: any = {
   head: { kind: "branch", name: "feat" },
@@ -68,6 +68,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   historyListWidth.value = 300;
+  historyDetailsWidth.value = 300;
 });
 
 describe("HistoryTab", () => {
@@ -257,6 +258,52 @@ describe("HistoryTab resizable split", () => {
     await waitFor(() => expect(screen.queryByRole("separator", { name: "Resize commit list" })).not.toBeNull());
   }
 
+  const inner = () => screen.getByTestId("history-detail-body") as HTMLElement;
+  const innerHandle = () => screen.getByRole("separator", { name: "Resize commit details" });
+
+  it("three_columns_when_open", async () => {
+    await openDetails();
+    expect(inner().style.gridTemplateColumns).toBe("300px 1fr");
+    const diff = screen.getByTestId("commit-diff");
+    expect(screen.getByTestId("commit-details").contains(diff)).toBe(false);
+    expect(inner().contains(diff)).toBe(true);
+  });
+
+  it("drag_resizes_middle", async () => {
+    await openDetails();
+    await fireEvent.pointerDown(innerHandle(), { clientX: 300, pointerId: 1 });
+    await fireEvent.pointerMove(innerHandle(), { clientX: 360, pointerId: 1 });
+    await fireEvent.pointerUp(innerHandle(), { clientX: 360, pointerId: 1 });
+    expect(historyDetailsWidth.value).toBe(360);
+    expect(inner().style.gridTemplateColumns).toBe("360px 1fr");
+  });
+
+  it("drag_clamps_middle_min_240", async () => {
+    await openDetails();
+    await fireEvent.pointerDown(innerHandle(), { clientX: 300, pointerId: 1 });
+    await fireEvent.pointerMove(innerHandle(), { clientX: 100, pointerId: 1 });
+    expect(inner().style.gridTemplateColumns).toBe("240px 1fr");
+  });
+
+  it("narrow_window_reserves_middle_and_diff", async () => {
+    await openDetails();
+    await resizeBody(900);
+    expect(body().style.gridTemplateColumns).toBe("300px 1fr");
+    await resizeBody(700);
+    expect(body().style.gridTemplateColumns).toBe("200px 1fr");
+    await resizeBody(800);
+    expect(body().style.gridTemplateColumns).toBe("240px 1fr");
+  });
+
+  it("middle_width_survives_close", async () => {
+    await openDetails();
+    historyDetailsWidth.value = 380;
+    await fireEvent.click(screen.getByRole("button", { name: "Close details" }));
+    expect(screen.queryByRole("separator", { name: "Resize commit details" })).toBeNull();
+    await fireEvent.click(screen.getByText("subject a1"));
+    await waitFor(() => expect(inner().style.gridTemplateColumns).toBe("380px 1fr"));
+  });
+
   it("history_list_default_300", async () => {
     await openDetails();
     expect(body().style.gridTemplateColumns).toBe("300px 1fr");
@@ -288,14 +335,15 @@ describe("HistoryTab resizable split", () => {
     Object.defineProperty(body(), "clientWidth", { configurable: true, value: 1000 });
     await fireEvent.pointerDown(handle(), { clientX: 300, pointerId: 1 });
     await fireEvent.pointerMove(handle(), { clientX: 1200, pointerId: 1 });
-    expect(body().style.gridTemplateColumns).toBe("680px 1fr");
+    // 1000 - (240 middle min + 320 diff min)
+    expect(body().style.gridTemplateColumns).toBe("440px 1fr");
   });
 
   it("window_shrink_reclamps_display_only", async () => {
     historyListWidth.value = 600;
     await openDetails();
-    await resizeBody(800);
-    expect(body().style.gridTemplateColumns).toBe("480px 1fr");
+    await resizeBody(1000);
+    expect(body().style.gridTemplateColumns).toBe("440px 1fr");
     expect(historyListWidth.value).toBe(600);
   });
 
@@ -303,11 +351,11 @@ describe("HistoryTab resizable split", () => {
     // e.g. sidebar drag: .history shrinks, window does not
     historyListWidth.value = 700;
     await openDetails();
-    await resizeBody(1040);
+    await resizeBody(1300);
     expect(body().style.gridTemplateColumns).toBe("700px 1fr");
-    await resizeBody(740);
-    expect(body().style.gridTemplateColumns).toBe("420px 1fr");
-    await resizeBody(1040);
+    await resizeBody(1000);
+    expect(body().style.gridTemplateColumns).toBe("440px 1fr");
+    await resizeBody(1300);
     expect(body().style.gridTemplateColumns).toBe("700px 1fr");
   });
 

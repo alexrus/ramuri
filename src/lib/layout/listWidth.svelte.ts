@@ -9,13 +9,16 @@ export interface ListWidth {
 }
 
 /** Clamps a list width; `containerWidth` 0 means unknown, so only `min` applies. `min` wins over the details room. */
-export function clampListWidth(px: number, containerWidth: number, min: number): number {
-  const max = containerWidth > 0 ? containerWidth - MIN_DETAILS_WIDTH : Infinity;
+export function clampListWidth(px: number, containerWidth: number, min: number, detailsMin: number = MIN_DETAILS_WIDTH): number {
+  const max = containerWidth > 0 ? containerWidth - detailsMin : Infinity;
   return Math.max(min, Math.min(max, px));
 }
 
 /** History tab: commit list next to commit details. */
 export const historyListWidth: ListWidth = $state({ value: 300, default: 300, min: 200 });
+
+/** History tab: commit details + file list next to the diff (middle column). */
+export const historyDetailsWidth: ListWidth = $state({ value: 300, default: 300, min: 240 });
 
 /** Changes tab: file lists + commit area next to the diff. min 270: picked by the user after trying 265-320 in the app; keeps the "Amend last commit" row on one line. */
 export const changesListWidth: ListWidth = $state({ value: 340, default: 340, min: 270 });

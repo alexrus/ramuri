@@ -2,10 +2,11 @@
   import type { Snippet } from "svelte";
   import VirtualList from "../diff/VirtualList.svelte";
   import ResizableSplit from "../layout/ResizableSplit.svelte";
-  import { historyListWidth } from "../layout/listWidth.svelte";
+  import { historyDetailsWidth, historyListWidth, MIN_DETAILS_WIDTH } from "../layout/listWidth.svelte";
   import type { RepoId } from "../generated/RepoId";
   import { branchView, loadMoreHistory, selectCommit } from "../stores/branchView.svelte";
   import CommitDetails from "./CommitDetails.svelte";
+  import CommitDiff from "./CommitDiff.svelte";
   import CommitRow from "./CommitRow.svelte";
   import { flattenHistory, groupTitle } from "./history";
 
@@ -38,7 +39,13 @@
 </script>
 
 
-<ResizableSplit width={historyListWidth} label="Resize commit list" {open} testid="history-body">
+<ResizableSplit
+  width={historyListWidth}
+  label="Resize commit list"
+  {open}
+  detailMin={historyDetailsWidth.min + MIN_DETAILS_WIDTH}
+  testid="history-body"
+>
   {#snippet list()}
     <div class="commits" class:open>
       {#if items.length === 0 && !branchView.loadingHistory}
@@ -70,7 +77,14 @@
     </div>
   {/snippet}
   {#snippet detail()}
-    <CommitDetails />
+    <ResizableSplit width={historyDetailsWidth} label="Resize commit details" testid="history-detail-body">
+      {#snippet list()}
+        <CommitDetails />
+      {/snippet}
+      {#snippet detail()}
+        <CommitDiff />
+      {/snippet}
+    </ResizableSplit>
   {/snippet}
 </ResizableSplit>
 
