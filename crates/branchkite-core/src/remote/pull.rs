@@ -5,11 +5,12 @@ use crate::settings::PullMode;
 use crate::snapshot::{Head, Operation, RepoData};
 use crate::stash::stash_push;
 
-use super::{run_op, OpError, OpKind, OpOpts};
+use super::{refuse_unmerged, run_op, OpError, OpKind, OpOpts};
 
 /// Pulls `branch` from its upstream.
 ///
-/// Refused (kind `Other`) during a merge / rebase and without an upstream.
+/// Refused (kind `Other`) during a merge / rebase, without an upstream and,
+/// for the active branch, while the index has unmerged entries.
 /// The active branch runs `git pull` in `mode` (optionally after stashing
 /// uncommitted changes, which are never re-applied). Any other branch is
 /// fast-forwarded with `git fetch <remote> <merge>:refs/heads/<branch>`;
@@ -29,6 +30,7 @@ pub async fn pull(
     };
     let active = matches!(&data.head, Head::Branch { name } if name == branch);
     if active {
+        refuse_unmerged(h).await?;
         if stash_first {
             stash_push(h, branch, "pull").await?;
         }

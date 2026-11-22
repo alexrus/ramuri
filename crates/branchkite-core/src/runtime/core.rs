@@ -829,15 +829,19 @@ impl Inner {
         Ok(next)
     }
 
-    /// Fetches the repo, then records `lastFetch` whatever the result (the
-    /// auto-fetch timer reuses this). The patch carries the whole object,
-    /// `error: null` included: a merge patch would otherwise keep a stale error.
+    /// Fetches the repo, then records `lastFetch` whatever the result, except
+    /// for a cancelled fetch (the auto-fetch timer reuses this). The patch
+    /// carries the whole object, `error: null` included: a merge patch would
+    /// otherwise keep a stale error.
     pub(crate) async fn fetch(self: &Arc<Self>, id: RepoId, auto: bool) -> Result<(), OpError> {
         let handle = lock(&self.repos).get(&id).map(|e| e.handle.clone());
         let Some(handle) = handle else {
             return Err(RunError::RepoRemoved.into());
         };
         let result = remote::fetch::fetch(&handle, auto).await;
+        if result.as_ref().is_err_and(|e| e.cancelled) {
+            return result;
+        }
         let last = LastFetch {
             at: self.clock.now(),
             ok: result.is_ok(),
@@ -850,8 +854,11 @@ impl Inner {
             }),
         };
         let patch = serde_json::json!({ "lastFetch": last });
-        // The repo may have been removed meanwhile; nothing to record then.
-        let _ = self.update_repo_state(id, patch);
+        match self.update_repo_state(id, patch) {
+            // The repo was removed meanwhile; nothing to record then.
+            Ok(_) | Err(RepoStateError::UnknownId(_)) => {}
+            Err(e) => eprintln!("could not record lastFetch for repo {id}: {e}"),
+        }
         result
     }
 

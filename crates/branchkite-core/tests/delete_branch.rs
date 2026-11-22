@@ -207,6 +207,27 @@ fn remote_failure_keeps_local_delete() {
 }
 
 #[test]
+fn remote_failure_with_unmerged_index_stays_network() {
+    let (_origin, local) = TestRepo::with_bare_origin();
+    pushed_branch(&local, 1);
+    // An unrelated merge stopped on conflicts in the work tree.
+    local.git(&["checkout", "-q", "-b", "side"]);
+    local.write("a.txt", "side\n");
+    local.commit("side");
+    local.git(&["checkout", "-q", "main"]);
+    local.write("a.txt", "main\n");
+    local.commit("main");
+    assert!(!local.git_may_fail(&["merge", "side"]));
+    let f = open(&local);
+    local.git(&["remote", "set-url", "origin", "https://127.0.0.1:9/x.git"]);
+    let res = f.core.delete_branch(f.id, "x", true).unwrap();
+    let err = res.remote_error.expect("remote delete should fail");
+    assert_eq!(err.kind, GitErrorKind::Network);
+    assert!(!ref_exists(&local, "refs/heads/x"));
+    f.shutdown();
+}
+
+#[test]
 fn delete_active_refused() {
     let (_origin, local) = TestRepo::with_bare_origin();
     local.git(&["checkout", "-q", "-b", "x"]);

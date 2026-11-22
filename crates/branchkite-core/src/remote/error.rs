@@ -40,6 +40,10 @@ pub struct OpError {
     pub stderr: String,
     /// Remote the operation targeted, when known.
     pub remote: Option<String>,
+    /// The git job was cancelled by the user (never sent to the frontend).
+    #[serde(skip)]
+    #[cfg_attr(feature = "ts", ts(skip))]
+    pub cancelled: bool,
 }
 
 impl OpError {
@@ -50,6 +54,7 @@ impl OpError {
             message: message.into(),
             stderr: String::new(),
             remote: None,
+            cancelled: false,
         }
     }
 }
@@ -61,6 +66,7 @@ impl From<RunError> for OpError {
             message: err.to_string(),
             stderr: String::new(),
             remote: None,
+            cancelled: false,
         }
     }
 }

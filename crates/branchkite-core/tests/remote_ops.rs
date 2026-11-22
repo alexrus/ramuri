@@ -3,12 +3,14 @@
 mod support;
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use branchkite_core::{
-    Core, CoreEvent, CoreOptions, GitErrorKind, OpError, RepoId, SnapshotStatus, Tuning,
+    Core, CoreEvent, CoreOptions, GitErrorKind, JobKind, JobPhase, OpError, RepoId, SnapshotStatus,
+    Tuning,
 };
 use support::sink::RecordingSink;
 use support::TestRepo;
@@ -191,6 +193,38 @@ fn fetch_success_clears_previous_error() {
     let last = f.core.get_repo_state(f.id).unwrap().last_fetch.unwrap();
     assert!(last.ok);
     assert_eq!(last.error, None);
+    f.shutdown();
+}
+
+#[test]
+fn cancelled_fetch_records_nothing() {
+    let (_origin, local, _other) = trio();
+    let scripts = tempfile::tempdir().unwrap();
+    let slow = scripts.path().join("slow-upload-pack");
+    fs::write(&slow, "#!/bin/sh\nsleep 30\nexec git-upload-pack \"$@\"\n").unwrap();
+    fs::set_permissions(&slow, fs::Permissions::from_mode(0o755)).unwrap();
+    local.git(&["config", "remote.origin.uploadpack", slow.to_str().unwrap()]);
+    let f = open(&local);
+    let start = f.sink.len();
+    let err = std::thread::scope(|s| {
+        let fetch = s.spawn(|| f.core.fetch_repo(f.id));
+        let started = f.sink.wait_for_after(
+            start,
+            |e| {
+                matches!(e, CoreEvent::GitJob(j)
+                    if j.kind == JobKind::Fetch && j.phase == JobPhase::Started)
+            },
+            WAIT,
+        );
+        let CoreEvent::GitJob(job) = started else {
+            unreachable!()
+        };
+        std::thread::sleep(Duration::from_millis(300));
+        f.core.cancel_git_job(f.id, job.job_id).unwrap();
+        fetch.join().unwrap().unwrap_err()
+    });
+    assert_eq!(err.message, "Cancelled");
+    assert_eq!(f.core.get_repo_state(f.id).unwrap().last_fetch, None);
     f.shutdown();
 }
 

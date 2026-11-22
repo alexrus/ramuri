@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use branchkite_core::{
-    Core, CoreEvent, CoreOptions, FileStatus, GitErrorKind, Operation, RepoId, SnapshotStatus,
-    Tuning,
+    Core, CoreEvent, CoreOptions, FileStatus, GitErrorKind, OpError, Operation, RepoId,
+    SnapshotStatus, Tuning,
 };
 use support::sink::RecordingSink;
 use support::TestRepo;
@@ -219,5 +219,57 @@ fn sha_mismatch_rejected() {
     let err = f.core.drop_stash(f.id, 5, &stale).unwrap_err();
     assert_eq!(err.message, "Stash list changed");
     assert_eq!(f.core.list_stashes(f.id).unwrap().value.stashes.len(), 1);
+    f.shutdown();
+}
+
+/// `(origin, repo, fixture)` right after a conflicting `stash apply`: `C`
+/// rows, no operation. `main` tracks `origin/main`; branch `side` exists.
+fn unmerged_without_operation() -> (TestRepo, TestRepo, Fixture) {
+    let (origin, repo) = TestRepo::with_bare_origin();
+    repo.git(&["branch", "side"]);
+    repo.write("a.txt", "stashed\n");
+    repo.git(&["stash", "push"]);
+    repo.write("a.txt", "committed\n");
+    repo.commit("diverge");
+    let f = open(&repo);
+    let s = f.core.list_stashes(f.id).unwrap().value.stashes.remove(0);
+    f.core.apply_stash(f.id, s.index, &s.sha).unwrap();
+    assert_eq!(f.operation(), Operation::None);
+    (origin, repo, f)
+}
+
+/// Fails with "Resolve the conflicts first" and starts no git job.
+fn assert_refused_unmerged(f: &Fixture, run: impl FnOnce() -> Result<(), OpError>) {
+    let start = f.sink.len();
+    let err = run().unwrap_err();
+    assert_eq!(err.kind, GitErrorKind::Other);
+    assert_eq!(err.message, "Resolve the conflicts first");
+    assert!(
+        !f.sink.events()[start..]
+            .iter()
+            .any(|e| matches!(e, CoreEvent::GitJob(_))),
+        "a git job started"
+    );
+}
+
+#[test]
+fn merge_refused_with_unmerged_index() {
+    let (_origin, _repo, f) = unmerged_without_operation();
+    assert_refused_unmerged(&f, || f.core.merge_into_active(f.id, "side", false));
+    f.shutdown();
+}
+
+#[test]
+fn active_pull_refused_with_unmerged_index() {
+    let (_origin, _repo, f) = unmerged_without_operation();
+    assert_refused_unmerged(&f, || f.core.pull_branch(f.id, "main", false));
+    f.shutdown();
+}
+
+#[test]
+fn apply_refused_with_unmerged_index() {
+    let (_origin, _repo, f) = unmerged_without_operation();
+    let s = f.core.list_stashes(f.id).unwrap().value.stashes.remove(0);
+    assert_refused_unmerged(&f, || f.core.apply_stash(f.id, s.index, &s.sha));
     f.shutdown();
 }

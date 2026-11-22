@@ -12,6 +12,9 @@
 //! Active fetches at once), on wake (timers do not fire while the machine
 //! sleeps) and whenever one of its fetches finishes. The host records
 //! `last_fetch` for failures too, so a failing repo waits a full interval.
+//! The task also remembers its own last attempt per repo and counts from
+//! the later of the two, so a repo whose `last_fetch` could not be
+//! persisted does not loop.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Weak};
@@ -168,18 +171,30 @@ async fn run(
     mut activity: broadcast::Receiver<RepoActivityEntry>,
     mut wake: broadcast::Receiver<()>,
 ) {
-    // Dropped with this future on `stop`: aborts the running fetches.
-    let mut fetches: JoinSet<()> = JoinSet::new();
+    // Dropped with this future on `stop`: aborts the running fetches. Each
+    // yields the time it finished.
+    let mut fetches: JoinSet<OffsetDateTime> = JoinSet::new();
     let mut running: HashMap<tokio::task::Id, RepoId> = HashMap::new();
+    // Last attempt per repo (spawned or finished), whatever `last_at` says.
+    let mut attempted: HashMap<RepoId, OffsetDateTime> = HashMap::new();
     let (mut activity_open, mut wake_open) = (true, true);
     let mut next_tick = clock.now() + AUTO_FETCH_TICK;
     loop {
         let free = AUTO_FETCH_MAX_CONCURRENT.saturating_sub(running.len());
         if free > 0 {
             let ids: HashSet<RepoId> = running.values().copied().collect();
-            let picked = pick(&host.inputs(), host.interval_min(), clock.now(), &ids, free);
-            for id in picked {
-                let handle = fetches.spawn(host.fetch(id));
+            let mut inputs = host.inputs();
+            for i in &mut inputs {
+                i.last_at = i.last_at.max(attempted.get(&i.id).copied());
+            }
+            let now = clock.now();
+            for id in pick(&inputs, host.interval_min(), now, &ids, free) {
+                attempted.insert(id, now);
+                let (fetch, clock) = (host.fetch(id), clock.clone());
+                let handle = fetches.spawn(async move {
+                    fetch.await;
+                    clock.now()
+                });
                 running.insert(handle.id(), id);
             }
         }
@@ -195,11 +210,13 @@ async fn run(
                 next_tick = clock.now() + AUTO_FETCH_TICK;
             }
             Some(done) = fetches.join_next_with_id(), if !fetches.is_empty() => {
-                let task = match done {
-                    Ok((task, ())) => task,
-                    Err(err) => err.id(),
+                let (task, at) = match done {
+                    Ok((task, at)) => (task, at),
+                    Err(err) => (err.id(), clock.now()),
                 };
-                running.remove(&task);
+                if let Some(id) = running.remove(&task) {
+                    attempted.insert(id, at);
+                }
             }
         }
     }

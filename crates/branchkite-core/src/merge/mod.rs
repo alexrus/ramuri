@@ -7,7 +7,7 @@ pub mod info;
 pub use conflict::{conflict_file, parse_conflict, ConflictFile, ConflictLine, ConflictRegion};
 pub use info::{operation_info, OperationInfo};
 
-use crate::remote::{run_op, OpError, OpKind, OpOpts};
+use crate::remote::{refuse_unmerged, run_op, OpError, OpKind, OpOpts};
 use crate::runtime::RepoHandle;
 use crate::snapshot::{Head, Operation, RepoData};
 use crate::stash::stash_push;
@@ -15,7 +15,8 @@ use crate::stash::stash_push;
 /// Merges `branch` into the active branch (`git merge --no-edit`, so
 /// `merge.ff` is honored), optionally stashing uncommitted changes first.
 ///
-/// Refused (kind `Other`) during another operation and for the active branch.
+/// Refused (kind `Other`) during another operation, for the active branch
+/// and while the index has unmerged entries.
 pub async fn merge(
     h: &RepoHandle,
     data: &RepoData,
@@ -31,6 +32,7 @@ pub async fn merge(
     if active == branch {
         return Err(OpError::other("Cannot merge a branch into itself"));
     }
+    refuse_unmerged(h).await?;
     if stash_first {
         stash_push(h, active, "merge").await?;
     }

@@ -123,6 +123,7 @@ fn op_error_wire_shape() {
         message: "m".into(),
         stderr: "s".into(),
         remote: None,
+        cancelled: false,
     };
     assert_eq!(
         serde_json::to_value(&e).unwrap(),

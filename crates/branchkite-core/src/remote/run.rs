@@ -62,6 +62,7 @@ fn other(message: &str, remote: &Option<String>) -> OpError {
         message: message.to_string(),
         stderr: String::new(),
         remote: remote.clone(),
+        cancelled: false,
     }
 }
 
@@ -77,7 +78,10 @@ pub async fn run_op(
     let (_, done) = h.run_git(args, run_opts(&o, op));
     let out = done.await.map_err(OpError::from)?;
     if out.cancelled {
-        return Err(other("Cancelled", &o.remote));
+        return Err(OpError {
+            cancelled: true,
+            ..other("Cancelled", &o.remote)
+        });
     }
     if out.timed_out {
         return Err(other("Timed out", &o.remote));
@@ -106,6 +110,7 @@ pub async fn run_op(
         message,
         stderr,
         remote: o.remote,
+        cancelled: false,
     })
 }
 
@@ -115,6 +120,16 @@ fn exit_message(exit_code: Option<i32>) -> String {
         Some(code) => format!("git exited with code {code}"),
         None => "git was terminated".to_string(),
     }
+}
+
+/// Refuses (kind `Other`) when the index has unmerged entries, e.g. after
+/// a conflicting `stash apply` with no operation in progress: git would
+/// fail, and the failure would read as a fresh `Conflicts`.
+pub(crate) async fn refuse_unmerged(h: &RepoHandle) -> Result<(), OpError> {
+    if h.query(has_unmerged).await?.value {
+        return Err(OpError::other("Resolve the conflicts first"));
+    }
+    Ok(())
 }
 
 /// True when the index has unmerged entries.

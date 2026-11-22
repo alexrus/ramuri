@@ -42,11 +42,13 @@ struct HostState {
     releases: Mutex<Vec<oneshot::Sender<()>>>,
     in_flight: AtomicUsize,
     high_water: AtomicUsize,
+    /// Completing calls leave `last_at` alone (persisting it failed).
+    no_record: AtomicBool,
 }
 
 /// Records `fetch` calls. A call completes when released (or at once with
 /// `auto_release`), then sets the repo's `last_at` to `clock.now()`, like
-/// `Inner::fetch` does for success and failure alike.
+/// `Inner::fetch` does for success and failure alike (unless `no_record`).
 struct FakeHost {
     clock: Arc<FakeClock>,
     interval: AtomicU32,
@@ -106,8 +108,9 @@ impl AutoFetchHost for FakeHost {
                 let _ = rx.await;
             }
             let at = clock.now();
+            let record = !state.no_record.load(Ordering::SeqCst);
             for i in state.inputs.lock().unwrap().iter_mut() {
-                if i.id == id {
+                if i.id == id && record {
                     i.last_at = Some(at);
                 }
             }
@@ -326,19 +329,49 @@ async fn wake_fetches_each_due_once() {
     assert_eq!(r.host.calls().len(), 10);
 }
 
+/// Waits a full interval after `start`: no new call for 9 ticks, one more
+/// on the 10th.
+async fn assert_waits_full_interval(r: &Rig) {
+    let before = r.host.calls().len();
+    for _ in 0..9 {
+        r.clock.advance(AUTO_FETCH_TICK);
+        settle().await;
+    }
+    assert_eq!(
+        r.host.calls().len(),
+        before,
+        "retried before a full interval"
+    );
+    r.clock.advance(AUTO_FETCH_TICK);
+    settle().await;
+    assert_eq!(r.host.calls().len(), before + 1);
+}
+
 #[tokio::test]
 async fn failure_waits_full_interval() {
     // The host records the failed attempt's time, as `Inner::fetch` does.
     let r = rig(vec![input(1, None)], 5, true).await;
     assert_eq!(r.host.calls(), vec![RepoId(1)]);
-    for _ in 0..9 {
-        r.clock.advance(AUTO_FETCH_TICK);
-        settle().await;
-    }
-    assert_eq!(r.host.calls().len(), 1, "retried before a full interval");
-    r.clock.advance(AUTO_FETCH_TICK);
+    assert_waits_full_interval(&r).await;
+}
+
+#[tokio::test]
+async fn unrecorded_attempt_waits_full_interval() {
+    // Persisting `lastFetch` failed: `last_at` never moves, yet the service
+    // remembers its own attempt and does not loop.
+    let r = rig(vec![input(1, None)], 5, false).await;
+    r.host.state.no_record.store(true, Ordering::SeqCst);
+    assert_eq!(r.host.calls(), vec![RepoId(1)]);
+    // The attempt ends a minute later; the interval counts from its end.
+    r.clock.advance(mins(1));
+    assert_eq!(r.host.release_all(), 1);
     settle().await;
-    assert_eq!(r.host.calls().len(), 2);
+    assert_eq!(
+        r.host.calls().len(),
+        1,
+        "fetched again right after finishing"
+    );
+    assert_waits_full_interval(&r).await;
 }
 
 #[tokio::test]

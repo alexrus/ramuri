@@ -11,4 +11,5 @@ pub mod run;
 
 pub use classify::{classify, fetch_failed_remote, message_for};
 pub use error::{GitErrorKind, OpError};
+pub(crate) use run::refuse_unmerged;
 pub use run::{run_op, OpKind, OpOpts};

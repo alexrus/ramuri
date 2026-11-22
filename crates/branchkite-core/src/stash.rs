@@ -4,7 +4,7 @@ use std::io;
 
 use serde::{Deserialize, Serialize};
 
-use crate::remote::{run_op, GitErrorKind, OpError, OpKind, OpOpts};
+use crate::remote::{refuse_unmerged, run_op, GitErrorKind, OpError, OpKind, OpOpts};
 use crate::runtime::{QueryCtx, RepoHandle};
 
 /// One entry of `git stash list`.
@@ -113,8 +113,10 @@ fn file_count(ctx: &QueryCtx, index: u32) -> io::Result<u32> {
 
 /// `git stash apply stash@{index}` after checking it is still `sha`. The
 /// stash stays in the list. Conflicts return `Ok`: the `C` rows show them.
+/// Refused (kind `Other`) while the index already has unmerged entries.
 pub async fn apply(h: &RepoHandle, index: u32, sha: &str) -> Result<(), OpError> {
     check_sha(h, index, sha).await?;
+    refuse_unmerged(h).await?;
     let res = run_op(
         h,
         OpKind::Other,

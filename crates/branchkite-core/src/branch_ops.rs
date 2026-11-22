@@ -343,9 +343,11 @@ pub async fn delete_branch(
     .await?;
     let mut result = DeleteResult { remote_error: None };
     if also_remote {
+        // `Push`: an unrelated unmerged index must not turn a network or
+        // auth failure into `Conflicts`.
         result.remote_error = run_op(
             h,
-            OpKind::Other,
+            OpKind::Push,
             vec![
                 "push".into(),
                 "--progress".into(),
