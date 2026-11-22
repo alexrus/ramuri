@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { untrack } from "svelte";
+  import { errText } from "../merge/conflict";
   import BranchView from "../branch-view/BranchView.svelte";
   import { getOperationInfo, getRemoteNames } from "../ipc";
   import ConflictBanner from "../merge/ConflictBanner.svelte";
@@ -38,22 +40,32 @@
   $effect(() => onSnapshotsChanged(() => tick++));
   let loaded = $state<{ repoId: RepoId; info: OperationInfo } | null>(null);
   let opGen = 0;
-  // While an operation runs, reload its info on every new snapshot (a rebase can stop again).
-  $effect(() => {
+  let infoError = $state<string | null>(null);
+  function loadInfo() {
     const id = repoId;
-    void tick;
     const mine = ++opGen;
     if (opKind === "none") {
       loaded = null;
+      infoError = null;
       return;
     }
     getOperationInfo(id)
       .then((i) => {
-        if (mine === opGen) loaded = { repoId: id, info: i };
+        if (mine !== opGen) return;
+        loaded = { repoId: id, info: i };
+        infoError = null;
       })
-      .catch(() => {
-        if (mine === opGen) loaded = null;
+      // Keep the last good info (the derived `info` drops it if repo or kind changed).
+      .catch((e) => {
+        if (mine === opGen) infoError = errText(e);
       });
+  }
+  // While an operation runs, reload its info on every new snapshot (a rebase can stop again).
+  $effect(() => {
+    void repoId;
+    void tick;
+    void opKind;
+    untrack(loadInfo);
   });
   const info = $derived(loaded && loaded.repoId === repoId && loaded.info.kind.kind === opKind ? loaded.info : null);
   const hasOverride = $derived(opKind === "merge" || opKind === "rebase");
@@ -70,6 +82,12 @@
       {/snippet}
       {#snippet changesBanner()}
         {#if info}<ConflictBanner {repoId} {info} active={name} />{/if}
+        {#if infoError && opKind !== "none"}
+          <div class="info-err" role="alert">
+            <span>Couldn't read the {opKind === "cherryPick" ? "cherry-pick" : opKind} state: {infoError}</span>
+            <button class="btn sm" onclick={loadInfo}>Retry</button>
+          </div>
+        {/if}
       {/snippet}
       {#snippet conflictRowActions(file)}
         <OpenInEditor {repoId} path={file.path} />
@@ -95,6 +113,8 @@
 <style>
   .panel { display: flex; flex-direction: column; height: 100%; min-width: 0; }
   .view { flex: 1; min-height: 0; }
+  .info-err { display: flex; align-items: center; gap: 8px; padding: 5px 10px; font-size: 11.5px; color: var(--red); border-bottom: 1px solid var(--border); }
+  .info-err span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .btn { font: inherit; font-size: 11.5px; padding: 2px 9px; border-radius: 6px; border: 1px solid var(--border-strong); background: var(--card); color: var(--text); cursor: pointer; }
   .btn:hover:not(:disabled) { background: var(--card-hover); }
   .btn:disabled { opacity: 0.5; cursor: default; }

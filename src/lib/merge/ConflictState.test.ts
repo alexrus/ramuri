@@ -262,4 +262,52 @@ describe("conflict state", () => {
     expect(await screen.findByText("Rebasing main onto origin/main · 3 conflicted files")).toBeTruthy();
     expect(ipc.getOperationInfo.mock.calls.length).toBeGreaterThan(calls);
   });
+
+  it("info_failure_keeps_last_info_and_offers_retry", async () => {
+    setSnap(data("merge"));
+    setFiles([cf("c.txt")]);
+    mount();
+    expect(await screen.findByText("Merging feature into main · 2 conflicted files")).toBeTruthy();
+    ipc.getOperationInfo.mockRejectedValue("boom");
+    setSnap(data("merge"));
+    fire();
+    expect(await screen.findByText("Couldn't read the merge state: boom")).toBeTruthy();
+    expect(screen.getByText("Merging feature into main · 2 conflicted files")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Abort merge" })).toBeTruthy();
+    ipc.getOperationInfo.mockResolvedValue(info({ conflicted: 1 }));
+    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Merging feature into main · 1 conflicted file")).toBeTruthy();
+    expect(screen.queryByText(/Couldn't read the merge state/)).toBeNull();
+  });
+
+  it("info_failure_without_previous_info_shows_error_and_retry", async () => {
+    setSnap(data("merge"));
+    ipc.getOperationInfo.mockRejectedValueOnce({ kind: "other", message: "git broke", stderr: "", remote: null });
+    mount();
+    expect(await screen.findByText("Couldn't read the merge state: git broke")).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Merging feature into main · 2 conflicted files")).toBeTruthy();
+  });
+
+  it("continue_rebase_error_shown_inline", async () => {
+    setSnap(data("rebase"));
+    ipc.getOperationInfo.mockResolvedValue(
+      info({ kind: { kind: "rebase" }, branch: "main", ontoName: "origin/main", conflicted: 0, mergeMessage: null }),
+    );
+    ipc.continueRebase.mockRejectedValue({ kind: "other", message: "rebase failed", stderr: "", remote: null });
+    mount();
+    const btn = await screen.findByRole("button", { name: "Continue rebase" });
+    await waitFor(() => expect((btn as HTMLButtonElement).disabled).toBe(false));
+    await fireEvent.click(btn);
+    expect(await screen.findByText("rebase failed")).toBeTruthy();
+  });
+
+  it("abort_error_shown_inline", async () => {
+    setSnap(data("merge"));
+    ipc.abortOperation.mockRejectedValue({ kind: "other", message: "abort failed", stderr: "", remote: null });
+    mount();
+    await fireEvent.click(await screen.findByRole("button", { name: "Abort merge" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Abort" }));
+    expect(await screen.findByText("abort failed")).toBeTruthy();
+  });
 });
