@@ -90,4 +90,63 @@ describe("DeleteBranchDialog", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(p.onClose).toHaveBeenCalled();
   });
+
+  it("toggle_shows_checking_until_new_impact_lands", async () => {
+    let resolveSecond!: (v: unknown) => void;
+    getDeleteImpact
+      .mockResolvedValueOnce(impact({ lostCommits: 0 }))
+      .mockReturnValueOnce(new Promise((r) => (resolveSecond = r)));
+    render(DeleteBranchDialog, props());
+    await screen.findByText("Its commits stay on origin/feat/x.");
+    await fireEvent.click(screen.getByLabelText("Also delete origin/feat/x"));
+    const del = screen.getByRole("button", { name: "Delete branch" }) as HTMLButtonElement;
+    expect(screen.getByText("Checking…")).toBeTruthy();
+    expect(screen.queryByText("Its commits stay on origin/feat/x.")).toBeNull();
+    expect(del.disabled).toBe(true);
+    expect(screen.getByLabelText("Also delete origin/feat/x")).toBeTruthy();
+    resolveSecond(impact({ lostCommits: 2 }));
+    expect(
+      await screen.findByText("It has 2 commits that are not in main and not pushed. Deleting it loses them."),
+    ).toBeTruthy();
+    expect(screen.queryByText("Checking…")).toBeNull();
+    expect(del.disabled).toBe(false);
+  });
+
+  it("stale_impact_resolving_late_is_ignored", async () => {
+    let resolveOn!: (v: unknown) => void;
+    let resolveOff!: (v: unknown) => void;
+    getDeleteImpact
+      .mockResolvedValueOnce(impact({ lostCommits: 0 }))
+      .mockReturnValueOnce(new Promise((r) => (resolveOn = r)))
+      .mockReturnValueOnce(new Promise((r) => (resolveOff = r)));
+    render(DeleteBranchDialog, props());
+    await screen.findByText("Its commits stay on origin/feat/x.");
+    const box = screen.getByLabelText("Also delete origin/feat/x");
+    await fireEvent.click(box);
+    await fireEvent.click(box);
+    expect(getDeleteImpact).toHaveBeenCalledTimes(3);
+    resolveOff(impact({ lostCommits: 1 }));
+    expect(
+      await screen.findByText("It has 1 commit that is not in main and not pushed. Deleting it loses it."),
+    ).toBeTruthy();
+    resolveOn(impact({ lostCommits: 5 }));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.queryByText(/It has 5 commits/)).toBeNull();
+    expect(screen.getByText("It has 1 commit that is not in main and not pushed. Deleting it loses it.")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Delete branch" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("escape_ignored_while_deleting", async () => {
+    getDeleteImpact.mockResolvedValue(impact());
+    let finish!: (v: unknown) => void;
+    deleteBranch.mockReturnValue(new Promise((r) => (finish = r)));
+    const p = props();
+    render(DeleteBranchDialog, p);
+    await screen.findByLabelText("Also delete origin/feat/x");
+    await fireEvent.click(screen.getByRole("button", { name: "Delete branch" }));
+    await fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(p.onClose).not.toHaveBeenCalled();
+    finish({ remoteError: null });
+    await waitFor(() => expect(p.onClose).toHaveBeenCalledTimes(1));
+  });
 });

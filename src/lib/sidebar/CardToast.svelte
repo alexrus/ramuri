@@ -1,31 +1,57 @@
 <script lang="ts">
   import type { RepoId } from "../generated/RepoId";
+  import OpErrorAction from "../remote/OpErrorAction.svelte";
   import { remoteOps } from "../remote/remoteOps.svelte";
 
   let { repoId }: { repoId: RepoId } = $props();
 
-  const entry = $derived(remoteOps.error(`card:${repoId}`, repoId));
-
-  // Auto-hides after 6 s; a new failure restarts the timer.
+  const scope = $derived(`card:${repoId}` as const);
+  const entry = $derived(remoteOps.error(scope, repoId));
+  let details = $state(false);
+  // Hovered or focused: the reader is on it, hold the auto-hide.
+  let hovered = $state(false);
+  let focused = $state(false);
+  // Details was opened: the toast stays until dismissed.
+  let pinned = $state(false);
   $effect(() => {
-    if (!entry) return;
-    const t = setTimeout(() => remoteOps.dismiss(`card:${repoId}`, repoId), 6000);
+    void entry;
+    details = false;
+    pinned = false;
+  });
+
+  // Auto-hides after 6 s; a new failure (or leaving it) restarts the timer.
+  $effect(() => {
+    if (!entry || pinned || hovered || focused) return;
+    const t = setTimeout(() => remoteOps.dismiss(scope, repoId), 6000);
     return () => clearTimeout(t);
   });
+
+  const toggleDetails = () => {
+    details = !details;
+    pinned = true;
+  };
 </script>
 
 {#if entry}
-  <div class="toast" role="alert">
-    <span class="msg">{entry.error.message}</span>
-    <button class="x" aria-label="Dismiss" title="Dismiss" onclick={() => remoteOps.dismiss(`card:${repoId}`, repoId)}>&times;</button>
+  <div
+    class="toast"
+    role="alert"
+    onmouseenter={() => (hovered = true)}
+    onmouseleave={() => (hovered = false)}
+    onfocusin={() => (focused = true)}
+    onfocusout={() => (focused = false)}
+  >
+    <div class="row">
+      <span class="msg">{entry.error.message}</span>
+      <OpErrorAction {scope} {repoId} error={entry.error} onDetails={toggleDetails} />
+      <button class="x" aria-label="Dismiss" title="Dismiss" onclick={() => remoteOps.dismiss(scope, repoId)}>&times;</button>
+    </div>
+    {#if details}<pre>{entry.error.stderr}</pre>{/if}
   </div>
 {/if}
 
 <style>
   .toast {
-    display: flex;
-    align-items: flex-start;
-    gap: 8px;
     margin: 6px 2px 0;
     padding: 6px 8px;
     border-radius: 6px;
@@ -34,6 +60,19 @@
     color: var(--text);
     font-size: 12px;
     cursor: default;
+  }
+  .row {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  pre {
+    margin: 6px 0 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-family: ui-monospace, monospace;
+    font-size: 11px;
+    user-select: text;
   }
   .msg {
     flex: 1;

@@ -289,6 +289,18 @@ describe("conflict state", () => {
     expect(await screen.findByText("Merging feature into main · 2 conflicted files")).toBeTruthy();
   });
 
+  it("info_error_cleared_on_repo_change", async () => {
+    setSnap(data("merge"));
+    h.snaps[2] = { repoId: 2, version: ++version, data: data("merge") };
+    ipc.getOperationInfo.mockRejectedValueOnce({ kind: "other", message: "git broke", stderr: "", remote: null });
+    const { rerender } = mount();
+    expect(await screen.findByText("Couldn't read the merge state: git broke")).toBeTruthy();
+    // Repo 2's info never lands: repo 1's error must not linger.
+    ipc.getOperationInfo.mockReturnValue(new Promise(() => {}));
+    await rerender({ repoId: 2, name: "main" });
+    expect(screen.queryByText("Couldn't read the merge state: git broke")).toBeNull();
+  });
+
   it("continue_rebase_error_shown_inline", async () => {
     setSnap(data("rebase"));
     ipc.getOperationInfo.mockResolvedValue(
@@ -300,6 +312,22 @@ describe("conflict state", () => {
     await waitFor(() => expect((btn as HTMLButtonElement).disabled).toBe(false));
     await fireEvent.click(btn);
     expect(await screen.findByText("rebase failed")).toBeTruthy();
+  });
+
+  it("continue_rebase_stopping_again_shows_no_error", async () => {
+    setSnap(data("rebase"));
+    ipc.getOperationInfo.mockResolvedValue(
+      info({ kind: { kind: "rebase" }, branch: "main", ontoName: "origin/main", conflicted: 0, mergeMessage: null }),
+    );
+    ipc.continueRebase.mockRejectedValue({ kind: "conflicts", message: "Conflicts", stderr: "CONFLICT (content)", remote: null });
+    mount();
+    const btn = await screen.findByRole("button", { name: "Continue rebase" });
+    await waitFor(() => expect((btn as HTMLButtonElement).disabled).toBe(false));
+    await fireEvent.click(btn);
+    await waitFor(() => expect((btn as HTMLButtonElement).disabled).toBe(false));
+    expect(ipc.continueRebase).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("Conflicts")).toBeNull();
+    expect(screen.queryByText(/CONFLICT/)).toBeNull();
   });
 
   it("abort_error_shown_inline", async () => {

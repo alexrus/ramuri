@@ -42,4 +42,11 @@ describe("remoteButtons", () => {
     expect(b.pull).toEqual({ disabled: true, tooltip: "A merge or rebase is in progress" });
     expect(b.push.disabled).toBe(false);
   });
+
+  it("not_on_a_branch_disables_both", () => {
+    // Detached HEAD, or "HEAD" during a rebase: no local branch of that name.
+    const b = remoteButtons(data(), "HEAD", ["origin"]);
+    expect(b.pull).toEqual({ disabled: true, tooltip: "Not on a branch" });
+    expect(b.push).toEqual({ disabled: true, tooltip: "Not on a branch", label: "Push" });
+  });
 });

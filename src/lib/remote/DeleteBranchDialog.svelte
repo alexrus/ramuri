@@ -11,8 +11,13 @@
     onClose,
   }: { repoId: RepoId; branch: string; base: string | null; onClose: () => void } = $props();
 
-  let impact = $state<DeleteImpact | null>(null);
+  // The newest answer and the `alsoRemote` it was asked for. Kept (not
+  // nulled) while a re-query runs, so the checkbox stays visible.
+  let result = $state<{ also: boolean; impact: DeleteImpact } | null>(null);
   let alsoRemote = $state(false);
+  const impact = $derived(result?.impact ?? null);
+  // The answer for the current `alsoRemote` has not landed yet.
+  const checking = $derived(result !== null && result.also !== alsoRemote);
   let busy = $state(false);
   let error = $state<string | null>(null);
   let remoteError = $state<string | null>(null);
@@ -24,7 +29,7 @@
     const mine = ++seq;
     getDeleteImpact(repoId, branch, also)
       .then((i) => {
-        if (mine === seq) impact = i;
+        if (mine === seq) result = { also, impact: i };
       })
       .catch((e) => {
         if (mine === seq) error = (e as OpError)?.message ?? String(e);
@@ -53,7 +58,7 @@
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="scrim" data-no-drag onkeydown={(e) => e.key === "Escape" && onClose()}>
+<div class="scrim" data-no-drag onkeydown={(e) => e.key === "Escape" && !busy && onClose()}>
   <div class="dialog" role="dialog" aria-modal="true" aria-label={`Delete branch ${branch}?`}>
     <h3>Delete branch {branch}?</h3>
     {#if remoteError}
@@ -63,7 +68,9 @@
       </div>
     {:else}
       {#if impact}
-        {#if impact.lostCommits > 0}
+        {#if checking}
+          <p class="sub">Checking…</p>
+        {:else if impact.lostCommits > 0}
           <p class="sub">
             It has {impact.lostCommits} {impact.lostCommits === 1 ? "commit" : "commits"} that {impact.lostCommits === 1 ? "is" : "are"} not in {base ?? "the base branch"} and not pushed. Deleting it loses {impact.lostCommits === 1 ? "it" : "them"}.
           </p>
@@ -80,7 +87,7 @@
       {#if error}<p class="err" role="alert">{error}</p>{/if}
       <div class="actions">
         <button class="btn" onclick={onClose} disabled={busy}>Cancel</button>
-        <button class="btn danger" bind:this={confirmBtn} onclick={confirm} disabled={busy || !impact}>Delete branch</button>
+        <button class="btn danger" bind:this={confirmBtn} onclick={confirm} disabled={busy || !impact || checking}>Delete branch</button>
       </div>
     {/if}
   </div>

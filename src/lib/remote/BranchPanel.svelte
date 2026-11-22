@@ -41,9 +41,15 @@
   let loaded = $state<{ repoId: RepoId; info: OperationInfo } | null>(null);
   let opGen = 0;
   let infoError = $state<string | null>(null);
+  let infoRepo: RepoId | null = null;
   function loadInfo() {
     const id = repoId;
     const mine = ++opGen;
+    // Another repo: its error is not this one's (same repo keeps it until the reload lands).
+    if (id !== infoRepo) {
+      infoRepo = id;
+      infoError = null;
+    }
     if (opKind === "none") {
       loaded = null;
       infoError = null;

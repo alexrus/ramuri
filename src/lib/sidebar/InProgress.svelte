@@ -19,6 +19,7 @@
     onBranchMenu,
     onPush,
     onPull,
+    pullDisabled = null,
     onMore,
   }: {
     repoId: RepoId;
@@ -34,6 +35,7 @@
     onBranchMenu?: (name: string, e: MouseEvent) => void;
     onPush?: (name: string) => void;
     onPull?: (name: string) => void;
+    pullDisabled?: string | null;
     onMore: () => void;
   } = $props();
 
@@ -83,6 +85,7 @@
         onContextMenu={(e) => onBranchMenu?.(row.branch.name, e)}
         onPush={onPush && (() => onPush(row.branch.name))}
         onPull={onPull && (() => onPull(row.branch.name))}
+        {pullDisabled}
       />
     {/if}
   {/each}

@@ -7,7 +7,13 @@ export function remoteButtons(
   branch: string,
   remotes: string[],
 ): { pull: Avail; push: Avail & { label: string } } {
-  const upstream = data.localBranches.find((b) => b.name === branch)?.upstream ?? null;
+  const local = data.localBranches.find((b) => b.name === branch);
+  // Detached HEAD (or "HEAD" during a rebase): nothing to pull into or push.
+  if (!local) {
+    const off: Avail = { disabled: true, tooltip: "Not on a branch" };
+    return { pull: off, push: { ...off, label: "Push" } };
+  }
+  const upstream = local.upstream ?? null;
 
   let pull: Avail = { disabled: false, tooltip: null };
   if (!upstream) pull = { disabled: true, tooltip: "No upstream" };

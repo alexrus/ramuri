@@ -99,6 +99,8 @@
   const stale = $derived(repoStates.get(repo.id)?.lastFetch?.ok === false);
   const push = (name: string) => void remoteOps.push(repo.id, name, scope);
   const pull = (name: string) => void remoteOps.pull(repo.id, name, scope);
+  // Pull is refused during a merge or rebase (spec: Pull disabled).
+  const pullDisabled = $derived((data?.operation.kind ?? "none") !== "none" ? "A merge or rebase is in progress" : null);
   const pickMenu = (name: string, id: MenuItem["id"]) => {
     if (id === "switch") openSwitch(name);
     else if (id === "newBranch") {
@@ -156,6 +158,7 @@
         onContextMenu={(e) => openMenu(rows.base!.name, e)}
         onPush={() => push(rows.base!.name)}
         onPull={() => pull(rows.base!.name)}
+        {pullDisabled}
       />
     {/if}
     <BranchRow
@@ -173,6 +176,7 @@
       onContextMenu={(e) => openMenu(rows.active.selectName, e)}
       onPush={() => push(rows.active.selectName)}
       onPull={() => pull(rows.active.selectName)}
+      {pullDisabled}
       {stale}
     >
       {#snippet trailing()}
@@ -223,6 +227,7 @@
           onBranchMenu={openMenu}
           onPush={push}
           onPull={pull}
+          {pullDisabled}
           onMore={() => (expanded = true)}
         />
       {/if}

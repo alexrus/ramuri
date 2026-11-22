@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { OpError } from "../generated/OpError";
   import type { OperationInfo } from "../generated/OperationInfo";
   import type { RepoId } from "../generated/RepoId";
   import { continueRebase } from "../ipc";
@@ -15,7 +16,8 @@
     try {
       await continueRebase(repoId);
     } catch (e) {
-      error = errText(e);
+      // Stopping again on the next commit: the banner refreshes, no error.
+      if ((e as OpError | null)?.kind !== "conflicts") error = errText(e);
     } finally {
       busy = false;
     }

@@ -29,6 +29,7 @@
     onContextMenu,
     onPush,
     onPull,
+    pullDisabled = null,
     stale = false,
     trailing,
   }: {
@@ -54,6 +55,8 @@
     onPush?: () => void;
     /** When set, the ↓ counter is a button. */
     onPull?: () => void;
+    /** When set, the ↓ button is disabled with this tooltip. */
+    pullDisabled?: string | null;
     /** Last fetch failed: the counters may be out of date. */
     stale?: boolean;
     /** Hook for Task 9 (new-branch button on the active row). */
@@ -112,10 +115,11 @@
           data-interactive={remoteInteractive}
           data-no-drag
           aria-label="Pull {plural(behind)}"
-          title="Pull {plural(behind)}"
+          title={pullDisabled ?? `Pull ${plural(behind)}`}
+          disabled={pullDisabled !== null}
           onclick={(e) => {
             e.stopPropagation();
-            onPull();
+            if (pullDisabled === null) onPull();
           }}
           ondblclick={(e) => e.stopPropagation()}
           onkeydown={(e) => e.stopPropagation()}>&darr;{behind}</button
@@ -235,9 +239,13 @@
     border-radius: 4px;
     padding: 0 2px;
   }
-  button.ab:hover {
+  button.ab:hover:not(:disabled) {
     background: var(--card-hover);
     color: var(--text);
+  }
+  button.ab:disabled {
+    cursor: default;
+    opacity: 0.5;
   }
   .stale {
     color: var(--yellow);
