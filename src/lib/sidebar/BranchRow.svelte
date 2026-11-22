@@ -122,7 +122,7 @@
         >
       {:else}<span class="ab" data-interactive={remoteInteractive}>&darr;{behind}</span>{/if}
     {/if}
-    {#if stale && (ahead > 0 || behind > 0)}<span class="stale" title="Last fetch failed: values may be stale">&#9888;</span>{/if}
+    {#if stale}<span class="stale" title="Last fetch failed: values may be stale">&#9888;</span>{/if}
     {#if checks === "running"}<span class="ci yellow" title="Checks running"></span>{/if}
     {#if checks === "passed"}<span class="ci-ok" title="Checks passed">&#10003;</span>{/if}
     {#if checks === "failed"}<span class="ci-bad" title="Checks failed">&#10007;</span>{/if}

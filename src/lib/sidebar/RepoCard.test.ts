@@ -236,6 +236,33 @@ describe("RepoCard", () => {
       remoteOps.cancelStash();
     });
 
+    it("stale_marker_shown_when_in_sync", () => {
+      withUpstream(0, 0);
+      h.lastFetch = { at: "2026-11-19T10:00:00Z", ok: false, auto: true, error: null };
+      const { unmount } = render(RepoCard, { repo, onDeactivate });
+      expect(screen.getByTitle("Last fetch failed: values may be stale")).toBeTruthy();
+      unmount();
+      h.lastFetch = { at: "2026-11-19T10:05:00Z", ok: true, auto: true, error: null };
+      render(RepoCard, { repo, onDeactivate });
+      expect(screen.queryByTitle("Last fetch failed: values may be stale")).toBeNull();
+    });
+
+    it("toast_auto_hides_after_6s", async () => {
+      withUpstream(2, 0);
+      ipc.pushBranch.mockRejectedValue({ kind: "network", message: "Could not reach origin", stderr: "x", remote: "origin" });
+      render(RepoCard, { repo, onDeactivate });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        await fireEvent.click(screen.getByRole("button", { name: /Push 2 commits/ }));
+        await vi.advanceTimersByTimeAsync(5900);
+        expect(screen.queryByText("Could not reach origin")).not.toBeNull();
+        await vi.advanceTimersByTimeAsync(200);
+        expect(screen.queryByText("Could not reach origin")).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("stale_marker_until_success", () => {
       withUpstream(1, 0);
       h.lastFetch = { at: "2026-11-19T10:00:00Z", ok: false, auto: true, error: null };
