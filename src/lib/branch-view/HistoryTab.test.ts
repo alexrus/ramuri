@@ -165,6 +165,18 @@ describe("HistoryTab", () => {
     expect(row.getAttribute("title")).toBe("src/old.ts → src/new.ts");
   });
 
+  it("status_letter_carries_status_class", async () => {
+    const sha = cm("a1").sha;
+    const i = info(sha, ["added.ts"]);
+    i.files[0].status = "A";
+    ipc.getCommit.mockResolvedValue(i);
+    ipc.getCommitFileDiff.mockResolvedValue(diffOf("added.ts"));
+    await mount([grp("pushed", 1, ["a1"])]);
+    await fireEvent.click(screen.getByText("subject a1"));
+    const row = await screen.findByRole("button", { name: /added\.ts/ });
+    expect(row.querySelector(".st")?.classList.contains("A")).toBe(true);
+  });
+
   it("binary_row_shows_bin", async () => {
     const sha = cm("a1").sha;
     const i = info(sha, ["img.png"]);

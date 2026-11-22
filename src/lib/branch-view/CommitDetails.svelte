@@ -56,7 +56,7 @@
           title={f.origPath ? `${f.origPath} → ${f.path}` : f.path}
           onclick={() => selectCommitFile(f.path)}
         >
-          <span class="st">{f.status}</span>
+          <span class="st {f.status}">{f.status}</span>
           <span class="path">
             {#if f.origPath}{split(f.origPath).name} → {/if}{cur.name}
             {#if cur.dir}<span class="dir">{cur.dir}</span>{/if}
@@ -87,7 +87,11 @@
   .row { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; background: transparent; color: inherit; font: inherit; font-size: 12.5px; text-align: left; padding: 3px 12px 3px 16px; cursor: pointer; }
   .row:hover { background: var(--hover, rgba(128, 128, 128, 0.1)); }
   .row.on { background: var(--selected, rgba(128, 128, 128, 0.2)); }
-  .st { width: 12px; flex-shrink: 0; font-family: ui-monospace, monospace; font-size: 11px; color: var(--muted, #777); }
+  /* Same status colors as FileRow in the Changes tab. */
+  .st { width: 12px; flex-shrink: 0; text-align: center; font-weight: 600; font-family: ui-monospace, monospace; font-size: 11px; }
+  .st.M, .st.T, .st.R { color: var(--amber, #b7791f); }
+  .st.A { color: var(--green, #2f855a); }
+  .st.D, .st.C, .st.U { color: var(--red, #c0392b); }
   .path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .dir { margin-left: 6px; color: var(--muted, #777); font-size: 11.5px; }
   .n { flex-shrink: 0; display: inline-flex; gap: 6px; font-size: 11.5px; }
