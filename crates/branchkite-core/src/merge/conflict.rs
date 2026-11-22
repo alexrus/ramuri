@@ -68,9 +68,10 @@ pub fn parse_conflict(text: &str) -> Vec<ConflictLine> {
     let raw: Vec<&str> = text.lines().collect();
     let mut out = Vec::with_capacity(raw.len());
     let mut region = ConflictRegion::Common;
+    let last_closer = raw.iter().rposition(|l| is_marker(l, '>'));
     for (i, line) in raw.iter().enumerate() {
         let tag = if region == ConflictRegion::Common {
-            if is_marker(line, '<') && raw[i + 1..].iter().any(|l| is_marker(l, '>')) {
+            if is_marker(line, '<') && last_closer.is_some_and(|c| i < c) {
                 region = ConflictRegion::Ours;
                 ConflictRegion::Marker
             } else {
@@ -102,7 +103,18 @@ pub fn parse_conflict(text: &str) -> Vec<ConflictLine> {
 
 /// Reads and parses the work-tree file `path` (relative to the repo root).
 pub fn conflict_file(ctx: &QueryCtx, path: &str) -> io::Result<ConflictFile> {
-    let full = ctx.root.join(path);
+    let rel = std::path::Path::new(path);
+    if rel.is_absolute()
+        || rel
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "path must be relative to the repository",
+        ));
+    }
+    let full = ctx.root.join(rel);
     if std::fs::metadata(&full)?.len() > MAX_FILE_BYTES {
         return Ok(ConflictFile {
             lines: Vec::new(),

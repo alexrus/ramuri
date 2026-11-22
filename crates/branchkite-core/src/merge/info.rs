@@ -140,12 +140,17 @@ fn conflicted_count(ctx: &QueryCtx) -> io::Result<u32> {
         .git_read(ctx.root)
         .args(["ls-files", "-u", "-z"])
         .output()?;
+    if !out.status.success() {
+        return Err(io::Error::other(
+            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+        ));
+    }
     let mut paths: Vec<&[u8]> = out
         .stdout
         .split(|b| *b == 0)
         .filter(|e| !e.is_empty())
         // "<mode> <sha> <stage>\t<path>"
-        .filter_map(|e| e.split(|b| *b == b'\t').nth(1))
+        .filter_map(|e| e.splitn(2, |b| *b == b'\t').nth(1))
         .collect();
     paths.sort_unstable();
     paths.dedup();

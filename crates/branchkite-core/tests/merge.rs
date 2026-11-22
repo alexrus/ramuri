@@ -259,8 +259,10 @@ fn merge_refused_during_operation() {
         .merge_into_active(f.id, "feature", false)
         .unwrap_err();
     assert_eq!(err.kind, GitErrorKind::Other);
-    let err = f.core.merge_into_active(f.id, "main", false).unwrap_err();
+    repo.git(&["branch", "other", "feature"]);
+    let err = f.core.merge_into_active(f.id, "other", false).unwrap_err();
     assert_eq!(err.kind, GitErrorKind::Other);
+    assert!(err.message.contains("in progress"), "{}", err.message);
     f.shutdown();
 }
 
@@ -348,9 +350,17 @@ fn rebase_stops_twice_refreshes_info() {
     let info = f.core.get_operation_info(f.id).unwrap().value;
     assert_eq!(info.kind, Operation::Rebase);
     assert_eq!(info.conflicted, 1);
-    let file = f.core.get_conflict_file(f.id, "y.txt").unwrap().value;
-    assert!(!file.too_large);
-    assert!(!file.lines.is_empty());
+    assert_eq!(
+        local.git(&["diff", "--name-only", "--diff-filter=U"]),
+        "y.txt"
+    );
+    use branchkite_core::merge::ConflictRegion::{Marker, Ours, Theirs};
+    let y = f.core.get_conflict_file(f.id, "y.txt").unwrap().value;
+    for r in [Marker, Ours, Theirs] {
+        assert!(y.lines.iter().any(|l| l.region == r), "{r:?} missing");
+    }
+    let x = f.core.get_conflict_file(f.id, "x.txt").unwrap().value;
+    assert!(x.lines.iter().all(|l| l.region != Marker));
     f.shutdown();
 }
 
@@ -394,5 +404,22 @@ fn conflict_file_markers() {
     let file = f.core.get_conflict_file(f.id, "a.txt").unwrap().value;
     assert!(file.lines.iter().any(|l| l.text == "ours"));
     assert!(file.lines.iter().any(|l| l.text == "theirs"));
+    f.shutdown();
+}
+
+#[test]
+fn abort_refused_when_no_operation() {
+    let repo = ahead_feature();
+    let f = open(&repo);
+    assert_eq!(kind(f.core.abort_operation(f.id)), GitErrorKind::Other);
+    f.shutdown();
+}
+
+#[test]
+fn conflict_file_rejects_escaping_paths() {
+    let repo = ahead_feature();
+    let f = open(&repo);
+    assert!(f.core.get_conflict_file(f.id, "../a.txt").is_err());
+    assert!(f.core.get_conflict_file(f.id, "/etc/hosts").is_err());
     f.shutdown();
 }
