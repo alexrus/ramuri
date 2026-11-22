@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { createRawSnippet } from "svelte";
 
@@ -21,6 +21,7 @@ vi.mock("../stores/selection.svelte", () => ({ selection: { repos: [{ id: 1, nam
 
 import HistoryTab from "./HistoryTab.svelte";
 import { branchView, openBranch } from "../stores/branchView.svelte";
+import { historyListWidth } from "./historyWidth.svelte";
 
 const snapData: any = {
   head: { kind: "branch", name: "feat" },
@@ -64,7 +65,10 @@ beforeEach(() => {
   vi.clearAllMocks();
   Object.assign(navigator, { clipboard: { writeText: vi.fn(async () => {}) } });
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  historyListWidth.value = 300;
+});
 
 describe("HistoryTab", () => {
   it("groups_in_order_empty_hidden", async () => {
@@ -204,5 +208,99 @@ describe("HistoryTab", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("HistoryTab resizable split", () => {
+  beforeAll(() => {
+    // jsdom has no PointerEvent; MouseEvent carries clientX.
+    if (!("PointerEvent" in globalThis)) {
+      (globalThis as any).PointerEvent = class extends MouseEvent {
+        pointerId: number;
+        constructor(type: string, init: any = {}) {
+          super(type, init);
+          this.pointerId = init.pointerId ?? 1;
+        }
+      };
+    }
+  });
+
+  const body = () => screen.getByTestId("history-body") as HTMLElement;
+  const handle = () => screen.getByRole("separator", { name: "Resize commit list" });
+  async function openDetails() {
+    const sha = cm("a1").sha;
+    ipc.getCommit.mockResolvedValue(info(sha, ["x.ts"]));
+    ipc.getCommitFileDiff.mockResolvedValue(diffOf("x.ts"));
+    await mount([grp("pushed", 1, ["a1"])]);
+    await fireEvent.click(screen.getByText("subject a1"));
+    await waitFor(() => expect(screen.queryByRole("separator", { name: "Resize commit list" })).not.toBeNull());
+  }
+
+  it("history_list_default_300", async () => {
+    await openDetails();
+    expect(body().style.gridTemplateColumns).toBe("300px 1fr");
+  });
+
+  it("no_handle_without_details", async () => {
+    await mount([grp("pushed", 1, ["a1"])]);
+    expect(screen.queryByRole("separator", { name: "Resize commit list" })).toBeNull();
+  });
+
+  it("drag_resizes_list", async () => {
+    await openDetails();
+    await fireEvent.pointerDown(handle(), { clientX: 300, pointerId: 1 });
+    await fireEvent.pointerMove(handle(), { clientX: 380, pointerId: 1 });
+    expect(body().style.gridTemplateColumns).toBe("380px 1fr");
+    await fireEvent.pointerUp(handle(), { clientX: 380, pointerId: 1 });
+    expect(historyListWidth.value).toBe(380);
+  });
+
+  it("drag_clamps_min_200", async () => {
+    await openDetails();
+    await fireEvent.pointerDown(handle(), { clientX: 300, pointerId: 1 });
+    await fireEvent.pointerMove(handle(), { clientX: 0, pointerId: 1 });
+    expect(body().style.gridTemplateColumns).toBe("200px 1fr");
+  });
+
+  it("drag_clamps_to_container", async () => {
+    await openDetails();
+    Object.defineProperty(body(), "clientWidth", { configurable: true, value: 1000 });
+    await fireEvent.pointerDown(handle(), { clientX: 300, pointerId: 1 });
+    await fireEvent.pointerMove(handle(), { clientX: 1200, pointerId: 1 });
+    expect(body().style.gridTemplateColumns).toBe("680px 1fr");
+  });
+
+  it("window_shrink_reclamps_display_only", async () => {
+    historyListWidth.value = 600;
+    await openDetails();
+    Object.defineProperty(body(), "clientWidth", { configurable: true, value: 800 });
+    await fireEvent(window, new Event("resize"));
+    expect(body().style.gridTemplateColumns).toBe("480px 1fr");
+    expect(historyListWidth.value).toBe(600);
+  });
+
+  it("pointercancel_ends_drag", async () => {
+    await openDetails();
+    await fireEvent.pointerDown(handle(), { clientX: 300, pointerId: 1 });
+    await fireEvent.pointerMove(handle(), { clientX: 340, pointerId: 1 });
+    expect(body().classList.contains("resizing")).toBe(true);
+    await fireEvent.pointerCancel(handle(), { clientX: 340, pointerId: 1 });
+    expect(body().classList.contains("resizing")).toBe(false);
+    expect(historyListWidth.value).toBe(340);
+  });
+
+  it("dblclick_resets_to_300", async () => {
+    historyListWidth.value = 500;
+    await openDetails();
+    await fireEvent.dblClick(handle());
+    expect(body().style.gridTemplateColumns).toBe("300px 1fr");
+  });
+
+  it("width_survives_remount", async () => {
+    historyListWidth.value = 450;
+    await openDetails();
+    cleanup();
+    await openDetails();
+    expect(body().style.gridTemplateColumns).toBe("450px 1fr");
   });
 });

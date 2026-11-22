@@ -1,11 +1,13 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import VirtualList from "../diff/VirtualList.svelte";
+  import ResizeHandle from "../layout/ResizeHandle.svelte";
   import type { RepoId } from "../generated/RepoId";
   import { branchView, loadMoreHistory, selectCommit } from "../stores/branchView.svelte";
   import CommitDetails from "./CommitDetails.svelte";
   import CommitRow from "./CommitRow.svelte";
   import { flattenHistory, groupTitle } from "./history";
+  import { clampHistoryListWidth, DEFAULT_HISTORY_LIST_WIDTH, historyListWidth } from "./historyWidth.svelte";
 
   const ROW_HEIGHT = 30;
 
@@ -33,9 +35,36 @@
     return Math.max(tick, nowSec());
   });
   const open = $derived(branchView.selectedCommit !== null);
+
+  // Commit list width: in-memory, shared across repos/branches. `live` is set only while dragging.
+  let el = $state<HTMLElement | null>(null);
+  let containerWidth = $state(0);
+  let live = $state<number | null>(null);
+  let resizing = $state(false);
+  const measure = () => (containerWidth = el?.clientWidth ?? 0);
+  $effect(() => {
+    void open;
+    measure();
+  });
+  // Display-time clamp only: a smaller window never overwrites the stored width.
+  const listWidth = $derived(clampHistoryListWidth(live ?? historyListWidth.value, containerWidth));
+  const clampLive = (px: number) => clampHistoryListWidth(px, el?.clientWidth ?? 0);
+  function endResize(px: number) {
+    historyListWidth.value = px;
+    live = null;
+  }
 </script>
 
-<div class="history" class:open data-testid="history-body">
+<svelte:window onresize={measure} />
+
+<div
+  class="history"
+  class:open
+  class:resizing
+  bind:this={el}
+  style:grid-template-columns={open ? `${listWidth}px 1fr` : null}
+  data-testid="history-body"
+>
   <div class="commits">
     {#if items.length === 0 && !branchView.loadingHistory}
       <div class="empty">No commits</div>
@@ -63,6 +92,17 @@
         {/if}
       {/snippet}
     </VirtualList>
+    {#if open}
+      <ResizeHandle
+        label="Resize commit list"
+        width={listWidth}
+        clamp={clampLive}
+        bind:resizing
+        onmove={(px) => (live = px)}
+        onend={endResize}
+        onreset={() => (historyListWidth.value = DEFAULT_HISTORY_LIST_WIDTH)}
+      />
+    {/if}
   </div>
   {#if open}
     <CommitDetails />
@@ -71,8 +111,8 @@
 
 <style>
   .history { display: grid; grid-template-columns: 1fr; height: 100%; min-height: 0; }
-  .history.open { grid-template-columns: 400px 1fr; }
-  .commits { min-height: 0; min-width: 0; border-right: 0; }
+  .history.resizing { cursor: col-resize; user-select: none; }
+  .commits { position: relative; min-height: 0; min-width: 0; border-right: 0; }
   .open .commits { border-right: 1px solid var(--border, #ddd); }
   .hg { display: flex; align-items: center; gap: 8px; height: 100%; box-sizing: border-box; padding: 0 8px; color: var(--muted, #777); font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 600; }
   .hg-t { flex: 1; }
