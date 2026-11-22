@@ -2,6 +2,8 @@
   import type { Snippet } from "svelte";
   import { onMount } from "svelte";
   import DiffViewer from "../diff/DiffViewer.svelte";
+  import ResizableSplit from "../layout/ResizableSplit.svelte";
+  import { changesListWidth } from "../layout/listWidth.svelte";
   import type { RepoId } from "../generated/RepoId";
   import type { WorktreeFile } from "../generated/WorktreeFile";
   import { settings } from "../stores/settings.svelte";
@@ -63,46 +65,50 @@
   onkeydown={(e) => e.key === "Escape" && (menu = null)}
 />
 
-<div class="changes" data-testid="changes-body">
-  <div class="left">
-    {@render changesBanner?.()}
-    {#if branchView.actionError}
-      <div class="action-error" data-testid="action-error">{branchView.actionError}</div>
-    {/if}
-    <div class="lists">
-      {#each order as side (side)}
-        <FileList
-          {side}
-          files={side === "changes" ? lists.changes : lists.staged}
-          groupNames={vs.groupNames}
-          threshold={vs.threshold}
-          toggled={branchView.toggledGroups}
-          selected={branchView.selectedFile}
-          onToggleGroup={toggleGroup}
-          onSelect={(f) => selectFile(f.path, side)}
-          onCheck={(f) => void toggleFile(f, side)}
-          onMenu={(e, f) => (menu = { x: e.clientX, y: e.clientY, file: f, side })}
-          onAll={() => void (side === "changes" ? stageAll() : unstageAll())}
-          {conflictRowActions}
-        />
-      {/each}
-    </div>
-    {#if inOperation && commitAreaOverride}
-      {@render commitAreaOverride()}
-    {:else}
-      <CommitArea {data} stagedCount={lists.staged.length} />
-    {/if}
-  </div>
-  <div class="diff">
-    {#if branchView.diffError}
-      <div class="action-error" data-testid="diff-error">
-        {branchView.diffError}
-        <button class="retry" onclick={retryDiff}>Retry</button>
+<ResizableSplit width={changesListWidth} label="Resize file list" testid="changes-body">
+  {#snippet list()}
+    <div class="left">
+      {@render changesBanner?.()}
+      {#if branchView.actionError}
+        <div class="action-error" data-testid="action-error">{branchView.actionError}</div>
+      {/if}
+      <div class="lists">
+        {#each order as side (side)}
+          <FileList
+            {side}
+            files={side === "changes" ? lists.changes : lists.staged}
+            groupNames={vs.groupNames}
+            threshold={vs.threshold}
+            toggled={branchView.toggledGroups}
+            selected={branchView.selectedFile}
+            onToggleGroup={toggleGroup}
+            onSelect={(f) => selectFile(f.path, side)}
+            onCheck={(f) => void toggleFile(f, side)}
+            onMenu={(e, f) => (menu = { x: e.clientX, y: e.clientY, file: f, side })}
+            onAll={() => void (side === "changes" ? stageAll() : unstageAll())}
+            {conflictRowActions}
+          />
+        {/each}
       </div>
-    {/if}
-    <DiffViewer diff={branchView.diff} loading={branchView.loadingDiff} onShowFull={showFullDiff} />
-  </div>
-</div>
+      {#if inOperation && commitAreaOverride}
+        {@render commitAreaOverride()}
+      {:else}
+        <CommitArea {data} stagedCount={lists.staged.length} />
+      {/if}
+    </div>
+  {/snippet}
+  {#snippet detail()}
+    <div class="diff">
+      {#if branchView.diffError}
+        <div class="action-error" data-testid="diff-error">
+          {branchView.diffError}
+          <button class="retry" onclick={retryDiff}>Retry</button>
+        </div>
+      {/if}
+      <DiffViewer diff={branchView.diff} loading={branchView.loadingDiff} onShowFull={showFullDiff} />
+    </div>
+  {/snippet}
+</ResizableSplit>
 
 {#if menu}
   <div
@@ -143,8 +149,7 @@
 {/if}
 
 <style>
-  .changes { display: grid; grid-template-columns: minmax(240px, 340px) 1fr; height: 100%; min-height: 0; }
-  .left { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border, #ddd); }
+  .left { display: flex; flex-direction: column; min-height: 0; min-width: 0; border-right: 1px solid var(--border, #ddd); }
   .lists { flex: 1; min-height: 0; overflow: auto; }
   .diff { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
   .action-error { padding: 4px 10px; font-size: 11.5px; color: var(--red, #c0392b); white-space: pre-wrap; }

@@ -21,7 +21,7 @@ vi.mock("../stores/selection.svelte", () => ({ selection: { repos: [{ id: 1, nam
 
 import HistoryTab from "./HistoryTab.svelte";
 import { branchView, openBranch } from "../stores/branchView.svelte";
-import { historyListWidth } from "./historyWidth.svelte";
+import { historyListWidth } from "../layout/listWidth.svelte";
 
 const snapData: any = {
   head: { kind: "branch", name: "feat" },
