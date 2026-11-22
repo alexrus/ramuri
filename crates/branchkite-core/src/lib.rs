@@ -59,3 +59,4 @@ pub use snapshot::{
     scan_repo, BaseInfo, BaseSource, Head, LocalBranch, Operation, RemoteBranch, RepoData,
     ScanError, Upstream, WorktreeCounts,
 };
+pub use stash::{StashEntry, StashList};
