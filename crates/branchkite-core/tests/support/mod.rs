@@ -38,6 +38,27 @@ impl TestRepo {
         repo
     }
 
+    /// Fresh bare repo with default branch `main`.
+    pub fn bare() -> TestRepo {
+        let dir = tempfile::tempdir().expect("create temp dir");
+        let root = dir.path().canonicalize().expect("canonicalize temp dir");
+        let repo = TestRepo { dir, root };
+        repo.git(&["init", "-q", "--bare", "-b", "main"]);
+        repo
+    }
+
+    /// `(origin, clone)`: a bare origin and a clone with one commit on `main`
+    /// pushed and tracking `origin/main`.
+    pub fn with_bare_origin() -> (TestRepo, TestRepo) {
+        let origin = TestRepo::bare();
+        let clone = TestRepo::clone_of(&origin);
+        clone.git(&["checkout", "-q", "-B", "main"]);
+        clone.write("a.txt", "a\n");
+        clone.commit("initial");
+        clone.git(&["push", "-q", "-u", "origin", "main"]);
+        (origin, clone)
+    }
+
     pub fn path(&self) -> &Path {
         &self.root
     }

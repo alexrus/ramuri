@@ -1,0 +1,2 @@
+remote: Permission to acme/app.git denied to bob.
+fatal: unable to access 'https://github.com/acme/app.git/': The requested URL returned error: 403

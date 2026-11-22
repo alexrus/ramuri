@@ -1,0 +1,3 @@
+From /tmp/a
+ * branch main -> FETCH_HEAD
+error: could not fetch upstream
