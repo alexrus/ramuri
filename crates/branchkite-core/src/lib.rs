@@ -7,6 +7,7 @@ pub mod diff;
 pub mod env;
 pub mod generator;
 pub mod ids;
+pub mod merge;
 pub mod persist;
 pub mod providers;
 pub mod queries;
