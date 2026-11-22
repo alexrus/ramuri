@@ -84,3 +84,5 @@ Plans, specs, mocks and the implementation handoff live in `docs/superpowers/` (
 
 
 ## Bugs
+- pin repos
+- cand afisam liste de fisiere sa vedem diff-ul ar trebui grupate ???
