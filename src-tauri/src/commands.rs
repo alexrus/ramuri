@@ -10,8 +10,8 @@ use branchkite_core::branch_view::writes::DiscardSide;
 use branchkite_core::diff::{DiffSide, FileDiff, FileDiffResult};
 use branchkite_core::merge::{ConflictFile, OperationInfo};
 use branchkite_core::{
-    AddResult, Core, DeleteImpact, DeleteResult, GeneratorAvailability, GitOutput, JobId,
-    KnownEditor, NameCheck, OpError, RepoActivityEntry, RepoId, RepoInfo, RepoPrState,
+    AddResult, Core, DeleteImpact, DeleteResult, GeneratorAvailability, GitHubRepoStatus,
+    GitOutput, JobId, KnownEditor, NameCheck, OpError, RepoActivityEntry, RepoId, RepoInfo,
     RepoSnapshot, RepoState, Settings, StashList, SwitchError, SwitchMode, TerminalList, Versioned,
     WorktreeFiles,
 };
@@ -401,7 +401,9 @@ pub async fn close_terminals(state: State<'_, AppState>, repo_id: RepoId) -> Res
 }
 
 #[tauri::command]
-pub async fn get_github_statuses(state: State<'_, AppState>) -> Result<Vec<RepoPrState>, String> {
+pub async fn get_github_statuses(
+    state: State<'_, AppState>,
+) -> Result<Vec<GitHubRepoStatus>, String> {
     with_core(&state, |core| Ok(core.get_github_statuses())).await
 }
 

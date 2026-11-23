@@ -1,8 +1,7 @@
 //! Provider interfaces for specs not built yet (spec 2: Specs not built yet):
-//! terminals (Spec 6) and PR status (Spec 5), with empty implementations
-//! until those specs replace them.
+//! terminals (Spec 6), with an empty implementation until that spec
+//! replaces it. `ChecksState` is shared with Spec 5's GitHub model.
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -75,26 +74,6 @@ pub enum ChecksState {
     Failed,
 }
 
-/// PR status of one branch (field subset of Spec 5's `BranchGitHub`).
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
-pub struct BranchPrState {
-    pub checks: ChecksState,
-    pub merged: bool,
-}
-
-/// PR status of one repo's branches, by branch name.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
-pub struct RepoPrState {
-    pub repo_id: RepoId,
-    pub branches: BTreeMap<String, BranchPrState>,
-}
-
 /// Terminals of every repo (Spec 6).
 ///
 /// Methods are called from sync core methods and from the activity task:
@@ -124,18 +103,4 @@ impl TerminalProvider for NoTerminals {
     fn close_terminals(&self, _repo: RepoId) {}
 
     fn on_running_changed(&self, _f: Box<dyn Fn(RepoId) + Send + Sync>) {}
-}
-
-/// PR status of every repo (Spec 5).
-pub trait PrStatusProvider: Send + Sync + 'static {
-    fn statuses(&self) -> Vec<RepoPrState>;
-}
-
-/// No PR status until Spec 5.
-pub struct NoPrStatus;
-
-impl PrStatusProvider for NoPrStatus {
-    fn statuses(&self) -> Vec<RepoPrState> {
-        Vec::new()
-    }
 }

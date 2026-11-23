@@ -22,7 +22,6 @@ import type { OpError } from "./generated/OpError";
 import type { OperationInfo } from "./generated/OperationInfo";
 import type { StashList } from "./generated/StashList";
 import type { RepoActivityEntry } from "./generated/RepoActivityEntry";
-import type { RepoPrState } from "./generated/RepoPrState";
 import type { SwitchMode } from "./generated/SwitchMode";
 import type { TerminalList } from "./generated/TerminalList";
 import type { WorktreeFiles } from "./generated/WorktreeFiles";
@@ -93,7 +92,7 @@ export const createBranch = (
 ) => invoke<void>("create_branch", { repoId, name, from, mode });
 export const listTerminals = () => invoke<TerminalList>("list_terminals");
 export const closeTerminals = (repoId: RepoId) => invoke<void>("close_terminals", { repoId });
-export const getGithubStatuses = () => invoke<RepoPrState[]>("get_github_statuses");
+export const getGithubStatuses = () => invoke<GitHubRepoStatus[]>("get_github_statuses");
 export const getFatal = () => invoke<string | null>("get_fatal");
 export const openSettings = (section?: string) =>
   invoke<void>("open_settings", { section: section ?? null });

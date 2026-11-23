@@ -21,11 +21,11 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
 
 use tokio::runtime::Handle;
-use tokio::sync::{broadcast, watch};
+use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::Instant;
 
@@ -42,10 +42,10 @@ use crate::editor::{
 use crate::env::{resolve_login_env, EnvError, ProcEnv};
 use crate::generator::detect::{detect, GeneratorAvailability};
 use crate::generator::run::GenRegistry;
+use crate::github::host::{CoreGitHubHost, GitHubTee};
+use crate::github::service::{GitHubConfig, GitHubHandle, GitHubService, PollTarget};
 use crate::ids::RepoId;
-use crate::providers::{
-    NoPrStatus, NoTerminals, PrStatusProvider, RepoPrState, TerminalList, TerminalProvider,
-};
+use crate::providers::{NoTerminals, TerminalList, TerminalProvider};
 use crate::queries::{check_name, worktree_files, NameCheck, WorktreeFiles};
 use crate::registry::{AddResult, Registry, RegistryError, RepoInfo};
 use crate::remote::autofetch::{self, AutoFetch, AutoFetchHandle, AutoFetchInput, CoreHost};
@@ -89,8 +89,10 @@ pub struct CoreOptions {
     pub clock: Arc<dyn Clock>,
     /// Defaults to [`NoTerminals`] until Spec 6.
     pub terminals: Arc<dyn TerminalProvider>,
-    /// Defaults to [`NoPrStatus`] until Spec 5.
-    pub pr_status: Arc<dyn PrStatusProvider>,
+    /// The GitHub service (spec 5). `None` (the default): no service, no
+    /// `gh`, and the GitHub methods return the signed-out shape.
+    /// [`Core::start`] passes `Some(GitHubConfig::default())`.
+    pub github: Option<GitHubConfig>,
     /// Defaults to the macOS Trash ([`trash::delete`]).
     pub trash: TrashFn,
     /// Applications dirs searched for editor bundles. Defaults to
@@ -109,7 +111,7 @@ impl Default for CoreOptions {
             wall_clock: Arc::new(SystemTime::now),
             clock: Arc::new(SystemClock),
             terminals: Arc::new(NoTerminals),
-            pr_status: Arc::new(NoPrStatus),
+            github: None,
             trash: Arc::new(|path: &Path| trash::delete(path).map_err(io::Error::other)),
             editor_app_dirs: default_app_dirs(),
             env: None,
@@ -156,7 +158,8 @@ pub(crate) struct Inner {
     activity: ActivityHandle,
     clock: Arc<dyn Clock>,
     terminals: Arc<dyn TerminalProvider>,
-    pr_status: Arc<dyn PrStatusProvider>,
+    /// Set right after spawn when [`CoreOptions::github`] is given.
+    github: OnceLock<GitHubHandle>,
     trash: TrashFn,
     editor_app_dirs: Vec<PathBuf>,
     /// Running commit message generations, one per repo.
@@ -175,13 +178,17 @@ pub struct Core {
 }
 
 impl Core {
-    /// [`Core::start_with`] with default options.
+    /// [`Core::start_with`] with default options plus the GitHub service.
     pub fn start(
         data_dir: PathBuf,
         sink: Arc<dyn EventSink>,
         selected: Option<RepoId>,
     ) -> Result<Core, StartError> {
-        Core::start_with(data_dir, sink, selected, CoreOptions::default())
+        let options = CoreOptions {
+            github: Some(GitHubConfig::default()),
+            ..CoreOptions::default()
+        };
+        Core::start_with(data_dir, sink, selected, options)
     }
 
     /// Resolves the login env (may take seconds), loads settings and the
@@ -249,11 +256,25 @@ impl Core {
             settings.activity_window_days,
             wake.subscribe(),
         );
+        // Runner events go GitHubTee -> ActivityTee -> app sink; the
+        // service sees only finished git jobs.
+        let tee: Arc<dyn EventSink> = Arc::new(tee);
+        let (actor_sink, github_jobs) = match options.github {
+            Some(_) => {
+                let (tx, rx) = mpsc::unbounded_channel();
+                let gh_tee: Arc<dyn EventSink> = Arc::new(GitHubTee {
+                    inner: tee.clone(),
+                    tx,
+                });
+                (gh_tee, Some(rx))
+            }
+            None => (tee.clone(), None),
+        };
         let ctx = ActorCtx {
             env,
             data_dir: data_dir.clone(),
             limiter,
-            sink: Arc::new(tee),
+            sink: actor_sink,
             tuning: options.tuning,
             scan_fn: options.scan_fn,
             write_locks: Arc::new(WriteLocks::default()),
@@ -270,7 +291,7 @@ impl Core {
             activity,
             clock: options.clock,
             terminals: options.terminals,
-            pr_status: options.pr_status,
+            github: OnceLock::new(),
             trash: options.trash,
             editor_app_dirs: options.editor_app_dirs,
             generators: Arc::new(GenRegistry::default()),
@@ -296,6 +317,21 @@ impl Core {
                 inner.wake.subscribe(),
             )
         };
+        if let (Some(cfg), Some(jobs)) = (options.github, github_jobs) {
+            let _context = rt.enter();
+            let handle = GitHubService::spawn(
+                cfg,
+                Arc::new(CoreGitHubHost(Arc::downgrade(&inner))),
+                inner.clock.clone(),
+                tee,
+                inner.wake.subscribe(),
+                inner.selected.subscribe(),
+                inner.activity.subscribe(),
+                jobs,
+            );
+            // Fresh `OnceLock`: always empty here.
+            let _ = inner.github.set(handle);
+        }
         let core = Core {
             inner,
             wake_task: Mutex::new(Some(wake_task)),
@@ -468,6 +504,9 @@ impl Core {
         };
         self.inner.emit(CoreEvent::SettingsChanged(next.clone()));
         self.autofetch.poke();
+        if let Some(gh) = self.github() {
+            gh.poke();
+        }
         Ok(next)
     }
 
@@ -539,6 +578,11 @@ impl Core {
 
     pub(crate) fn inner(&self) -> &Arc<Inner> {
         &self.inner
+    }
+
+    /// The GitHub service; `None` without [`CoreOptions::github`].
+    pub(crate) fn github(&self) -> Option<&GitHubHandle> {
+        self.inner.github.get()
     }
 
     /// Runs a future to completion on the core's runtime (blocking threads only).
@@ -701,10 +745,6 @@ impl Core {
         self.inner.terminals.close_terminals(id);
     }
 
-    pub fn get_github_statuses(&self) -> Vec<RepoPrState> {
-        self.inner.pr_status.statuses()
-    }
-
     /// Gives the repo's waiting scans priority and publishes the selection.
     pub fn set_selected_repo(&self, id: Option<RepoId>) {
         self.inner.ctx.limiter.set_selected(id);
@@ -744,8 +784,8 @@ impl Core {
         self.inner.wake.subscribe()
     }
 
-    /// Stops the wake task, auto-fetch (dropping its running fetches) and
-    /// every actor (each flushes its activity time). Idempotent. Other calls
+    /// Stops the wake task, auto-fetch (dropping its running fetches), the
+    /// GitHub service (dropping its requests) and every actor (each flushes its activity time). Idempotent. Other calls
     /// after it start no actor.
     pub async fn shutdown(&self) {
         self.inner.closed.store(true, Ordering::SeqCst);
@@ -754,6 +794,9 @@ impl Core {
             task.abort();
         }
         self.autofetch.stop();
+        if let Some(gh) = self.github() {
+            gh.stop();
+        }
         self.inner.activity.stop();
         // Generator CLIs are killed through their cancel path; wait for
         // the kills (SIGKILL comes after the grace period), or a CLI would
@@ -790,6 +833,9 @@ impl Drop for Core {
             task.abort();
         }
         self.autofetch.stop();
+        if let Some(gh) = self.github() {
+            gh.stop();
+        }
         self.inner.activity.stop();
     }
 }
@@ -882,6 +928,34 @@ impl Inner {
 
     pub(crate) fn auto_fetch_interval(&self) -> u32 {
         lock(&self.settings).auto_fetch_interval_min
+    }
+
+    /// What the GitHub service needs about every running repo.
+    pub(crate) fn github_targets(&self) -> Vec<PollTarget> {
+        let selected = *self.selected.borrow();
+        let entries: Vec<Entry> = lock(&self.repos).values().cloned().collect();
+        entries
+            .into_iter()
+            .map(|e| PollTarget {
+                id: e.info.id,
+                data: e.handle.current().data,
+                active: autofetch::is_active(self.activity.get(e.info.id).as_ref()),
+                selected: selected == Some(e.info.id),
+            })
+            .collect()
+    }
+
+    pub(crate) fn env(&self) -> &ProcEnv {
+        &self.ctx.env
+    }
+
+    pub(crate) fn data_dir(&self) -> &Path {
+        &self.data_dir
+    }
+
+    /// The repo's actor handle; `None` for an unknown id.
+    pub(crate) fn repo_handle(&self, id: RepoId) -> Option<RepoHandle> {
+        lock(&self.repos).get(&id).map(|e| e.handle.clone())
     }
 
     /// Spawns the repo's actor (first snapshot `prev_version + 1`) unless
