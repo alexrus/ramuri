@@ -48,14 +48,9 @@
 
 <div class="field">
   {#if githubAuth.value.kind === "signedIn"}
-    <span class="acct">
-      <span class="avatar" aria-hidden="true">{githubAuth.value.login.slice(0, 2).toUpperCase()}</span>
-      <span>
-        <span class="k">{githubAuth.value.login}</span>
-        {#if line}<div class="d">{line}</div>{/if}
-      </span>
-    </span>
+    <span class="k">{githubAuth.value.login}</span>
     <span class="v muted">Managed by gh</span>
+    {#if line}<div class="d line">{line}</div>{/if}
   {:else if githubAuth.value.kind === "ghMissing"}
     <span class="d">GitHub CLI (gh) not found. Install it with {@render cmd("brew install gh")}, then run {@render cmd("gh auth login")} in a terminal.</span>
     <button class="btn v" type="button" onclick={checkAgain}>Check again</button>
@@ -70,10 +65,9 @@
 
 <style>
   .field { display: grid; grid-template-columns: 1fr auto; gap: 4px 14px; align-items: center; padding: 10px 0; }
-  .acct { display: flex; align-items: center; gap: 10px; }
-  .avatar { width: 28px; height: 28px; border-radius: 50%; background: linear-gradient(135deg, #5b9bff, #8250df); color: #fff; display: grid; place-items: center; font-weight: 600; font-size: 12px; }
   .k { font-weight: 500; font-size: 12.5px; color: var(--text); }
   .d { font-size: 11.5px; color: var(--muted); }
+  .line { grid-column: 1 / -1; }
   .v { grid-column: 2; }
   .muted { font-size: 12px; color: var(--muted); }
   .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--card); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; color: var(--text); }

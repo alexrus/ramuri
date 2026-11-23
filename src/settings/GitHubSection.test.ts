@@ -55,6 +55,7 @@ describe("GitHubSection", () => {
     expect(screen.getByText("alexrus")).toBeTruthy();
     expect(screen.getByText("Managed by gh")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+    expect(document.querySelector(".avatar")).toBeNull();
   });
 
   it("no_sign_out_button", () => {
