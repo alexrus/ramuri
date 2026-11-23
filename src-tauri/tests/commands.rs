@@ -13,7 +13,8 @@ use tempfile::TempDir;
 /// Generous: `Core::start` resolves the login env (up to a few seconds).
 const TIMEOUT: Duration = Duration::from_secs(30);
 
-/// A mock app with the BranchKite commands and Core started on `data_dir`.
+/// A mock app with the BranchKite commands and Core started on `data_dir`,
+/// without the GitHub service: no test runs the real `gh` or reaches GitHub.
 fn app(
     data_dir: &Path,
 ) -> (
@@ -24,7 +25,7 @@ fn app(
         .invoke_handler(branchkite_app::invoke_handler())
         .build(mock_context(noop_assets()))
         .expect("failed to build mock app");
-    branchkite_app::setup_core(app.handle(), data_dir.to_path_buf());
+    branchkite_app::setup_core_with(app.handle(), data_dir.to_path_buf(), None);
     let webview = WebviewWindowBuilder::new(&app, "main", Default::default())
         .build()
         .expect("failed to build mock window");
@@ -401,6 +402,15 @@ fn open_github_url_rejects_other_hosts() {
     )
     .expect_err("not a GitHub URL");
     assert_eq!(err, json!("Not a GitHub URL"));
+}
+
+#[test]
+fn test_app_has_no_github_service() {
+    let data = TempDir::new().unwrap();
+    let (_app, webview) = app(data.path());
+    // `GhMissing` is the no-service shape; a running service would probe `gh`.
+    let auth = invoke(&webview, "get_github_auth", json!({}));
+    assert_eq!(auth, json!({ "kind": "ghMissing" }));
 }
 
 #[test]

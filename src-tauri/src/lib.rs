@@ -10,7 +10,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use branchkite_core::{load_settings, Core, RepoId};
+use branchkite_core::github::service::GitHubConfig;
+use branchkite_core::{load_settings, Core, CoreOptions, RepoId};
 use tauri::ipc::Invoke;
 use tauri::{AppHandle, Manager, Runtime};
 use tokio::sync::watch;
@@ -86,14 +87,28 @@ impl AppState {
 /// The selected repo of the persisted `ui.lastSelection` (its `repoId`) gets
 /// the first scan.
 pub fn setup_core<R: Runtime>(app: &AppHandle<R>, data_dir: PathBuf) {
+    setup_core_with(app, data_dir, Some(GitHubConfig::default()));
+}
+
+/// [`setup_core`] with an injectable GitHub service config. `None` starts no
+/// service (no `gh`, no network): what the Tauri integration tests use.
+pub fn setup_core_with<R: Runtime>(
+    app: &AppHandle<R>,
+    data_dir: PathBuf,
+    github: Option<GitHubConfig>,
+) {
     let (tx, rx) = watch::channel(None);
     app.manage(AppState::new(rx));
     let sink = Arc::new(TauriSink(app.clone()));
-    // `Core::start` needs the multi-thread runtime but must not run inside
+    // `Core::start_with` needs the multi-thread runtime but must not run inside
     // an async task; Tauri's runtime blocking pool satisfies both.
     tauri::async_runtime::spawn_blocking(move || {
         let selected = last_selected_repo(&data_dir);
-        let ready = match Core::start(data_dir, sink, selected) {
+        let options = CoreOptions {
+            github,
+            ..CoreOptions::default()
+        };
+        let ready = match Core::start_with(data_dir, sink, selected, options) {
             Ok(core) => Ready::Core(Arc::new(core)),
             Err(err) => Ready::Fatal(FatalState(err.to_string())),
         };
