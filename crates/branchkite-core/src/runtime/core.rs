@@ -785,8 +785,8 @@ impl Core {
     }
 
     /// Stops the wake task, auto-fetch (dropping its running fetches), the
-    /// GitHub service (dropping its requests) and every actor (each flushes its activity time). Idempotent. Other calls
-    /// after it start no actor.
+    /// GitHub service (dropping its requests) and every actor (each flushes
+    /// its activity time). Idempotent. Other calls after it start no actor.
     pub async fn shutdown(&self) {
         self.inner.closed.store(true, Ordering::SeqCst);
         let task = lock(&self.wake_task).take();
