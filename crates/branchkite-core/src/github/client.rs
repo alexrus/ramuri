@@ -59,6 +59,9 @@ pub enum GqlError {
     Exhausted { reset_at: OffsetDateTime },
     #[error("request timed out")]
     Timeout,
+    /// A 2xx answer without data, or data missing what the query asked for.
+    #[error("GitHub query failed: {0}")]
+    Query(String),
 }
 
 #[derive(Clone)]
