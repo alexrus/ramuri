@@ -108,6 +108,8 @@ let detailsError = $state<string | null>(null);
 let selectedCommitFile = $state<string | null>(null);
 /** Group header toggles of the open commit; cleared for every commit opened. */
 let commitToggledGroups = $state(new Map<string, boolean>());
+/** Group names as of the request: `CommitFile.group` indexes this list, not later settings. */
+let commitGroupNames: string[] = [];
 let commitDiff = $state<FileDiff | null>(null);
 let commitDiffError = $state<string | null>(null);
 let loadingCommitDiff = $state(false);
@@ -384,6 +386,7 @@ function resetCommit() {
   detailsError = null;
   selectedCommitFile = null;
   commitToggledGroups = new Map();
+  commitGroupNames = [];
   commitDiff = null;
   commitDiffError = null;
   loadingCommitDiff = false;
@@ -393,7 +396,7 @@ function resetCommit() {
 /** The open commit's files by settings group, collapsed like the Changes tab. */
 export function commitGroups(): FileGroupView<CommitFile>[] {
   const vs = viewSettings(settings.value);
-  return groupFiles(commitInfo?.files ?? [], vs.groupNames, vs.threshold, commitToggledGroups, "commit");
+  return groupFiles(commitInfo?.files ?? [], commitGroupNames, vs.threshold, commitToggledGroups, "commit");
 }
 
 export function toggleCommitGroup(key: string, collapsedNow: boolean): void {
@@ -410,11 +413,13 @@ export async function selectCommit(sha: string): Promise<void> {
   if (!cur || selectedCommit === sha) return;
   resetCommit();
   selectedCommit = sha;
+  const names = viewSettings(settings.value).groupNames;
   const gen = commitGen;
   const key = branchKey;
   try {
     const info = await getCommit(cur.repoId, sha);
     if (gen !== commitGen || key !== branchKey) return;
+    commitGroupNames = names;
     commitInfo = info;
     // First file of the first expanded group, else the first file shown.
     const groups = commitGroups();

@@ -28,7 +28,7 @@ vi.mock("../stores/settings.svelte", () => ({
 vi.mock("../stores/selection.svelte", () => ({ selection: { repos: [{ id: 1, name: "repo" }] } }));
 
 import HistoryTab from "./HistoryTab.svelte";
-import { branchView, openBranch } from "../stores/branchView.svelte";
+import { branchView, commitGroups, openBranch } from "../stores/branchView.svelte";
 import { historyDetailsWidth, historyListWidth } from "../layout/listWidth.svelte";
 
 const snapData: any = {
@@ -354,6 +354,18 @@ describe("HistoryTab commit file groups", () => {
     expect(details().getByRole("button", { name: /Unit tests · 3/ }).getAttribute("aria-expanded")).toBe("true");
     await openCommit("b1", files);
     expect(details().getByRole("button", { name: /Unit tests · 3/ }).getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("details_keep_group_names_from_when_commit_opened", async () => {
+    h.settings = groupSettings(10);
+    await mount([grp("pushed", 1, ["a1"])]);
+    await openCommit("a1", [["a.rs", 2], ["t.test.ts", 0]]);
+    // "Unit tests" deleted while the commit is open: indexes now point elsewhere.
+    h.settings = { ...groupSettings(10), fileGroups: [{ name: "Docs", patterns: [] }, { name: "Source", patterns: [] }] };
+    expect(commitGroups().map((g) => [g.name, g.files.map((f) => f.path)])).toEqual([
+      ["Unit tests", ["t.test.ts"]],
+      ["Source", ["a.rs"]],
+    ]);
   });
 
   it("details_empty_commit_no_groups", async () => {
