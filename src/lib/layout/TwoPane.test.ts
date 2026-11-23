@@ -82,6 +82,16 @@ describe("TwoPane", () => {
     expect(sidebar.style.width).toBe("260px");
   });
 
+  it("persists a whole number when the pointer has fractional coordinates", async () => {
+    // HiDPI/trackpad pointers report fractional clientX; the backend stores sidebarWidth as u32.
+    const { handle, sidebar } = setup();
+    await fireEvent.pointerDown(handle, { clientX: 100, pointerId: 1 });
+    await fireEvent.pointerMove(handle, { clientX: 63.52734375, pointerId: 1 });
+    expect(sidebar.style.width).toBe("314px");
+    await fireEvent.pointerUp(handle, { clientX: 63.52734375, pointerId: 1 });
+    expect(patchSettings).toHaveBeenCalledWith({ ui: { sidebarWidth: 314 } });
+  });
+
   it("skips persisting when width is unchanged", async () => {
     const { handle } = setup();
     await fireEvent.pointerDown(handle, { clientX: 100, pointerId: 1 });
