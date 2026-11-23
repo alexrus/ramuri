@@ -10,10 +10,14 @@ use super::{parse_github_remote, queries, tuning, Token};
 /// PR per `"<remote>/<name>"`. The head repo comes from the remote's URL; PRs
 /// are looked up there and in origin's parent (plan's call: where branch status
 /// looks). A non-GitHub or unknown remote is `None` without a request.
+///
+/// `origin` = (URL slug, canonical slug) of origin: a remote whose URL slug
+/// is origin's uses the canonical one (a renamed or transferred repo).
 pub async fn fetch_branch_prs(
     client: &GitHubClient,
     token: &Token,
     urls: &BTreeMap<String, String>,
+    origin: Option<(&RepoSlug, &RepoSlug)>,
     origin_parent: Option<&ParentRepo>,
     refs: &[RemoteRef],
 ) -> Result<BTreeMap<String, Option<RemotePr>>, GqlError> {
@@ -24,6 +28,10 @@ pub async fn fetch_branch_prs(
         let key = format!("{}/{}", r.remote, r.name);
         match urls.get(&r.remote).and_then(|u| parse_github_remote(u)) {
             Some(slug) => {
+                let slug = match origin {
+                    Some((url, canonical)) if slug.eq_ignore_case(url) => canonical.clone(),
+                    _ => slug,
+                };
                 let g = (slug.owner.to_lowercase(), slug.name.to_lowercase());
                 groups.entry(g).or_insert_with(|| (slug, vec![])).1.push(r);
             }

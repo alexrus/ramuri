@@ -41,6 +41,15 @@ impl Meta {
     pub fn parent(&self) -> Option<&ParentRepo> {
         self.repo.parent.as_ref()
     }
+
+    /// The repo's owner/name as GitHub returns it (after a rename or a
+    /// transfer, not what `origin`'s URL says): what PR head repos match.
+    pub fn canonical(&self) -> RepoSlug {
+        RepoSlug {
+            owner: self.repo.owner.clone(),
+            name: self.repo.name.clone(),
+        }
+    }
 }
 
 /// Which request a repo job makes after resolving the repo.
@@ -211,7 +220,7 @@ impl RepoJob {
                 let (branches, r) = fetch_branches(
                     &self.client,
                     &self.token,
-                    &meta.origin,
+                    &meta.canonical(),
                     meta.parent(),
                     &data,
                 )
@@ -226,7 +235,7 @@ impl RepoJob {
                     let (res, r) = fetch_commit_checks(
                         &self.client,
                         &self.token,
-                        &meta.origin,
+                        &meta.canonical(),
                         meta.parent(),
                         chunk,
                     )
@@ -238,7 +247,7 @@ impl RepoJob {
             }
             Spec::OpenPrs => {
                 let target = meta.parent().map_or_else(
-                    || meta.origin.clone(),
+                    || meta.canonical(),
                     |p| RepoSlug {
                         owner: p.owner.clone(),
                         name: p.name.clone(),
@@ -250,8 +259,16 @@ impl RepoJob {
                 Ok(Outcome::OpenPrs(list))
             }
             Spec::BranchPrs(refs, reply) => {
-                let res =
-                    fetch_branch_prs(&self.client, &self.token, urls, meta.parent(), &refs).await;
+                let origin = Some((&meta.origin, &meta.canonical()));
+                let res = fetch_branch_prs(
+                    &self.client,
+                    &self.token,
+                    urls,
+                    origin,
+                    meta.parent(),
+                    &refs,
+                )
+                .await;
                 let _ = reply.send(res.clone().map_err(|e| to_github_error(&e)));
                 res.map(|_| Outcome::BranchPrs)
             }

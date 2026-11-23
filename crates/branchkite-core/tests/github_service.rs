@@ -555,6 +555,11 @@ async fn only_active_and_selected_polled() {
         5,
     )
     .await;
+    // Requests use the canonical name from the meta answer.
+    for name in ["r2", "r3", "r4"] {
+        pre.gh
+            .respond_vars(Q_META, &format!("\"{name}\""), meta_reply(name));
+    }
     let r = pre.spawn();
     r.idle_after(0).await;
     assert_eq!(r.branch_requests("r2"), 1);
@@ -1052,4 +1057,47 @@ async fn snapshot_change_recomputes_merged() {
         .await;
     assert!(!feat_merged(&r));
     assert_eq!(r.count(Q_BRANCHES), 1);
+}
+
+/// `origin`'s URL says `o/n`, but the repo was renamed / transferred to
+/// `new/n`: GitHub answers with the canonical owner, PR heads included.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn renamed_origin_matches_canonical_head_repo() {
+    let (r, _) = one_repo(5, |p| {
+        p.gh.respond(
+            Q_META,
+            ok(
+                json!({"repository": {"owner": {"login": "new"}, "name": "n",
+                "defaultBranchRef": {"name": "main"}, "parent": null},
+                "rateLimit": rate(4990, 5000)}),
+            ),
+        );
+        let node = json!({
+            "number": 7, "url": "https://github.com/new/n/pull/7", "title": "t",
+            "state": "OPEN", "isDraft": false, "createdAt": "2026-11-19T10:00:00Z",
+            "baseRefName": "main", "headRefOid": sha('a'),
+            "headRepository": {"owner": {"login": "new"}, "name": "n"},
+            "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "SUCCESS"}}}]}
+        });
+        p.gh.respond(
+            Q_BRANCHES,
+            ok(json!({"o": {"b0": {"nodes": [node]}}, "rateLimit": rate(4990, 5000)})),
+        );
+    })
+    .await;
+    let st = r.statuses(1).last().unwrap().clone();
+    assert_eq!(st.repo.as_ref().unwrap().owner, "new");
+    let feat = &st.branches["feat"];
+    assert_eq!(feat.pr.as_ref().map(|p| p.number), Some(7));
+    assert_eq!(feat.checks, ChecksState::Passed);
+
+    let refs = vec![RemoteRef {
+        remote: "origin".into(),
+        name: "feat".into(),
+    }];
+    let got = tokio::time::timeout(GUARD, r.handle.branch_prs(RepoId(1), refs))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(got["origin/feat"].as_ref().map(|p| p.number), Some(7));
 }

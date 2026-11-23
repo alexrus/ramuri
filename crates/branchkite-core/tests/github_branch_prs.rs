@@ -64,7 +64,7 @@ async fn branch_prs_keyed_by_remote() {
         ]}})),
     );
     let refs = [rref("origin", "foo"), rref("upstream", "foo")];
-    let map = fetch_branch_prs(&client(&gh), &token(), &urls(), None, &refs)
+    let map = fetch_branch_prs(&client(&gh), &token(), &urls(), None, None, &refs)
         .await
         .unwrap();
     let o = map["origin/foo"].as_ref().unwrap();
@@ -82,7 +82,7 @@ async fn branch_prs_keyed_by_remote() {
 async fn gitlab_remote_none_without_request() {
     let gh = FakeGitHub::start().await;
     let refs = [rref("lab", "foo"), rref("nope", "bar")];
-    let map = fetch_branch_prs(&client(&gh), &token(), &urls(), None, &refs)
+    let map = fetch_branch_prs(&client(&gh), &token(), &urls(), None, None, &refs)
         .await
         .unwrap();
     assert_eq!(map.len(), 2);
@@ -101,7 +101,7 @@ async fn branch_prs_head_repo_not_found_is_none() {
         })),
     );
     let refs = [rref("upstream", "foo")];
-    let map = fetch_branch_prs(&client(&gh), &token(), &urls(), None, &refs)
+    let map = fetch_branch_prs(&client(&gh), &token(), &urls(), None, None, &refs)
         .await
         .unwrap();
     assert!(map["upstream/foo"].is_none());
