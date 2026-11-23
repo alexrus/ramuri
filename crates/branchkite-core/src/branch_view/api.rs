@@ -6,6 +6,7 @@ use crate::runtime::{Core, GitOutput, RunError, Versioned};
 
 use super::commit::{commit_info, CommitInfo};
 use super::diff_query::{commit_file_diff, file_diff};
+use super::groups::FileGroupMatcher;
 use super::history::{branch_history, history_input, BranchHistory};
 use super::writes::{self, DiscardSide};
 
@@ -113,7 +114,8 @@ impl Core {
     pub fn get_commit(&self, id: RepoId, sha: &str) -> Result<CommitInfo, RunError> {
         let h = self.handle(id).ok_or(RunError::RepoRemoved)?;
         let sha = sha.to_owned();
-        let got = self.block_on(h.query(move |ctx| commit_info(ctx, &sha)))?;
+        let groups = FileGroupMatcher::new(&self.settings_now().file_groups);
+        let got = self.block_on(h.query(move |ctx| commit_info(ctx, &sha, &groups)))?;
         got.value.map_err(RunError::Spawn)
     }
 }

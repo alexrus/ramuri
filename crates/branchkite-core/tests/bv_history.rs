@@ -5,6 +5,7 @@ use branchkite_core::branch_view::history::{
     branch_history, history_input, BranchHistory, GroupKind, HistoryMode, PAGE,
 };
 use branchkite_core::snapshot::{scan_repo, Head, RepoData};
+use branchkite_core::{default_file_groups, FileGroupMatcher};
 use support::{query_env, with_ctx, TestRepo};
 
 fn scan(repo: &TestRepo) -> RepoData {
@@ -197,7 +198,30 @@ fn empty_groups_omitted() {
 }
 
 fn info(repo: &TestRepo, sha: &str) -> branchkite_core::branch_view::commit::CommitInfo {
-    with_ctx(repo, |ctx| commit_info(ctx, sha).unwrap())
+    let groups = FileGroupMatcher::new(&default_file_groups());
+    with_ctx(repo, |ctx| commit_info(ctx, sha, &groups).unwrap())
+}
+
+#[test]
+fn commit_files_carry_group() {
+    let repo = TestRepo::new();
+    repo.write("seed.txt", "seed\n");
+    repo.write("e2e/old.spec.ts", "one\ntwo\nthree\nfour\n");
+    repo.commit("seed");
+    repo.write("src/a.test.ts", "t\n");
+    repo.write("Cargo.toml", "[package]\n");
+    repo.write("README.md", "r\n");
+    repo.write("src/main.rs", "fn main() {}\n");
+    repo.git(&["mv", "e2e/old.spec.ts", "src/moved.rs"]);
+    let sha = repo.commit("second");
+    let c = info(&repo, &sha);
+    let g = |p: &str| c.files.iter().find(|f| f.path == p).unwrap().group;
+    assert_eq!(g("src/a.test.ts"), 0);
+    assert_eq!(g("Cargo.toml"), 2);
+    assert_eq!(g("README.md"), 3);
+    assert_eq!(g("src/main.rs"), 4);
+    // Rename: new path decides.
+    assert_eq!(g("src/moved.rs"), 4);
 }
 
 #[test]
@@ -322,7 +346,10 @@ fn head_sha_gives_full_message_for_amend() {
     let c = info(&repo, &sha);
     assert_eq!(c.subject, "feat: head");
     assert_eq!(c.body, "line 1\nline 2");
-    assert!(with_ctx(&repo, |ctx| commit_info(ctx, "HEAD")).is_err());
+    assert!(with_ctx(&repo, |ctx| {
+        commit_info(ctx, "HEAD", &FileGroupMatcher::new(&default_file_groups()))
+    })
+    .is_err());
 }
 
 #[test]

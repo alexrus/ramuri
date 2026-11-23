@@ -8,4 +8,8 @@ path: string, origPath: string | null,
 /**
  * `A`, `M`, `D`, `R`, `T`.
  */
-status: string, added: number, removed: number, binary: boolean, };
+status: string, added: number, removed: number, binary: boolean, 
+/**
+ * Index into `Settings.file_groups`.
+ */
+group: number, };

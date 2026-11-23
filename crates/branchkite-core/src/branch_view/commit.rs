@@ -9,6 +9,7 @@ use crate::runtime::QueryCtx;
 
 use super::diff_query::diff_base;
 use super::git;
+use super::groups::FileGroupMatcher;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -24,6 +25,8 @@ pub struct CommitFile {
     pub added: u32,
     pub removed: u32,
     pub binary: bool,
+    /// Index into `Settings.file_groups`.
+    pub group: u32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -52,7 +55,7 @@ fn bad(msg: &str) -> io::Error {
 }
 
 /// Details of `sha`. Merge commits list changes against the first parent.
-pub fn commit_info(ctx: &QueryCtx, sha: &str) -> io::Result<CommitInfo> {
+pub fn commit_info(ctx: &QueryCtx, sha: &str, groups: &FileGroupMatcher) -> io::Result<CommitInfo> {
     if sha.is_empty() || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -103,6 +106,10 @@ pub fn commit_info(ctx: &QueryCtx, sha: &str) -> io::Result<CommitInfo> {
         ]
         .map(OsStr::new),
     )?;
+    let mut files = parse_files(&diff);
+    for f in &mut files {
+        f.group = groups.group_of(&f.path);
+    }
     Ok(CommitInfo {
         sha: full,
         parents,
@@ -112,7 +119,7 @@ pub fn commit_info(ctx: &QueryCtx, sha: &str) -> io::Result<CommitInfo> {
         committer_time,
         subject,
         body,
-        files: parse_files(&diff),
+        files,
     })
 }
 
@@ -144,6 +151,7 @@ fn parse_files(raw: &[u8]) -> Vec<CommitFile> {
                 added: 0,
                 removed: 0,
                 binary: false,
+                group: 0,
             });
         } else {
             let mut p = tok.splitn(3, '\t');
