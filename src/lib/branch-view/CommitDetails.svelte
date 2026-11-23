@@ -1,9 +1,11 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
-  import { branchView, closeCommit, selectCommitFile } from "../stores/branchView.svelte";
+  import { branchView, closeCommit, commitGroups, selectCommitFile, toggleCommitGroup } from "../stores/branchView.svelte";
+  import GroupHeader from "./GroupHeader.svelte";
   import { formatDate } from "./history";
 
   const info = $derived(branchView.commitInfo);
+  const groups = $derived(commitGroups());
   const split = (p: string) => {
     const i = p.lastIndexOf("/");
     return i < 0 ? { name: p, dir: "" } : { name: p.slice(i + 1), dir: p.slice(0, i) };
@@ -46,28 +48,33 @@
       </span>
     </div>
     <div class="files">
-      {#each info.files as f (f.path)}
-        {@const cur = split(f.path)}
-        <button
-          class="row"
-          class:on={branchView.selectedCommitFile === f.path}
-          aria-pressed={branchView.selectedCommitFile === f.path}
-          data-path={f.path}
-          title={f.origPath ? `${f.origPath} → ${f.path}` : f.path}
-          onclick={() => selectCommitFile(f.path)}
-        >
-          <span class="st {f.status}">{f.status}</span>
-          <span class="path">
-            {#if f.origPath}{split(f.origPath).name} → {/if}{cur.name}
-            {#if cur.dir}<span class="dir">{cur.dir}</span>{/if}
-          </span>
-          <span class="n">
-            {#if f.binary}<span class="muted">bin</span>{:else}
-              {#if f.added > 0}<span class="add">+{f.added}</span>{/if}
-              {#if f.removed > 0}<span class="del">−{f.removed}</span>{/if}
-            {/if}
-          </span>
-        </button>
+      {#each groups as g (g.key)}
+        <GroupHeader name={g.name} count={g.files.length} collapsed={g.collapsed} onToggle={() => toggleCommitGroup(g.key, g.collapsed)} />
+        {#if !g.collapsed}
+          {#each g.files as f (f.path)}
+            {@const cur = split(f.path)}
+            <button
+              class="row"
+              class:on={branchView.selectedCommitFile === f.path}
+              aria-pressed={branchView.selectedCommitFile === f.path}
+              data-path={f.path}
+              title={f.origPath ? `${f.origPath} → ${f.path}` : f.path}
+              onclick={() => selectCommitFile(f.path)}
+            >
+              <span class="st {f.status}">{f.status}</span>
+              <span class="path">
+                {#if f.origPath}{split(f.origPath).name} → {/if}{cur.name}
+                {#if cur.dir}<span class="dir">{cur.dir}</span>{/if}
+              </span>
+              <span class="n">
+                {#if f.binary}<span class="muted">bin</span>{:else}
+                  {#if f.added > 0}<span class="add">+{f.added}</span>{/if}
+                  {#if f.removed > 0}<span class="del">−{f.removed}</span>{/if}
+                {/if}
+              </span>
+            </button>
+          {/each}
+        {/if}
       {/each}
     </div>
   {/if}

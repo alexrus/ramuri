@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { createRawSnippet, tick } from "svelte";
 
-const h = vi.hoisted(() => ({ snap: null as any }));
+const h = vi.hoisted(() => ({ snap: null as any, settings: null as any }));
 const ipc = vi.hoisted(() => ({
   getWorktreeFiles: vi.fn(),
   getBranchHistory: vi.fn(),
@@ -16,6 +16,14 @@ vi.mock("../ipc", () => ipc);
 vi.mock("../stores/snapshots.svelte", () => ({
   snapshots: { get: () => h.snap },
   onSnapshotsChanged: () => () => {},
+}));
+vi.mock("../stores/settings.svelte", () => ({
+  settings: {
+    get value() {
+      return h.settings;
+    },
+  },
+  onSettingsChanged: () => () => {},
 }));
 vi.mock("../stores/selection.svelte", () => ({ selection: { repos: [{ id: 1, name: "repo" }] } }));
 
@@ -46,11 +54,31 @@ const diffOf = (path: string): any => ({
   oldPath: path, newPath: path, status: "M", binary: false, binarySize: null, submodule: null,
   modeChange: null, hunks: [], lineCount: 0, tooLarge: false,
 });
-const info = (sha: string, files: string[]): any => ({
+/** Files are paths (group 0) or `[path, group]`. */
+const info = (sha: string, files: (string | [string, number])[]): any => ({
   sha, parents: ["p".repeat(40)], authorName: "Alex", authorEmail: "a@x", authorTime: 1_700_000_000,
   committerTime: 1_700_000_000, subject: "the subject", body: "the body",
-  files: files.map((path) => ({ path, origPath: null, status: "M", added: 1, removed: 0, binary: false })),
+  files: files.map((e) => {
+    const [path, group] = typeof e === "string" ? [e, 0] : e;
+    return { path, origPath: null, status: "M", added: 1, removed: 0, binary: false, group };
+  }),
 });
+const groupSettings = (threshold: number): any => ({
+  fileGroups: ["Unit tests", "Docs", "Source"].map((name) => ({ name, patterns: [] })),
+  fileGroupsCollapseThreshold: threshold,
+});
+const details = () => within(screen.getByTestId("commit-details"));
+const headers = () =>
+  details()
+    .queryAllByRole("button", { expanded: true })
+    .concat(details().queryAllByRole("button", { expanded: false }))
+    .map((b) => b.textContent!.replace("▾", "").replace(/\s+/g, " ").trim());
+async function openCommit(sha: string, files: (string | [string, number])[]) {
+  ipc.getCommit.mockResolvedValue(info(cm(sha).sha, files));
+  await fireEvent.click(screen.getByText(`subject ${sha}`));
+  await waitFor(() => expect(branchView.commitInfo?.sha).toBe(cm(sha).sha));
+  await tick();
+}
 
 async function mount(groups: any[], nextCursor: string | null = null, props: any = {}) {
   h.snap = { repoId: 1, version: 1, data: snapData };
@@ -63,6 +91,7 @@ async function mount(groups: any[], nextCursor: string | null = null, props: any
 
 beforeEach(() => {
   vi.clearAllMocks();
+  h.settings = null;
   Object.assign(navigator, { clipboard: { writeText: vi.fn(async () => {}) } });
 });
 afterEach(() => {
@@ -262,6 +291,77 @@ describe("HistoryTab", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("HistoryTab commit file groups", () => {
+  beforeEach(() => {
+    ipc.getCommitFileDiff.mockResolvedValue(diffOf("x"));
+  });
+
+  it("details_group_files_in_settings_order", async () => {
+    h.settings = groupSettings(10);
+    await mount([grp("pushed", 1, ["a1"])]);
+    await openCommit("a1", [["a.rs", 2], ["t.test.ts", 0]]);
+    expect(headers()).toEqual(["Unit tests · 1", "Source · 1"]);
+    const rows = [...screen.getByTestId("commit-details").querySelectorAll("[data-path]")].map((e) => e.getAttribute("data-path"));
+    expect(rows).toEqual(["t.test.ts", "a.rs"]);
+  });
+
+  it("details_group_collapses_over_threshold_and_toggles", async () => {
+    h.settings = groupSettings(2);
+    await mount([grp("pushed", 1, ["a1"])]);
+    await openCommit("a1", ["t1.test.ts", "t2.test.ts", "t3.test.ts", ["a.rs", 2]]);
+    const tests = details().getByRole("button", { name: /Unit tests · 3/ });
+    expect(tests.getAttribute("aria-expanded")).toBe("false");
+    expect(details().queryByRole("button", { name: /t1\.test\.ts/ })).toBeNull();
+    await fireEvent.click(tests);
+    expect(details().getByRole("button", { name: /t1\.test\.ts/ })).toBeTruthy();
+  });
+
+  it("details_select_first_file_of_first_expanded_group", async () => {
+    h.settings = groupSettings(2);
+    await mount([grp("pushed", 1, ["a1"])]);
+    await openCommit("a1", ["t1.test.ts", "t2.test.ts", "t3.test.ts", ["a.rs", 2]]);
+    await waitFor(() => expect(ipc.getCommitFileDiff).toHaveBeenCalledWith(1, cm("a1").sha, "a.rs", null, false));
+  });
+
+  it("details_all_collapsed_selects_first_in_group_order", async () => {
+    h.settings = groupSettings(0);
+    await mount([grp("pushed", 1, ["a1"])]);
+    await openCommit("a1", [["a.rs", 2], ["t.test.ts", 0]]);
+    await waitFor(() => expect(ipc.getCommitFileDiff).toHaveBeenCalledWith(1, cm("a1").sha, "t.test.ts", null, false));
+  });
+
+  it("details_collapsing_selected_group_keeps_selection", async () => {
+    h.settings = groupSettings(10);
+    await mount([grp("pushed", 1, ["a1"])]);
+    await openCommit("a1", [["a.rs", 2], ["t.test.ts", 0]]);
+    await waitFor(() => expect(branchView.selectedCommitFile).toBe("t.test.ts"));
+    const calls = ipc.getCommitFileDiff.mock.calls.length;
+    await fireEvent.click(details().getByRole("button", { name: /Unit tests · 1/ }));
+    await tick();
+    expect(branchView.selectedCommitFile).toBe("t.test.ts");
+    expect(ipc.getCommitFileDiff.mock.calls.length).toBe(calls);
+  });
+
+  it("details_toggles_reset_on_other_commit", async () => {
+    h.settings = groupSettings(2);
+    await mount([grp("pushed", 2, ["a1", "b1"])]);
+    const files: (string | [string, number])[] = ["t1.test.ts", "t2.test.ts", "t3.test.ts"];
+    await openCommit("a1", files);
+    await fireEvent.click(details().getByRole("button", { name: /Unit tests · 3/ }));
+    expect(details().getByRole("button", { name: /Unit tests · 3/ }).getAttribute("aria-expanded")).toBe("true");
+    await openCommit("b1", files);
+    expect(details().getByRole("button", { name: /Unit tests · 3/ }).getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("details_empty_commit_no_groups", async () => {
+    h.settings = groupSettings(10);
+    await mount([grp("pushed", 1, ["a1"])]);
+    await openCommit("a1", []);
+    expect(headers()).toEqual([]);
+    expect(ipc.getCommitFileDiff).not.toHaveBeenCalled();
   });
 });
 

@@ -15,6 +15,7 @@ import {
   unstage,
 } from "../ipc";
 import type { BranchHistory } from "../generated/BranchHistory";
+import type { CommitFile } from "../generated/CommitFile";
 import type { CommitInfo } from "../generated/CommitInfo";
 import type { DiffSide } from "../generated/DiffSide";
 import type { FileDiff } from "../generated/FileDiff";
@@ -30,12 +31,14 @@ import {
   amendAllowed,
   displayLists,
   genErrorText,
+  groupFiles,
   headSha,
   isUntracked,
   nextSelected,
   splitLists,
   stagePaths,
   viewSettings,
+  type FileGroupView,
   type Selected,
   type Side,
 } from "../branch-view/changes";
@@ -103,6 +106,8 @@ let selectedCommit = $state<string | null>(null);
 let commitInfo = $state<CommitInfo | null>(null);
 let detailsError = $state<string | null>(null);
 let selectedCommitFile = $state<string | null>(null);
+/** Group header toggles of the open commit; cleared for every commit opened. */
+let commitToggledGroups = $state(new Map<string, boolean>());
 let commitDiff = $state<FileDiff | null>(null);
 let commitDiffError = $state<string | null>(null);
 let loadingCommitDiff = $state(false);
@@ -378,10 +383,23 @@ function resetCommit() {
   commitInfo = null;
   detailsError = null;
   selectedCommitFile = null;
+  commitToggledGroups = new Map();
   commitDiff = null;
   commitDiffError = null;
   loadingCommitDiff = false;
   commitDiffFull = false;
+}
+
+/** The open commit's files by settings group, collapsed like the Changes tab. */
+export function commitGroups(): FileGroupView<CommitFile>[] {
+  const vs = viewSettings(settings.value);
+  return groupFiles(commitInfo?.files ?? [], vs.groupNames, vs.threshold, commitToggledGroups, "commit");
+}
+
+export function toggleCommitGroup(key: string, collapsedNow: boolean): void {
+  const next = new Map(commitToggledGroups);
+  next.set(key, !collapsedNow);
+  commitToggledGroups = next;
 }
 
 export function closeCommit(): void {
@@ -398,7 +416,9 @@ export async function selectCommit(sha: string): Promise<void> {
     const info = await getCommit(cur.repoId, sha);
     if (gen !== commitGen || key !== branchKey) return;
     commitInfo = info;
-    const first = info.files[0];
+    // First file of the first expanded group, else the first file shown.
+    const groups = commitGroups();
+    const first = (groups.find((g) => !g.collapsed) ?? groups[0])?.files[0];
     if (first) selectCommitFile(first.path);
   } catch (e) {
     if (gen === commitGen && key === branchKey) detailsError = msg(e);
