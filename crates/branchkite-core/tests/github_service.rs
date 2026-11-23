@@ -231,8 +231,8 @@ struct Pre {
 }
 
 /// `gh` prints `tok<N>` while `<dir>/token` exists, else exits 1. Each call
-/// appends a line to `<dir>/calls`; while `<dir>/slow` exists it first
-/// sleeps 300 ms.
+/// appends a line to `<dir>/calls`, then waits while `<dir>/hold` exists
+/// (a gate the test opens).
 fn write_gh(dir: &Path) {
     let d = dir.to_str().unwrap();
     fake_cli_streaming(
@@ -240,7 +240,7 @@ fn write_gh(dir: &Path) {
         "gh",
         &format!(
             "echo x >> '{d}/calls'\n\
-             [ -f '{d}/slow' ] && sleep 0.3\n\
+             while [ -f '{d}/hold' ]; do sleep 0.01; done\n\
              [ -f '{d}/token' ] || exit 1\n\
              printf 'tok%s\\n' \"$(wc -l < '{d}/calls' | tr -d ' ')\""
         ),
@@ -994,9 +994,10 @@ async fn sha_asked_before_sign_out_is_asked_again() {
     let (r, _) = one_repo(5, |_| {}).await;
     let bin = r.tmp.path().join("bin");
     fs::remove_file(bin.join("token")).unwrap();
-    fs::write(bin.join("slow"), "").unwrap();
-    // The auth check runs (slowly); the SHA request waits behind it and is
-    // dropped once it finds the user signed out.
+    fs::write(bin.join("hold"), "").unwrap();
+    // The auth check is held inside `gh`, so the user is still signed in when
+    // the SHA is asked; the request waits behind the check and is dropped
+    // once the check finds the user signed out.
     r.handle.check_again();
     wait_until("auth check running", || r.gh_calls() == 2).await;
     let e = r.epoch();
@@ -1004,11 +1005,11 @@ async fn sha_asked_before_sign_out_is_asked_again() {
         r.handle.commit_checks(RepoId(1), vec![sha('e')]),
         Ok(BTreeMap::from([(sha('e'), ChecksState::None)]))
     );
+    fs::remove_file(bin.join("hold")).unwrap();
     r.idle_after(e).await;
     assert_eq!(r.handle.auth(), GitHubAuth::SignedOut);
     assert_eq!(r.count(Q_CHECKS), 0);
 
-    fs::remove_file(bin.join("slow")).unwrap();
     fs::write(bin.join("token"), "").unwrap();
     r.after(|r| r.handle.check_again()).await;
     assert_eq!(r.statuses(1).last().unwrap().state, RepoGitHubState::Ok);
