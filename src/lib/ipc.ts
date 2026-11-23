@@ -25,7 +25,16 @@ import type { RepoActivityEntry } from "./generated/RepoActivityEntry";
 import type { SwitchMode } from "./generated/SwitchMode";
 import type { TerminalList } from "./generated/TerminalList";
 import type { WorktreeFiles } from "./generated/WorktreeFiles";
-import type { GitHubRepoStatus } from "./stores/github.svelte";
+import type { CreatePrBlocked } from "./generated/CreatePrBlocked";
+import type { ChecksState } from "./generated/ChecksState";
+import type { GitHubAuth } from "./generated/GitHubAuth";
+import type { GitHubError } from "./generated/GitHubError";
+import type { GitHubHealth } from "./generated/GitHubHealth";
+import type { GitHubInterest } from "./generated/GitHubInterest";
+import type { GitHubRepoStatus } from "./generated/GitHubRepoStatus";
+import type { OpenPrList } from "./generated/OpenPrList";
+import type { RemotePr } from "./generated/RemotePr";
+import type { RemoteRef } from "./generated/RemoteRef";
 import type { RepoId } from "./generated/RepoId";
 import type { RepoInfo } from "./generated/RepoInfo";
 import type { RepoSnapshot } from "./generated/RepoSnapshot";
@@ -44,7 +53,11 @@ export interface EventMap {
   "repos-changed": RepoInfo[];
   "repo-activity": RepoActivityEntry;
   "terminals-changed": TerminalList;
+  "github-auth": GitHubAuth;
   "github-status": GitHubRepoStatus;
+  "commit-checks": { repoId: RepoId; changes: Record<string, ChecksState> };
+  "open-prs": { repoId: RepoId; list: OpenPrList };
+  "github-health": GitHubHealth;
   "fatal-error": { message: string };
   "settings-focus-section": { section: string };
 }
@@ -57,25 +70,34 @@ export function on<E extends keyof EventMap>(
 }
 
 export const listRepos = () => invoke<RepoInfo[]>("list_repos");
-export const addRepos = (paths: string[]) => invoke<AddResult>("add_repos", { paths });
-export const removeRepo = (repoId: RepoId) => invoke<void>("remove_repo", { repoId });
+export const addRepos = (paths: string[]) =>
+  invoke<AddResult>("add_repos", { paths });
+export const removeRepo = (repoId: RepoId) =>
+  invoke<void>("remove_repo", { repoId });
 export const locateRepo = (repoId: RepoId, path: string) =>
   invoke<RepoInfo>("locate_repo", { repoId, path });
 export const getSnapshots = () => invoke<RepoSnapshot[]>("get_snapshots");
 export const getSettings = () => invoke<Settings>("get_settings");
-export const updateSettings = (patch: unknown) => invoke<Settings>("update_settings", { patch });
+export const updateSettings = (patch: unknown) =>
+  invoke<Settings>("update_settings", { patch });
 export const getRepoState = (repoId: RepoId) =>
   invoke<RepoState | null>("get_repo_state", { repoId });
 export const updateRepoState = (repoId: RepoId, patch: unknown) =>
   invoke<RepoState>("update_repo_state", { repoId, patch });
 export const setSelection = (selection: Selection) =>
-  invoke<void>("set_selection", { selection, repoId: selectionRepoId(selection) });
+  invoke<void>("set_selection", {
+    selection,
+    repoId: selectionRepoId(selection),
+  });
 export const cancelGitJob = (repoId: RepoId, jobId: JobId) =>
   invoke<void>("cancel_git_job", { repoId, jobId });
 export const getActivity = () => invoke<RepoActivityEntry[]>("get_activity");
-export const activateRepo = (repoId: RepoId) => invoke<RepoState>("activate_repo", { repoId });
-export const deactivateRepo = (repoId: RepoId) => invoke<RepoState>("deactivate_repo", { repoId });
-export const rescanRepo = (repoId: RepoId) => invoke<void>("rescan_repo", { repoId });
+export const activateRepo = (repoId: RepoId) =>
+  invoke<RepoState>("activate_repo", { repoId });
+export const deactivateRepo = (repoId: RepoId) =>
+  invoke<RepoState>("deactivate_repo", { repoId });
+export const rescanRepo = (repoId: RepoId) =>
+  invoke<void>("rescan_repo", { repoId });
 export const getWorktreeFiles = (repoId: RepoId) =>
   invoke<{ version: number } & WorktreeFiles>("get_worktree_files", { repoId });
 export const checkBranchName = (repoId: RepoId, name: string) =>
@@ -91,8 +113,32 @@ export const createBranch = (
   mode: SwitchMode,
 ) => invoke<void>("create_branch", { repoId, name, from, mode });
 export const listTerminals = () => invoke<TerminalList>("list_terminals");
-export const closeTerminals = (repoId: RepoId) => invoke<void>("close_terminals", { repoId });
-export const getGithubStatuses = () => invoke<GitHubRepoStatus[]>("get_github_statuses");
+export const closeTerminals = (repoId: RepoId) =>
+  invoke<void>("close_terminals", { repoId });
+export const getGithubAuth = () => invoke<GitHubAuth>("get_github_auth");
+export const getGithubStatuses = () =>
+  invoke<GitHubRepoStatus[]>("get_github_statuses");
+export const getGithubHealth = () => invoke<GitHubHealth>("get_github_health");
+export const githubCheckAgain = () => invoke<void>("github_check_again");
+/** Rejects with a `GitHubError` object (tagged by `kind`). */
+export const getCommitChecks = (repoId: RepoId, shas: string[]) =>
+  invoke<Record<string, ChecksState>>("get_commit_checks", { repoId, shas });
+/** Rejects with a `GitHubError` object. */
+export const getOpenPrs = (repoId: RepoId) =>
+  invoke<OpenPrList | null>("get_open_prs", { repoId });
+/** Rejects with a `GitHubError` object; keys are `<remote>/<name>`. */
+export const getBranchPrs = (repoId: RepoId, refs: RemoteRef[]) =>
+  invoke<Record<string, RemotePr | null>>("get_branch_prs", { repoId, refs });
+export const setGithubInterest = (repoId: RepoId, interest: GitHubInterest) =>
+  invoke<void>("set_github_interest", { repoId, interest });
+export const clearGithubInterest = (repoId: RepoId) =>
+  invoke<void>("clear_github_interest", { repoId });
+/** Rejects with a `CreatePrBlocked` object (tagged by `kind`). */
+export const createPrUrl = (repoId: RepoId, branch: string) =>
+  invoke<string>("create_pr_url", { repoId, branch });
+/** Rejects with a string unless the URL is an openable `https://github.com/` one. */
+export const openGithubUrl = (url: string) =>
+  invoke<void>("open_github_url", { url });
 export const getFatal = () => invoke<string | null>("get_fatal");
 export const openSettings = (section?: string) =>
   invoke<void>("open_settings", { section: section ?? null });
@@ -118,8 +164,16 @@ export const getFileDiff = (
     side,
     full,
   });
-export const getBranchHistory = (repoId: RepoId, branch: string, cursor: string | null) =>
-  invoke<{ version: number } & BranchHistory>("get_branch_history", { repoId, branch, cursor });
+export const getBranchHistory = (
+  repoId: RepoId,
+  branch: string,
+  cursor: string | null,
+) =>
+  invoke<{ version: number } & BranchHistory>("get_branch_history", {
+    repoId,
+    branch,
+    cursor,
+  });
 export const getCommit = (repoId: RepoId, sha: string) =>
   invoke<CommitInfo>("get_commit", { repoId, sha });
 export const getCommitFileDiff = (
@@ -128,7 +182,14 @@ export const getCommitFileDiff = (
   path: string,
   origPath: string | null,
   full: boolean,
-) => invoke<FileDiff>("get_commit_file_diff", { repoId, sha, path, origPath, full });
+) =>
+  invoke<FileDiff>("get_commit_file_diff", {
+    repoId,
+    sha,
+    path,
+    origPath,
+    full,
+  });
 export const stage = (repoId: RepoId, paths: string[]) =>
   invoke<GitOutput>("stage", { repoId, paths });
 export const unstage = (repoId: RepoId, paths: string[]) =>
@@ -141,46 +202,72 @@ export const discard = (
 ) => invoke<GitOutput>("discard", { repoId, path, origPath, side });
 export const commit = (repoId: RepoId, message: string, amend: boolean) =>
   invoke<GitOutput>("commit", { repoId, message, amend });
-export const detectGenerators = () => invoke<GeneratorAvailability>("detect_generators");
+export const detectGenerators = () =>
+  invoke<GeneratorAvailability>("detect_generators");
 export const generateCommitMessage = (repoId: RepoId, amend: boolean) =>
   invoke<JobId>("generate_commit_message", { repoId, amend });
-export const cancelGeneration = (jobId: JobId) => invoke<void>("cancel_generation", { jobId });
+export const cancelGeneration = (jobId: JobId) =>
+  invoke<void>("cancel_generation", { jobId });
 
 /** Rejects with an `OpError` object (tagged by `kind`). */
-export const fetchRepo = (repoId: RepoId) => invoke<void>("fetch_repo", { repoId });
+export const fetchRepo = (repoId: RepoId) =>
+  invoke<void>("fetch_repo", { repoId });
 /** Rejects with an `OpError` object. */
-export const pullBranch = (repoId: RepoId, branch: string, stashFirst: boolean) =>
-  invoke<void>("pull_branch", { repoId, branch, stashFirst });
+export const pullBranch = (
+  repoId: RepoId,
+  branch: string,
+  stashFirst: boolean,
+) => invoke<void>("pull_branch", { repoId, branch, stashFirst });
 /** Rejects with an `OpError` object. */
 export const pushBranch = (repoId: RepoId, branch: string) =>
   invoke<void>("push_branch", { repoId, branch });
 /** Rejects with an `OpError` object. */
-export const mergeIntoActive = (repoId: RepoId, branch: string, stashFirst: boolean) =>
-  invoke<void>("merge_into_active", { repoId, branch, stashFirst });
+export const mergeIntoActive = (
+  repoId: RepoId,
+  branch: string,
+  stashFirst: boolean,
+) => invoke<void>("merge_into_active", { repoId, branch, stashFirst });
 /** Rejects with an `OpError` object. */
-export const continueRebase = (repoId: RepoId) => invoke<void>("continue_rebase", { repoId });
+export const continueRebase = (repoId: RepoId) =>
+  invoke<void>("continue_rebase", { repoId });
 /** Rejects with an `OpError` object. */
-export const abortOperation = (repoId: RepoId) => invoke<void>("abort_operation", { repoId });
+export const abortOperation = (repoId: RepoId) =>
+  invoke<void>("abort_operation", { repoId });
 /** Rejects with an `OpError` object. */
-export const deleteBranch = (repoId: RepoId, branch: string, alsoRemote: boolean) =>
-  invoke<DeleteResult>("delete_branch", { repoId, branch, alsoRemote });
+export const deleteBranch = (
+  repoId: RepoId,
+  branch: string,
+  alsoRemote: boolean,
+) => invoke<DeleteResult>("delete_branch", { repoId, branch, alsoRemote });
 /** Rejects with an `OpError` object. */
 export const applyStash = (repoId: RepoId, index: number, sha: string) =>
   invoke<void>("apply_stash", { repoId, index, sha });
 /** Rejects with an `OpError` object. */
 export const dropStash = (repoId: RepoId, index: number, sha: string) =>
   invoke<void>("drop_stash", { repoId, index, sha });
-export const getRemoteNames = (repoId: RepoId) => invoke<string[]>("get_remote_names", { repoId });
+export const getRemoteNames = (repoId: RepoId) =>
+  invoke<string[]>("get_remote_names", { repoId });
 export const getOperationInfo = (repoId: RepoId) =>
   invoke<{ version: number } & OperationInfo>("get_operation_info", { repoId });
 export const getConflictFile = (repoId: RepoId, path: string) =>
-  invoke<{ version: number } & ConflictFile>("get_conflict_file", { repoId, path });
-export const getDeleteImpact = (repoId: RepoId, branch: string, alsoRemote: boolean) =>
-  invoke<{ version: number } & DeleteImpact>("get_delete_impact", { repoId, branch, alsoRemote });
+  invoke<{ version: number } & ConflictFile>("get_conflict_file", {
+    repoId,
+    path,
+  });
+export const getDeleteImpact = (
+  repoId: RepoId,
+  branch: string,
+  alsoRemote: boolean,
+) =>
+  invoke<{ version: number } & DeleteImpact>("get_delete_impact", {
+    repoId,
+    branch,
+    alsoRemote,
+  });
 export const listStashes = (repoId: RepoId) =>
   invoke<{ version: number } & StashList>("list_stashes", { repoId });
 export const detectEditors = () => invoke<KnownEditor[]>("detect_editors");
 export const openInEditor = (repoId: RepoId, path: string) =>
   invoke<void>("open_in_editor", { repoId, path });
 
-export type { OpError };
+export type { CreatePrBlocked, GitHubError, OpError };

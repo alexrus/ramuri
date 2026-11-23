@@ -12,6 +12,7 @@
   import { initSnapshots, snapshots } from "./lib/stores/snapshots.svelte";
   import { initSelection, selection } from "./lib/stores/selection.svelte";
   import { activity, initActivity } from "./lib/stores/activity.svelte";
+  import { initGitHub } from "./lib/stores/github.svelte";
   import { initRepoStates } from "./lib/stores/repoStates.svelte";
   import { initJobs } from "./lib/stores/jobs.svelte";
   import { initTerminals } from "./lib/stores/terminals.svelte";
@@ -43,7 +44,7 @@
       await initSnapshots();
       // Activity loads alongside the repo list: sections must not render with unknown activity.
       await Promise.all([initSelection(settings.value?.ui.lastSelection ?? null), initActivity()]);
-      await Promise.all([initRepoStates(), initJobs(), initTerminals()]);
+      await Promise.all([initRepoStates(), initJobs(), initTerminals(), initGitHub()]);
     })();
   });
 </script>

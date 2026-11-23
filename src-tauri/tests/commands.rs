@@ -389,3 +389,31 @@ fn open_settings_with_section_emits_event() {
     let payload = rx.recv_timeout(TIMEOUT).expect("event emitted");
     assert_eq!(payload, json!({ "section": "tools" }));
 }
+
+#[test]
+fn open_github_url_rejects_other_hosts() {
+    let data = TempDir::new().unwrap();
+    let (_app, webview) = app(data.path());
+    let err = try_invoke(
+        &webview,
+        "open_github_url",
+        json!({ "url": "https://evil.example/github.com" }),
+    )
+    .expect_err("not a GitHub URL");
+    assert_eq!(err, json!("Not a GitHub URL"));
+}
+
+#[test]
+fn github_commands_signed_out_shapes() {
+    let data = TempDir::new().unwrap();
+    let (_app, webview) = app(data.path());
+    let err = try_invoke(&webview, "get_open_prs", json!({ "repoId": 1 })).expect_err("no service");
+    assert_eq!(err, json!({ "kind": "signedOut" }));
+    let err = try_invoke(
+        &webview,
+        "create_pr_url",
+        json!({ "repoId": 1, "branch": "x" }),
+    )
+    .expect_err("hidden");
+    assert_eq!(err, json!({ "kind": "hidden" }));
+}

@@ -7,6 +7,7 @@ use tauri::Manager;
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .invoke_handler(branchkite_app::invoke_handler())
         .menu(menu::build)
         .on_menu_event(menu::on_menu_event)

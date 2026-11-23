@@ -1,0 +1,119 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { GitHubRepoStatus } from "../generated/GitHubRepoStatus";
+
+const handlers = new Map<string, (e: { payload: unknown }) => void>();
+
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(async (name: string, h: (e: { payload: unknown }) => void) => {
+    handlers.set(name, h);
+    return () => handlers.delete(name);
+  }),
+}));
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn((cmd: string) => {
+    if (cmd === "get_github_auth")
+      return Promise.resolve({ kind: "signedOut" });
+    if (cmd === "get_github_statuses") return Promise.resolve([]);
+    if (cmd === "get_github_health")
+      return Promise.resolve({
+        lastSuccessAt: null,
+        lastError: null,
+        pausedUntil: null,
+      });
+    return Promise.resolve(null);
+  }),
+}));
+
+const branch = (checks: "none" | "passed" | "running" | "failed") => ({
+  pr: null,
+  checks,
+  merged: false,
+});
+const status = (
+  repoId: number,
+  state: GitHubRepoStatus["state"],
+  branches: GitHubRepoStatus["branches"],
+): GitHubRepoStatus => ({
+  repoId,
+  fetchedAt: null,
+  state,
+  stale: false,
+  repo: null,
+  branches,
+});
+const emit = (name: string, payload: unknown) =>
+  handlers.get(name)!({ payload });
+
+describe("github store", () => {
+  beforeEach(async () => {
+    handlers.clear();
+    const { initGitHub } = await import("./github.svelte");
+    await initGitHub();
+  });
+
+  it("status_store_replaces_per_repo", async () => {
+    const { branchGitHub } = await import("./github.svelte");
+    emit(
+      "github-status",
+      status(1, { kind: "ok" }, { a: branch("passed"), b: branch("failed") }),
+    );
+    emit("github-status", status(2, { kind: "ok" }, { a: branch("running") }));
+    emit("github-status", status(1, { kind: "ok" }, { a: branch("failed") }));
+    expect(branchGitHub(1, "a")?.checks).toBe("failed");
+    expect(branchGitHub(1, "b")).toBeNull();
+    expect(branchGitHub(2, "a")?.checks).toBe("running");
+  });
+
+  it("signed_out_clears_branches", async () => {
+    const { branchGitHub, repoGitHubState } = await import("./github.svelte");
+    emit("github-status", status(3, { kind: "ok" }, { a: branch("passed") }));
+    expect(branchGitHub(3, "a")).not.toBeNull();
+    emit("github-status", status(3, { kind: "signedOut" }, {}));
+    expect(branchGitHub(3, "a")).toBeNull();
+    expect(repoGitHubState(3)).toBe("signedOut");
+    expect(repoGitHubState(99)).toBeNull();
+  });
+
+  it("folder_worst_order", async () => {
+    const { folderWorst } = await import("./github.svelte");
+    emit(
+      "github-status",
+      status(
+        4,
+        { kind: "ok" },
+        { p: branch("passed"), r: branch("running"), f: branch("failed") },
+      ),
+    );
+    expect(folderWorst(4, ["p", "r", "f"])).toBe("failed");
+    expect(folderWorst(4, ["p", "r"])).toBe("running");
+    expect(folderWorst(4, ["p", "missing"])).toBe("passed");
+  });
+
+  it("commit_checks_merge_changes", async () => {
+    const { commitChecks } = await import("./github.svelte");
+    expect(commitChecks(5, "aaa")).toBeUndefined();
+    emit("commit-checks", {
+      repoId: 5,
+      changes: { aaa: "running", bbb: "passed" },
+    });
+    emit("commit-checks", { repoId: 5, changes: { aaa: "failed" } });
+    expect(commitChecks(5, "aaa")).toBe("failed");
+    expect(commitChecks(5, "bbb")).toBe("passed");
+    expect(commitChecks(6, "bbb")).toBeUndefined();
+  });
+
+  it("open_prs_replaced", async () => {
+    const { openPrs } = await import("./github.svelte");
+    expect(openPrs(7)).toBeNull();
+    const list = (n: number) => ({
+      fetchedAt: "2026-11-20T10:00:00Z",
+      stale: false,
+      viewerLogin: "me",
+      prs: Array.from({ length: n }, () => ({})),
+      truncated: false,
+    });
+    emit("open-prs", { repoId: 7, list: list(2) });
+    emit("open-prs", { repoId: 7, list: list(1) });
+    expect(openPrs(7)?.prs).toHaveLength(1);
+  });
+});

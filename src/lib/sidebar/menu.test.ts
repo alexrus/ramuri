@@ -1,10 +1,28 @@
 import { describe, expect, it } from "vitest";
 import { branchMenuItems } from "./menu";
 
-const ctx = { name: "f/x", isActive: false, isBase: false, ahead: 0, operationBusy: false, pr: null };
-const all = { remote: true, github: true, terminals: false, allBranchesModal: false };
-const none = { remote: false, github: false, terminals: false, allBranchesModal: false };
-const ids = (c: Parameters<typeof branchMenuItems>[0], f = all) => branchMenuItems(c, f).map((i) => i.id);
+const ctx = {
+  name: "f/x",
+  isActive: false,
+  isBase: false,
+  ahead: 0,
+  operationBusy: false,
+  pr: null,
+};
+const all = {
+  remote: true,
+  github: true,
+  terminals: false,
+  allBranchesModal: false,
+};
+const none = {
+  remote: false,
+  github: false,
+  terminals: false,
+  allBranchesModal: false,
+};
+const ids = (c: Parameters<typeof branchMenuItems>[0], f = all) =>
+  branchMenuItems(c, f).map((i) => i.id);
 
 describe("menu", () => {
   it("menu_active_hides_switch_merge", () => {
@@ -28,7 +46,9 @@ describe("menu", () => {
 
   it("menu_merge_hidden_on_active_disabled_during_operation", () => {
     expect(ids({ ...ctx, isActive: true })).not.toContain("merge");
-    const m = branchMenuItems({ ...ctx, operationBusy: true }, all).find((i) => i.id === "merge")!;
+    const m = branchMenuItems({ ...ctx, operationBusy: true }, all).find(
+      (i) => i.id === "merge",
+    )!;
     expect(m.disabled).toBe(true);
     expect(m.tooltip).toBeTruthy();
   });
@@ -39,11 +59,14 @@ describe("menu", () => {
   });
 
   it("new_branch_from_other_disabled_during_operation", () => {
-    const find = (c: Parameters<typeof branchMenuItems>[0]) => branchMenuItems(c, all).find((i) => i.id === "newBranch")!;
+    const find = (c: Parameters<typeof branchMenuItems>[0]) =>
+      branchMenuItems(c, all).find((i) => i.id === "newBranch")!;
     const other = find({ ...ctx, operationBusy: true });
     expect(other.disabled).toBe(true);
     expect(other.tooltip).toBeTruthy();
-    expect(find({ ...ctx, isActive: true, operationBusy: true }).disabled).toBeUndefined();
+    expect(
+      find({ ...ctx, isActive: true, operationBusy: true }).disabled,
+    ).toBeUndefined();
   });
 
   it("menu_hides_unbuilt_specs", () => {
@@ -52,7 +75,24 @@ describe("menu", () => {
 
   it("menu_order_and_labels", () => {
     const items = branchMenuItems(
-      { ...ctx, ahead: 1, pr: { pr: { number: 44, url: "u" }, checks: "none", merged: false }, activeName: "feature_1" },
+      {
+        ...ctx,
+        ahead: 1,
+        pr: {
+          pr: {
+            number: 44,
+            url: "u",
+            title: "t",
+            state: { kind: "open" },
+            isDraft: false,
+            headSha: "abc",
+            baseRef: "main",
+          },
+          checks: "none",
+          merged: false,
+        },
+        activeName: "feature_1",
+      },
       all,
     );
     expect(items.map((i) => i.label)).toEqual([
@@ -73,7 +113,9 @@ describe("menu", () => {
   });
 
   it("menu_switch_disabled_during_operation", () => {
-    const sw = branchMenuItems({ ...ctx, operationBusy: true }, all).find((i) => i.id === "switch")!;
+    const sw = branchMenuItems({ ...ctx, operationBusy: true }, all).find(
+      (i) => i.id === "switch",
+    )!;
     expect(sw.disabled).toBe(true);
     expect(sw.tooltip).toBeTruthy();
   });

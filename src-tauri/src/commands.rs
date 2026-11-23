@@ -1,6 +1,7 @@
 //! One Tauri command per `Core` method. Every core call runs on the blocking
 //! pool, so the UI never waits on Git. Errors are the core error's `Display`.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -10,13 +11,15 @@ use branchkite_core::branch_view::writes::DiscardSide;
 use branchkite_core::diff::{DiffSide, FileDiff, FileDiffResult};
 use branchkite_core::merge::{ConflictFile, OperationInfo};
 use branchkite_core::{
-    AddResult, Core, DeleteImpact, DeleteResult, GeneratorAvailability, GitHubRepoStatus,
-    GitOutput, JobId, KnownEditor, NameCheck, OpError, RepoActivityEntry, RepoId, RepoInfo,
-    RepoSnapshot, RepoState, Settings, StashList, SwitchError, SwitchMode, TerminalList, Versioned,
-    WorktreeFiles,
+    AddResult, ChecksState, Core, CreatePrBlocked, DeleteImpact, DeleteResult,
+    GeneratorAvailability, GitHubAuth, GitHubError, GitHubHealth, GitHubInterest, GitHubRepoStatus,
+    GitOutput, JobId, KnownEditor, NameCheck, OpError, OpenPrList, RemotePr, RemoteRef,
+    RepoActivityEntry, RepoId, RepoInfo, RepoSnapshot, RepoState, Settings, StashList, SwitchError,
+    SwitchMode, TerminalList, Versioned, WorktreeFiles,
 };
 use serde_json::{json, Value};
 use tauri::{AppHandle, Runtime, State};
+use tauri_plugin_opener::OpenerExt;
 
 use crate::{AppState, Ready};
 
@@ -405,6 +408,131 @@ pub async fn get_github_statuses(
     state: State<'_, AppState>,
 ) -> Result<Vec<GitHubRepoStatus>, String> {
     with_core(&state, |core| Ok(core.get_github_statuses())).await
+}
+
+/// Like [`with_core`], for GitHub operations whose error is a tagged object.
+/// `fatal` is the error when the core failed to start.
+async fn with_tagged_core<T, E, F>(state: &AppState, fatal: E, f: F) -> Result<T, E>
+where
+    T: Send + 'static,
+    E: Send + 'static,
+    F: FnOnce(&Core) -> Result<T, E> + Send + 'static,
+{
+    let Ok(core) = state.core().await else {
+        return Err(fatal);
+    };
+    match tauri::async_runtime::spawn_blocking(move || f(&core)).await {
+        Ok(result) => result,
+        Err(_) => Err(fatal),
+    }
+}
+
+fn fatal_github() -> GitHubError {
+    GitHubError::Request {
+        message: "BranchKite core is not running".into(),
+    }
+}
+
+#[tauri::command]
+pub async fn get_github_auth(state: State<'_, AppState>) -> Result<GitHubAuth, String> {
+    with_core(&state, |core| Ok(core.get_github_auth())).await
+}
+
+#[tauri::command]
+pub async fn get_github_health(state: State<'_, AppState>) -> Result<GitHubHealth, String> {
+    with_core(&state, |core| Ok(core.get_github_health())).await
+}
+
+#[tauri::command]
+pub async fn github_check_again(state: State<'_, AppState>) -> Result<(), String> {
+    with_core(&state, |core| {
+        core.github_check_again();
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn get_commit_checks(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+    shas: Vec<String>,
+) -> Result<BTreeMap<String, ChecksState>, GitHubError> {
+    with_tagged_core(&state, fatal_github(), move |core| {
+        core.get_commit_checks(repo_id, shas)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn get_open_prs(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+) -> Result<Option<OpenPrList>, GitHubError> {
+    with_tagged_core(&state, fatal_github(), move |core| {
+        core.get_open_prs(repo_id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn get_branch_prs(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+    refs: Vec<RemoteRef>,
+) -> Result<BTreeMap<String, Option<RemotePr>>, GitHubError> {
+    with_tagged_core(&state, fatal_github(), move |core| {
+        core.get_branch_prs(repo_id, refs)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn set_github_interest(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+    interest: GitHubInterest,
+) -> Result<(), String> {
+    with_core(&state, move |core| {
+        core.set_github_interest(repo_id, interest);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn clear_github_interest(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+) -> Result<(), String> {
+    with_core(&state, move |core| {
+        core.clear_github_interest(repo_id);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn create_pr_url(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+    branch: String,
+) -> Result<String, CreatePrBlocked> {
+    with_tagged_core(&state, CreatePrBlocked::Hidden, move |core| {
+        core.create_pr_url(repo_id, &branch)
+    })
+    .await
+}
+
+/// Opens `url` in the default browser; only `https://github.com/` URLs pass.
+#[tauri::command]
+pub fn open_github_url<R: Runtime>(app: AppHandle<R>, url: String) -> Result<(), String> {
+    if !branchkite_core::github::links::is_openable_github_url(&url) {
+        return Err("Not a GitHub URL".into());
+    }
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|err| err.to_string())
 }
 
 /// Remote and merge operations: the error is the tagged [`OpError`] object.

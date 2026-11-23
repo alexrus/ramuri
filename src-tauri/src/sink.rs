@@ -43,3 +43,74 @@ impl<R: Runtime> EventSink for TauriSink<R> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use branchkite_core::{
+        ChecksState, GitHubAuth, GitHubHealth, GitHubRepoStatus, OpenPrList, RepoGitHubState,
+        RepoId,
+    };
+    use std::collections::BTreeMap;
+    use std::sync::{Arc, Mutex};
+    use tauri::test::{mock_builder, mock_context, noop_assets};
+    use tauri::Listener;
+
+    #[test]
+    fn github_events_mapped() {
+        let app = mock_builder()
+            .build(mock_context(noop_assets()))
+            .expect("mock app");
+        let seen = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
+        let names = [
+            "github-auth",
+            "github-status",
+            "commit-checks",
+            "open-prs",
+            "github-health",
+        ];
+        for name in names {
+            let seen = seen.clone();
+            app.listen(name, move |e| {
+                seen.lock()
+                    .unwrap()
+                    .push((name.to_string(), e.payload().to_string()));
+            });
+        }
+        let sink = TauriSink(app.handle().clone());
+        sink.emit(CoreEvent::GitHubAuth(GitHubAuth::SignedOut));
+        sink.emit(CoreEvent::GitHubStatus(GitHubRepoStatus {
+            repo_id: RepoId(4),
+            fetched_at: None,
+            state: RepoGitHubState::Ok,
+            stale: false,
+            repo: None,
+            branches: BTreeMap::new(),
+        }));
+        sink.emit(CoreEvent::CommitChecks {
+            repo_id: RepoId(4),
+            changes: BTreeMap::from([("abc".to_string(), ChecksState::Passed)]),
+        });
+        sink.emit(CoreEvent::OpenPrs {
+            repo_id: RepoId(4),
+            list: serde_json::from_value::<OpenPrList>(json!({
+                "fetchedAt": "2026-11-20T10:00:00Z",
+                "stale": false,
+                "viewerLogin": "me",
+                "prs": [],
+                "truncated": false
+            }))
+            .expect("open pr list"),
+        });
+        sink.emit(CoreEvent::GitHubHealth(GitHubHealth {
+            last_success_at: None,
+            last_error: None,
+            paused_until: None,
+        }));
+        let seen = seen.lock().unwrap();
+        let got: Vec<&str> = seen.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(got, names);
+        assert!(seen[2].1.contains("\"repoId\":4") && seen[2].1.contains("\"changes\""));
+        assert!(seen[3].1.contains("\"repoId\":4") && seen[3].1.contains("\"list\""));
+    }
+}
