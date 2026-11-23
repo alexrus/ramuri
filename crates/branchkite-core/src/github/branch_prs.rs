@@ -2,10 +2,8 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::Value;
-
 use super::branch_status::{candidates, pick_pr};
-use super::client::{GitHubClient, GqlError};
+use super::client::{require_alias, GitHubClient, GqlError};
 use super::model::{ParentRepo, PrState, RemotePr, RemoteRef, RepoSlug};
 use super::{parse_github_remote, queries, tuning, Token};
 
@@ -45,7 +43,11 @@ pub async fn fetch_branch_prs(
         for chunk in members.chunks(tuning::BRANCH_CHUNK) {
             let names: Vec<String> = chunk.iter().map(|r| r.name.clone()).collect();
             let (query, vars) = queries::branch_prs(&head, parent, &names);
-            let resp = match client.graphql(token, &query, vars).await {
+            let resp = client.graphql(token, &query, vars).await.and_then(|r| {
+                require_alias(&r, "o")?;
+                Ok(r)
+            });
+            let resp = match resp {
                 Ok(r) => r,
                 // A head repo we cannot see (deleted fork) has no PRs for us.
                 Err(GqlError::NotFound { .. }) => {
@@ -56,13 +58,6 @@ pub async fn fetch_branch_prs(
                 }
                 Err(e) => return Err(e),
             };
-            if resp.data.get("o").is_none_or(Value::is_null) {
-                let message = resp
-                    .errors
-                    .first()
-                    .map_or_else(|| "empty response".to_string(), |e| e.message.clone());
-                return Err(GqlError::Query(message));
-            }
             for (i, r) in chunk.iter().enumerate() {
                 let mut cands = candidates(&resp.data, "o", i);
                 cands.extend(candidates(&resp.data, "p", i));

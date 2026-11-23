@@ -6,7 +6,7 @@ use serde_json::Value;
 use time::OffsetDateTime;
 
 use super::branch_status::map_rollup;
-use super::client::{GitHubClient, GqlError, RateInfo};
+use super::client::{require_alias, GitHubClient, GqlError, RateInfo};
 use super::model::{OpenPr, OpenPrList, PrStatus, RepoSlug};
 use super::{queries, Token};
 use crate::providers::ChecksState;
@@ -84,14 +84,15 @@ pub async fn fetch_open_prs(
 ) -> Result<(OpenPrList, Option<RateInfo>), GqlError> {
     let (query, vars) = queries::open_prs(target);
     let resp = client.graphql(token, &query, vars).await?;
-    let nodes = resp.data.pointer("/r/pullRequests/nodes");
+    require_alias(&resp, "r")?;
     let viewer = resp.data.pointer("/viewer/login").and_then(Value::as_str);
-    let (Some(nodes), Some(viewer)) = (nodes.and_then(Value::as_array), viewer) else {
-        let message = resp
-            .errors
-            .first()
-            .map_or_else(|| "empty response".to_string(), |e| e.message.clone());
-        return Err(GqlError::Query(message));
+    let (Some(nodes), Some(viewer)) = (
+        resp.data
+            .pointer("/r/pullRequests/nodes")
+            .and_then(Value::as_array),
+        viewer,
+    ) else {
+        return Err(GqlError::Query("empty response".to_string()));
     };
     let requested: BTreeSet<u64> = resp
         .data

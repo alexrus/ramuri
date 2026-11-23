@@ -148,3 +148,20 @@ async fn missing_repo_is_error() {
     let r = fetch_open_prs(&client(&gh), &token(), &target(), OffsetDateTime::now_utc()).await;
     assert!(r.is_err());
 }
+
+#[tokio::test]
+async fn aliased_not_found_is_not_found() {
+    let gh = FakeGitHub::start().await;
+    gh.respond(
+        "pullRequests",
+        ResponseTemplate::new(200).set_body_json(json!({
+            "data": {"viewer": {"login": "me"}, "r": null, "rr": {"nodes": []}},
+            "errors": [{"type": "NOT_FOUND", "path": ["r"], "message": "Could not resolve"}]
+        })),
+    );
+    let r = fetch_open_prs(&client(&gh), &token(), &target(), OffsetDateTime::now_utc()).await;
+    assert!(matches!(
+        r,
+        Err(branchkite_core::github::client::GqlError::NotFound { .. })
+    ));
+}

@@ -6,7 +6,7 @@ use serde_json::Value;
 use time::{Duration, OffsetDateTime};
 
 use super::branch_status::map_rollup;
-use super::client::{GitHubClient, GqlError, RateInfo};
+use super::client::{require_alias, GitHubClient, GqlError, RateInfo};
 use super::model::{ParentRepo, RepoSlug};
 use super::{queries, tuning, Token};
 use crate::providers::ChecksState;
@@ -72,13 +72,7 @@ pub async fn fetch_commit_checks(
     }
     let (query, vars) = queries::commit_objects(origin, parent, shas);
     let resp = client.graphql(token, &query, vars).await?;
-    if resp.data.get("o").is_none_or(Value::is_null) {
-        let message = resp
-            .errors
-            .first()
-            .map_or_else(|| "empty response".to_string(), |e| e.message.clone());
-        return Err(GqlError::Query(message));
-    }
+    require_alias(&resp, "o")?;
     let mut out = BTreeMap::new();
     for (i, sha) in shas.iter().enumerate() {
         let key = format!("c{i}");

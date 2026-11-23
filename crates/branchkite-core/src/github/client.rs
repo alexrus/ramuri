@@ -164,3 +164,29 @@ fn map_status(status: StatusCode, h: &HeaderMap) -> GqlError {
     }
     GqlError::Server(status.as_u16())
 }
+
+/// `data[alias]` when present. A null or missing alias is `NotFound` when a
+/// NOT_FOUND error points at it, else a `Query` error.
+pub(crate) fn require_alias<'a>(resp: &'a GqlResponse, alias: &str) -> Result<&'a Value, GqlError> {
+    if let Some(v) = resp.data.get(alias).filter(|v| !v.is_null()) {
+        return Ok(v);
+    }
+    let not_found = resp.errors.iter().find(|e| {
+        e.type_.as_deref() == Some("NOT_FOUND")
+            && e.path
+                .as_ref()
+                .and_then(|p| p.first())
+                .and_then(Value::as_str)
+                == Some(alias)
+    });
+    if let Some(e) = not_found {
+        return Err(GqlError::NotFound {
+            message: e.message.clone(),
+        });
+    }
+    let message = resp
+        .errors
+        .first()
+        .map_or_else(|| "empty response".to_string(), |e| e.message.clone());
+    Err(GqlError::Query(message))
+}

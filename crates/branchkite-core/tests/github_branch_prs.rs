@@ -89,3 +89,20 @@ async fn gitlab_remote_none_without_request() {
     assert!(map["lab/foo"].is_none() && map["nope/bar"].is_none());
     assert!(gh.requests().is_empty());
 }
+
+#[tokio::test]
+async fn branch_prs_head_repo_not_found_is_none() {
+    let gh = FakeGitHub::start().await;
+    gh.respond(
+        "pullRequests",
+        ResponseTemplate::new(200).set_body_json(json!({
+            "data": {"o": null, "rateLimit": rate(4990, 5000)},
+            "errors": [{"type": "NOT_FOUND", "path": ["o"], "message": "Could not resolve"}]
+        })),
+    );
+    let refs = [rref("upstream", "foo")];
+    let map = fetch_branch_prs(&client(&gh), &token(), &urls(), None, &refs)
+        .await
+        .unwrap();
+    assert!(map["upstream/foo"].is_none());
+}

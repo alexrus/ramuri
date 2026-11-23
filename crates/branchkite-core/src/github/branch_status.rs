@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 use time::OffsetDateTime;
 
-use super::client::{GitHubClient, GqlError, RateInfo};
+use super::client::{require_alias, GitHubClient, GqlError, RateInfo};
 use super::model::{BranchGitHub, BranchPr, ParentRepo, PrState, RepoSlug};
 use super::{queries, tuning, Token};
 use crate::providers::ChecksState;
@@ -150,13 +150,7 @@ pub async fn fetch_branches(
         let refs: Vec<String> = chunk.iter().map(|b| head_ref_for(b)).collect();
         let (query, vars) = queries::branch_prs(origin, parent, &refs);
         let resp = client.graphql(token, &query, vars).await?;
-        if resp.data.get("o").is_none_or(Value::is_null) {
-            let message = resp
-                .errors
-                .first()
-                .map_or_else(|| "empty response".to_string(), |e| e.message.clone());
-            return Err(GqlError::Query(message));
-        }
+        require_alias(&resp, "o")?;
         if resp.rate.is_some() {
             rate = resp.rate;
         }

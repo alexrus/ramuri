@@ -247,3 +247,18 @@ async fn null_data_is_an_error() {
     let r = fetch_branches(&client(&gh), &token(), &me(), None, &data).await;
     assert!(matches!(r, Err(GqlError::Query(m)) if m.contains("Parse error")));
 }
+
+#[tokio::test]
+async fn aliased_not_found_is_not_found() {
+    let gh = FakeGitHub::start().await;
+    gh.respond(
+        "pullRequests",
+        ResponseTemplate::new(200).set_body_json(json!({
+            "data": {"o": null, "rateLimit": rate(4990, 5000)},
+            "errors": [{"type": "NOT_FOUND", "path": ["o"], "message": "Could not resolve"}]
+        })),
+    );
+    let data = repo_data(&["feat".to_string()], Some("main"));
+    let r = fetch_branches(&client(&gh), &token(), &me(), None, &data).await;
+    assert!(matches!(r, Err(GqlError::NotFound { .. })));
+}
