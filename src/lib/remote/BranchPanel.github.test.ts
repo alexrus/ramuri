@@ -1,0 +1,134 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+
+const h = vi.hoisted(() => ({
+  snap: null as any,
+  gh: null as any,
+  ghState: "ok" as string | null,
+  checks: {} as Record<string, string>,
+}));
+const ipc = vi.hoisted(() => ({
+  getWorktreeFiles: vi.fn(),
+  getBranchHistory: vi.fn(),
+  getFileDiff: vi.fn(() => new Promise(() => {})),
+  detectGenerators: vi.fn(async () => ({ claude: null, codex: null })),
+  getRemoteNames: vi.fn(async () => ["origin"]),
+  getOperationInfo: vi.fn(),
+  setGithubInterest: vi.fn(async (_id: number, _i: any) => {}),
+  clearGithubInterest: vi.fn(async (_id: number) => {}),
+  openGithubUrl: vi.fn(async (_u: string) => {}),
+}));
+vi.mock("../ipc", () => ipc);
+vi.mock("../stores/snapshots.svelte", () => ({
+  snapshots: { get: () => h.snap },
+  onSnapshotsChanged: () => () => {},
+}));
+vi.mock("../stores/settings.svelte", () => ({
+  settings: { value: null },
+  onSettingsChanged: () => () => {},
+}));
+vi.mock("../stores/repoStates.svelte", () => ({ repoStates: { get: () => undefined } }));
+vi.mock("../stores/selection.svelte", () => ({ selection: { repos: [{ id: 1, name: "repo" }] } }));
+vi.mock("../stores/github.svelte", () => ({
+  branchGitHub: () => h.gh,
+  repoGitHubState: () => h.ghState,
+  commitChecks: (_id: number, sha: string) => h.checks[sha],
+}));
+
+import BranchPanel from "./BranchPanel.svelte";
+import { openBranch, setTab } from "../stores/branchView.svelte";
+
+const sha = (s: string) => s.padEnd(40, "0");
+const cm = (s: string) => ({ sha: sha(s), parents: [], authorName: "A", authorTime: 1, subject: `subject ${s}` });
+const grp = (kind: string, shas: string[]) => ({ kind, total: shas.length, commits: shas.map(cm) });
+const pr = (state: string, isDraft = false) => ({
+  pr: { number: 12, url: "https://github.com/o/r/pull/12", title: "t", state: { kind: state }, isDraft, headSha: "x", baseRef: "main" },
+  checks: "none",
+  merged: state === "merged",
+});
+const snap: any = {
+  head: { kind: "branch", name: "feat" },
+  operation: { kind: "none" },
+  base: null,
+  localBranches: [
+    { name: "feat", tipSha: "f1", upstream: null },
+    { name: "a", tipSha: "a1", upstream: null },
+  ],
+  remoteBranches: [],
+  worktree: { changedPaths: 0 },
+};
+const groups = [grp("notPushed", ["a1"]), grp("notPulled", ["c1"]), grp("pushed", ["d1", "e1"])];
+
+async function mount(branch = "a") {
+  ipc.getBranchHistory.mockResolvedValue({ version: 1, groups, nextCursor: null });
+  openBranch(1, branch);
+  const r = render(BranchPanel, { repoId: 1, name: branch });
+  await waitFor(() => expect(screen.getAllByTestId("group-title").length).toBeGreaterThan(0));
+  return r;
+}
+const dotOf = (s: string) => screen.getByText(`subject ${s}`).closest(".cm")!.querySelector(".dot")!;
+const lastInterest = () => ipc.setGithubInterest.mock.calls.at(-1) as any[] | undefined;
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  h.snap = { repoId: 1, version: 1, data: snap };
+  h.gh = null;
+  h.ghState = "ok";
+  h.checks = {};
+  ipc.getWorktreeFiles.mockResolvedValue({ version: 1, files: [] });
+});
+afterEach(cleanup);
+
+describe("BranchPanel github", () => {
+  it("history_dots_only_remote_groups", async () => {
+    // The Not pushed SHA is never asked, so the store has no state for it.
+    h.checks = { [sha("d1")]: "passed", [sha("c1")]: "failed", [sha("e1")]: "running" };
+    await mount();
+    expect(dotOf("a1").classList.contains("ci-none")).toBe(true);
+    expect(dotOf("c1").classList.contains("ci-fail")).toBe(true);
+    expect(dotOf("d1").classList.contains("ci-pass")).toBe(true);
+    expect(dotOf("e1").classList.contains("ci-run")).toBe(true);
+    await waitFor(() => expect(lastInterest()?.[1].history.shas).toHaveLength(3));
+    expect(lastInterest()![1]).toEqual({
+      history: { branch: "a", shas: [sha("c1"), sha("d1"), sha("e1")] },
+      repoDetails: false,
+    });
+  });
+
+  it("separator_only_for_open_pr", async () => {
+    h.gh = pr("open");
+    const r = await mount();
+    expect(screen.getByRole("button", { name: "#12 open ↗" })).toBeTruthy();
+    r.unmount();
+    h.gh = pr("open", true);
+    const r2 = await mount();
+    await fireEvent.click(screen.getByRole("button", { name: "#12 draft ↗" }));
+    expect(ipc.openGithubUrl).toHaveBeenCalledWith("https://github.com/o/r/pull/12");
+    r2.unmount();
+    h.gh = pr("merged");
+    await mount();
+    expect(screen.queryByRole("button", { name: /#12/ })).toBeNull();
+  });
+
+  it("interest_set_and_cleared_on_selection_change", async () => {
+    const r = await mount("feat");
+    await waitFor(() => expect(ipc.setGithubInterest).toHaveBeenCalled());
+    expect(lastInterest()![0]).toBe(1);
+    ipc.clearGithubInterest.mockClear();
+    setTab("changes");
+    await waitFor(() => expect(ipc.clearGithubInterest).toHaveBeenCalledWith(1));
+    ipc.setGithubInterest.mockClear();
+    setTab("history");
+    await waitFor(() => expect(ipc.setGithubInterest).toHaveBeenCalled());
+    ipc.clearGithubInterest.mockClear();
+    r.unmount();
+    expect(ipc.clearGithubInterest).toHaveBeenCalledWith(1);
+  });
+
+  it("no_interest_unless_repo_state_ok", async () => {
+    h.ghState = "signedOut";
+    await mount();
+    expect(ipc.setGithubInterest).not.toHaveBeenCalled();
+  });
+});

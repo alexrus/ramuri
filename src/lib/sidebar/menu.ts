@@ -15,6 +15,10 @@ export interface MenuCtx {
   ahead: number;
   operationBusy: boolean;
   pr: BranchGitHub | null;
+  /** `hidden` unless the repo has usable GitHub data. */
+  github: "hidden" | "ok";
+  /** Whether the branch has an upstream on origin (Create PR needs a pushed branch). */
+  hasOriginUpstream: boolean;
   /** Name of the active branch, for the "Merge into <active>" label. */
   activeName?: string;
 }
@@ -34,11 +38,16 @@ export function branchMenuItems(ctx: MenuCtx, f: Pick<typeof features, "remote" 
   if (f.remote && !ctx.isActive) {
     items.push({ id: "merge", label: `Merge into ${ctx.activeName ?? "active branch"}`, ...busy });
   }
-  if (f.github) {
+  if (f.github && ctx.github === "ok") {
+    const open = ctx.pr?.pr?.state.kind === "open" ? ctx.pr.pr : null;
     items.push(
-      ctx.pr?.pr
-        ? { id: "openPr", label: `Open PR #${ctx.pr.pr.number} on GitHub` }
-        : { id: "createPr", label: "Create PR" },
+      open
+        ? { id: "openPr", label: `Open PR #${open.number} on GitHub` }
+        : {
+            id: "createPr",
+            label: "Create PR",
+            ...(ctx.hasOriginUpstream ? {} : { disabled: true, tooltip: "Push the branch first" }),
+          },
     );
   }
   if (f.remote && ctx.ahead > 0) items.push({ id: "push", label: "Push" });

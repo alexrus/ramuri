@@ -8,7 +8,22 @@ const ctx = {
   ahead: 0,
   operationBusy: false,
   pr: null,
+  github: "ok" as "hidden" | "ok",
+  hasOriginUpstream: true,
 };
+const prOf = (state: "open" | "merged", number = 44): any => ({
+  pr: {
+    number,
+    url: "u",
+    title: "t",
+    state: { kind: state },
+    isDraft: false,
+    headSha: "abc",
+    baseRef: "main",
+  },
+  checks: "none",
+  merged: state === "merged",
+});
 const all = {
   remote: true,
   github: true,
@@ -118,5 +133,33 @@ describe("menu", () => {
     )!;
     expect(sw.disabled).toBe(true);
     expect(sw.tooltip).toBeTruthy();
+  });
+
+  it("menu_shows_github_after_spec_5", () => {
+    const item = branchMenuItems({ ...ctx, pr: prOf("open") }, all).find(
+      (i) => i.id === "openPr",
+    )!;
+    expect(item.label).toBe("Open PR #44 on GitHub");
+  });
+
+  it("context_menu_open_vs_create_vs_hidden", () => {
+    expect(ids(ctx)).toContain("createPr");
+    expect(ids(ctx)).not.toContain("openPr");
+    const merged = ids({ ...ctx, pr: prOf("merged") });
+    expect(merged).toContain("createPr");
+    expect(merged).not.toContain("openPr");
+    const hidden = ids({ ...ctx, github: "hidden", pr: prOf("open") });
+    expect(hidden).not.toContain("createPr");
+    expect(hidden).not.toContain("openPr");
+  });
+
+  it("create_pr_disabled_without_upstream_tooltip", () => {
+    const item = branchMenuItems({ ...ctx, hasOriginUpstream: false }, all).find(
+      (i) => i.id === "createPr",
+    )!;
+    expect(item.disabled).toBe(true);
+    expect(item.tooltip).toBe("Push the branch first");
+    const ok = branchMenuItems(ctx, all).find((i) => i.id === "createPr")!;
+    expect(ok.disabled).toBeUndefined();
   });
 });

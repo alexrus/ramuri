@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { RepoInfo } from "../generated/RepoInfo";
   import { features } from "../features";
-  import { branchGitHub } from "../stores/github.svelte";
+  import { branchGitHub, repoGitHubState } from "../stores/github.svelte";
   import { patchRepoState, repoStates } from "../stores/repoStates.svelte";
   import { select, selection } from "../stores/selection.svelte";
   import { selectionRepoId } from "../stores/selection-logic";
@@ -22,6 +22,7 @@
   import DeleteBranchDialog from "../remote/DeleteBranchDialog.svelte";
   import { remoteOps } from "../remote/remoteOps.svelte";
   import { branchMenuItems, type MenuItem } from "./menu";
+  import { createPrUrl, openGithubUrl } from "../ipc";
   import { newBranch } from "./newBranchState.svelte";
   import { confirmSwitch, startCreate, startSwitch, type SwitchRequest, type SwitchUi } from "./switchFlow";
 
@@ -85,6 +86,8 @@
     e.preventDefault();
     menu = { name, x: e.clientX, y: e.clientY };
   };
+  const hasOriginUpstream = (name: string) =>
+    data?.localBranches.find((b) => b.name === name)?.upstream?.refName.startsWith("refs/remotes/origin/") ?? false;
   const menuItems = (name: string) =>
     branchMenuItems({
       name,
@@ -93,6 +96,8 @@
       ahead: counts(name).ahead,
       operationBusy: (data?.operation.kind ?? "none") !== "none",
       pr: branchGitHub(repo.id, name),
+      github: repoGitHubState(repo.id) === "ok" ? "ok" : "hidden",
+      hasOriginUpstream: hasOriginUpstream(name),
       activeName: activeName ?? undefined,
     });
   const scope = $derived(`card:${repo.id}` as const);
@@ -108,6 +113,15 @@
       newBranch.open(repo.id, name === activeName ? null : name);
     } else if (id === "merge") void remoteOps.merge(repo.id, name, scope);
     else if (id === "push") push(name);
+    else if (id === "openPr") {
+      const url = branchGitHub(repo.id, name)?.pr?.url;
+      if (url) void openGithubUrl(url).catch(() => {});
+    } else if (id === "createPr") {
+      // Errors are ignored on purpose: no noise.
+      void createPrUrl(repo.id, name)
+        .then((url) => openGithubUrl(url))
+        .catch(() => {});
+    }
     else if (id === "delete") {
       // Task 13 wires DeleteBranchDialog here.
       deleting = name;

@@ -2,7 +2,7 @@
   import { untrack } from "svelte";
   import { errText } from "../merge/conflict";
   import BranchView from "../branch-view/BranchView.svelte";
-  import { getOperationInfo, getRemoteNames } from "../ipc";
+  import { clearGithubInterest, getOperationInfo, getRemoteNames, setGithubInterest } from "../ipc";
   import ConflictBanner from "../merge/ConflictBanner.svelte";
   import ConflictDiff from "../merge/ConflictDiff.svelte";
   import MergeCommitArea from "../merge/MergeCommitArea.svelte";
@@ -10,11 +10,15 @@
   import RebaseContinueArea from "../merge/RebaseContinueArea.svelte";
   import type { OperationInfo } from "../generated/OperationInfo";
   import type { RepoId } from "../generated/RepoId";
+  import { branchView } from "../stores/branchView.svelte";
+  import { branchGitHub, commitChecks, repoGitHubState } from "../stores/github.svelte";
   import { repoStates } from "../stores/repoStates.svelte";
   import { onSnapshotsChanged, snapshots } from "../stores/snapshots.svelte";
   import { remoteButtons } from "./availability";
+  import CommitCheckDot from "./CommitCheckDot.svelte";
   import FetchBanner from "./FetchBanner.svelte";
   import OpErrorLine from "./OpErrorLine.svelte";
+  import PrSeparator from "./PrSeparator.svelte";
   import RemoteButtons from "./RemoteButtons.svelte";
   import { remoteOps } from "./remoteOps.svelte";
 
@@ -76,13 +80,40 @@
   const info = $derived(loaded && loaded.repoId === repoId && loaded.info.kind.kind === opKind ? loaded.info : null);
   const hasOverride = $derived(opKind === "merge" || opKind === "rebase");
   const pull = $derived(data ? remoteButtons(data, name, remotes).pull : null);
+  const openPr = $derived.by(() => {
+    const pr = branchGitHub(repoId, name)?.pr;
+    return pr?.state.kind === "open" ? pr : null;
+  });
+  const ghOk = $derived(repoGitHubState(repoId) === "ok");
+  // Only the loaded remote groups get check dots (Not pushed commits have no remote run).
+  const remoteShas = $derived(
+    (branchView.history?.groups ?? [])
+      .filter((g) => g.kind === "notPulled" || g.kind === "pushed")
+      .flatMap((g) => g.commits.map((c) => c.sha)),
+  );
+  const wantInterest = $derived(branchView.tab === "history" && ghOk);
+  $effect(() => {
+    if (!wantInterest) return;
+    const id = repoId;
+    const branch = name;
+    const shas = remoteShas;
+    // Errors are ignored on purpose: no noise.
+    void setGithubInterest(id, { history: { branch, shas }, repoDetails: false }).catch(() => {});
+    return () => void clearGithubInterest(id).catch(() => {});
+  });
 </script>
 
 <div class="panel">
   <FetchBanner {repoId} {lastFetch} />
   <OpErrorLine scope="panel" {repoId} branch={name} />
   <div class="view">
-    <BranchView {repoId} {name} commitAreaOverride={hasOverride ? commitArea : undefined}>
+    <BranchView
+      {repoId}
+      {name}
+      commitAreaOverride={hasOverride ? commitArea : undefined}
+      {commitCheck}
+      prSeparator={openPr ? prSeparator : undefined}
+    >
       {#snippet headerActions()}
         {#if data}<RemoteButtons {repoId} branch={name} {data} {remotes} />{/if}
       {/snippet}
@@ -107,6 +138,14 @@
     </BranchView>
   </div>
 </div>
+
+{#snippet commitCheck(sha: string)}
+  <CommitCheckDot state={commitChecks(repoId, sha)} />
+{/snippet}
+
+{#snippet prSeparator()}
+  {#if openPr}<PrSeparator pr={openPr} />{/if}
+{/snippet}
 
 {#snippet commitArea()}
   {#if opKind === "merge"}

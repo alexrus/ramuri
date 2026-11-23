@@ -13,6 +13,8 @@ const h = vi.hoisted(() => ({
   sel: { kind: "none" } as any,
   status: null as any,
   lastFetch: null as any,
+  gh: {} as Record<string, any>,
+  ghState: "ok" as string | null,
 }));
 const ipc = vi.hoisted(() => ({
   fetchRepo: vi.fn(),
@@ -20,6 +22,8 @@ const ipc = vi.hoisted(() => ({
   pushBranch: vi.fn(),
   mergeIntoActive: vi.fn(),
   getWorktreeFiles: vi.fn(),
+  openGithubUrl: vi.fn(),
+  createPrUrl: vi.fn(),
 }));
 const onDeactivate = vi.fn();
 const select = vi.fn(async (_s: unknown) => {});
@@ -46,7 +50,8 @@ vi.mock("../stores/terminals.svelte", () => ({
 vi.mock("../stores/jobs.svelte", () => ({ jobs: { busy: () => false } }));
 vi.mock("../ipc", () => ipc);
 vi.mock("../stores/github.svelte", () => ({
-  branchGitHub: () => null,
+  branchGitHub: (_id: number, name: string) => h.gh[name] ?? null,
+  repoGitHubState: () => h.ghState,
 }));
 
 import RepoCard from "./RepoCard.svelte";
@@ -69,6 +74,10 @@ beforeEach(() => {
   h.sel = { kind: "none" };
   h.status = null;
   h.lastFetch = null;
+  h.gh = {};
+  h.ghState = "ok";
+  ipc.openGithubUrl.mockReset().mockResolvedValue(undefined);
+  ipc.createPrUrl.mockReset();
   h.data = {
     head: { kind: "branch", name: "feat" },
     operation: { kind: "none" },
@@ -383,5 +392,80 @@ describe("RepoCard", () => {
       expect(ico.classList.contains("none")).toBe(false);
       expect(within(row as HTMLElement).getByText("merging")).toBeTruthy();
     });
+  });
+});
+
+describe("RepoCard github", () => {
+  const gh = (checks: string, extra: any = {}) => ({ pr: null, checks, merged: false, ...extra });
+  const openPr = (n = 12) => ({
+    number: n,
+    url: `https://github.com/o/r/pull/${n}`,
+    title: "t",
+    state: { kind: "open" },
+    isDraft: false,
+    headSha: "abc",
+    baseRef: "main",
+  });
+  const iconOf = (name: string) => screen.getByText(name).closest(".row")!.querySelector(".b-ico")!;
+
+  it("in_progress_excludes_merged", () => {
+    h.gh = { "feature/a": gh("none", { merged: true }) };
+    render(RepoCard, { repo, onDeactivate });
+    expect(screen.queryByText("feature/a")).toBeNull();
+    expect(screen.getByText("feature/b")).toBeTruthy();
+  });
+
+  it("icon_neutral_without_pr_never_green", () => {
+    h.gh = { "feature/a": gh("none") };
+    render(RepoCard, { repo, onDeactivate });
+    const c = iconOf("feature/a").classList;
+    expect(c.contains("passed")).toBe(false);
+    expect(c.contains("none")).toBe(true);
+  });
+
+  it("active_icon_blue_with_marker_states", () => {
+    const { unmount } = render(RepoCard, { repo, onDeactivate });
+    expect(iconOf("feat").classList.contains("blue")).toBe(true);
+    expect(document.querySelector(".ci-ok, .ci-bad, .ci.yellow")).toBeNull();
+    unmount();
+    for (const [checks, sel] of [["passed", ".ci-ok"], ["failed", ".ci-bad"], ["running", ".ci.yellow"]] as const) {
+      h.gh = { feat: gh(checks) };
+      const r = render(RepoCard, { repo, onDeactivate });
+      expect(iconOf("feat").classList.contains("blue")).toBe(true);
+      expect(document.querySelectorAll(sel)).toHaveLength(1);
+      r.unmount();
+    }
+  });
+
+  it("pick_open_pr_opens_url", async () => {
+    h.gh = { "feature/a": gh("none", { pr: openPr(12) }) };
+    render(RepoCard, { repo, onDeactivate });
+    await fireEvent.contextMenu(screen.getByText("feature/a"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Open PR #12 on GitHub" }));
+    expect(ipc.openGithubUrl).toHaveBeenCalledWith("https://github.com/o/r/pull/12");
+  });
+
+  it("pick_create_pr_opens_compare_url_and_swallows_errors", async () => {
+    h.data.localBranches[2].upstream = { refName: "refs/remotes/origin/feature/a", ahead: 0, behind: 0 };
+    ipc.createPrUrl.mockResolvedValue("https://github.com/o/r/compare/feature/a");
+    render(RepoCard, { repo, onDeactivate });
+    await fireEvent.contextMenu(screen.getByText("feature/a"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Create PR" }));
+    await vi.waitFor(() => expect(ipc.openGithubUrl).toHaveBeenCalledWith("https://github.com/o/r/compare/feature/a"));
+    cleanup();
+    ipc.openGithubUrl.mockClear();
+    ipc.createPrUrl.mockRejectedValue({ kind: "noUpstream" });
+    render(RepoCard, { repo, onDeactivate });
+    await fireEvent.contextMenu(screen.getByText("feature/a"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Create PR" }));
+    await Promise.resolve();
+    expect(ipc.openGithubUrl).not.toHaveBeenCalled();
+  });
+
+  it("menu_hides_pr_items_unless_repo_state_ok", async () => {
+    h.ghState = "noRemote";
+    render(RepoCard, { repo, onDeactivate });
+    await fireEvent.contextMenu(screen.getByText("feature/a"));
+    expect(screen.queryByRole("menuitem", { name: /PR/ })).toBeNull();
   });
 });
