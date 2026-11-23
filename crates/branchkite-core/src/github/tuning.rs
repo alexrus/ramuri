@@ -1,0 +1,6 @@
+//! Every number the GitHub integration depends on lives here.
+
+use std::time::Duration;
+
+/// Longest `gh auth token` may run before we treat the user as signed out.
+pub const GH_TIMEOUT: Duration = Duration::from_secs(10);
