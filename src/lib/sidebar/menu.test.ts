@@ -10,6 +10,7 @@ const ctx = {
   pr: null,
   github: "ok" as "hidden" | "ok",
   hasOriginUpstream: true,
+  canCreatePr: true,
 };
 const prOf = (state: "open" | "merged", number = 44): any => ({
   pr: {
@@ -161,5 +162,10 @@ describe("menu", () => {
     expect(item.tooltip).toBe("Push the branch first");
     const ok = branchMenuItems(ctx, all).find((i) => i.id === "createPr")!;
     expect(ok.disabled).toBeUndefined();
+  });
+
+  it("create_pr_hidden_when_compare_url_unknown", () => {
+    expect(ids({ ...ctx, canCreatePr: false })).not.toContain("createPr");
+    expect(ids({ ...ctx, canCreatePr: false, pr: prOf("open") })).toContain("openPr");
   });
 });

@@ -15,6 +15,7 @@ const h = vi.hoisted(() => ({
   lastFetch: null as any,
   gh: {} as Record<string, any>,
   ghState: "ok" as string | null,
+  ghRepo: null as any,
 }));
 const ipc = vi.hoisted(() => ({
   fetchRepo: vi.fn(),
@@ -52,6 +53,7 @@ vi.mock("../ipc", () => ipc);
 vi.mock("../stores/github.svelte", () => ({
   branchGitHub: (_id: number, name: string) => h.gh[name] ?? null,
   repoGitHubState: () => h.ghState,
+  githubRepo: () => h.ghRepo,
 }));
 
 import RepoCard from "./RepoCard.svelte";
@@ -76,6 +78,7 @@ beforeEach(() => {
   h.lastFetch = null;
   h.gh = {};
   h.ghState = "ok";
+  h.ghRepo = { owner: "o", name: "r", parent: null };
   ipc.openGithubUrl.mockReset().mockResolvedValue(undefined);
   ipc.createPrUrl.mockReset();
   h.data = {
@@ -460,6 +463,21 @@ describe("RepoCard github", () => {
     await fireEvent.click(screen.getByRole("menuitem", { name: "Create PR" }));
     await Promise.resolve();
     expect(ipc.openGithubUrl).not.toHaveBeenCalled();
+  });
+
+  it("menu_hides_create_pr_when_compare_url_unknown", async () => {
+    // Not a fork and no base: the compare URL has no base branch.
+    h.data.base = null;
+    h.data.localBranches[2].upstream = { refName: "refs/remotes/origin/feature/a", ahead: 0, behind: 0 };
+    const r = render(RepoCard, { repo, onDeactivate });
+    await fireEvent.contextMenu(screen.getByText("feature/a"));
+    expect(screen.queryByRole("menuitem", { name: "Create PR" })).toBeNull();
+    r.unmount();
+    // A fork targets its parent's default branch: the base is not needed.
+    h.ghRepo = { owner: "me", name: "r", parent: { owner: "o", name: "r", defaultBranch: "main" } };
+    render(RepoCard, { repo, onDeactivate });
+    await fireEvent.contextMenu(screen.getByText("feature/a"));
+    expect(screen.getByRole("menuitem", { name: "Create PR" })).toBeTruthy();
   });
 
   it("menu_hides_pr_items_unless_repo_state_ok", async () => {

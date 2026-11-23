@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { RepoInfo } from "../generated/RepoInfo";
   import { features } from "../features";
-  import { branchGitHub, repoGitHubState } from "../stores/github.svelte";
+  import { branchGitHub, githubRepo, repoGitHubState } from "../stores/github.svelte";
   import { patchRepoState, repoStates } from "../stores/repoStates.svelte";
   import { select, selection } from "../stores/selection.svelte";
   import { selectionRepoId } from "../stores/selection-logic";
@@ -88,6 +88,11 @@
   };
   const hasOriginUpstream = (name: string) =>
     data?.localBranches.find((b) => b.name === name)?.upstream?.refName.startsWith("refs/remotes/origin/") ?? false;
+  // Mirrors `create_pr_url`: a fork targets its parent; otherwise the base is needed.
+  const canCreatePr = () => {
+    const meta = githubRepo(repo.id);
+    return !!meta && (meta.parent !== null || !!data?.base);
+  };
   const menuItems = (name: string) =>
     branchMenuItems({
       name,
@@ -98,6 +103,7 @@
       pr: branchGitHub(repo.id, name),
       github: repoGitHubState(repo.id) === "ok" ? "ok" : "hidden",
       hasOriginUpstream: hasOriginUpstream(name),
+      canCreatePr: canCreatePr(),
       activeName: activeName ?? undefined,
     });
   const scope = $derived(`card:${repo.id}` as const);

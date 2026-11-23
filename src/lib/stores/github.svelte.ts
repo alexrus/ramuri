@@ -3,6 +3,7 @@ import type { BranchGitHub } from "../generated/BranchGitHub";
 import type { ChecksState } from "../generated/ChecksState";
 import type { GitHubAuth } from "../generated/GitHubAuth";
 import type { GitHubHealth } from "../generated/GitHubHealth";
+import type { GitHubRepo } from "../generated/GitHubRepo";
 import type { GitHubRepoStatus } from "../generated/GitHubRepoStatus";
 import type { OpenPrList } from "../generated/OpenPrList";
 import type { RepoGitHubState } from "../generated/RepoGitHubState";
@@ -44,6 +45,11 @@ export function repoGitHubState(
   repoId: RepoId,
 ): RepoGitHubState["kind"] | null {
   return githubStatuses[repoId]?.state.kind ?? null;
+}
+
+/** GitHub's metadata of the repo (owner, name, fork parent), if known. */
+export function githubRepo(repoId: RepoId): GitHubRepo | null {
+  return githubStatuses[repoId]?.repo ?? null;
 }
 
 /** `undefined`: never asked for this SHA. */
