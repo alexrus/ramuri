@@ -126,6 +126,14 @@ describe("BranchPanel github", () => {
     expect(ipc.clearGithubInterest).toHaveBeenCalledWith(1);
   });
 
+  it("history_dots_grey_unless_repo_state_ok", async () => {
+    h.checks = { [sha("d1")]: "passed", [sha("c1")]: "failed" };
+    h.ghState = "signedOut";
+    await mount();
+    expect(dotOf("c1").classList.contains("ci-none")).toBe(true);
+    expect(dotOf("d1").classList.contains("ci-none")).toBe(true);
+  });
+
   it("no_interest_unless_repo_state_ok", async () => {
     h.ghState = "signedOut";
     await mount();

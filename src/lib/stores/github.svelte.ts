@@ -58,6 +58,15 @@ export function openPrs(repoId: RepoId): OpenPrList | null {
   return prLists.get(repoId) ?? null;
 }
 
+/** Checks and PR lists belong to the signed-in account: dropped on leaving it. */
+function setAuth(a: GitHubAuth): void {
+  githubAuth.value = a;
+  if (a.kind !== "signedIn") {
+    checks.clear();
+    prLists.clear();
+  }
+}
+
 /** Loads the snapshots, then follows the GitHub events. Events seen before a snapshot lands win. */
 export async function initGitHub(): Promise<void> {
   const freshStatus = new Set<RepoId>();
@@ -66,7 +75,7 @@ export async function initGitHub(): Promise<void> {
   await Promise.all([
     on("github-auth", (a) => {
       freshAuth = true;
-      githubAuth.value = a;
+      setAuth(a);
     }),
     on("github-status", (s) => {
       freshStatus.add(s.repoId);
@@ -88,7 +97,7 @@ export async function initGitHub(): Promise<void> {
     getGithubStatuses(),
     getGithubHealth(),
   ]);
-  if (!freshAuth && auth) githubAuth.value = auth;
+  if (!freshAuth && auth) setAuth(auth);
   if (!freshHealth && health) githubHealth.value = health;
   for (const s of statuses ?? [])
     if (!freshStatus.has(s.repoId)) githubStatuses[s.repoId] = s;

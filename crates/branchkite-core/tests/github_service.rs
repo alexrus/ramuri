@@ -204,7 +204,8 @@ struct Pre {
 }
 
 /// `gh` prints `tok<N>` while `<dir>/token` exists, else exits 1. Each call
-/// appends a line to `<dir>/calls`.
+/// appends a line to `<dir>/calls`; while `<dir>/slow` exists it first
+/// sleeps 300 ms.
 fn write_gh(dir: &Path) {
     let d = dir.to_str().unwrap();
     fake_cli_streaming(
@@ -212,6 +213,7 @@ fn write_gh(dir: &Path) {
         "gh",
         &format!(
             "echo x >> '{d}/calls'\n\
+             [ -f '{d}/slow' ] && sleep 0.3\n\
              [ -f '{d}/token' ] || exit 1\n\
              printf 'tok%s\\n' \"$(wc -l < '{d}/calls' | tr -d ' ')\""
         ),
@@ -913,4 +915,71 @@ async fn concurrent_401s_reread_once_without_rejecting() {
         .any(|e| matches!(e, CoreEvent::GitHubAuth(GitHubAuth::TokenRejected))));
     assert_eq!(r.statuses(1).last().unwrap().state, RepoGitHubState::Ok);
     assert_eq!(r.statuses(2).last().unwrap().state, RepoGitHubState::Ok);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sign_out_clears_checks_and_open_prs() {
+    let pre = prepare(vec![target(1, true, true)], 5).await;
+    let r = pre.spawn();
+    r.idle_after(0).await;
+    let interest = GitHubInterest {
+        history: Some(HistoryInterest {
+            branch: "feat".into(),
+            shas: vec![sha('c')],
+        }),
+        repo_details: true,
+    };
+    r.after(|r| r.handle.set_interest(RepoId(1), interest.clone()))
+        .await;
+    assert_eq!(
+        r.handle.commit_checks(RepoId(1), vec![sha('c')]),
+        Ok(BTreeMap::from([(sha('c'), ChecksState::Passed)]))
+    );
+    assert!(r.handle.open_prs(RepoId(1)).unwrap().is_some());
+
+    let token = r.tmp.path().join("bin/token");
+    fs::remove_file(&token).unwrap();
+    r.after(|r| r.handle.check_again()).await;
+    assert_eq!(r.handle.auth(), GitHubAuth::SignedOut);
+
+    // Signed in again (maybe as another account); nothing new arrives yet.
+    r.gh.respond(Q_CHECKS, ResponseTemplate::new(500));
+    r.gh.respond(Q_OPEN, ResponseTemplate::new(500));
+    fs::write(&token, "").unwrap();
+    r.after(|r| r.handle.check_again()).await;
+    assert!(matches!(r.handle.auth(), GitHubAuth::SignedIn { .. }));
+    assert_eq!(r.statuses(1).last().unwrap().state, RepoGitHubState::Ok);
+    assert_eq!(r.handle.open_prs(RepoId(1)), Ok(None), "no old list");
+    assert_eq!(
+        r.handle.commit_checks(RepoId(1), vec![sha('c')]),
+        Ok(BTreeMap::from([(sha('c'), ChecksState::None)])),
+        "no old checks"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sha_asked_before_sign_out_is_asked_again() {
+    let (r, _) = one_repo(5, |_| {}).await;
+    let bin = r.tmp.path().join("bin");
+    fs::remove_file(bin.join("token")).unwrap();
+    fs::write(bin.join("slow"), "").unwrap();
+    // The auth check runs (slowly); the SHA request waits behind it and is
+    // dropped once it finds the user signed out.
+    r.handle.check_again();
+    wait_until("auth check running", || r.gh_calls() == 2).await;
+    let e = r.epoch();
+    assert_eq!(
+        r.handle.commit_checks(RepoId(1), vec![sha('e')]),
+        Ok(BTreeMap::from([(sha('e'), ChecksState::None)]))
+    );
+    r.idle_after(e).await;
+    assert_eq!(r.handle.auth(), GitHubAuth::SignedOut);
+    assert_eq!(r.count(Q_CHECKS), 0);
+
+    fs::remove_file(bin.join("slow")).unwrap();
+    fs::write(bin.join("token"), "").unwrap();
+    r.after(|r| r.handle.check_again()).await;
+    assert_eq!(r.statuses(1).last().unwrap().state, RepoGitHubState::Ok);
+    r.handle.commit_checks(RepoId(1), vec![sha('e')]).unwrap();
+    wait_until("checks fetched", || r.count(Q_CHECKS) == 1).await;
 }

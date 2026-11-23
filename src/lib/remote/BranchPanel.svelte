@@ -151,7 +151,8 @@
 </div>
 
 {#snippet commitCheck(sha: string)}
-  <CommitCheckDot state={commitChecks(repoId, sha)} />
+  <!-- Grey (no state) unless the repo's GitHub state is ok, e.g. after sign-out. -->
+  <CommitCheckDot state={ghOk ? commitChecks(repoId, sha) : undefined} />
 {/snippet}
 
 {#snippet prSeparator()}

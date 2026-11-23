@@ -102,6 +102,28 @@ describe("github store", () => {
     expect(commitChecks(6, "bbb")).toBeUndefined();
   });
 
+  it("leaving_signed_in_clears_checks_and_prs", async () => {
+    const { commitChecks, openPrs } = await import("./github.svelte");
+    emit("github-auth", { kind: "signedIn", login: "me" });
+    emit("commit-checks", { repoId: 8, changes: { aaa: "passed" } });
+    emit("open-prs", {
+      repoId: 8,
+      list: {
+        fetchedAt: "2026-11-20T10:00:00Z",
+        stale: false,
+        viewerLogin: "me",
+        prs: [],
+        truncated: false,
+      },
+    });
+    emit("github-auth", { kind: "signedIn", login: "me" });
+    expect(commitChecks(8, "aaa")).toBe("passed");
+    expect(openPrs(8)).not.toBeNull();
+    emit("github-auth", { kind: "signedOut" });
+    expect(commitChecks(8, "aaa")).toBeUndefined();
+    expect(openPrs(8)).toBeNull();
+  });
+
   it("open_prs_replaced", async () => {
     const { openPrs } = await import("./github.svelte");
     expect(openPrs(7)).toBeNull();

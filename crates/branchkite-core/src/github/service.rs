@@ -579,6 +579,8 @@ impl Service {
         if !self.signed_in() {
             self.fail_branch_prs(GitHubError::SignedOut);
             self.pending.clear();
+            // Dropped SHA requests must be asked again once signed in.
+            self.write().checks_asked.clear();
             return;
         }
         while self.free_slots() > 0 {
@@ -953,6 +955,11 @@ impl Service {
             // Asked SHAs may be asked again once this answer is in.
             self.write().checks_asked.remove(&id);
         }
+        // Data of an earlier sign-in (maybe another account) is not kept.
+        let current = token_gen == self.token_gen && self.signed_in();
+        if !current && matches!(d.outcome, Outcome::Checks(_) | Outcome::OpenPrs(_)) {
+            return;
+        }
         match d.outcome {
             Outcome::Gone => {}
             Outcome::NoRemote => {
@@ -1103,6 +1110,13 @@ impl Service {
             self.sink.emit(CoreEvent::GitHubAuth(auth));
         }
         if !self.signed_in() {
+            {
+                // Checks and open PRs belong to the signed-in account.
+                let mut s = self.write();
+                s.checks.clear();
+                s.checks_asked.clear();
+                s.open_prs.clear();
+            }
             for t in self.host.targets() {
                 self.set_status(plain_status(t.id, RepoGitHubState::SignedOut, None));
             }
