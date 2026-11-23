@@ -81,6 +81,15 @@ describe("changes logic", () => {
     expect(groupFiles(files, names, 10, toggled, "staged")[0].collapsed).toBe(true);
   });
 
+  it("groups_commit_files_with_commit_prefix", () => {
+    const cf = (path: string, group: number) => ({ path, group, origPath: null, status: "M", added: 1, removed: 0, binary: false });
+    const g = groupFiles([cf("a.rs", 2), cf("x.test.ts", 0)], ["Unit tests", "Docs", "Source"], 10, new Map(), "commit");
+    expect(g.map((x) => [x.key, x.files.map((f) => f.path)])).toEqual([
+      ["commit:Unit tests", ["x.test.ts"]],
+      ["commit:Source", ["a.rs"]],
+    ]);
+  });
+
   it("groups_without_settings_one_source_group", () => {
     const g = groupFiles([f("a", { group: 0 }), f("b", { group: 3 })], [], 10, new Map(), "staged");
     expect(g).toHaveLength(1);

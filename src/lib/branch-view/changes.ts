@@ -13,10 +13,10 @@ export interface Selected {
   side: Side;
 }
 
-export interface FileGroupView {
+export interface FileGroupView<F = WorktreeFile> {
   name: string;
   key: string;
-  files: WorktreeFile[];
+  files: F[];
   collapsed: boolean;
 }
 
@@ -66,14 +66,15 @@ export function stagePaths(f: WorktreeFile, side: Side): string[] {
   return side === "staged" && f.origPath ? [f.path, f.origPath] : [f.path];
 }
 
-export function groupFiles(
-  files: WorktreeFile[],
+/** Files by settings group, in settings order; keys are `${prefix}:${name}`. */
+export function groupFiles<F extends { path: string; group: number }>(
+  files: F[],
   groupNames: string[],
   threshold: number,
   toggled: Map<string, boolean>,
-  side: Side,
-): FileGroupView[] {
-  const byName = new Map<string, { order: number; files: WorktreeFile[] }>();
+  prefix: string,
+): FileGroupView<F>[] {
+  const byName = new Map<string, { order: number; files: F[] }>();
   for (const f of files) {
     const name = groupNames[f.group] ?? CATCH_ALL;
     const order = groupNames[f.group] !== undefined ? f.group : Number.MAX_SAFE_INTEGER;
@@ -85,7 +86,7 @@ export function groupFiles(
   return [...byName.entries()]
     .sort((a, b) => a[1].order - b[1].order)
     .map(([name, g]) => {
-      const key = `${side}:${name}`;
+      const key = `${prefix}:${name}`;
       return { name, key, files: g.files, collapsed: toggled.get(key) ?? g.files.length > threshold };
     });
 }
