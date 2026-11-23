@@ -7,6 +7,7 @@ pub mod diff;
 pub mod editor;
 pub mod env;
 pub mod generator;
+pub mod github;
 pub mod ids;
 pub mod merge;
 pub mod persist;
@@ -30,6 +31,12 @@ pub use branch_view::FileGroupMatcher;
 pub use editor::{EditorError, KnownEditor};
 pub use env::{resolve_login_env, EnvError, ProcEnv};
 pub use generator::GeneratorAvailability;
+pub use github::{
+    parse_github_remote, read_remote_urls, BranchGitHub, BranchPr, CreatePrBlocked, GitHubAuth,
+    GitHubError, GitHubHealth, GitHubInterest, GitHubRepo, GitHubRepoStatus, HealthError,
+    HistoryInterest, OpenPr, OpenPrList, ParentRepo, PrState, PrStatus, RemotePr, RemoteRef,
+    RepoGitHubState, RepoSlug,
+};
 pub use ids::RepoId;
 pub use persist::{quarantine, read_json, write_json_atomic, LoadOutcome};
 pub use providers::{
