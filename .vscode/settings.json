@@ -1,0 +1,9 @@
+{
+  "files.exclude": {
+    "**/node_modules": true,
+    "**/.superpowers": true,
+    "**/dist": true,
+    "**/target": true,
+    "**/package-lock.json": true
+  }
+}
