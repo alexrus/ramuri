@@ -19,9 +19,11 @@ time = { version = "0.3", features = ["serde-well-known"] }
 trash = "5.4.0"
 tokio = { version = "1", features = ["rt-multi-thread", "time", "process", "sync", "macros", "io-util"] }
 shell-words = "=1.1.1"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
 
 [features]
 ts = ["dep:ts-rs"]
 
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util"] }
+wiremock = "0.6"

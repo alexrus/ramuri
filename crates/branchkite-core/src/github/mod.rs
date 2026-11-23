@@ -1,7 +1,9 @@
-//! GitHub integration: model types, remote parsing, auth.
+//! GitHub integration: model types, remote parsing, auth, GraphQL client.
 
 pub mod auth;
+pub mod client;
 pub mod model;
+pub mod queries;
 pub mod remote;
 pub mod tuning;
 

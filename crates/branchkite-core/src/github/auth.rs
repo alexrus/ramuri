@@ -19,6 +19,11 @@ impl std::fmt::Debug for Token {
 }
 
 impl Token {
+    /// Wraps a raw token string. For tests and the service; never log the input.
+    pub fn new(s: String) -> Token {
+        Token(s)
+    }
+
     /// The `Authorization` header value. `pub` (not `pub(crate)`) only so
     /// integration tests can check it.
     pub fn bearer(&self) -> String {
