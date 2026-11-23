@@ -1,10 +1,14 @@
 //! Events the core emits to the app (spec: Snapshot, Write runner, Settings).
 //! camelCase on the wire; enums tagged by `kind`.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
+use crate::github::{GitHubAuth, GitHubHealth, GitHubRepoStatus, OpenPrList};
 use crate::ids::RepoId;
+use crate::providers::ChecksState;
 use crate::registry::{AddResult, RepoInfo};
 use crate::repo_state::RepoState;
 use crate::runtime::activity::RepoActivityEntry;
@@ -185,6 +189,21 @@ pub enum CoreEvent {
     ReposAdded(AddResult),
     ReposChanged(Vec<RepoInfo>),
     RepoActivity(RepoActivityEntry),
+    GitHubAuth(GitHubAuth),
+    /// Published only when it differs from the last one (ignoring `fetched_at`).
+    GitHubStatus(GitHubRepoStatus),
+    /// Commit checks whose state is new or changed.
+    #[serde(rename_all = "camelCase")]
+    CommitChecks {
+        repo_id: RepoId,
+        changes: BTreeMap<String, ChecksState>,
+    },
+    #[serde(rename_all = "camelCase")]
+    OpenPrs {
+        repo_id: RepoId,
+        list: OpenPrList,
+    },
+    GitHubHealth(GitHubHealth),
     Fatal {
         message: String,
     },
@@ -252,6 +271,36 @@ mod tests {
             CoreEvent::RepoActivity(RepoActivityEntry {
                 repo_id: RepoId(3),
                 activity: crate::activity::RepoActivity::Inactive,
+            }),
+            CoreEvent::GitHubAuth(GitHubAuth::SignedIn {
+                login: "octo".into(),
+            }),
+            CoreEvent::GitHubStatus(GitHubRepoStatus {
+                repo_id: RepoId(2),
+                fetched_at: None,
+                state: crate::github::RepoGitHubState::NoGitHubRemote,
+                stale: false,
+                repo: None,
+                branches: BTreeMap::new(),
+            }),
+            CoreEvent::CommitChecks {
+                repo_id: RepoId(2),
+                changes: BTreeMap::from([("abc".to_string(), ChecksState::Passed)]),
+            },
+            CoreEvent::OpenPrs {
+                repo_id: RepoId(2),
+                list: OpenPrList {
+                    fetched_at: OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap(),
+                    stale: false,
+                    viewer_login: "octo".into(),
+                    prs: vec![],
+                    truncated: false,
+                },
+            },
+            CoreEvent::GitHubHealth(GitHubHealth {
+                last_success_at: None,
+                last_error: None,
+                paused_until: None,
             }),
             CoreEvent::Fatal {
                 message: "boom".into(),

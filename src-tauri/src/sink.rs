@@ -26,6 +26,16 @@ impl<R: Runtime> EventSink for TauriSink<R> {
             CoreEvent::ReposAdded(r) => app.emit("repos-added", r),
             CoreEvent::ReposChanged(list) => app.emit("repos-changed", list),
             CoreEvent::RepoActivity(a) => app.emit("repo-activity", a),
+            CoreEvent::GitHubAuth(a) => app.emit("github-auth", a),
+            CoreEvent::GitHubStatus(s) => app.emit("github-status", s),
+            CoreEvent::CommitChecks { repo_id, changes } => app.emit(
+                "commit-checks",
+                json!({ "repoId": repo_id, "changes": changes }),
+            ),
+            CoreEvent::OpenPrs { repo_id, list } => {
+                app.emit("open-prs", json!({ "repoId": repo_id, "list": list }))
+            }
+            CoreEvent::GitHubHealth(h) => app.emit("github-health", h),
             CoreEvent::Fatal { message } => app.emit("fatal-error", json!({ "message": message })),
         };
         if let Err(err) = result {

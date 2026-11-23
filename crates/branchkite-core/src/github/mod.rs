@@ -4,6 +4,7 @@ pub mod auth;
 pub mod branch_prs;
 pub mod branch_status;
 pub mod cache;
+pub mod cadence;
 pub mod client;
 pub mod commit_checks;
 pub mod merged;
@@ -11,7 +12,9 @@ pub mod model;
 pub mod open_prs;
 pub mod queries;
 pub mod remote;
+pub mod service;
 pub mod tuning;
+mod work;
 
 pub use auth::{read_token, AuthProbe, Token};
 pub use model::*;
