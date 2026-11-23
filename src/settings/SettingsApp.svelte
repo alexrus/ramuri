@@ -5,6 +5,7 @@
   import GeneratorTool from "./GeneratorTool.svelte";
   import FetchPull from "./FetchPull.svelte";
   import ExternalEditor from "./ExternalEditor.svelte";
+  import GitHubSection from "./GitHubSection.svelte";
   import { onMount } from "svelte";
   import { on } from "../lib/ipc";
 
@@ -46,6 +47,8 @@
         <FileGroups />
       {:else if title === "Fetch & pull"}
         <FetchPull />
+      {:else if title === "GitHub"}
+        <GitHubSection />
       {:else if title === "Tools"}
         <ExternalEditor />
         <GeneratorTool />
