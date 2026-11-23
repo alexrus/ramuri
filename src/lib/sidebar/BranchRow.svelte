@@ -3,11 +3,9 @@
   import type { ChecksState } from "../generated/ChecksState";
   import { features } from "../features";
 
-  type Badge = "checkedOut" | "merging" | "base" | "detached";
+  type Badge = "merging" | "detached";
   const BADGE_TEXT: Record<Badge, string> = {
-    checkedOut: "checked out",
     merging: "merging",
-    base: "base",
     detached: "detached",
   };
 
@@ -18,6 +16,7 @@
     indent = 0,
     selected = false,
     badges = [],
+    isBase = false,
     added = 0,
     removed = 0,
     ahead = 0,
@@ -39,6 +38,8 @@
     indent?: 0 | 1 | 2;
     selected?: boolean;
     badges?: Badge[];
+    /** Base branch: shows a house icon instead of the branch icon. */
+    isBase?: boolean;
     added?: number;
     removed?: number;
     ahead?: number;
@@ -81,9 +82,15 @@
   oncontextmenu={onContextMenu}
   onkeydown={(e) => (e.key === "Enter" || e.key === " ") && onSelect()}
 >
-  <svg class="i b-ico {tone}" class:blue={variant === "active"} viewBox="0 0 24 24" aria-hidden="true"
+  {#if isBase}
+    <svg class="i b-ico {tone}" class:blue={variant === "active"} data-icon="base" viewBox="0 0 24 24" aria-hidden="true"
+      ><path d="M3 10.5 12 3l9 7.5" /><path d="M5 9.5V21h14V9.5" /><path d="M10 21v-6h4v6" /></svg
+    >
+  {:else}
+  <svg class="i b-ico {tone}" class:blue={variant === "active"} data-icon="branch" viewBox="0 0 24 24" aria-hidden="true"
     ><circle cx="6" cy="6" r="2.5" /><circle cx="6" cy="18" r="2.5" /><circle cx="18" cy="8" r="2.5" /><path d="M6 8.5v7" /><path d="M18 10.5c0 4-12 2-12 5" /></svg
   >
+  {/if}
   <span class="lbl">{label}</span>
   {#each badges as b (b)}
     <span class="badge">{BADGE_TEXT[b]}</span>

@@ -343,4 +343,37 @@ describe("RepoCard", () => {
       expect(screen.queryByTitle("Last fetch failed: values may be stale")).toBeNull();
     });
   });
+
+  describe("card row icons", () => {
+    const top = (c: HTMLElement) => within(c.querySelector(".last-good") as HTMLElement);
+
+    it("no_checked_out_or_base_text", () => {
+      render(RepoCard, { repo, onDeactivate });
+      expect(screen.queryByText("checked out")).toBeNull();
+      expect(screen.queryByText("base")).toBeNull();
+    });
+
+    it("base_row_house_icon", () => {
+      const { container } = render(RepoCard, { repo, onDeactivate });
+      const row = top(container).getByText("main").closest(".row")!;
+      expect(row.querySelector('svg[data-icon="base"]')).toBeTruthy();
+    });
+
+    it("active_non_base_row_branch_icon", () => {
+      const { container } = render(RepoCard, { repo, onDeactivate });
+      const row = top(container).getByText("feat").closest(".row")!;
+      expect(row.querySelector('svg[data-icon="branch"]')).toBeTruthy();
+      expect(row.querySelector('svg[data-icon="base"]')).toBeNull();
+    });
+
+    it("active_base_row_house_icon", () => {
+      h.data.head = { kind: "branch", name: "main" };
+      h.data.operation = { kind: "merge" };
+      const { container } = render(RepoCard, { repo, onDeactivate });
+      const row = top(container).getByText("main").closest(".row.active")!;
+      const ico = row.querySelector('svg[data-icon="base"]')!;
+      expect(ico.classList.contains("blue")).toBe(true);
+      expect(within(row as HTMLElement).getByText("merging")).toBeTruthy();
+    });
+  });
 });

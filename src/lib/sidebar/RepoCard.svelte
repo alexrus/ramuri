@@ -149,7 +149,7 @@
         label={rows.base.name}
         title={rows.base.name}
         iconTone="passed"
-        badges={["base"]}
+        isBase
         ahead={rows.base.ahead}
         behind={rows.base.behind}
         selected={selectedBranch === rows.base.name}
@@ -166,6 +166,7 @@
       label={rows.active.label}
       title={rows.active.title}
       badges={rows.active.badges}
+      isBase={rows.active.isBase}
       added={rows.active.added}
       removed={rows.active.removed}
       ahead={rows.active.ahead}
