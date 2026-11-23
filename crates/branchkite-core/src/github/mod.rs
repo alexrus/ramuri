@@ -2,7 +2,9 @@
 
 pub mod auth;
 pub mod branch_status;
+pub mod cache;
 pub mod client;
+pub mod merged;
 pub mod model;
 pub mod queries;
 pub mod remote;
