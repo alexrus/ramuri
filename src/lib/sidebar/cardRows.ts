@@ -9,7 +9,9 @@ export interface BaseRow {
 export interface ActiveRow {
   label: string;
   title: string;
-  badges: ("checkedOut" | "merging" | "base" | "detached")[];
+  badges: ("merging" | "detached")[];
+  /** The checked-out branch is the repo's base branch. */
+  isBase: boolean;
   added: number;
   removed: number;
   ahead: number;
@@ -33,6 +35,7 @@ export function cardRows(data: RepoData): { base: BaseRow | null; active: Active
       label: head.sha.slice(0, 7),
       title: head.sha,
       badges: merging ? ["merging", "detached"] : ["detached"],
+      isBase: false,
       ...lines,
       ahead: 0,
       behind: 0,
@@ -43,7 +46,8 @@ export function cardRows(data: RepoData): { base: BaseRow | null; active: Active
     active = {
       label: head.name,
       title: head.name,
-      badges: [merging ? "merging" : "checkedOut"],
+      badges: merging ? ["merging"] : [],
+      isBase: false,
       added: 0,
       removed: 0,
       ahead: 0,
@@ -56,7 +60,8 @@ export function cardRows(data: RepoData): { base: BaseRow | null; active: Active
     active = {
       label: head.name,
       title: head.name,
-      badges: [merging ? "merging" : "checkedOut", ...(isBase ? (["base"] as const) : [])],
+      badges: merging ? ["merging"] : [],
+      isBase,
       ...lines,
       ...counts(head.name),
       canNewBranch: true,
