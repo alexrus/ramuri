@@ -366,6 +366,13 @@ describe("RepoCard", () => {
       expect(row.querySelector('svg[data-icon="base"]')).toBeNull();
     });
 
+    it("active_row_icon_not_faint", () => {
+      const { container } = render(RepoCard, { repo, onDeactivate });
+      const ico = top(container).getByText("feat").closest(".row")!.querySelector("svg.b-ico")!;
+      expect(ico.classList.contains("blue")).toBe(true);
+      expect(ico.classList.contains("none")).toBe(false);
+    });
+
     it("active_base_row_house_icon", () => {
       h.data.head = { kind: "branch", name: "main" };
       h.data.operation = { kind: "merge" };
@@ -373,6 +380,7 @@ describe("RepoCard", () => {
       const row = top(container).getByText("main").closest(".row.active")!;
       const ico = row.querySelector('svg[data-icon="base"]')!;
       expect(ico.classList.contains("blue")).toBe(true);
+      expect(ico.classList.contains("none")).toBe(false);
       expect(within(row as HTMLElement).getByText("merging")).toBeTruthy();
     });
   });

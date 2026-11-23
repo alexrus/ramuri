@@ -64,7 +64,8 @@
     trailing?: Snippet;
   } = $props();
 
-  const tone = $derived(variant === "list" && iconTone === "none" ? checks : iconTone);
+  // The active row's icon is always blue; a tone class there would override it.
+  const tone = $derived(variant === "active" ? "blue" : variant === "list" && iconTone === "none" ? checks : iconTone);
   const remoteInteractive = features.remote;
   const plural = (n: number) => `${n} commit${n === 1 ? "" : "s"}`;
 </script>
@@ -83,11 +84,11 @@
   onkeydown={(e) => (e.key === "Enter" || e.key === " ") && onSelect()}
 >
   {#if isBase}
-    <svg class="i b-ico {tone}" class:blue={variant === "active"} data-icon="base" viewBox="0 0 24 24" aria-hidden="true"
+    <svg class="i b-ico {tone}" data-icon="base" viewBox="0 0 24 24" aria-hidden="true"
       ><path d="M3 10.5 12 3l9 7.5" /><path d="M5 9.5V21h14V9.5" /><path d="M10 21v-6h4v6" /></svg
     >
   {:else}
-  <svg class="i b-ico {tone}" class:blue={variant === "active"} data-icon="branch" viewBox="0 0 24 24" aria-hidden="true"
+  <svg class="i b-ico {tone}" data-icon="branch" viewBox="0 0 24 24" aria-hidden="true"
     ><circle cx="6" cy="6" r="2.5" /><circle cx="6" cy="18" r="2.5" /><circle cx="18" cy="8" r="2.5" /><path d="M6 8.5v7" /><path d="M18 10.5c0 4-12 2-12 5" /></svg
   >
   {/if}
