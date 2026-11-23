@@ -15,15 +15,16 @@ use std::time::{Duration as StdDuration, Instant};
 
 use branchkite_core::github::cache;
 use branchkite_core::github::service::{
-    GitHubConfig, GitHubHandle, GitHubHost, GitHubService, PollTarget,
+    GitHubConfig, GitHubHandle, GitHubHost, GitHubService, GitSignal, PollTarget,
 };
 use branchkite_core::github::tuning;
 use branchkite_core::runtime::clock::{BoxFuture, Clock, FakeClock};
 use branchkite_core::{BaseInfo, BaseSource, Head, Operation, WorktreeCounts};
 use branchkite_core::{
     BranchGitHub, ChecksState, CoreEvent, GitHubAuth, GitHubError, GitHubInterest,
-    GitHubRepoStatus, GitJobEvent, HistoryInterest, JobId, JobKind, JobPhase, LocalBranch, ProcEnv,
-    RemoteRef, RepoActivity, RepoActivityEntry, RepoData, RepoGitHubState, RepoId, RepoSlug,
+    GitHubRepoStatus, GitJobEvent, HistoryInterest, JobId, JobKind, JobPhase, LocalBranch, PrState,
+    ProcEnv, RemoteRef, RepoActivity, RepoActivityEntry, RepoData, RepoGitHubState, RepoId,
+    RepoSlug,
 };
 use serde_json::{json, Value};
 use support::fake_cli::fake_cli_streaming;
@@ -119,6 +120,17 @@ fn branches_reply(name: &str, rollup: Option<&str>) -> ResponseTemplate {
     ok(json!({"o": {"b0": {"nodes": [node]}}, "rateLimit": rate(4990, 5000)}))
 }
 
+/// `feat`'s PR, merged, with head `sha('a')` (the fixture's tips).
+fn merged_reply() -> ResponseTemplate {
+    let node = json!({
+        "number": 7, "url": "https://github.com/o/n/pull/7", "title": "t", "state": "MERGED",
+        "isDraft": false, "createdAt": "2026-11-19T10:00:00Z", "baseRefName": "main",
+        "headRefOid": sha('a'), "headRepository": {"owner": {"login": "o"}, "name": "n"},
+        "commits": {"nodes": [{"commit": {"statusCheckRollup": null}}]}
+    });
+    ok(json!({"o": {"b0": {"nodes": [node]}}, "rateLimit": rate(4990, 5000)}))
+}
+
 fn checks_reply(committed: OffsetDateTime, rollup: Option<&str>) -> ResponseTemplate {
     ok(
         json!({"o": {"c0": {"committedDate": committed.format(&Rfc3339).unwrap(),
@@ -177,11 +189,26 @@ impl GitHubHost for FakeHost {
         })
     }
 
+    /// Merged when the PR is merged and the target's local tip is its head.
     fn apply_merged(
         &self,
-        _id: RepoId,
-        branches: BTreeMap<String, BranchGitHub>,
+        id: RepoId,
+        mut branches: BTreeMap<String, BranchGitHub>,
     ) -> BoxFuture<BTreeMap<String, BranchGitHub>> {
+        let data = self
+            .targets()
+            .into_iter()
+            .find(|t| t.id == id)
+            .and_then(|t| t.data);
+        for (name, entry) in branches.iter_mut() {
+            let tip = data
+                .as_ref()
+                .and_then(|d| d.local_branches.iter().find(|b| &b.name == name))
+                .map(|b| b.tip_sha.clone());
+            entry.merged = entry.pr.as_ref().is_some_and(|pr| {
+                pr.state == PrState::Merged && tip.as_ref() == Some(&pr.head_sha)
+            });
+        }
         Box::pin(async move { branches })
     }
 }
@@ -308,7 +335,7 @@ struct Rig {
     wake: broadcast::Sender<()>,
     select: watch::Sender<Option<RepoId>>,
     activity: broadcast::Sender<RepoActivityEntry>,
-    jobs: mpsc::UnboundedSender<GitJobEvent>,
+    jobs: mpsc::UnboundedSender<GitSignal>,
     handle: GitHubHandle,
 }
 
@@ -399,7 +426,7 @@ impl Rig {
 
     fn job(&self, kind: JobKind, auto: bool) {
         self.jobs
-            .send(GitJobEvent {
+            .send(GitSignal::Job(GitJobEvent {
                 job_id: JobId(1),
                 repo_id: RepoId(1),
                 kind,
@@ -408,7 +435,7 @@ impl Rig {
                     exit_code: Some(0),
                     cancelled: false,
                 },
-            })
+            }))
             .unwrap();
     }
 }
@@ -982,4 +1009,47 @@ async fn sha_asked_before_sign_out_is_asked_again() {
     assert_eq!(r.statuses(1).last().unwrap().state, RepoGitHubState::Ok);
     r.handle.commit_checks(RepoId(1), vec![sha('e')]).unwrap();
     wait_until("checks fetched", || r.count(Q_CHECKS) == 1).await;
+}
+
+/// `target(1, ..)` whose `feat` tip moved to `sha('b')` (a new local commit).
+fn target_feat_moved() -> PollTarget {
+    let mut t = target(1, true, false);
+    let data = t.data.as_mut().unwrap();
+    data.local_branches
+        .iter_mut()
+        .find(|b| b.name == "feat")
+        .unwrap()
+        .tip_sha = sha('b');
+    t
+}
+
+fn feat_merged(r: &Rig) -> bool {
+    r.statuses(1).last().unwrap().branches["feat"].merged
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn local_commit_after_job_recomputes_merged_without_request() {
+    let (r, _) = one_repo(5, |p| p.gh.respond(Q_BRANCHES, merged_reply())).await;
+    assert!(feat_merged(&r));
+    let requests = r.gh.requests().len();
+    r.host.set_targets(vec![target_feat_moved()]);
+    r.after(|r| r.job(JobKind::Other, false)).await;
+    assert!(!feat_merged(&r), "new local commits: not merged any more");
+    assert_eq!(r.gh.requests().len(), requests, "no GitHub request");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn snapshot_change_recomputes_merged() {
+    let (r, _) = one_repo(5, |p| p.gh.respond(Q_BRANCHES, merged_reply())).await;
+    assert!(feat_merged(&r));
+    let events = r.statuses(1).len();
+    // Same tips: no recompute is published.
+    r.after(|r| r.jobs.send(GitSignal::Snapshot(RepoId(1))).unwrap())
+        .await;
+    assert_eq!(r.statuses(1).len(), events);
+    r.host.set_targets(vec![target_feat_moved()]);
+    r.after(|r| r.jobs.send(GitSignal::Snapshot(RepoId(1))).unwrap())
+        .await;
+    assert!(!feat_merged(&r));
+    assert_eq!(r.count(Q_BRANCHES), 1);
 }

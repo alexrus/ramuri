@@ -2,8 +2,8 @@
 //! interests, the caches and the timers, next to Spec 4's auto-fetch.
 //!
 //! The task loops over one `select!`: the next due time on the injectable
-//! [`Clock`], wake, selection and activity changes, finished git jobs,
-//! handle commands and finished requests. Each request runs in a job task;
+//! [`Clock`], wake, selection and activity changes, finished git jobs and
+//! published snapshots ([`GitSignal`]), handle commands and finished requests. Each request runs in a job task;
 //! at most [`tuning::MAX_IN_FLIGHT`] jobs run at once and each makes its
 //! requests one after another. Reads from [`GitHubHandle`] are sync and come
 //! from state the task publishes.
@@ -25,7 +25,7 @@ use super::client::{GitHubClient, GqlError, API_URL};
 use super::commit_checks::{CommitChecksCache, MAX_SHAS};
 use super::model::{
     BranchGitHub, GitHubAuth, GitHubError, GitHubHealth, GitHubInterest, GitHubRepoStatus,
-    HealthError, OpenPrList, RemotePr, RemoteRef, RepoGitHubState, RepoSlug,
+    HealthError, OpenPrList, PrState, RemotePr, RemoteRef, RepoGitHubState, RepoSlug,
 };
 use super::parse_github_remote;
 use super::tuning;
@@ -64,6 +64,14 @@ pub trait GitHubHost: Send + Sync + 'static {
         id: RepoId,
         branches: BTreeMap<String, BranchGitHub>,
     ) -> BoxFuture<BTreeMap<String, BranchGitHub>>;
+}
+
+/// What the core tells the service about git: a finished job, or a repo
+/// whose snapshot was published (its local tips may have moved).
+#[derive(Clone, Debug)]
+pub enum GitSignal {
+    Job(GitJobEvent),
+    Snapshot(RepoId),
 }
 
 #[derive(Clone, Debug)]
@@ -259,7 +267,7 @@ impl GitHubService {
         wake: broadcast::Receiver<()>,
         selected: watch::Receiver<Option<RepoId>>,
         activity: broadcast::Receiver<RepoActivityEntry>,
-        jobs: mpsc::UnboundedReceiver<GitJobEvent>,
+        jobs: mpsc::UnboundedReceiver<GitSignal>,
     ) -> GitHubHandle {
         let health = GitHubHealth {
             last_success_at: None,
@@ -297,6 +305,8 @@ impl GitHubService {
             pending: VecDeque::new(),
             jobs: JoinSet::new(),
             running: HashMap::new(),
+            local: JoinSet::new(),
+            local_ids: HashMap::new(),
         };
         let task = tokio::spawn(svc.run(wake, selected, activity, jobs, rx)).abort_handle();
         GitHubHandle {
@@ -321,6 +331,11 @@ struct RepoEntry {
     meta: Option<Meta>,
     push_fast_until: Option<OffsetDateTime>,
     interest: Option<GitHubInterest>,
+    /// Local tips (of branches with a merged PR) `merged` was last
+    /// recomputed for; `None` = not since the last status from GitHub.
+    merged_tips: Option<BTreeMap<String, String>>,
+    /// A local `merged` recompute is running.
+    remerging: bool,
 }
 
 /// Work waiting for a free slot (polls are picked from the timers instead).
@@ -339,6 +354,13 @@ enum Running {
 enum Done {
     Auth(AuthReason, AuthDone),
     Repo(Box<RepoDone>),
+}
+
+/// A local `merged` recompute: `input` was the status's branches.
+struct Remerged {
+    id: RepoId,
+    input: BTreeMap<String, BranchGitHub>,
+    output: BTreeMap<String, BranchGitHub>,
 }
 
 struct Service {
@@ -365,6 +387,9 @@ struct Service {
     pending: VecDeque<Pending>,
     jobs: JoinSet<Done>,
     running: HashMap<tokio::task::Id, Running>,
+    /// Local `merged` recomputes (no request; not counted as in flight).
+    local: JoinSet<Remerged>,
+    local_ids: HashMap<tokio::task::Id, RepoId>,
 }
 
 /// Next message; `None` once closed. Lagging only lost triggers.
@@ -428,7 +453,7 @@ impl Service {
         mut wake: broadcast::Receiver<()>,
         mut selected: watch::Receiver<Option<RepoId>>,
         mut activity: broadcast::Receiver<RepoActivityEntry>,
-        mut git_jobs: mpsc::UnboundedReceiver<GitJobEvent>,
+        mut git_jobs: mpsc::UnboundedReceiver<GitSignal>,
         mut cmds: mpsc::UnboundedReceiver<Cmd>,
     ) {
         self.restore().await;
@@ -439,11 +464,12 @@ impl Service {
             let now = self.clock.now();
             let targets = self.host.targets();
             self.housekeeping(&targets, now);
+            self.remerge(&targets);
             self.spawn_ready(&targets, now);
             let wake_at = self.wake_at(&targets, now);
             self.write().loop_state = LoopState {
                 epoch,
-                idle: self.jobs.is_empty(),
+                idle: self.jobs.is_empty() && self.local.is_empty(),
                 wake_at,
             };
             let sleep = match wake_at {
@@ -465,7 +491,9 @@ impl Service {
                 }
                 r = changed(&mut activity), if act_open => act_open = r.is_some(),
                 ev = git_jobs.recv(), if jobs_open => match ev {
-                    Some(ev) => self.on_git_job(&ev),
+                    Some(GitSignal::Job(ev)) => self.on_git_job(&ev),
+                    // The turn compares the tips (see `remerge`).
+                    Some(GitSignal::Snapshot(_)) => {}
                     None => jobs_open = false,
                 },
                 cmd = cmds.recv(), if cmds_open => match cmd {
@@ -484,6 +512,21 @@ impl Service {
                         Err(err) => {
                             let r = self.running.remove(&err.id());
                             self.on_job_lost(r);
+                        }
+                    }
+                }
+                Some(done) = self.local.join_next_with_id(), if !self.local.is_empty() => {
+                    match done {
+                        Ok((task, m)) => {
+                            self.local_ids.remove(&task);
+                            self.on_remerged(m);
+                        }
+                        Err(err) => {
+                            if let Some(id) = self.local_ids.remove(&err.id()) {
+                                if let Some(e) = self.repos.get_mut(&id) {
+                                    e.remerging = false;
+                                }
+                            }
                         }
                     }
                 }
@@ -515,6 +558,7 @@ impl Service {
             if let (Some(origin), Some(repo)) = (origin, status.repo.clone()) {
                 self.repos.entry(t.id).or_default().meta = Some(Meta { origin, repo });
             }
+            self.repos.entry(t.id).or_default().merged_tips = None;
             self.set_status(status);
         }
     }
@@ -539,6 +583,55 @@ impl Service {
             for t in targets {
                 self.set_status(plain_status(t.id, RepoGitHubState::SignedOut, None));
             }
+        }
+    }
+
+    /// Recomputes `merged` locally (no request) for each `Ok` status whose
+    /// branches with a merged PR moved their local tip since the last
+    /// recompute: new local commits may un-merge a branch before any poll.
+    fn remerge(&mut self, targets: &[PollTarget]) {
+        for t in targets {
+            let Some(data) = &t.data else {
+                continue;
+            };
+            let branches = {
+                let s = self.read();
+                match s.statuses.get(&t.id) {
+                    Some(st) if st.state == RepoGitHubState::Ok => st.branches.clone(),
+                    _ => continue,
+                }
+            };
+            let tips: BTreeMap<String, String> = branches
+                .iter()
+                .filter(|(_, b)| b.pr.as_ref().is_some_and(|p| p.state == PrState::Merged))
+                .map(|(name, _)| {
+                    let tip = data
+                        .local_branches
+                        .iter()
+                        .find(|b| &b.name == name)
+                        .map_or_else(String::new, |b| b.tip_sha.clone());
+                    (name.clone(), tip)
+                })
+                .collect();
+            if tips.is_empty() {
+                continue;
+            }
+            let e = self.repos.entry(t.id).or_default();
+            if e.remerging || e.merged_tips.as_ref() == Some(&tips) {
+                continue;
+            }
+            e.merged_tips = Some(tips);
+            e.remerging = true;
+            let (host, id) = (self.host.clone(), t.id);
+            let h = self.local.spawn(async move {
+                let output = host.apply_merged(id, branches.clone()).await;
+                Remerged {
+                    id,
+                    input: branches,
+                    output,
+                }
+            });
+            self.local_ids.insert(h.id(), id);
         }
     }
 
@@ -862,6 +955,20 @@ impl Service {
 
     // ---------- Results ----------
 
+    /// Publishes a local recompute unless a newer status replaced its input.
+    fn on_remerged(&mut self, m: Remerged) {
+        if let Some(e) = self.repos.get_mut(&m.id) {
+            e.remerging = false;
+        }
+        let current = self.read().statuses.get(&m.id).cloned();
+        if let Some(mut status) = current {
+            if status.state == RepoGitHubState::Ok && status.branches == m.input {
+                status.branches = m.output;
+                self.set_status(status);
+            }
+        }
+    }
+
     fn on_job_lost(&mut self, r: Option<Running>) {
         match r {
             Some(Running::Auth) => {
@@ -943,6 +1050,8 @@ impl Service {
         if let Some(e) = self.repos.get_mut(&id) {
             if d.kind == Kind::Poll {
                 e.polling = false;
+                // The poll's `merged` may predate the current tips.
+                e.merged_tips = None;
             }
             if let Some(m) = d.meta {
                 e.meta = Some(m);

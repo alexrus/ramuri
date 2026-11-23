@@ -10,26 +10,31 @@ use tokio::sync::mpsc;
 use super::merged;
 use super::model::BranchGitHub;
 use super::remote::read_remote_urls;
-use super::service::{GitHubHost, PollTarget};
+use super::service::{GitHubHost, GitSignal, PollTarget};
 use crate::env::ProcEnv;
 use crate::ids::RepoId;
 use crate::runtime::clock::BoxFuture;
 use crate::runtime::core::Inner;
-use crate::runtime::events::{CoreEvent, EventSink, GitJobEvent, JobPhase};
+use crate::runtime::events::{CoreEvent, EventSink, JobPhase};
 
-/// Sends finished git jobs to the service, then passes every event on.
+/// Sends finished git jobs and published snapshots (with data) to the
+/// service, then passes every event on.
 pub struct GitHubTee {
     pub inner: Arc<dyn EventSink>,
-    pub tx: mpsc::UnboundedSender<GitJobEvent>,
+    pub tx: mpsc::UnboundedSender<GitSignal>,
 }
 
 impl EventSink for GitHubTee {
     fn emit(&self, e: CoreEvent) {
-        if let CoreEvent::GitJob(job) = &e {
-            if matches!(job.phase, JobPhase::Finished { .. }) {
-                // The service may have stopped; the event still goes on.
-                let _ = self.tx.send(job.clone());
+        // The service may have stopped; the event still goes on.
+        match &e {
+            CoreEvent::GitJob(job) if matches!(job.phase, JobPhase::Finished { .. }) => {
+                let _ = self.tx.send(GitSignal::Job(job.clone()));
             }
+            CoreEvent::RepoSnapshot(s) if s.data.is_some() => {
+                let _ = self.tx.send(GitSignal::Snapshot(s.repo_id));
+            }
+            _ => {}
         }
         self.inner.emit(e);
     }

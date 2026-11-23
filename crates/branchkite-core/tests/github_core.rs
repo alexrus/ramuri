@@ -316,3 +316,37 @@ fn create_pr_url_through_core() {
         Err(branchkite_core::CreatePrBlocked::Hidden)
     );
 }
+
+/// Spec (anti-goal "work hidden although not merged"): new local commits on
+/// a squash-merged branch un-merge it at once, without waiting for a poll.
+#[test]
+fn local_commit_unmerges_without_poll() {
+    let r = Rig::new(true);
+    let local = &r.repo.1;
+    let tip = local.git(&["rev-parse", "feat"]).trim().to_string();
+    let node = json!({
+        "number": 7, "url": "https://github.com/o/n/pull/7", "title": "t", "state": "MERGED",
+        "isDraft": false, "createdAt": "2026-11-19T10:00:00Z", "baseRefName": "main",
+        "headRefOid": tip, "headRepository": {"owner": {"login": "o"}, "name": "n"},
+        "commits": {"nodes": [{"commit": {"statusCheckRollup": null}}]}
+    });
+    r.gh.respond(
+        Q_BRANCHES,
+        ok(json!({"o": {"b0": {"nodes": [node]}}, "rateLimit": rate(4990, 5000)})),
+    );
+    let id = r.add();
+    let feat_merged = |merged: bool| {
+        move |e: &CoreEvent| {
+            matches!(e, CoreEvent::GitHubStatus(s)
+                if s.repo_id == id && s.branches.get("feat").is_some_and(|b| b.merged == merged))
+        }
+    };
+    r.sink.wait_for(feat_merged(true), WAIT);
+    let before = r.branch_requests();
+    local.git(&["checkout", "-q", "feat"]);
+    local.write("g.txt", "g\n");
+    local.commit("more");
+    r.core().rescan_repo(id).unwrap();
+    r.sink.wait_for(feat_merged(false), WAIT);
+    assert_eq!(r.branch_requests(), before, "no poll");
+}
