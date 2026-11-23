@@ -94,7 +94,7 @@ fn parse_candidate(n: &Value) -> Option<PrCandidate> {
 }
 
 /// Candidates under `data[repo_key][b<i>].nodes`. A null repo yields none.
-fn candidates(data: &Value, repo_key: &str, i: usize) -> Vec<PrCandidate> {
+pub(crate) fn candidates(data: &Value, repo_key: &str, i: usize) -> Vec<PrCandidate> {
     data.pointer(&format!("/{repo_key}/b{i}/nodes"))
         .and_then(Value::as_array)
         .map(|a| a.iter().filter_map(parse_candidate).collect())

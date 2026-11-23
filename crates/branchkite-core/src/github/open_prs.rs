@@ -1,0 +1,125 @@
+//! The open PR list of a repo.
+
+use std::collections::BTreeSet;
+
+use serde_json::Value;
+use time::OffsetDateTime;
+
+use super::branch_status::map_rollup;
+use super::client::{GitHubClient, GqlError, RateInfo};
+use super::model::{OpenPr, OpenPrList, PrStatus, RepoSlug};
+use super::{queries, Token};
+use crate::providers::ChecksState;
+
+/// First match wins: draft, conflicts, CI failed, CI running, review state.
+pub fn pr_status(
+    is_draft: bool,
+    mergeable: &str,
+    rollup: Option<&str>,
+    review: Option<&str>,
+) -> PrStatus {
+    if is_draft {
+        return PrStatus::Draft;
+    }
+    if mergeable == "CONFLICTING" {
+        return PrStatus::Conflicts;
+    }
+    match map_rollup(rollup) {
+        ChecksState::Failed => return PrStatus::CiFailed,
+        ChecksState::Running => return PrStatus::CiRunning,
+        _ => {}
+    }
+    match review {
+        Some("CHANGES_REQUESTED") => PrStatus::ChangesRequested,
+        Some("REVIEW_REQUIRED") => PrStatus::AwaitingReview,
+        _ => PrStatus::ReadyToMerge,
+    }
+}
+
+fn parse_pr(n: &Value, viewer: &str, requested: &BTreeSet<u64>) -> Option<OpenPr> {
+    let s = |k: &str| n.get(k).and_then(Value::as_str).map(str::to_string);
+    let number = n.get("number")?.as_u64()?;
+    let is_draft = n.get("isDraft").and_then(Value::as_bool).unwrap_or(false);
+    let author_login = n
+        .pointer("/author/login")
+        .and_then(Value::as_str)
+        .unwrap_or("ghost")
+        .to_string();
+    let created_at = OffsetDateTime::parse(
+        n.get("createdAt")?.as_str()?,
+        &time::format_description::well_known::Rfc3339,
+    )
+    .ok()?;
+    let rollup = n
+        .pointer("/commits/nodes/0/commit/statusCheckRollup/state")
+        .and_then(Value::as_str);
+    let status = pr_status(
+        is_draft,
+        n.get("mergeable").and_then(Value::as_str).unwrap_or(""),
+        rollup,
+        n.get("reviewDecision").and_then(Value::as_str),
+    );
+    Some(OpenPr {
+        number,
+        url: s("url")?,
+        title: s("title").unwrap_or_default(),
+        mine: author_login.eq_ignore_ascii_case(viewer),
+        author_login,
+        head_ref: s("headRefName").unwrap_or_default(),
+        base_ref: s("baseRefName").unwrap_or_default(),
+        created_at,
+        is_draft,
+        review_requested: requested.contains(&number),
+        status,
+    })
+}
+
+/// Open PRs of `target` (the parent for a fork; the caller decides). A 2xx
+/// answer without the viewer or the repo is an error.
+pub async fn fetch_open_prs(
+    client: &GitHubClient,
+    token: &Token,
+    target: &RepoSlug,
+    now: OffsetDateTime,
+) -> Result<(OpenPrList, Option<RateInfo>), GqlError> {
+    let (query, vars) = queries::open_prs(target);
+    let resp = client.graphql(token, &query, vars).await?;
+    let nodes = resp.data.pointer("/r/pullRequests/nodes");
+    let viewer = resp.data.pointer("/viewer/login").and_then(Value::as_str);
+    let (Some(nodes), Some(viewer)) = (nodes.and_then(Value::as_array), viewer) else {
+        let message = resp
+            .errors
+            .first()
+            .map_or_else(|| "empty response".to_string(), |e| e.message.clone());
+        return Err(GqlError::Query(message));
+    };
+    let requested: BTreeSet<u64> = resp
+        .data
+        .pointer("/rr/nodes")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|n| n.get("number").and_then(Value::as_u64))
+                .collect()
+        })
+        .unwrap_or_default();
+    let total = resp
+        .data
+        .pointer("/r/pullRequests/totalCount")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let prs = nodes
+        .iter()
+        .filter_map(|n| parse_pr(n, viewer, &requested))
+        .collect();
+    Ok((
+        OpenPrList {
+            fetched_at: now,
+            stale: false,
+            viewer_login: viewer.to_string(),
+            prs,
+            truncated: total > 100,
+        },
+        resp.rate,
+    ))
+}
