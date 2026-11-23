@@ -285,7 +285,8 @@ impl GitHubService {
             shared: shared.clone(),
             token: None,
             auth_known: false,
-            rejected_once: false,
+            token_gen: 0,
+            gen_from_reread: false,
             auth_wanted: Some(AuthReason::Startup),
             auth_running: false,
             last_auth_check: None,
@@ -350,8 +351,10 @@ struct Service {
     token: Option<Token>,
     /// An auth check has finished at least once.
     auth_known: bool,
-    /// A 401 led to a token re-read; the next 401 rejects the token.
-    rejected_once: bool,
+    /// Bumped each time a token is accepted. A 401 from an older token is ignored.
+    token_gen: u64,
+    /// The current token came from a re-read after a 401: its own 401 rejects it.
+    gen_from_reread: bool,
     auth_wanted: Option<AuthReason>,
     auth_running: bool,
     last_auth_check: Option<OffsetDateTime>,
@@ -544,8 +547,8 @@ impl Service {
     }
 
     fn spawn_ready(&mut self, targets: &[PollTarget], now: OffsetDateTime) {
-        if self.auth_known
-            && !self.signed_in()
+        // Not gated on `auth_known`: an offline startup (VIEWER failed) retries too.
+        if !self.signed_in()
             && !self.auth_running
             && self.auth_wanted.is_none()
             && self.auth_recheck_at().is_some_and(|t| t <= now)
@@ -687,7 +690,7 @@ impl Service {
             return None;
         }
         if !self.signed_in() {
-            return self.auth_recheck_at().filter(|_| self.auth_known);
+            return self.auth_recheck_at();
         }
         let (_, next) = self.plan(targets, now);
         earliest(next, self.gate.low_until(now))
@@ -701,6 +704,7 @@ impl Service {
         let job = RepoJob {
             client: self.client.clone(),
             token,
+            token_gen: self.token_gen,
             host: self.host.clone(),
             clock: self.clock.clone(),
             id,
@@ -884,12 +888,20 @@ impl Service {
                     self.gate.observe(&r);
                 }
                 self.token = Some(token);
+                self.token_gen += 1;
+                self.gen_from_reread = reason == AuthReason::Reread;
                 self.set_auth(GitHubAuth::SignedIn { login });
                 if reason != AuthReason::Reread || !was_signed_in {
                     self.force_polled();
                 }
             }
-            AuthDone::Viewer(Err(GqlError::Unauthorized)) => self.on_unauthorized(None),
+            AuthDone::Viewer(Err(GqlError::Unauthorized)) => {
+                if reason == AuthReason::Reread {
+                    self.set_auth(GitHubAuth::TokenRejected);
+                } else {
+                    self.want_auth(AuthReason::Reread);
+                }
+            }
             AuthDone::Viewer(Err(
                 e @ (GqlError::SecondaryLimit { .. } | GqlError::Exhausted { .. }),
             )) => {
@@ -900,21 +912,32 @@ impl Service {
         }
     }
 
-    fn on_unauthorized(&mut self, retry: Option<RepoId>) {
-        if self.rejected_once {
-            self.set_auth(GitHubAuth::TokenRejected);
-            return;
-        }
-        self.rejected_once = true;
+    /// A 401 from a repo job. Only a 401 from the current token counts, and
+    /// not while a new token is being read: concurrent or late 401s of an
+    /// older token only retry their poll.
+    fn on_unauthorized(&mut self, token_gen: u64, retry: Option<RepoId>) {
         if let Some(id) = retry {
             self.repos.entry(id).or_default().force = true;
         }
-        self.want_auth(AuthReason::Reread);
+        let current = token_gen == self.token_gen && self.signed_in();
+        if !current || self.auth_running || self.auth_wanted.is_some() {
+            return;
+        }
+        if self.gen_from_reread {
+            self.set_auth(GitHubAuth::TokenRejected);
+        } else {
+            self.want_auth(AuthReason::Reread);
+        }
     }
 
     fn on_repo_done(&mut self, d: RepoDone) {
         let now = self.clock.now();
         let id = d.id;
+        let token_gen = d.token_gen;
+        if token_gen == self.token_gen && !matches!(d.outcome, Outcome::Failed { .. }) {
+            // The current token works: a later 401 gets its re-read again.
+            self.gen_from_reread = false;
+        }
         if let Some(e) = self.repos.get_mut(&id) {
             if d.kind == Kind::Poll {
                 e.polling = false;
@@ -935,7 +958,9 @@ impl Service {
             Outcome::NoRemote => {
                 self.set_status(plain_status(id, RepoGitHubState::NoGitHubRemote, Some(now)));
             }
-            Outcome::Failed { error, origin } => self.on_failure(id, d.kind, error, origin, now),
+            Outcome::Failed { error, origin } => {
+                self.on_failure(id, d.kind, token_gen, error, origin, now)
+            }
             Outcome::Branches(branches) => {
                 self.on_success(now);
                 let Some(meta) = self.repos.get(&id).and_then(|e| e.meta.clone()) else {
@@ -976,6 +1001,7 @@ impl Service {
         &mut self,
         id: RepoId,
         kind: Kind,
+        token_gen: u64,
         error: GqlError,
         origin: Option<RepoSlug>,
         now: OffsetDateTime,
@@ -1023,7 +1049,7 @@ impl Service {
                 self.set_status(status);
             }
             GqlError::Unauthorized => {
-                self.on_unauthorized((kind == Kind::Poll).then_some(id));
+                self.on_unauthorized(token_gen, (kind == Kind::Poll).then_some(id));
             }
             GqlError::SecondaryLimit { .. } | GqlError::Exhausted { .. } => {
                 self.on_rate_error(&error, now);
@@ -1046,7 +1072,6 @@ impl Service {
     }
 
     fn on_success(&mut self, now: OffsetDateTime) {
-        self.rejected_once = false;
         self.health.last_success_at = Some(now);
         self.health.last_error = None;
         self.publish_health();

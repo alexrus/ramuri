@@ -866,3 +866,51 @@ async fn no_event_when_unchanged() {
     assert_eq!(r.count(Q_BRANCHES), 2);
     assert_eq!(r.statuses(1).len(), 1);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn offline_startup_rechecks_auth() {
+    let (r, next) = one_repo(5, |p| {
+        p.gh.respond_times(Q_VIEWER, ResponseTemplate::new(500), 1)
+    })
+    .await;
+    // VIEWER failed: not signed in, retried after AUTH_RECHECK.
+    assert_eq!(next, Some(t0() + tuning_auth_recheck()));
+    assert_eq!(r.count(Q_BRANCHES), 0);
+    assert!(r.handle.health().last_error.is_some());
+    r.advance(tuning_auth_recheck()).await;
+    assert_eq!(r.gh_calls(), 2);
+    assert_eq!(
+        r.handle.auth(),
+        GitHubAuth::SignedIn {
+            login: "octo".into()
+        }
+    );
+    assert_eq!(r.count(Q_BRANCHES), 1);
+    assert_eq!(r.statuses(1).last().unwrap().state, RepoGitHubState::Ok);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn concurrent_401s_reread_once_without_rejecting() {
+    let pre = prepare(vec![target(1, true, false), target(2, true, false)], 5).await;
+    pre.gh.set_delay(StdDuration::from_millis(100));
+    pre.gh
+        .respond_times(Q_BRANCHES, ResponseTemplate::new(401), 2);
+    let r = pre.spawn();
+    r.idle_after(0).await;
+    // Both polls hit 401 with the first token; one re-read, then both retry.
+    assert_eq!(r.gh_calls(), 2);
+    assert_eq!(r.count(Q_BRANCHES), 4);
+    assert_eq!(
+        r.handle.auth(),
+        GitHubAuth::SignedIn {
+            login: "octo".into()
+        }
+    );
+    assert!(!r
+        .sink
+        .events()
+        .iter()
+        .any(|e| matches!(e, CoreEvent::GitHubAuth(GitHubAuth::TokenRejected))));
+    assert_eq!(r.statuses(1).last().unwrap().state, RepoGitHubState::Ok);
+    assert_eq!(r.statuses(2).last().unwrap().state, RepoGitHubState::Ok);
+}

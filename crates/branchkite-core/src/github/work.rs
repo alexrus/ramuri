@@ -87,6 +87,8 @@ pub(crate) enum Outcome {
 
 pub(crate) struct RepoDone {
     pub id: RepoId,
+    /// Generation of the token the job used.
+    pub token_gen: u64,
     pub kind: Kind,
     /// Set once the repo was resolved, even when a later request failed.
     pub meta: Option<Meta>,
@@ -97,6 +99,7 @@ pub(crate) struct RepoDone {
 pub(crate) struct RepoJob {
     pub client: GitHubClient,
     pub token: Token,
+    pub token_gen: u64,
     pub host: Arc<dyn GitHubHost>,
     pub clock: Arc<dyn Clock>,
     pub id: RepoId,
@@ -129,6 +132,7 @@ impl RepoJob {
         let kind = spec.kind();
         let mut done = RepoDone {
             id: self.id,
+            token_gen: self.token_gen,
             kind,
             meta: None,
             rate: None,
