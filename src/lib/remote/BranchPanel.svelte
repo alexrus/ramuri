@@ -92,14 +92,25 @@
       .flatMap((g) => g.commits.map((c) => c.sha)),
   );
   const wantInterest = $derived(branchView.tab === "history" && ghOk);
+  // Owns the clear: runs on repo change, unmount, or when the interest is no longer wanted.
+  // `set` replaces the previous interest, so no clear is needed between two sets.
+  let sentKey = "";
   $effect(() => {
     if (!wantInterest) return;
     const id = repoId;
-    const branch = name;
-    const shas = remoteShas;
-    // Errors are ignored on purpose: no noise.
-    void setGithubInterest(id, { history: { branch, shas }, repoDetails: false }).catch(() => {});
-    return () => void clearGithubInterest(id).catch(() => {});
+    return () => {
+      sentKey = "";
+      // Errors are ignored on purpose: no noise.
+      void clearGithubInterest(id).catch(() => {});
+    };
+  });
+  $effect(() => {
+    // Wait for the history to load: a null history is a branch switch in flight.
+    if (!wantInterest || !branchView.history) return;
+    const key = `${repoId}\n${name}\n${remoteShas.join(",")}`;
+    if (key === sentKey) return;
+    sentKey = key;
+    void setGithubInterest(repoId, { history: { branch: name, shas: remoteShas }, repoDetails: false }).catch(() => {});
   });
 </script>
 

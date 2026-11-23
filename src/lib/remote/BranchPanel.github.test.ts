@@ -131,4 +131,56 @@ describe("BranchPanel github", () => {
     await mount();
     expect(ipc.setGithubInterest).not.toHaveBeenCalled();
   });
+
+  describe("stable interest", () => {
+    // Re-opening the branch nulls the history and reloads it (like a page load).
+    it("same_shas_reload_does_not_flap", async () => {
+      await mount();
+      await waitFor(() => expect(ipc.setGithubInterest).toHaveBeenCalledTimes(1));
+      ipc.getBranchHistory.mockResolvedValue({ version: 1, groups: structuredClone(groups), nextCursor: null });
+      openBranch(1, "a");
+      await new Promise((r) => setTimeout(r, 20));
+      expect(ipc.getBranchHistory.mock.calls.length).toBeGreaterThan(1);
+      expect(ipc.setGithubInterest).toHaveBeenCalledTimes(1);
+      expect(ipc.clearGithubInterest).not.toHaveBeenCalled();
+    });
+
+    it("changed_shas_set_once_no_clear", async () => {
+      await mount();
+      await waitFor(() => expect(ipc.setGithubInterest).toHaveBeenCalledTimes(1));
+      ipc.getBranchHistory.mockResolvedValue({
+        version: 1,
+        groups: [grp("pushed", ["z9"])],
+        nextCursor: null,
+      });
+      openBranch(1, "a");
+      await waitFor(() => expect(ipc.setGithubInterest).toHaveBeenCalledTimes(2));
+      expect(lastInterest()![1].history.shas).toEqual([sha("z9")]);
+      expect(ipc.clearGithubInterest).not.toHaveBeenCalled();
+    });
+
+    it("unmount_and_tab_change_clear_once", async () => {
+      const r = await mount("feat");
+      await waitFor(() => expect(ipc.setGithubInterest).toHaveBeenCalledTimes(1));
+      setTab("changes");
+      await waitFor(() => expect(ipc.clearGithubInterest).toHaveBeenCalledTimes(1));
+      r.unmount();
+      expect(ipc.clearGithubInterest).toHaveBeenCalledTimes(1);
+    });
+
+    it("unmount_clears_once", async () => {
+      const r = await mount();
+      await waitFor(() => expect(ipc.setGithubInterest).toHaveBeenCalledTimes(1));
+      r.unmount();
+      expect(ipc.clearGithubInterest).toHaveBeenCalledTimes(1);
+    });
+
+    it("repo_switch_clears_once", async () => {
+      const r = await mount();
+      await waitFor(() => expect(ipc.setGithubInterest).toHaveBeenCalledTimes(1));
+      await r.rerender({ repoId: 2, name: "a" });
+      await waitFor(() => expect(ipc.clearGithubInterest).toHaveBeenCalledTimes(1));
+      expect(ipc.clearGithubInterest).toHaveBeenCalledWith(1);
+    });
+  });
 });
