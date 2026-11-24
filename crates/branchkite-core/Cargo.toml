@@ -27,5 +27,6 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls", "j
 ts = ["dep:ts-rs"]
 
 [dev-dependencies]
+sha2 = "0.10"
 tokio = { version = "1", features = ["test-util"] }
 wiremock = "0.6"

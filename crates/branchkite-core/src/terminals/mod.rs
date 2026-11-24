@@ -13,6 +13,7 @@ use crate::runtime::tuning::{
 
 pub mod env;
 pub mod fg;
+pub mod integration;
 pub mod osc133;
 pub mod output;
 pub mod pty;
