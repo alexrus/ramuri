@@ -69,4 +69,6 @@ pub use snapshot::{
     ScanError, Upstream, WorktreeCounts,
 };
 pub use stash::{StashEntry, StashList};
-pub use terminals::{RunningProcess, TerminalBuffer, TerminalError, Terminals, TerminalsConfig};
+pub use terminals::{
+    OutputSink, RunningProcess, TerminalBuffer, TerminalError, Terminals, TerminalsConfig,
+};

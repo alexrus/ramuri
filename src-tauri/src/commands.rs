@@ -14,13 +14,15 @@ use branchkite_core::{
     AddResult, ChecksState, Core, CreatePrBlocked, DeleteImpact, DeleteResult,
     GeneratorAvailability, GitHubAuth, GitHubError, GitHubHealth, GitHubInterest, GitHubRepoStatus,
     GitOutput, JobId, KnownEditor, NameCheck, OpError, OpenPrList, RemotePr, RemoteRef,
-    RepoActivityEntry, RepoId, RepoInfo, RepoSnapshot, RepoState, Settings, StashList, SwitchError,
-    SwitchMode, TerminalList, Versioned, WorktreeFiles,
+    RepoActivityEntry, RepoId, RepoInfo, RepoSnapshot, RepoState, RunningProcess, Settings,
+    StashList, SwitchError, SwitchMode, TerminalId, TerminalList, Versioned, WorktreeFiles,
 };
 use serde_json::{json, Value};
+use tauri::ipc::{Channel, Response};
 use tauri::{AppHandle, Runtime, State};
 use tauri_plugin_opener::OpenerExt;
 
+use crate::terminals::{is_web_link, with_header, ChannelSink};
 use crate::{AppState, Ready};
 
 /// Runs `f` with the core on the blocking pool.
@@ -718,4 +720,173 @@ pub async fn open_settings<R: Runtime>(
     crate::windows::open_settings_at(&app, section.as_deref())
         .map(|_| ())
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn open_terminal(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+) -> Result<TerminalId, String> {
+    with_core(&state, move |core| {
+        core.open_terminal(repo_id).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn write_terminal(
+    state: State<'_, AppState>,
+    terminal_id: TerminalId,
+    data: String,
+) -> Result<(), String> {
+    with_core(&state, move |core| {
+        core.write_terminal(terminal_id, data.as_bytes())
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+/// xterm `onBinary`: raw bytes, not UTF-8 text.
+#[tauri::command]
+pub async fn write_terminal_binary(
+    state: State<'_, AppState>,
+    terminal_id: TerminalId,
+    data: Vec<u8>,
+) -> Result<(), String> {
+    with_core(&state, move |core| {
+        core.write_terminal(terminal_id, &data)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn resize_terminal(
+    state: State<'_, AppState>,
+    terminal_id: TerminalId,
+    cols: u16,
+    rows: u16,
+) -> Result<(), String> {
+    with_core(&state, move |core| {
+        core.resize_terminal(terminal_id, cols, rows)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn interrupt_terminal(
+    state: State<'_, AppState>,
+    terminal_id: TerminalId,
+) -> Result<(), String> {
+    with_core(&state, move |core| {
+        core.interrupt_terminal(terminal_id)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn clear_terminal(
+    state: State<'_, AppState>,
+    terminal_id: TerminalId,
+) -> Result<(), String> {
+    with_core(&state, move |core| {
+        core.clear_terminal(terminal_id).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn close_terminal(
+    state: State<'_, AppState>,
+    terminal_id: TerminalId,
+) -> Result<(), String> {
+    with_core(&state, move |core| {
+        core.close_terminal(terminal_id).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+/// Raw bytes: the 8-byte little-endian offset of the first byte, then the
+/// buffer (JSON would inflate 2 MiB to about 8 MB).
+#[tauri::command]
+pub async fn get_terminal_buffer(
+    state: State<'_, AppState>,
+    terminal_id: TerminalId,
+) -> Result<Response, String> {
+    with_core(&state, move |core| {
+        let buffer = core
+            .get_terminal_buffer(terminal_id)
+            .map_err(|e| e.to_string())?;
+        Ok(Response::new(with_header(buffer.offset, &buffer.bytes)))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn mark_terminal_seen(
+    state: State<'_, AppState>,
+    terminal_id: TerminalId,
+) -> Result<(), String> {
+    with_core(&state, move |core| {
+        core.mark_terminal_seen(terminal_id)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn set_shown_terminal(
+    state: State<'_, AppState>,
+    terminal_id: Option<TerminalId>,
+) -> Result<(), String> {
+    with_core(&state, move |core| {
+        core.set_shown_terminal(terminal_id)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+/// Frames then arrive on `channel`, starting at the returned offset.
+#[tauri::command]
+pub async fn attach_terminal_output(
+    state: State<'_, AppState>,
+    terminal_id: TerminalId,
+    channel: Channel<Response>,
+) -> Result<u64, String> {
+    with_core(&state, move |core| {
+        core.attach_terminal_output(terminal_id, Arc::new(ChannelSink(channel)))
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn ack_terminal_output(
+    state: State<'_, AppState>,
+    terminal_id: TerminalId,
+    offset: u64,
+) -> Result<(), String> {
+    with_core(&state, move |core| {
+        core.ack_terminal_output(terminal_id, offset)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn running_processes(state: State<'_, AppState>) -> Result<Vec<RunningProcess>, String> {
+    with_core(&state, |core| Ok(core.running_processes())).await
+}
+
+/// Opens a link clicked in a terminal; only `http://` and `https://` pass.
+#[tauri::command]
+pub fn open_terminal_link<R: Runtime>(app: AppHandle<R>, url: String) -> Result<(), String> {
+    if !is_web_link(&url) {
+        return Err("Not a web link".into());
+    }
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|err| err.to_string())
 }

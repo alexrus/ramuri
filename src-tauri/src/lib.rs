@@ -4,6 +4,7 @@
 pub mod commands;
 pub mod menu;
 pub mod sink;
+pub mod terminals;
 pub mod windows;
 
 use std::path::PathBuf;
@@ -11,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use branchkite_core::github::service::GitHubConfig;
-use branchkite_core::{load_settings, Core, CoreOptions, RepoId};
+use branchkite_core::{load_settings, Core, CoreOptions, RepoId, TerminalsConfig};
 use tauri::ipc::Invoke;
 use tauri::{AppHandle, Manager, Runtime};
 use tokio::sync::watch;
@@ -106,6 +107,7 @@ pub fn setup_core_with<R: Runtime>(
         let selected = last_selected_repo(&data_dir);
         let options = CoreOptions {
             github,
+            terminals_config: Some(TerminalsConfig::default()),
             ..CoreOptions::default()
         };
         let ready = match Core::start_with(data_dir, sink, selected, options) {
@@ -157,6 +159,20 @@ pub fn invoke_handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync 
         commands::create_branch,
         commands::list_terminals,
         commands::close_terminals,
+        commands::open_terminal,
+        commands::write_terminal,
+        commands::write_terminal_binary,
+        commands::resize_terminal,
+        commands::interrupt_terminal,
+        commands::clear_terminal,
+        commands::close_terminal,
+        commands::get_terminal_buffer,
+        commands::mark_terminal_seen,
+        commands::set_shown_terminal,
+        commands::attach_terminal_output,
+        commands::ack_terminal_output,
+        commands::running_processes,
+        commands::open_terminal_link,
         commands::get_github_auth,
         commands::get_github_statuses,
         commands::get_github_health,

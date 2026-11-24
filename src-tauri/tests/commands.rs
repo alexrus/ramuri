@@ -427,3 +427,115 @@ fn github_commands_signed_out_shapes() {
     .expect_err("hidden");
     assert_eq!(err, json!({ "kind": "hidden" }));
 }
+
+/// Raw body of a command that returns `tauri::ipc::Response`.
+fn invoke_raw(
+    webview: &WebviewWindow<tauri::test::MockRuntime>,
+    cmd: &str,
+    args: Value,
+) -> Vec<u8> {
+    let response = get_ipc_response(
+        webview,
+        tauri::webview::InvokeRequest {
+            cmd: cmd.into(),
+            callback: tauri::ipc::CallbackFn(0),
+            error: tauri::ipc::CallbackFn(1),
+            url: "tauri://localhost".parse().unwrap(),
+            body: tauri::ipc::InvokeBody::Json(args),
+            headers: Default::default(),
+            invoke_key: INVOKE_KEY.to_string(),
+        },
+    );
+    match response {
+        Ok(tauri::ipc::InvokeResponseBody::Raw(bytes)) => bytes,
+        other => panic!("{cmd}: expected a raw body, got {other:?}"),
+    }
+}
+
+#[test]
+fn open_list_close_roundtrip() {
+    let data = TempDir::new().unwrap();
+    let repo = TempDir::new().unwrap();
+    git_repo(repo.path());
+    let (app, webview) = app(data.path());
+    let (tx, rx) = mpsc::channel::<Value>();
+    app.listen_any("terminals-changed", move |event| {
+        let _ = tx.send(serde_json::from_str(event.payload()).expect("payload is JSON"));
+    });
+    let added = invoke(&webview, "add_repos", json!({ "paths": [repo.path()] }));
+    let repo_id = added["added"][0]["id"].clone();
+
+    let terminal_id = invoke(&webview, "open_terminal", json!({ "repoId": repo_id }));
+    assert!(terminal_id.is_string(), "{terminal_id}");
+    let list = invoke(&webview, "list_terminals", json!({}));
+    assert_eq!(list["terminals"].as_array().unwrap().len(), 1, "{list}");
+
+    invoke(
+        &webview,
+        "close_terminal",
+        json!({ "terminalId": terminal_id }),
+    );
+    let list = invoke(&webview, "list_terminals", json!({}));
+    assert_eq!(list["terminals"].as_array().unwrap().len(), 0, "{list}");
+
+    let mut events = vec![rx.recv_timeout(TIMEOUT).expect("terminals-changed")];
+    while let Ok(event) = rx.recv_timeout(Duration::from_millis(300)) {
+        events.push(event);
+    }
+    assert!(events.len() >= 2, "{events:?}");
+    assert_eq!(events.last().unwrap()["rev"], list["rev"]);
+}
+
+#[test]
+fn get_buffer_after_write() {
+    let data = TempDir::new().unwrap();
+    let repo = TempDir::new().unwrap();
+    git_repo(repo.path());
+    let (_app, webview) = app(data.path());
+    let added = invoke(&webview, "add_repos", json!({ "paths": [repo.path()] }));
+    let repo_id = added["added"][0]["id"].clone();
+    let terminal_id = invoke(&webview, "open_terminal", json!({ "repoId": repo_id }));
+
+    invoke(
+        &webview,
+        "write_terminal",
+        json!({ "terminalId": terminal_id, "data": "echo hi\n" }),
+    );
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    let found = loop {
+        let raw = invoke_raw(
+            &webview,
+            "get_terminal_buffer",
+            json!({ "terminalId": terminal_id }),
+        );
+        assert!(raw.len() >= 8, "header present");
+        if String::from_utf8_lossy(&raw[8..]).contains("hi") {
+            break true;
+        }
+        if std::time::Instant::now() > deadline {
+            break false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    invoke(
+        &webview,
+        "close_terminal",
+        json!({ "terminalId": terminal_id }),
+    );
+    assert!(found, "buffer contains hi");
+}
+
+#[test]
+fn open_terminal_link_rejects_other_schemes() {
+    let data = TempDir::new().unwrap();
+    let (_app, webview) = app(data.path());
+
+    let err = try_invoke(
+        &webview,
+        "open_terminal_link",
+        json!({ "url": "file:///etc/passwd" }),
+    )
+    .expect_err("file scheme is rejected");
+
+    assert_eq!(err, json!("Not a web link"));
+}
