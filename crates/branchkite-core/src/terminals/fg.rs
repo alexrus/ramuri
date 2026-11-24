@@ -11,15 +11,29 @@ pub const LABEL_MAX_BYTES: usize = 1024;
 /// spaces, argv[0] reduced to its basename, capped at 1024 bytes.
 pub fn command_line(pid: i32) -> Option<String> {
     let args = procargs(pid)?;
-    let argv = parse_procargs(&args)?;
+    let argv: Vec<String> = parse_procargs(&args)?
+        .into_iter()
+        .map(|a| String::from_utf8_lossy(a).into_owned())
+        .collect();
+    let base = std::cell::OnceCell::new();
+    let is_file = |p: &str| {
+        let path = std::path::Path::new(p);
+        if path.is_absolute() {
+            return path.is_file();
+        }
+        // Relative scripts resolve against the process's own cwd.
+        base.get_or_init(|| cwd(pid))
+            .as_ref()
+            .is_some_and(|d: &PathBuf| d.join(path).is_file())
+    };
+    let start = label_start(&argv, &is_file);
     let mut line = String::new();
-    for (i, arg) in argv.iter().enumerate() {
-        let arg = String::from_utf8_lossy(arg);
+    for (i, arg) in argv[start..].iter().enumerate() {
         if i == 0 {
-            line.push_str(arg.rsplit('/').next().unwrap_or(&arg));
+            line.push_str(basename(arg));
         } else {
             line.push(' ');
-            line.push_str(&arg);
+            line.push_str(arg);
         }
         if line.len() > LABEL_MAX_BYTES {
             break;
@@ -27,6 +41,43 @@ pub fn command_line(pid: i32) -> Option<String> {
     }
     let line = cap(line, LABEL_MAX_BYTES);
     (!line.trim().is_empty()).then_some(line)
+}
+
+/// Interpreters whose script, when given as a file path, names the command.
+const INTERPRETERS: &[&str] = &[
+    "node", "python", "python3", "ruby", "perl", "bash", "sh", "zsh",
+];
+
+fn basename(arg: &str) -> &str {
+    arg.rsplit('/').next().unwrap_or(arg)
+}
+
+/// Index in `argv` where the shown command starts. `env` and its
+/// `VAR=x` / flag arguments are skipped; an interpreter followed by an
+/// existing script file is dropped, so `node /opt/homebrew/bin/npm run dev`
+/// shows as `npm run dev` (argv[0] is shown by basename).
+fn label_start(argv: &[String], is_file: &dyn Fn(&str) -> bool) -> usize {
+    let mut start = 0;
+    if argv.first().is_some_and(|a| basename(a) == "env") {
+        let cmd = argv[1..]
+            .iter()
+            .position(|a| !a.starts_with('-') && !a.contains('='));
+        match cmd {
+            Some(i) => start = i + 1,
+            None => return 0,
+        }
+    }
+    let is_interpreter = argv
+        .get(start)
+        .is_some_and(|a| INTERPRETERS.contains(&basename(a)));
+    if is_interpreter {
+        if let Some(script) = argv.get(start + 1) {
+            if !script.starts_with('-') && is_file(script) {
+                return start + 1;
+            }
+        }
+    }
+    start
 }
 
 /// The process name (`proc_name`, at most 32 bytes).
@@ -151,6 +202,50 @@ fn cap(mut s: String, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn shown(argv: &[&str], files: &[&str]) -> Vec<String> {
+        let argv: Vec<String> = argv.iter().map(|a| a.to_string()).collect();
+        let start = label_start(&argv, &|p| files.contains(&p));
+        argv[start..].to_vec()
+    }
+
+    #[test]
+    fn label_strips_interpreter_for_scripts() {
+        let npm = "/opt/homebrew/bin/npm";
+        assert_eq!(
+            shown(&["node", npm, "run", "dev"], &[npm]),
+            ["/opt/homebrew/bin/npm", "run", "dev"]
+        );
+        assert_eq!(
+            shown(&["/usr/local/bin/node", "server.js"], &["server.js"]),
+            ["server.js"]
+        );
+        assert_eq!(
+            shown(
+                &["/usr/bin/env", "FOO=1", "-i", "node", npm, "run", "dev"],
+                &[npm]
+            ),
+            [npm, "run", "dev"]
+        );
+        assert_eq!(shown(&["env", "FOO=1", "make"], &[]), ["make"]);
+        // Not an existing file: the interpreter stays.
+        assert_eq!(shown(&["node", "gone.js"], &[]), ["node", "gone.js"]);
+        // Not an interpreter: unchanged.
+        assert_eq!(
+            shown(&["make", "Makefile"], &["Makefile"]),
+            ["make", "Makefile"]
+        );
+        // Bare env: unchanged.
+        assert_eq!(shown(&["env"], &[]), ["env"]);
+    }
+
+    #[test]
+    fn label_keeps_python_module() {
+        assert_eq!(
+            shown(&["python3", "-m", "http.server"], &["-m"]),
+            ["python3", "-m", "http.server"]
+        );
+    }
 
     fn procargs_buf(exec: &str, argv: &[&str]) -> Vec<u8> {
         let mut b = (argv.len() as i32).to_ne_bytes().to_vec();

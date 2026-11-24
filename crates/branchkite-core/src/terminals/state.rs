@@ -65,8 +65,9 @@ pub struct TerminalState {
     /// A command ended by the poll (no code yet): a late OSC 133 end mark
     /// gives it its code, until a new command starts.
     awaiting_code: Option<Command>,
-    /// Group of a command ended by an OSC 133 mark: polls still seeing it
-    /// (read before the shell took the terminal back) are ignored.
+    /// Group of a command ended by an OSC 133 mark: the first poll after
+    /// the mark is ignored if it still sees it (read before the shell took
+    /// the terminal back).
     ended_pgid: Option<i32>,
 }
 
@@ -127,10 +128,11 @@ impl TerminalState {
             self.go_idle();
             return;
         };
-        if self.ended_pgid == Some(pgid) {
+        // Only the first poll after an end mark may still see the ended
+        // group; a later one means it lives on (spurious mark): new command.
+        if self.ended_pgid.take() == Some(pgid) {
             return;
         }
-        self.ended_pgid = None;
         let same = self.streak > 0 && self.current.as_ref().is_some_and(|c| c.pgid == pgid);
         if same {
             self.streak += 1;
@@ -418,6 +420,22 @@ mod tests {
         s.apply(poll(11, "ls"));
         s.apply(end(Some(1)));
         assert_eq!(s.exit_marker(), None);
+    }
+
+    #[test]
+    fn ended_pgid_ignored_only_once() {
+        let mut s = st();
+        running_cmd(&mut s, 10, "ssh host");
+        // A spurious end mark while the group keeps running.
+        s.apply(end(Some(0)));
+        assert!(!s.apply(poll(10, "ssh host")));
+        assert_eq!(s.foreground(), None);
+        // The next poll still sees it: a new command starts.
+        assert!(s.apply(poll(10, "ssh host")));
+        assert_eq!(s.foreground().unwrap().pid, 10);
+        assert!(!s.running());
+        s.apply(poll(10, "ssh host"));
+        assert!(s.running());
     }
 
     #[test]
