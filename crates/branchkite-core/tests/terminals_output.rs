@@ -270,6 +270,23 @@ fn dropped_with_nothing_in_flight_resyncs_without_ack() {
 }
 
 #[test]
+fn ack_beyond_sent_does_not_stall() {
+    // The UI may ack bytes it loaded from `buffer()` before the flusher
+    // sent them; the ack comes over IPC and must not break the flusher.
+    let (output, mut writer) = start();
+    let sink = Arc::new(Recorder::default());
+    assert_eq!(output.attach(sink.clone()), 0);
+    output.ack(1000);
+    writer.write_all(b"hello").unwrap();
+    sink.wait_until("hello", |e| frame_total(e) >= 5);
+    writer.write_all(b"world").unwrap();
+    sink.wait_until("world", |e| frame_total(e) >= 10);
+    assert_eq!(sink.frames().concat_bytes(), b"helloworld");
+    assert!(!sink.events().contains(&Event::Resync));
+    finish(&output, writer);
+}
+
+#[test]
 fn clear_empties_buffer_sends_nothing_to_shell() {
     // `TerminalOutput` holds no PTY writer, so nothing can reach the shell;
     // the clear must also produce no frame.

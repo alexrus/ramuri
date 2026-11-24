@@ -23,6 +23,9 @@ use super::{Osc133Parser, RingBuffer, ShellMark, TerminalBuffer, TerminalsConfig
 const READ_CHUNK: usize = 64 * 1024;
 
 /// Receiver of a terminal's live output.
+///
+/// Calls are serialized by a non-reentrant lock: `frame` / `resync` must not
+/// call back into `TerminalOutput::ack` / `append` synchronously.
 pub trait OutputSink: Send + Sync + 'static {
     /// `bytes` start at stream offset `offset`. `false`: receiver gone, detach.
     fn frame(&self, offset: u64, bytes: &[u8]) -> bool;
@@ -159,7 +162,9 @@ impl TerminalOutput {
     /// The receiver has processed everything before `offset`.
     pub fn ack(&self, offset: u64) {
         let mut s = self.lock();
-        s.acked = s.acked.max(offset);
+        // Clamped: the UI may ack bytes it loaded from `buffer()` that were
+        // never sent as frames; `acked > sent` would break the in-flight math.
+        s.acked = s.acked.max(offset).min(s.sent);
         if s.paused {
             s.reset_to_end();
             s.resync_pending = true;
