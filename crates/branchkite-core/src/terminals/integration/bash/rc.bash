@@ -22,11 +22,17 @@ builtin unset __bk_file
 # in between and still sees the command's `$?`. A DEBUG trap the user
 # already set is left alone (no marks then). Known gap: a line that is only
 # a subshell, `( ... )`, runs no simple command in this shell, so the trap
-# does not fire and the line gets no marks.
+# does not fire and the line gets no marks. The trap also ignores commands
+# run in a subshell and, on bash >= 4, `bind -x` widgets (READLINE_LINE is
+# set, e.g. fzf Ctrl-R / Ctrl-T). bash 3.2 has no such variable, so there a
+# `bind -x` widget run at the prompt counts as a command line.
 __bk_armed=
 __bk_ran=
 __bk_status=0
 __bk_debug() {
+  if [ "${BASH_SUBSHELL:-0}" -gt 0 ] || [ -n "${READLINE_LINE+x}" ]; then
+    return
+  fi
   # An empty line runs no command: PROMPT_COMMAND is the next thing run.
   if [ "$BASH_COMMAND" = __bk_prompt_start ]; then
     __bk_armed=
@@ -49,7 +55,22 @@ __bk_prompt_end() {
   return "$__bk_status"
 }
 if [ -z "$(builtin trap -p DEBUG)" ]; then
-  # Newlines, not `;`: the user's value may end with `;` or a comment.
-  PROMPT_COMMAND=$'__bk_prompt_start\n'"${PROMPT_COMMAND-}"$'\n__bk_prompt_end'
+  __bk_pc_array=
+  if [ "${BASH_VERSINFO[0]}" -gt 5 ] ||
+    { [ "${BASH_VERSINFO[0]}" -eq 5 ] && [ "${BASH_VERSINFO[1]}" -ge 1 ]; }; then
+    __bk_pc_array=1
+  fi
+  case "$__bk_pc_array$(builtin declare -p PROMPT_COMMAND 2>/dev/null)" in
+    '1declare -a'*)
+      # bash >= 5.1 runs every element of an array PROMPT_COMMAND (older
+      # bash runs only element 0, so it takes the scalar branch).
+      PROMPT_COMMAND=(__bk_prompt_start "${PROMPT_COMMAND[@]}" __bk_prompt_end)
+      ;;
+    *)
+      # Newlines, not `;`: the user's value may end with `;` or a comment.
+      PROMPT_COMMAND=$'__bk_prompt_start\n'"${PROMPT_COMMAND-}"$'\n__bk_prompt_end'
+      ;;
+  esac
+  builtin unset __bk_pc_array
   builtin trap '__bk_debug' DEBUG
 fi

@@ -15,7 +15,6 @@ use branchkite_core::terminals::integration::{install, launch};
 use branchkite_core::terminals::{
     close_session, shell_env, PtyProcess, ShellMark, SpawnSpec, TerminalOutput, TerminalsConfig,
 };
-use sha2::{Digest, Sha256};
 
 /// zsh / bash login startup can be slow on a loaded machine.
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -400,8 +399,10 @@ fn bash_keeps_user_prompt_command() {
     s.exit();
 }
 
-fn sha256(path: &Path) -> Vec<u8> {
-    Sha256::digest(fs::read(path).unwrap()).to_vec()
+/// Length and full content of a file.
+fn snapshot(path: &Path) -> (u64, Vec<u8>) {
+    let bytes = fs::read(path).unwrap();
+    (bytes.len() as u64, bytes)
 }
 
 #[test]
@@ -419,7 +420,7 @@ fn user_files_unchanged() {
     for f in files {
         write(&home.join(f), &format!("# user file {f}\n"));
     }
-    let before: Vec<_> = files.iter().map(|f| sha256(&home.join(f))).collect();
+    let before: Vec<_> = files.iter().map(|f| snapshot(&home.join(f))).collect();
     for (name, path) in [("zsh", ZSH), ("bash", BASH)] {
         let Some(sh) = shell(name, &[path]) else {
             continue;
@@ -428,7 +429,7 @@ fn user_files_unchanged() {
         s.ready_marked(1);
         s.exit();
     }
-    let after: Vec<_> = files.iter().map(|f| sha256(&home.join(f))).collect();
+    let after: Vec<_> = files.iter().map(|f| snapshot(&home.join(f))).collect();
     assert_eq!(before, after);
 }
 
@@ -630,5 +631,125 @@ fn zsh_status_survives_user_hooks() {
         s.run_marked("false"),
         vec![ShellMark::CommandStart, ShellMark::CommandEnd(Some(1))]
     );
+    s.exit();
+}
+
+/// A newer bash (>= 5.1) on the machine, else prints a skip line.
+fn bash_51() -> Option<PathBuf> {
+    for p in [
+        "/opt/homebrew/bin/bash",
+        "/usr/local/bin/bash",
+        "/usr/bin/bash",
+    ] {
+        let Ok(out) = std::process::Command::new(p)
+            .args(["-c", "echo ${BASH_VERSINFO[0]} ${BASH_VERSINFO[1]}"])
+            .output()
+        else {
+            continue;
+        };
+        let v: Vec<u32> = String::from_utf8_lossy(&out.stdout)
+            .split_whitespace()
+            .filter_map(|n| n.parse().ok())
+            .collect();
+        if v.len() == 2 && (v[0], v[1]) >= (5, 1) {
+            return Some(PathBuf::from(p));
+        }
+    }
+    println!("skipped: no bash >= 5.1 installed");
+    None
+}
+
+/// bash >= 5.1: an array `PROMPT_COMMAND` keeps every element and the
+/// marks stay right (no false C at the prompt, no D for an empty line).
+#[test]
+fn bash_array_prompt_command() {
+    let Some(bash) = bash_51() else {
+        return;
+    };
+    let (_tmp, home, dir) = setup();
+    write(
+        &home.join(".bash_profile"),
+        "PROMPT_COMMAND=('echo \"PA=[$?]\"' 'echo PB''x' 'false')\n",
+    );
+    let s = Session::start(&bash, Some(&dir), base_env(&home));
+    s.ready_marked(1);
+    assert_eq!(
+        s.run_marked("sh -c 'exit 7'"),
+        vec![ShellMark::CommandStart, ShellMark::CommandEnd(Some(7))]
+    );
+    s.wait_text("PA=[7]");
+    s.wait_text("PBx");
+    s.clear_marks();
+    s.send("");
+    s.ready(2);
+    thread::sleep(Duration::from_millis(100));
+    assert_eq!(
+        s.marks(),
+        vec![ShellMark::CommandStart, ShellMark::CommandEnd(Some(0))]
+    );
+    s.exit();
+}
+
+/// The rc file parses on every bash present (the array branch is only
+/// taken on bash >= 5.1).
+#[test]
+fn bash_rc_parses() {
+    let (_tmp, _home, dir) = setup();
+    for p in [BASH, "/opt/homebrew/bin/bash", "/usr/local/bin/bash"] {
+        if !Path::new(p).is_file() {
+            continue;
+        }
+        let out = std::process::Command::new(p)
+            .arg("-n")
+            .arg(dir.join("bash/rc.bash"))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{p}: {:?}", out);
+    }
+}
+
+/// Commands run in a command substitution / pipeline subshell add no
+/// second start to the command line.
+#[test]
+fn bash_subshell_commands_make_no_extra_start() {
+    let Some(bash) = shell("bash", &[BASH]) else {
+        return;
+    };
+    let (_tmp, home, dir) = setup();
+    let s = Session::start(&bash, Some(&dir), base_env(&home));
+    s.ready_marked(1);
+    assert_eq!(
+        s.run_marked("echo $(true; true) | cat"),
+        vec![ShellMark::CommandStart, ShellMark::CommandEnd(Some(0))]
+    );
+    s.exit();
+}
+
+/// bash < 5.1 runs only element 0 of an array `PROMPT_COMMAND`: the rc
+/// file takes the scalar path there and the marks still work.
+#[test]
+fn bash_array_prompt_command_on_old_bash() {
+    let Some(bash) = shell("bash", &[BASH]) else {
+        return;
+    };
+    let (_tmp, home, dir) = setup();
+    write(
+        &home.join(".bash_profile"),
+        "[ \"${BASH_VERSINFO[0]}${BASH_VERSINFO[1]}\" -lt 51 ] && echo OLD''BASH\nPROMPT_COMMAND=('echo \"PA=[$?]\"' 'echo PB')\n",
+    );
+    let s = Session::start(&bash, Some(&dir), base_env(&home));
+    s.ready(1);
+    if !s.text().contains("OLDBASH") {
+        println!("skipped: {BASH} is bash >= 5.1");
+        return;
+    }
+    s.wait_for("probe CommandEnd", |s| {
+        s.marks().last() == Some(&ShellMark::CommandEnd(Some(0)))
+    });
+    assert_eq!(
+        s.run_marked("sh -c 'exit 7'"),
+        vec![ShellMark::CommandStart, ShellMark::CommandEnd(Some(7))]
+    );
+    s.wait_text("PA=[7]");
     s.exit();
 }
