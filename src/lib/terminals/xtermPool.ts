@@ -111,6 +111,8 @@ interface Pool {
 
 let pool: Pool | null = null;
 let cleanup: (() => void) | null = null;
+/** Called after the pool's instances changed (a panel may be waiting for its one). */
+const listeners = new Set<() => void>();
 
 function ack(e: Entry, offset: number) {
   if (e.disposed || offset <= e.acked) return;
@@ -138,32 +140,49 @@ function push(e: Entry, f: Frame) {
   write(e, fresh, end);
 }
 
+/** Ends a (re)load: frames that arrived meanwhile go through `push`, trimmed to what is new. */
+function finishLoad(e: Entry) {
+  e.loading = false;
+  const queued = e.queue;
+  e.queue = [];
+  queued.forEach((f) => push(e, f));
+}
+
 /**
  * Rebuilds the screen from `get_terminal_buffer`: reset, write the buffer,
  * then the frames that arrived meanwhile (trimmed to what is new).
+ *
+ * xterm's `reset()` does not drop writes still queued in xterm, so the reset
+ * runs behind them (in the callback of an empty write); otherwise the backlog
+ * would be parsed after the reset, on top of the rebuilt screen.
  */
 async function load(e: Entry) {
   const gen = ++e.gen;
   // Frames queued before this (re)load precede the resync: the buffer replaces them.
   e.loading = true;
   e.queue = [];
-  let buf: Frame | "resync";
+  let buf: Frame | "resync" | null;
   try {
     buf = parseFrame(await getTerminalBuffer(e.id));
   } catch (err) {
     console.error("get_terminal_buffer failed", err);
-    buf = { offset: e.heldEnd, bytes: new Uint8Array(0) };
+    buf = null;
   }
   if (e.disposed || gen !== e.gen) return;
-  if (buf === "resync") buf = { offset: e.heldEnd, bytes: new Uint8Array(0) };
-  e.term.reset();
-  e.heldEnd = buf.offset + buf.bytes.length;
-  if (buf.bytes.length > 0) write(e, buf.bytes, e.heldEnd);
-  else ack(e, e.heldEnd);
-  e.loading = false;
-  const queued = e.queue;
-  e.queue = [];
-  queued.forEach((f) => push(e, f));
+  if (buf === null || buf === "resync") {
+    // No buffer: keep the current screen and go on with the live frames.
+    finishLoad(e);
+    return;
+  }
+  const loaded = buf;
+  e.term.write(new Uint8Array(0), () => {
+    if (e.disposed || gen !== e.gen) return;
+    e.term.reset();
+    e.heldEnd = loaded.offset + loaded.bytes.length;
+    if (loaded.bytes.length > 0) write(e, loaded.bytes, e.heldEnd);
+    else ack(e, e.heldEnd);
+    finishLoad(e);
+  });
 }
 
 function onMessage(e: Entry, msg: ArrayBuffer) {
@@ -263,6 +282,7 @@ function sync(p: Pool) {
     }
   }
   for (const id of ids) if (!p.entries.has(id)) p.entries.set(id, create(p, id));
+  listeners.forEach((fn) => fn());
 }
 
 function recolor(p: Pool) {
@@ -328,6 +348,11 @@ function entry(id: string): Entry | undefined {
 }
 
 export const terminalPool = {
+  /** `fn` runs whenever instances were created or disposed (also on pool start). */
+  subscribe(fn: () => void): () => void {
+    listeners.add(fn);
+    return () => listeners.delete(fn);
+  },
   has(id: string): boolean {
     return entry(id) !== undefined;
   },

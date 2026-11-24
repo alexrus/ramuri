@@ -21,11 +21,34 @@ export class FakeTerm implements XtermTerminal {
     this.element.className = "fake-xterm";
     parent.appendChild(this.element);
   }
+  /**
+   * `true`: writes wait in `pending` until `pump()` parses them, like xterm's
+   * write queue (which `reset()` does not drop).
+   */
+  manual = false;
+  pending: { bytes: Uint8Array; cb?: () => void }[] = [];
+
   write(data: Uint8Array | string, cb?: () => void) {
     const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data;
+    if (this.manual) {
+      this.pending.push({ bytes, cb });
+      return;
+    }
+    this.parse(bytes);
+    queueMicrotask(() => cb?.());
+  }
+  /** Parses every pending write in order, running callbacks (which may write more). */
+  pump() {
+    while (this.pending.length > 0) {
+      const { bytes, cb } = this.pending.shift()!;
+      this.parse(bytes);
+      cb?.();
+    }
+  }
+  private parse(bytes: Uint8Array) {
+    if (bytes.length === 0) return;
     this.written.push(bytes);
     this.log.push(`write:${new TextDecoder().decode(bytes)}`);
-    queueMicrotask(() => cb?.());
   }
   reset() {
     this.log.push("reset");

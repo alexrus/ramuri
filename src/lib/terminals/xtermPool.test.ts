@@ -50,6 +50,7 @@ beforeEach(async () => {
   await initTerminals();
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   stop?.();
   stop = null;
   document.documentElement.removeAttribute("data-theme");
@@ -116,6 +117,40 @@ describe("xtermPool", () => {
     h.channels.get("1")!.onmessage(frame(50, "XYZW"));
     await flush();
     expect(byId("1").term.log.at(-1)).toBe("write:W");
+  });
+
+  it("resync_waits_for_pending_writes", async () => {
+    h.buffers.set("1", frame(0, "$ "));
+    const { byId } = await start("1");
+    const t = byId("1").term;
+    t.manual = true;
+    // xterm still holds "abc" when the resync comes.
+    h.channels.get("1")!.onmessage(frame(2, "abc"));
+    h.buffers.set("1", frame(5, "XYZ"));
+    h.channels.get("1")!.onmessage(RESYNC());
+    await flush();
+    // Arrives while the rebuild waits behind the backlog: queued, then trimmed.
+    h.channels.get("1")!.onmessage(frame(5, "XYZW"));
+    t.pump();
+    await flush();
+    t.pump();
+    expect(t.log.slice(-4)).toEqual(["write:abc", "reset", "write:XYZ", "write:W"]);
+    expect(ipc.ackTerminalOutput).toHaveBeenLastCalledWith("1", 9);
+  });
+
+  it("failed_buffer_on_resync_keeps_the_screen", async () => {
+    h.buffers.set("1", frame(0, "$ "));
+    const { byId } = await start("1");
+    ipc.getTerminalBuffer.mockRejectedValueOnce(new Error("gone"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const t = byId("1").term;
+    const before = t.log.length;
+    h.channels.get("1")!.onmessage(RESYNC());
+    await flush();
+    h.channels.get("1")!.onmessage(frame(2, "ok"));
+    await flush();
+    expect(t.log.slice(before)).toEqual(["write:ok"]);
+    expect(t.text()).toBe("$ ok");
   });
 
   it("removed_terminals_are_disposed", async () => {

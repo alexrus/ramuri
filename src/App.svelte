@@ -41,6 +41,7 @@
   }
 
   onMount(() => {
+    let destroyed = false;
     void (async () => {
       await on("fatal-error", (e) => (fatal = e.message));
       fatal = (await getFatal()) ?? fatal;
@@ -49,10 +50,20 @@
       await initSnapshots();
       // Activity loads alongside the repo list: sections must not render with unknown activity.
       await Promise.all([initSelection(settings.value?.ui.lastSelection ?? null), initActivity()]);
-      await Promise.all([initRepoStates(), initJobs(), initTerminals(), initGitHub()]);
-      initTerminalPool(realXterm, terminalPoolEl);
+      await Promise.all([
+        initRepoStates(),
+        initJobs(),
+        // The pool starts as soon as the terminal list is known, not after the slowest init.
+        initTerminals().then(() => {
+          if (!destroyed) initTerminalPool(realXterm, terminalPoolEl);
+        }),
+        initGitHub(),
+      ]);
     })();
-    return disposeTerminalPool;
+    return () => {
+      destroyed = true;
+      disposeTerminalPool();
+    };
   });
 </script>
 

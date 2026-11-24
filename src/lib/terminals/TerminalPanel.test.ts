@@ -86,6 +86,18 @@ describe("TerminalPanel", () => {
     expect(fakes.byId("7").term.log).toContain("focus");
   });
 
+  it("mounts_once_the_pool_starts_after_the_panel", async () => {
+    stop?.();
+    h.emit!({ rev: ++rev, terminals: [term()] });
+    await flush();
+    render(TerminalPanel, { repoId: 1, terminalId: "7" });
+    await flush();
+    const late = fakeFactory();
+    stop = initTerminalPool(late.factory);
+    await flush();
+    expect(screen.getByTestId("terminal-body").contains(late.byId("7").term.element!)).toBe(true);
+  });
+
   it("interrupt_disabled_when_idle_or_dead", async () => {
     await show(term());
     expect((screen.getByRole("button", { name: "Interrupt" }) as HTMLButtonElement).disabled).toBe(true);

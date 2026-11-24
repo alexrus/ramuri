@@ -36,12 +36,14 @@
   const view = $derived(t ? terminalHeaderView(t, repo?.name ?? "", home, repo?.root ?? "") : null);
 
   // The pool creates the instance when the store lists the terminal, which may
-  // trail the selection of a just-opened one.
-  $effect(() => {
+  // trail the selection of a just-opened one, and the pool itself may start
+  // after the panel: retry on both.
+  function tryMount() {
     if (!t || mounted || !body) return;
     mounted = terminalPool.mount(terminalId, body);
     if (mounted) terminalPool.focus(terminalId);
-  });
+  }
+  $effect(tryMount);
 
   function report() {
     const shown = shownTerminal(selection.value, document.visibilityState === "visible", document.hasFocus());
@@ -58,12 +60,14 @@
           })
         : null;
     observer?.observe(body);
+    const unsubscribe = terminalPool.subscribe(tryMount);
     report();
     document.addEventListener("visibilitychange", report);
     window.addEventListener("focus", report);
     window.addEventListener("blur", report);
     return () => {
       observer?.disconnect();
+      unsubscribe();
       document.removeEventListener("visibilitychange", report);
       window.removeEventListener("focus", report);
       window.removeEventListener("blur", report);
