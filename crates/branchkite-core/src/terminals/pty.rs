@@ -13,6 +13,10 @@ use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
 
 /// How `close_session` polls for the session to empty.
 const CLOSE_POLL: Duration = Duration::from_millis(50);
+/// How long `close_session` keeps sending SIGKILL to the session.
+const KILL_SWEEP: Duration = Duration::from_millis(500);
+/// Pause between two SIGKILL sweeps.
+const KILL_POLL: Duration = Duration::from_millis(10);
 /// How many times `resize` sets a size that a racing reader reverted.
 const RESIZE_ATTEMPTS: usize = 3;
 
@@ -82,6 +86,10 @@ impl PtyProcess {
                 pixel_height: 0,
             })
             .map_err(other)?;
+        // Taken before the shell starts, so no failure after the spawn can
+        // leave it running unreaped.
+        let reader = pair.master.try_clone_reader().map_err(other)?;
+        let writer = pair.master.take_writer().map_err(other)?;
         let mut cmd = CommandBuilder::new(&spec.shell);
         cmd.args(&spec.args);
         cmd.cwd(&spec.cwd);
@@ -93,14 +101,18 @@ impl PtyProcess {
         // The child holds its own copy of the slave; ours must close so the
         // reader sees EOF once the session's last holder exits.
         drop(pair.slave);
-        let pid = child
-            .process_id()
-            .and_then(|p| i32::try_from(p).ok())
-            .ok_or_else(|| io::Error::other("spawned shell has no pid"))?;
+        let pid = match child.process_id().and_then(|p| i32::try_from(p).ok()) {
+            Some(pid) => pid,
+            None => {
+                // Unreachable with std's `Child`; kill and reap to be safe.
+                let mut child = child;
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(io::Error::other("spawned shell has no pid"));
+            }
+        };
         // Dropping a std `Child` neither kills nor reaps it; `wait` reaps.
         drop(child);
-        let reader = pair.master.try_clone_reader().map_err(other)?;
-        let writer = pair.master.take_writer().map_err(other)?;
         Ok((
             PtyProcess {
                 master: Mutex::new(pair.master),
@@ -138,6 +150,8 @@ impl PtyProcess {
             match master.get_size() {
                 Ok(now) if now.rows == rows && now.cols == cols => break,
                 Ok(_) => continue,
+                // The size cannot be read back, so there is nothing to
+                // compare; the set itself succeeded.
                 Err(_) => break,
             }
         }
@@ -194,20 +208,33 @@ impl PtyProcess {
 }
 
 /// Ends the shell's session. Blocking: sends SIGHUP to the shell's process
-/// group and to `fg_pgid` when different, waits up to `grace` (polling
-/// every 50 ms) for every process of the session to go, then SIGKILLs each
-/// one still in it. The caller drops the PTY master afterwards.
+/// group, to `fg_pgid` when different, and to every other process of the
+/// session (background job groups); waits up to `grace` (polling every
+/// 50 ms) for the session to empty; then SIGKILLs every process still in
+/// it, repeating for up to `KILL_SWEEP` so a process forked during the
+/// sweep cannot survive. The caller drops the PTY master afterwards.
 pub fn close_session(shell_pid: i32, fg_pgid: Option<i32>, grace: Duration) {
     let _ = killpg(Pid::from_raw(shell_pid), Signal::SIGHUP);
     if let Some(fg) = fg_pgid.filter(|&fg| fg > 0 && fg != shell_pid) {
         let _ = killpg(Pid::from_raw(fg), Signal::SIGHUP);
     }
+    for pid in session_pids(shell_pid) {
+        let _ = kill(Pid::from_raw(pid), Signal::SIGHUP);
+    }
     let deadline = Instant::now() + grace;
     while !session_pids(shell_pid).is_empty() && Instant::now() < deadline {
         thread::sleep(CLOSE_POLL);
     }
-    for pid in session_pids(shell_pid) {
-        let _ = kill(Pid::from_raw(pid), Signal::SIGKILL);
+    let deadline = Instant::now() + KILL_SWEEP;
+    loop {
+        let pids = session_pids(shell_pid);
+        if pids.is_empty() || Instant::now() >= deadline {
+            break;
+        }
+        for pid in pids {
+            let _ = kill(Pid::from_raw(pid), Signal::SIGKILL);
+        }
+        thread::sleep(KILL_POLL);
     }
 }
 

@@ -93,6 +93,19 @@ fn session_pids(sid: i32) -> Vec<i32> {
         .collect()
 }
 
+/// Waits (up to 5 s) until the session holds at least `n` processes.
+fn wait_for_session_size(sid: i32, n: usize) {
+    let deadline = Instant::now() + READ_TIMEOUT;
+    while session_pids(sid).len() < n {
+        assert!(
+            Instant::now() < deadline,
+            "session {sid} has {:?}, want {n} processes",
+            session_pids(sid)
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
 #[test]
 fn starts_in_repo_root_with_spaces() {
     let tmp = tempfile::tempdir().unwrap();
@@ -141,12 +154,8 @@ fn close_kills_hup_ignoring_child() {
     };
     wait_ready(&proc, &rx, &mut out);
     proc.write(b"trap '' HUP; sleep 100 & sleep 100\n").unwrap();
-    thread::sleep(Duration::from_millis(300));
     let shell_pid = proc.shell_pid();
-    assert!(
-        session_pids(shell_pid).len() >= 3,
-        "shell and both sleeps run"
-    );
+    wait_for_session_size(shell_pid, 3);
 
     let started = Instant::now();
     close_session(shell_pid, proc.foreground_pgid(), Duration::from_secs(3));
@@ -161,6 +170,35 @@ fn close_kills_hup_ignoring_child() {
     }
     let exit = waiter.join().unwrap();
     assert_eq!(exit.signal, Some(libc::SIGKILL));
+    assert_reaped(shell_pid);
+}
+
+#[test]
+fn close_returns_early_when_hup_honored() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (proc, reader) = PtyProcess::spawn(spec(tmp.path())).unwrap();
+    let proc = Arc::new(proc);
+    let rx = pump(reader);
+    let mut out = Vec::new();
+    let waiter = {
+        let proc = Arc::clone(&proc);
+        thread::spawn(move || proc.wait())
+    };
+    wait_ready(&proc, &rx, &mut out);
+    proc.write(b"sleep 100\n").unwrap();
+    let shell_pid = proc.shell_pid();
+    wait_for_session_size(shell_pid, 2);
+
+    let started = Instant::now();
+    close_session(shell_pid, proc.foreground_pgid(), Duration::from_secs(3));
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(1), "close took {took:?}");
+    assert!(
+        session_pids(shell_pid).is_empty(),
+        "session {shell_pid} still alive: {:?}",
+        session_pids(shell_pid)
+    );
+    waiter.join().unwrap();
     assert_reaped(shell_pid);
 }
 
