@@ -73,6 +73,9 @@ pub struct TerminalsConfig {
     /// Test override of `ProcEnv.shell`.
     pub shell: Option<PathBuf>,
     pub integration: bool,
+    /// Test override: the shell gets this `HOME` and no `ZDOTDIR`, so the
+    /// real user's dotfiles are not read. `None`: the app's environment.
+    pub home: Option<PathBuf>,
 }
 
 impl Default for TerminalsConfig {
@@ -85,6 +88,7 @@ impl Default for TerminalsConfig {
             close_grace: TERMINAL_CLOSE_GRACE,
             shell: None,
             integration: true,
+            home: None,
         }
     }
 }

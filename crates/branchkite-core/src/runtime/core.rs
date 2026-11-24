@@ -782,13 +782,24 @@ impl Core {
     }
 
     /// Starts a shell in the repo's root.
+    ///
+    /// The registry lock is not held while the shell spawns. A concurrent
+    /// [`Self::remove_repo`] holds it from its `close_terminals` until the
+    /// repo left the registry, so the re-check below either sees the repo
+    /// gone (and closes the new terminal) or runs before the removal (whose
+    /// `close_terminals` then closes it).
     pub fn open_terminal(&self, repo_id: RepoId) -> Result<TerminalId, TerminalError> {
         let service = self.terminal_service()?;
         let root = lock(&self.inner.registry)
             .get(repo_id)
             .map(|info| info.root.clone())
             .ok_or(TerminalError::UnknownRepo(repo_id))?;
-        service.open(repo_id, &root)
+        let id = service.open(repo_id, &root)?;
+        if lock(&self.inner.registry).get(repo_id).is_none() {
+            let _ = service.close(id);
+            return Err(TerminalError::UnknownRepo(repo_id));
+        }
+        Ok(id)
     }
 
     pub fn write_terminal(&self, id: TerminalId, bytes: &[u8]) -> Result<(), TerminalError> {

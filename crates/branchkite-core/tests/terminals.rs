@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use branchkite_core::runtime::CoreEvent;
 use branchkite_core::{
     ActivityReason, Core, CoreOptions, ProcEnv, RepoActivity, RepoId, SnapshotStatus,
-    TerminalError, TerminalId, TerminalInfo, TerminalList, TerminalsConfig,
+    TerminalError, TerminalId, TerminalInfo, TerminalList, Terminals, TerminalsConfig,
 };
 use support::sink::RecordingSink;
 use support::TestRepo;
@@ -59,14 +59,20 @@ struct Fixture {
     core: Core,
     sink: Arc<RecordingSink>,
     _data_dir: tempfile::TempDir,
+    _home: tempfile::TempDir,
 }
 
-/// Must run inside `rt.enter()`.
+/// Must run inside `rt.enter()`. Shells get an empty temp `HOME`: the
+/// real user's dotfiles are never read.
 fn start(config: TerminalsConfig) -> Fixture {
     let data_dir = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
     let sink = Arc::new(RecordingSink::new());
     let options = CoreOptions {
-        terminals_config: Some(config),
+        terminals_config: Some(TerminalsConfig {
+            home: Some(home.path().to_path_buf()),
+            ..config
+        }),
         env: Some(proc_env()),
         ..CoreOptions::default()
     };
@@ -76,6 +82,7 @@ fn start(config: TerminalsConfig) -> Fixture {
         core,
         sink,
         _data_dir: data_dir,
+        _home: home,
     }
 }
 
@@ -547,7 +554,14 @@ fn shutdown_closes_all() {
     );
     assert!(session_pids(sid_a).is_empty(), "{:?}", session_pids(sid_a));
     assert!(session_pids(sid_b).is_empty(), "{:?}", session_pids(sid_b));
+    let start_len = f.sink.len();
     assert_eq!(f.core.open_terminal(id), Err(TerminalError::Unavailable));
+    assert!(
+        !f.sink.events()[start_len..]
+            .iter()
+            .any(|e| matches!(e, CoreEvent::TerminalsChanged(_))),
+        "open after shutdown emitted"
+    );
 }
 
 #[test]
@@ -560,9 +574,10 @@ fn running_processes_grouped_by_repo() {
     let id1 = add(&f, r1.path());
     let id2 = add(&f, r2.path());
 
+    // Repo 2's terminal is created first: the order is by repo.
+    let t2 = f.core.open_terminal(id2).unwrap();
     let t1 = f.core.open_terminal(id1).unwrap();
     let _idle = f.core.open_terminal(id1).unwrap();
-    let t2 = f.core.open_terminal(id2).unwrap();
     f.core.write_terminal(t1, b"sleep 100\n").unwrap();
     f.core.write_terminal(t2, b"sleep 99\n").unwrap();
     wait_list(&f.sink, |l| {
@@ -595,4 +610,32 @@ fn methods_without_service_are_unavailable() {
     );
     assert!(core.running_processes().is_empty());
     rt.block_on(core.shutdown());
+}
+
+#[test]
+fn expiry_keeps_terminal_with_foreground() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let sink = Arc::new(RecordingSink::new());
+    // Polls 2 s apart: a command seen by one poll stays un-debounced long
+    // enough to act on it.
+    let config = TerminalsConfig {
+        poll_interval: Duration::from_secs(2),
+        home: Some(home.path().to_path_buf()),
+        ..sh_config()
+    };
+    let terminals = Terminals::new(config, proc_env(), dir.path(), sink.clone());
+    let repo_id = RepoId(1);
+    let busy = terminals.open(repo_id, &root).unwrap();
+    let idle = terminals.open(repo_id, &root).unwrap();
+    terminals.write(busy, b"sleep 100\n").unwrap();
+    let info = wait_term(&sink, busy, |i| i.foreground.is_some());
+    assert!(!info.running, "{info:?}");
+
+    terminals.close_idle_terminals(repo_id);
+    let ids: Vec<TerminalId> = terminals.list().terminals.iter().map(|t| t.id).collect();
+    assert_eq!(ids, vec![busy]);
+    assert_ne!(busy, idle);
+    terminals.shutdown();
 }

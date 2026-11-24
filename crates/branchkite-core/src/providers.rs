@@ -84,6 +84,13 @@ pub trait TerminalProvider: Send + Sync + 'static {
     fn running(&self, repo: RepoId) -> bool;
     /// Closes every terminal of `repo` (stopping their processes).
     fn close_terminals(&self, repo: RepoId);
+    /// Closes the terminals of `repo` that have nothing in front right now
+    /// (used when the repo expires: a command that just started, not yet
+    /// `running`, must not be stopped). Must return quickly and must not
+    /// call into the core. Defaults to [`Self::close_terminals`].
+    fn close_idle_terminals(&self, repo: RepoId) {
+        self.close_terminals(repo);
+    }
     /// Registers `f`, called with the repo whose running flag may have changed.
     fn on_running_changed(&self, f: Box<dyn Fn(RepoId) + Send + Sync>);
 }

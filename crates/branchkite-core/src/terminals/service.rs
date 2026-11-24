@@ -106,6 +106,8 @@ struct Change {
     changed: bool,
     /// Terminals taken out of the map, to close.
     removed: Vec<Term>,
+    /// Terminals to close that were never listed (no emit).
+    discarded: Vec<Term>,
 }
 
 impl Terminals {
@@ -178,6 +180,10 @@ impl Terminals {
         };
         let base: Vec<(OsString, OsString)> = std::env::vars_os().collect();
         let mut env = shell_env(base, &self.env.path, &self.shell);
+        if let Some(home) = &self.config.home {
+            env.retain(|(k, _)| k != "HOME" && k != "ZDOTDIR");
+            env.push(("HOME".into(), home.into()));
+        }
         let args = integration::launch(&self.shell, self.integration_dir.as_deref(), &mut env);
         let (pty, reader) = PtyProcess::spawn(SpawnSpec {
             shell: self.shell.clone(),
@@ -229,8 +235,8 @@ impl Terminals {
                 waiter: Some(waiter),
             };
             if s.closed {
-                // `shutdown` ran meanwhile: close it again.
-                change.removed.push(term);
+                // `shutdown` ran meanwhile: end it without listing it.
+                change.discarded.push(term);
                 return Err(TerminalError::Unavailable);
             }
             s.terms.insert(id, term);
@@ -325,6 +331,27 @@ impl Terminals {
                 .terms
                 .iter()
                 .filter(|(_, t)| t.repo_id == repo)
+                .map(|(id, _)| *id)
+                .collect();
+            for id in ids {
+                change.removed.extend(s.terms.remove(&id));
+            }
+        });
+    }
+
+    /// [`Self::close`] for every terminal of `repo` with nothing in front
+    /// right now (undebounced: the last poll saw the shell itself, or the
+    /// shell is dead). A command started just before (not `running` yet)
+    /// keeps its terminal.
+    pub fn close_idle_terminals(&self, repo: RepoId) {
+        self.mutate(|s, change| {
+            let ids: Vec<TerminalId> = s
+                .terms
+                .iter()
+                .filter(|(_, t)| {
+                    t.repo_id == repo
+                        && (t.state.dead().is_some() || t.state.foreground().is_none())
+                })
                 .map(|(id, _)| *id)
                 .collect();
             for id in ids {
@@ -446,7 +473,7 @@ impl Terminals {
         if change.changed || !change.removed.is_empty() {
             self.publish();
         }
-        for term in change.removed {
+        for term in change.removed.into_iter().chain(change.discarded) {
             self.spawn_closer(term);
         }
         let flipped: Vec<RepoId> = before.symmetric_difference(&after).copied().collect();
@@ -516,17 +543,19 @@ impl Terminals {
     /// The shell of terminal `id` ended (waiter thread). Exit 0 closes the
     /// terminal; any other code leaves it dead with an exit line.
     fn shell_exited(&self, id: TerminalId, code: i32) {
-        self.mutate(|s, change| {
+        let output = self.mutate(|s, change| {
             if code == 0 {
                 change.removed.extend(s.terms.remove(&id));
-                return;
+                return None;
             }
-            if let Some(t) = s.terms.get_mut(&id) {
-                t.output
-                    .append(format!("\r\n[Process exited with {code}]\r\n").as_bytes());
-                change.changed |= t.state.apply(Input::ShellExited(code));
-            }
+            let t = s.terms.get_mut(&id)?;
+            change.changed |= t.state.apply(Input::ShellExited(code));
+            Some(t.output.clone())
         });
+        // Outside the lock: after EOF, `append` calls the sink on this thread.
+        if let Some(output) = output {
+            output.append(format!("\r\n[Process exited with {code}]\r\n").as_bytes());
+        }
     }
 
     /// One foreground poll of every live terminal. Process inspection runs
@@ -580,6 +609,10 @@ impl TerminalProvider for Terminals {
 
     fn close_terminals(&self, repo: RepoId) {
         Terminals::close_terminals(self, repo);
+    }
+
+    fn close_idle_terminals(&self, repo: RepoId) {
+        Terminals::close_idle_terminals(self, repo);
     }
 
     fn on_running_changed(&self, f: Box<dyn Fn(RepoId) + Send + Sync>) {

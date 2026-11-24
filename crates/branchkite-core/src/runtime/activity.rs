@@ -16,7 +16,7 @@
 //! (user intent wins). Timer, window, wake and terminal changes do not move
 //! a frozen repo.
 //! Every `Active -> Inactive` transition calls
-//! [`TerminalProvider::close_terminals`] for the repo (spec 6).
+//! [`TerminalProvider::close_idle_terminals`] for the repo (spec 6).
 //! The timer is re-armed when its deadline changes and on every wake (the
 //! monotonic clock does not advance while the machine sleeps).
 
@@ -366,14 +366,15 @@ impl Service {
                 return;
             }
             // An inactive repo has no card to show its terminals (spec 6:
-            // goes inactive by expiry). Only idle / dead ones can exist here:
-            // a running terminal keeps the repo active. Idempotent, so a
-            // Deactivate (which already closed them) closes nothing more.
+            // goes inactive by expiry). A running terminal keeps the repo
+            // active; one whose command started too recently to count as
+            // running is kept too (only idle / dead ones close). A
+            // Deactivate already closed everything, so this is a no-op then.
             let closes =
                 matches!(entry.last, RepoActivity::Active { .. }) && next == RepoActivity::Inactive;
             entry.last = next;
             if closes {
-                self.terminals.close_terminals(id);
+                self.terminals.close_idle_terminals(id);
             }
         } else if !announce {
             return;
