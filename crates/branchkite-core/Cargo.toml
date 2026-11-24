@@ -8,8 +8,10 @@ publish = false
 gix = { version = "0.90.0", default-features = false, features = ["sha1", "revision", "excludes"] }
 ignore = "0.4.34"
 json-patch = "5.0.0"
-nix = { version = "0.32.0", default-features = false, features = ["signal"] }
+libc = "0.2"
+nix = { version = "0.32.0", default-features = false, features = ["signal", "process"] }
 notify = "8"
+portable-pty = "0.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"

@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
-use crate::ids::RepoId;
+use crate::ids::{RepoId, TerminalId};
 
 /// Foreground process of a terminal.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -35,7 +35,7 @@ pub struct ExitMarker {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
 pub struct TerminalInfo {
-    pub id: String,
+    pub id: TerminalId,
     pub repo_id: RepoId,
     pub shell_name: String,
     pub foreground: Option<Foreground>,
@@ -103,4 +103,34 @@ impl TerminalProvider for NoTerminals {
     fn close_terminals(&self, _repo: RepoId) {}
 
     fn on_running_changed(&self, _f: Box<dyn Fn(RepoId) + Send + Sync>) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn terminal_info_camel_case() {
+        let info = TerminalInfo {
+            id: TerminalId(7),
+            repo_id: RepoId(2),
+            shell_name: "zsh".into(),
+            foreground: None,
+            running: false,
+            exit_marker: Some(ExitMarker {
+                label: "ls".into(),
+                code: 1,
+            }),
+            created_at: OffsetDateTime::from_unix_timestamp(0).unwrap(),
+            dead: None,
+            cwd: None,
+        };
+        let json = serde_json::to_string(&info).unwrap();
+        assert!(json.contains("\"id\":\"7\""), "{json}");
+        assert!(json.contains("\"repoId\":2"), "{json}");
+        assert!(json.contains("\"exitMarker\""), "{json}");
+        assert!(json.contains("\"createdAt\""), "{json}");
+        let back: TerminalInfo = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, info);
+    }
 }

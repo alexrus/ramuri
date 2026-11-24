@@ -25,6 +25,19 @@ pub const WAKE_GAP: Duration = Duration::from_secs(30);
 /// Generator: the commit message CLI is killed after running this long.
 pub const GENERATOR_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// Terminals: bytes kept per terminal for replay.
+pub const TERMINAL_RING_CAPACITY: usize = 2 * 1024 * 1024;
+/// Terminals: output is flushed to the UI at least this often.
+pub const TERMINAL_FLUSH_INTERVAL: Duration = Duration::from_millis(16);
+/// Terminals: output is flushed early once this many bytes are pending.
+pub const TERMINAL_FLUSH_BYTES: usize = 64 * 1024;
+/// Terminals: period of the foreground process poll.
+pub const TERMINAL_POLL_INTERVAL: Duration = Duration::from_secs(1);
+/// Terminals: SIGKILL follows SIGHUP/SIGTERM after this grace period on close.
+pub const TERMINAL_CLOSE_GRACE: Duration = Duration::from_secs(3);
+/// Terminals: initial size (columns, rows).
+pub const TERMINAL_DEFAULT_SIZE: (u16, u16) = (80, 24);
+
 /// Run-time copy of the constants above.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Tuning {

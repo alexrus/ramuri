@@ -2,11 +2,12 @@
 import type { ExitMarker } from "./ExitMarker";
 import type { Foreground } from "./Foreground";
 import type { RepoId } from "./RepoId";
+import type { TerminalId } from "./TerminalId";
 
 /**
  * One terminal (field list owned by Spec 6).
  */
-export type TerminalInfo = { id: string, repoId: RepoId, shellName: string, foreground: Foreground | null, 
+export type TerminalInfo = { id: TerminalId, repoId: RepoId, shellName: string, foreground: Foreground | null, 
 /**
  * A foreground process runs.
  */

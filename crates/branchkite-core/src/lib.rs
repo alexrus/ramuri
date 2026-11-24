@@ -20,6 +20,7 @@ pub mod runtime;
 pub mod settings;
 pub mod snapshot;
 pub mod stash;
+pub mod terminals;
 
 pub use activity::{
     compute_activity, ActivityInputs, ActivityReason, RepoActivity, DEACTIVATION_GRACE,
@@ -37,7 +38,7 @@ pub use github::{
     HistoryInterest, OpenPr, OpenPrList, ParentRepo, PrState, PrStatus, RemotePr, RemoteRef,
     RepoGitHubState, RepoSlug,
 };
-pub use ids::RepoId;
+pub use ids::{RepoId, TerminalId};
 pub use persist::{quarantine, read_json, write_json_atomic, LoadOutcome};
 pub use providers::{
     ChecksState, ExitMarker, Foreground, NoTerminals, TerminalInfo, TerminalList, TerminalProvider,
@@ -68,3 +69,4 @@ pub use snapshot::{
     ScanError, Upstream, WorktreeCounts,
 };
 pub use stash::{StashEntry, StashList};
+pub use terminals::{RunningProcess, TerminalBuffer, TerminalError, TerminalsConfig};
