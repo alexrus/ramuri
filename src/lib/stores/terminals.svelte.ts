@@ -33,6 +33,11 @@ export function terminalsFor(repoId: RepoId): TerminalInfo[] {
     .sort((a, b) => Number(a.id) - Number(b.id));
 }
 
+/** Every terminal of every repo (the xterm pool keeps one instance per entry). */
+export function allTerminals(): TerminalInfo[] {
+  return current.terminals;
+}
+
 export function terminalById(id: string): TerminalInfo | undefined {
   return current.terminals.find((t) => t.id === id);
 }

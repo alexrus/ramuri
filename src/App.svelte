@@ -6,6 +6,8 @@
   import StashChangesDialog from "./lib/remote/StashChangesDialog.svelte";
   import { remoteOps } from "./lib/remote/remoteOps.svelte";
   import CloseTerminalDialog from "./lib/terminals/CloseTerminalDialog.svelte";
+  import TerminalPanel from "./lib/terminals/TerminalPanel.svelte";
+  import { disposeTerminalPool, initTerminalPool, realXterm } from "./lib/terminals/xtermPool";
   import Sidebar from "./lib/sidebar/Sidebar.svelte";
   import TwoPane from "./lib/layout/TwoPane.svelte";
   import { getFatal, on } from "./lib/ipc";
@@ -21,6 +23,8 @@
   import { isNewBranchShortcut, isTypingElsewhere, newBranchShortcutTarget } from "./lib/sidebar/switchFlow";
 
   let fatal = $state<string | null>(null);
+  /** Hidden home of the xterm.js instances of terminals not shown in the panel. */
+  let terminalPoolEl = $state<HTMLDivElement>();
 
   function onKeydown(e: KeyboardEvent) {
     if (!isNewBranchShortcut(e)) return;
@@ -46,7 +50,9 @@
       // Activity loads alongside the repo list: sections must not render with unknown activity.
       await Promise.all([initSelection(settings.value?.ui.lastSelection ?? null), initActivity()]);
       await Promise.all([initRepoStates(), initJobs(), initTerminals(), initGitHub()]);
+      initTerminalPool(realXterm, terminalPoolEl);
     })();
+    return disposeTerminalPool;
   });
 </script>
 
@@ -57,8 +63,9 @@
 {:else}
   <TwoPane>
     {#snippet sidebar()}<Sidebar />{/snippet}
-    {#snippet detail()}{#if selection.loaded && selection.repos.length === 0}<EmptyDetail />{:else if selection.value.kind === "branch"}<BranchPanel repoId={selection.value.repoId} name={selection.value.name} />{/if}{/snippet}
+    {#snippet detail()}{#if selection.loaded && selection.repos.length === 0}<EmptyDetail />{:else if selection.value.kind === "branch"}<BranchPanel repoId={selection.value.repoId} name={selection.value.name} />{:else if selection.value.kind === "terminal"}{#key selection.value.terminalId}<TerminalPanel repoId={selection.value.repoId} terminalId={selection.value.terminalId} />{/key}{/if}{/snippet}
   </TwoPane>
+  <div bind:this={terminalPoolEl}></div>
   <CloseTerminalDialog />
   {#if remoteOps.stashDialog}
     <StashChangesDialog
