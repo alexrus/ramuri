@@ -44,7 +44,7 @@ use crate::generator::detect::{detect, GeneratorAvailability};
 use crate::generator::run::GenRegistry;
 use crate::github::host::{CoreGitHubHost, GitHubTee};
 use crate::github::service::{GitHubConfig, GitHubHandle, GitHubService, PollTarget};
-use crate::ids::RepoId;
+use crate::ids::{RepoId, TerminalId};
 use crate::providers::{NoTerminals, TerminalList, TerminalProvider};
 use crate::queries::{check_name, worktree_files, NameCheck, WorktreeFiles};
 use crate::registry::{AddResult, Registry, RegistryError, RepoInfo};
@@ -63,6 +63,9 @@ use crate::runtime::runner::{RunError, WriteLocks};
 use crate::runtime::tuning::Tuning;
 use crate::settings::{load_settings, update_settings, ExternalEditor, Settings, SettingsError};
 use crate::snapshot::scan_repo;
+use crate::terminals::{
+    OutputSink, RunningProcess, TerminalBuffer, TerminalError, Terminals, TerminalsConfig,
+};
 
 /// Capacity of the wake broadcast; a lagging subscriber only misses wakes.
 const WAKE_CHANNEL_CAPACITY: usize = 16;
@@ -87,8 +90,15 @@ pub struct CoreOptions {
     /// Drives activity (timer, manual activate / deactivate times).
     /// Defaults to [`SystemClock`].
     pub clock: Arc<dyn Clock>,
-    /// Defaults to [`NoTerminals`] until Spec 6.
+    /// Terminal provider used when `terminals_config` is `None`. Defaults
+    /// to [`NoTerminals`]: no terminals unless `terminals_config` is set
+    /// (tests inject fakes here).
     pub terminals: Arc<dyn TerminalProvider>,
+    /// Builds the [`Terminals`] service (and uses it as the provider).
+    /// `None` (the default): no service, the terminal methods return
+    /// [`TerminalError::Unavailable`]. [`Core::start`] passes
+    /// `Some(TerminalsConfig::default())`.
+    pub terminals_config: Option<TerminalsConfig>,
     /// The GitHub service (spec 5). `None` (the default): no service, no
     /// `gh`, and the GitHub methods return the signed-out shape.
     /// [`Core::start`] passes `Some(GitHubConfig::default())`.
@@ -111,6 +121,7 @@ impl Default for CoreOptions {
             wall_clock: Arc::new(SystemTime::now),
             clock: Arc::new(SystemClock),
             terminals: Arc::new(NoTerminals),
+            terminals_config: None,
             github: None,
             trash: Arc::new(|path: &Path| trash::delete(path).map_err(io::Error::other)),
             editor_app_dirs: default_app_dirs(),
@@ -158,6 +169,9 @@ pub(crate) struct Inner {
     activity: ActivityHandle,
     clock: Arc<dyn Clock>,
     terminals: Arc<dyn TerminalProvider>,
+    /// The terminal service, when [`CoreOptions::terminals_config`] is set
+    /// (then also `terminals`).
+    terminal_service: Option<Arc<Terminals>>,
     /// Set right after spawn when [`CoreOptions::github`] is given.
     github: OnceLock<GitHubHandle>,
     trash: TrashFn,
@@ -186,6 +200,7 @@ impl Core {
     ) -> Result<Core, StartError> {
         let options = CoreOptions {
             github: Some(GitHubConfig::default()),
+            terminals_config: Some(TerminalsConfig::default()),
             ..CoreOptions::default()
         };
         Core::start_with(data_dir, sink, selected, options)
@@ -245,10 +260,19 @@ impl Core {
             })
             .collect();
         let wake = broadcast::channel(WAKE_CHANNEL_CAPACITY).0;
+        // Terminal events go straight to the app sink: nothing tees them.
+        let terminal_service = options
+            .terminals_config
+            .clone()
+            .map(|cfg| Terminals::new(cfg, env.clone(), &data_dir, sink.clone()));
+        let terminals: Arc<dyn TerminalProvider> = match &terminal_service {
+            Some(t) => t.clone(),
+            None => options.terminals.clone(),
+        };
         let (activity, tee) = ActivityService::spawn(
             options.clock.clone(),
             sink,
-            options.terminals.clone(),
+            terminals.clone(),
             states
                 .iter()
                 .map(|(info, state)| (info.id, lock(state).clone(), None))
@@ -290,7 +314,8 @@ impl Core {
             wake,
             activity,
             clock: options.clock,
-            terminals: options.terminals,
+            terminals,
+            terminal_service,
             github: OnceLock::new(),
             trash: options.trash,
             editor_app_dirs: options.editor_app_dirs,
@@ -435,13 +460,16 @@ impl Core {
         result
     }
 
-    /// Stops the repo's actor (flushing its activity), then drops it from the
-    /// registry, which deletes `repos/<id>/`, then emits `ReposChanged`.
+    /// Closes the repo's terminals, stops its actor (flushing its activity),
+    /// then drops it from the registry, which deletes `repos/<id>/`, then
+    /// emits `ReposChanged`.
     pub fn remove_repo(&self, id: RepoId) -> Result<(), RegistryError> {
         let mut registry = lock(&self.inner.registry);
         if registry.get(id).is_none() {
             return Err(RegistryError::UnknownId(id));
         }
+        // Non-blocking: the sessions end in the background.
+        self.inner.terminals.close_terminals(id);
         let entry = self.stop_actor(id);
         if let Err(err) = registry.remove_repo(id) {
             // Still registered: bring its actor back.
@@ -741,8 +769,91 @@ impl Core {
         self.inner.terminals.list()
     }
 
+    /// Closes every terminal of the repo without asking (callers confirm).
     pub fn close_terminals(&self, id: RepoId) {
         self.inner.terminals.close_terminals(id);
+    }
+
+    fn terminal_service(&self) -> Result<&Arc<Terminals>, TerminalError> {
+        self.inner
+            .terminal_service
+            .as_ref()
+            .ok_or(TerminalError::Unavailable)
+    }
+
+    /// Starts a shell in the repo's root.
+    pub fn open_terminal(&self, repo_id: RepoId) -> Result<TerminalId, TerminalError> {
+        let service = self.terminal_service()?;
+        let root = lock(&self.inner.registry)
+            .get(repo_id)
+            .map(|info| info.root.clone())
+            .ok_or(TerminalError::UnknownRepo(repo_id))?;
+        service.open(repo_id, &root)
+    }
+
+    pub fn write_terminal(&self, id: TerminalId, bytes: &[u8]) -> Result<(), TerminalError> {
+        self.terminal_service()?.write(id, bytes)
+    }
+
+    pub fn resize_terminal(
+        &self,
+        id: TerminalId,
+        cols: u16,
+        rows: u16,
+    ) -> Result<(), TerminalError> {
+        self.terminal_service()?.resize(id, cols, rows)
+    }
+
+    /// Sends Ctrl-C.
+    pub fn interrupt_terminal(&self, id: TerminalId) -> Result<(), TerminalError> {
+        self.terminal_service()?.interrupt(id)
+    }
+
+    pub fn clear_terminal(&self, id: TerminalId) -> Result<(), TerminalError> {
+        self.terminal_service()?.clear(id)
+    }
+
+    /// Removes the terminal at once; its session ends in the background.
+    pub fn close_terminal(&self, id: TerminalId) -> Result<(), TerminalError> {
+        self.terminal_service()?.close(id)
+    }
+
+    pub fn get_terminal_buffer(&self, id: TerminalId) -> Result<TerminalBuffer, TerminalError> {
+        self.terminal_service()?.buffer(id)
+    }
+
+    pub fn mark_terminal_seen(&self, id: TerminalId) -> Result<(), TerminalError> {
+        self.terminal_service()?.mark_seen(id)
+    }
+
+    /// The terminal the user sees now (selected, window visible, app
+    /// frontmost), or `None`.
+    pub fn set_shown_terminal(&self, id: Option<TerminalId>) -> Result<(), TerminalError> {
+        self.terminal_service()?.set_shown(id);
+        Ok(())
+    }
+
+    /// Makes `sink` the receiver of the terminal's output; frames start at
+    /// the returned offset.
+    pub fn attach_terminal_output(
+        &self,
+        id: TerminalId,
+        sink: Arc<dyn OutputSink>,
+    ) -> Result<u64, TerminalError> {
+        self.terminal_service()?.attach(id, sink)
+    }
+
+    pub fn ack_terminal_output(&self, id: TerminalId, offset: u64) -> Result<(), TerminalError> {
+        self.terminal_service()?.ack(id, offset)
+    }
+
+    /// Terminals with a running foreground process, grouped by repo.
+    pub fn running_processes(&self) -> Vec<RunningProcess> {
+        self.inner
+            .terminal_service
+            .as_ref()
+            .map(|t| t.running_processes())
+            .unwrap_or_default()
     }
 
     /// Gives the repo's waiting scans priority and publishes the selection.
@@ -784,11 +895,16 @@ impl Core {
         self.inner.wake.subscribe()
     }
 
-    /// Stops the wake task, auto-fetch (dropping its running fetches), the
+    /// Closes every terminal (waiting for their sessions to end), stops the
+    /// wake task, auto-fetch (dropping its running fetches), the
     /// GitHub service (dropping its requests) and every actor (each flushes
     /// its activity time). Idempotent. Other calls after it start no actor.
     pub async fn shutdown(&self) {
         self.inner.closed.store(true, Ordering::SeqCst);
+        // Terminals first: their close sequence blocks up to the grace.
+        if let Some(t) = self.inner.terminal_service.clone() {
+            let _ = tokio::task::spawn_blocking(move || t.shutdown()).await;
+        }
         let task = lock(&self.wake_task).take();
         if let Some(task) = task {
             task.abort();

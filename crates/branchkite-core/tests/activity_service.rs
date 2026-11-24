@@ -296,6 +296,19 @@ async fn terminal_flag_keeps_active() {
 }
 
 #[tokio::test]
+async fn expiry_closes_terminals() {
+    let terminals = Arc::new(FakeTerminals::new());
+    let last = t0() - Duration::hours(47);
+    let mut s = service(last, terminals.clone());
+    s.handle.settled().await;
+    assert!(terminals.closed().is_empty());
+
+    s.clock.advance(Duration::minutes(61));
+    assert_eq!(s.next().await.activity, RepoActivity::Inactive);
+    assert_eq!(terminals.closed(), vec![ID]);
+}
+
+#[tokio::test]
 async fn wake_recomputes() {
     let last = t0() - Duration::hours(47);
     let mut s = service(last, Arc::new(NoTerminals));
@@ -532,7 +545,11 @@ fn deactivate_closes_terminals_first() {
     {
         let closed_at = closed_at.clone();
         let sink = sink.clone();
-        terminals.set_on_close(move |_| *closed_at.lock().unwrap() = Some(sink.len()));
+        // The first call (the deactivation itself); the activity service
+        // closes again when the repo turns inactive.
+        terminals.set_on_close(move |_| {
+            closed_at.lock().unwrap().get_or_insert(sink.len());
+        });
     }
     clock.advance(Duration::minutes(1));
     let d = clock.now();
@@ -540,7 +557,7 @@ fn deactivate_closes_terminals_first() {
     let state = core.deactivate_repo(id).unwrap();
     assert_eq!(state.manual_deactivated_at, Some(d));
     assert_eq!(state.manual_activated_at, None);
-    assert_eq!(terminals.closed(), vec![id]);
+    assert_eq!(terminals.closed().first(), Some(&id));
 
     let events = sink.events();
     let changed_idx = events
@@ -556,6 +573,8 @@ fn deactivate_closes_terminals_first() {
     let closed_idx = closed_at.lock().unwrap().expect("close_terminals called");
     assert!(closed_idx <= changed_idx, "{closed_idx} > {changed_idx}");
     wait_activity(&sink, start_len, id, |a| *a == RepoActivity::Inactive);
+    // Active -> Inactive closes once more (idempotent).
+    assert_eq!(terminals.closed(), vec![id, id]);
 
     let start_len = sink.len();
     let state = core.activate_repo(id).unwrap();

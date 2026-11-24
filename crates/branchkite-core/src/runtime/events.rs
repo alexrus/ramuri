@@ -8,7 +8,7 @@ use time::OffsetDateTime;
 
 use crate::github::{GitHubAuth, GitHubHealth, GitHubRepoStatus, OpenPrList};
 use crate::ids::RepoId;
-use crate::providers::ChecksState;
+use crate::providers::{ChecksState, TerminalList};
 use crate::registry::{AddResult, RepoInfo};
 use crate::repo_state::RepoState;
 use crate::runtime::activity::RepoActivityEntry;
@@ -204,6 +204,8 @@ pub enum CoreEvent {
         list: OpenPrList,
     },
     GitHubHealth(GitHubHealth),
+    /// Every terminal, after each change (`rev` grows by one per event).
+    TerminalsChanged(TerminalList),
     Fatal {
         message: String,
     },
@@ -222,6 +224,8 @@ pub trait EventSink: Send + Sync + 'static {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ids::TerminalId;
+    use crate::providers::TerminalInfo;
     use serde_json::json;
 
     #[test]
@@ -301,6 +305,20 @@ mod tests {
                 last_success_at: None,
                 last_error: None,
                 paused_until: None,
+            }),
+            CoreEvent::TerminalsChanged(TerminalList {
+                rev: 4,
+                terminals: vec![TerminalInfo {
+                    id: TerminalId(9),
+                    repo_id: RepoId(2),
+                    shell_name: "zsh".into(),
+                    foreground: None,
+                    running: false,
+                    exit_marker: None,
+                    created_at: OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap(),
+                    dead: Some(3),
+                    cwd: None,
+                }],
             }),
             CoreEvent::Fatal {
                 message: "boom".into(),

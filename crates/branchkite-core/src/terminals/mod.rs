@@ -1,4 +1,4 @@
-//! Terminals (Spec 6): pure building blocks.
+//! Terminals (Spec 6): building blocks and the [`Terminals`] service.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -18,6 +18,7 @@ pub mod osc133;
 pub mod output;
 pub mod pty;
 pub mod ring;
+pub mod service;
 pub mod state;
 
 pub use env::shell_env;
@@ -25,6 +26,7 @@ pub use osc133::{Osc133Parser, ShellMark};
 pub use output::{OutputSink, TerminalOutput};
 pub use pty::{close_session, PtyProcess, ShellExit, SpawnSpec};
 pub use ring::RingBuffer;
+pub use service::Terminals;
 pub use state::{Input, TerminalState};
 
 /// Replayable output of a terminal; `bytes[0]` sits at stream offset `offset`.

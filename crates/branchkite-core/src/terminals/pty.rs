@@ -239,7 +239,7 @@ pub fn close_session(shell_pid: i32, fg_pgid: Option<i32>, grace: Duration) {
 }
 
 /// Every pid whose session id is `sid` (`proc_listallpids` + `getsid`).
-fn session_pids(sid: i32) -> Vec<i32> {
+pub(crate) fn session_pids(sid: i32) -> Vec<i32> {
     all_pids()
         .into_iter()
         .filter(|&pid| pid > 0 && unsafe { libc::getsid(pid) } == sid)

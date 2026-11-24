@@ -1,6 +1,6 @@
-//! Provider interfaces for specs not built yet (spec 2: Specs not built yet):
-//! terminals (Spec 6), with an empty implementation until that spec
-//! replaces it. `ChecksState` is shared with Spec 5's GitHub model.
+//! Provider interfaces (spec 2: Specs not built yet): terminals (Spec 6,
+//! implemented by `terminals::Terminals`; [`NoTerminals`] is the empty
+//! default). `ChecksState` is shared with Spec 5's GitHub model.
 
 use std::path::PathBuf;
 
@@ -88,7 +88,8 @@ pub trait TerminalProvider: Send + Sync + 'static {
     fn on_running_changed(&self, f: Box<dyn Fn(RepoId) + Send + Sync>);
 }
 
-/// No terminals until Spec 6.
+/// No terminals: the default provider (for tests); the core has no
+/// terminals unless `CoreOptions.terminals_config` is set.
 pub struct NoTerminals;
 
 impl TerminalProvider for NoTerminals {
