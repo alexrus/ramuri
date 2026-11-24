@@ -1,8 +1,12 @@
-import { closeTerminal, openTerminal } from "../ipc";
+import { closeTerminal, hideMainWindow, openTerminal } from "../ipc";
 import type { RepoActivity } from "../generated/RepoActivity";
 import type { RepoId } from "../generated/RepoId";
+import type { RepoInfo } from "../generated/RepoInfo";
+import type { RunningProcess } from "../generated/RunningProcess";
 import type { TerminalInfo } from "../generated/TerminalInfo";
-import { select } from "../stores/selection.svelte";
+import { activity } from "../stores/activity.svelte";
+import { select, selection } from "../stores/selection.svelte";
+import { terminalById } from "../stores/terminals.svelte";
 import type { Selection } from "../stores/selection-logic";
 import { closeRequest } from "./closeRequest.svelte";
 
@@ -25,4 +29,41 @@ export async function openTerminalFor(repoId: RepoId): Promise<void> {
 export function requestCloseTerminal(t: TerminalInfo): void {
   if (t.running && t.dead === null) closeRequest.open(t);
   else void closeTerminal(t.id).catch((e) => console.error("close_terminal failed", e));
+}
+
+/** File → New Terminal (⌘T): a terminal in the selected repo, when there is one. */
+export function onMenuNewTerminal(): void {
+  const sel = selection.value;
+  const target = newTerminalTarget(sel, sel.kind === "none" ? undefined : activity.get(sel.repoId));
+  if (target === null) return;
+  void openTerminalFor(target).catch((e) => console.error("open_terminal failed", e));
+}
+
+/** File → Close (⌘W): closes the selected terminal (asking when it runs), otherwise hides the window. */
+export function onMenuClose(): void {
+  const sel = selection.value;
+  const t = sel.kind === "terminal" ? terminalById(sel.terminalId) : undefined;
+  if (t) requestCloseTerminal(t);
+  else void hideMainWindow().catch((e) => console.error("hide_main_window failed", e));
+}
+
+export interface QuitGroup {
+  repoId: RepoId;
+  name: string;
+  labels: string[];
+}
+
+/** The quit dialog's groups: one per repo, in the order the processes arrive (the core groups them by repo). */
+export function quitGroups(processes: RunningProcess[], repos: RepoInfo[]): QuitGroup[] {
+  const groups: QuitGroup[] = [];
+  for (const p of processes) {
+    let g = groups.find((x) => x.repoId === p.repoId);
+    if (!g) {
+      const name = repos.find((r) => r.id === p.repoId)?.name ?? `Repo ${p.repoId}`;
+      g = { repoId: p.repoId, name, labels: [] };
+      groups.push(g);
+    }
+    g.labels.push(p.label);
+  }
+  return groups;
 }

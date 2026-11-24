@@ -3,6 +3,7 @@
 
 pub mod commands;
 pub mod menu;
+pub mod quit;
 pub mod sink;
 pub mod terminals;
 pub mod windows;
@@ -36,6 +37,9 @@ pub struct AppState {
     ready: watch::Receiver<Option<Ready>>,
     /// Set by the first [`AppState::shutdown_blocking`]; exit events can repeat.
     shut_down: AtomicBool,
+    /// Set once a quit was confirmed (or needed no confirmation), so a later
+    /// `applicationShouldTerminate:` quits without asking again.
+    pub quit_confirmed: AtomicBool,
 }
 
 impl AppState {
@@ -43,6 +47,7 @@ impl AppState {
         AppState {
             ready,
             shut_down: AtomicBool::new(false),
+            quit_confirmed: AtomicBool::new(false),
         }
     }
 
@@ -60,6 +65,15 @@ impl AppState {
                 core.shutdown().await;
             }
         });
+    }
+
+    /// The core when it already started; `None` while starting or fatal.
+    /// Never waits (used on the main thread by the quit flow).
+    pub fn core_if_ready(&self) -> Option<Arc<Core>> {
+        match self.ready.borrow().as_ref() {
+            Some(Ready::Core(core)) => Some(Arc::clone(core)),
+            _ => None,
+        }
     }
 
     /// Waits until the core started (or failed to).
@@ -173,6 +187,8 @@ pub fn invoke_handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync 
         commands::ack_terminal_output,
         commands::running_processes,
         commands::open_terminal_link,
+        commands::confirm_quit,
+        commands::hide_main_window,
         commands::get_github_auth,
         commands::get_github_statuses,
         commands::get_github_health,

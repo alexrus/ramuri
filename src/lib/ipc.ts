@@ -147,6 +147,8 @@ export const attachTerminalOutput = (terminalId: TerminalId, channel: Channel<Ar
 export const ackTerminalOutput = (terminalId: TerminalId, offset: number) =>
   invoke<void>("ack_terminal_output", { terminalId, offset });
 export const runningProcesses = () => invoke<RunningProcess[]>("running_processes");
+export const confirmQuit = () => invoke<void>("confirm_quit");
+export const hideMainWindow = () => invoke<void>("hide_main_window");
 export const openTerminalLink = (url: string) => invoke<void>("open_terminal_link", { url });
 export const getGithubAuth = () => invoke<GitHubAuth>("get_github_auth");
 export const getGithubStatuses = () =>

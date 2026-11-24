@@ -890,3 +890,16 @@ pub fn open_terminal_link<R: Runtime>(app: AppHandle<R>, url: String) -> Result<
         .open_url(url, None::<&str>)
         .map_err(|err| err.to_string())
 }
+
+/// The user confirmed "Quit BranchKite?": quits; the exit path closes every
+/// terminal through `Core::shutdown`.
+#[tauri::command]
+pub fn confirm_quit<R: Runtime>(app: AppHandle<R>) {
+    crate::quit::confirm_quit(&app);
+}
+
+/// Hides the main window (File → Close with no terminal selected).
+#[tauri::command]
+pub fn hide_main_window<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
+    crate::windows::hide_main(&app).map_err(|err| err.to_string())
+}

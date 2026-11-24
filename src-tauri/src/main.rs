@@ -1,7 +1,7 @@
 // Prevents an extra console window on Windows in release; harmless on macOS.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use branchkite_app::{menu, windows};
+use branchkite_app::{menu, quit, windows};
 use tauri::Manager;
 
 fn main() {
@@ -16,6 +16,8 @@ fn main() {
             // `~/Library/Application Support/BranchKite/` (spec), not the bundle-id dir.
             let data_dir = app.path().data_dir()?.join("BranchKite");
             branchkite_app::setup_core(app.handle(), data_dir);
+            // Dock → Quit confirms like ⌘Q (no-op outside macOS).
+            quit::install_should_terminate(app.handle().clone());
             Ok(())
         })
         .build(tauri::generate_context!())

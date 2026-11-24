@@ -73,6 +73,21 @@ pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
+/// Hides the main window (File → Close on a branch or repo, like its close button).
+pub fn hide_main<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
+    match app.get_webview_window(MAIN) {
+        Some(window) => window.hide(),
+        None => Ok(()),
+    }
+}
+
+/// True when the Settings window exists and has keyboard focus.
+pub fn settings_focused<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.get_webview_window(SETTINGS)
+        .and_then(|window| window.is_focused().ok())
+        .unwrap_or(false)
+}
+
 /// Window events: closing `main` only hides it (the app keeps running until
 /// Quit); dropping paths on `main` adds them as repos. Settings closes for real.
 pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
@@ -110,10 +125,11 @@ fn add_dropped<R: Runtime>(app: AppHandle<R>, paths: Vec<PathBuf>) {
 /// App run events: the Dock icon reopens `main`; any exit path shuts the
 /// core down first, once.
 ///
-/// On macOS, Quit (⌘Q, app menu, Dock menu) goes through
-/// `applicationWillTerminate` and arrives only as [`RunEvent::Exit`];
-/// [`RunEvent::ExitRequested`] covers `AppHandle::exit` and the last window
-/// closing. Both run on the event-loop thread, outside any async task, so
+/// On macOS, ⌘Q / app menu Quit are the custom `quit` item and Dock → Quit
+/// passes `applicationShouldTerminate:` (both in [`crate::quit`]); a quit
+/// that goes through then arrives as [`RunEvent::ExitRequested`]
+/// (`AppHandle::exit`, the last window closing) or as [`RunEvent::Exit`]
+/// (`applicationWillTerminate`). Both run on the event-loop thread, outside any async task, so
 /// blocking there is allowed.
 pub fn on_run_event<R: Runtime>(app: &AppHandle<R>, event: &RunEvent) {
     match event {

@@ -6,6 +6,9 @@
   import StashChangesDialog from "./lib/remote/StashChangesDialog.svelte";
   import { remoteOps } from "./lib/remote/remoteOps.svelte";
   import CloseTerminalDialog from "./lib/terminals/CloseTerminalDialog.svelte";
+  import QuitDialog from "./lib/terminals/QuitDialog.svelte";
+  import { onMenuClose, onMenuNewTerminal } from "./lib/terminals/actions";
+  import { quitRequest } from "./lib/terminals/quitRequest.svelte";
   import TerminalPanel from "./lib/terminals/TerminalPanel.svelte";
   import { disposeTerminalPool, initTerminalPool, realXterm } from "./lib/terminals/xtermPool";
   import Sidebar from "./lib/sidebar/Sidebar.svelte";
@@ -44,6 +47,12 @@
     let destroyed = false;
     void (async () => {
       await on("fatal-error", (e) => (fatal = e.message));
+      // Before the core is ready the backend quits at once, so these never wait on init.
+      await Promise.all([
+        on("quit-requested", (e) => quitRequest.open(e.processes)),
+        on("menu-new-terminal", () => onMenuNewTerminal()),
+        on("menu-close", () => onMenuClose()),
+      ]);
       fatal = (await getFatal()) ?? fatal;
       if (fatal) return;
       await initSettings();
@@ -78,6 +87,7 @@
   </TwoPane>
   <div bind:this={terminalPoolEl}></div>
   <CloseTerminalDialog />
+  <QuitDialog />
   {#if remoteOps.stashDialog}
     <StashChangesDialog
       op={remoteOps.stashDialog.op}
