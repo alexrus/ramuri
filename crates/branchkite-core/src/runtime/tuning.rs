@@ -33,7 +33,7 @@ pub const TERMINAL_FLUSH_INTERVAL: Duration = Duration::from_millis(16);
 pub const TERMINAL_FLUSH_BYTES: usize = 64 * 1024;
 /// Terminals: period of the foreground process poll.
 pub const TERMINAL_POLL_INTERVAL: Duration = Duration::from_secs(1);
-/// Terminals: SIGKILL follows SIGHUP/SIGTERM after this grace period on close.
+/// Terminals: on close, SIGKILL follows SIGHUP after this grace period.
 pub const TERMINAL_CLOSE_GRACE: Duration = Duration::from_secs(3);
 /// Terminals: initial size (columns, rows).
 pub const TERMINAL_DEFAULT_SIZE: (u16, u16) = (80, 24);

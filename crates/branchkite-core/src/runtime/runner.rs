@@ -429,6 +429,10 @@ async fn run_job(
     let _ = reply.send(result);
 }
 
+/// Git environment the runner sets on every git it starts (never on the app
+/// process); terminals drop these pairs from the shell's environment.
+pub const APP_GIT_ENV: &[(&str, &str)] = &[("GIT_TERMINAL_PROMPT", "0"), ("LC_MESSAGES", "C")];
+
 async fn execute(
     ctx: &JobCtx,
     id: JobId,
@@ -441,8 +445,7 @@ async fn execute(
     cmd.args(&args)
         .current_dir(&ctx.root)
         .env("PATH", &ctx.env.path)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("LC_MESSAGES", "C")
+        .envs(APP_GIT_ENV.iter().copied())
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_INDEX_FILE")

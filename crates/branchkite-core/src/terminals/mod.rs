@@ -11,10 +11,14 @@ use crate::runtime::tuning::{
     TERMINAL_RING_CAPACITY,
 };
 
+pub mod env;
 pub mod osc133;
+pub mod pty;
 pub mod ring;
 
+pub use env::shell_env;
 pub use osc133::{Osc133Parser, ShellMark};
+pub use pty::{close_session, PtyProcess, ShellExit, SpawnSpec};
 pub use ring::RingBuffer;
 
 /// Replayable output of a terminal; `bytes[0]` sits at stream offset `offset`.
