@@ -85,3 +85,5 @@ Plans, specs, mocks and the implementation handoff live in `docs/superpowers/` (
 
 ## Bugs
 - pin repos
+- cand faci drag & drop la un repo, trebuie sa poti selecta pozitia
+- trebuie sa avem stage/unstage group
