@@ -5,6 +5,7 @@ import { narrowSelection } from "./selection-logic";
 const handlers = new Map<string, (e: { payload: unknown }) => void>();
 let resolveList: (v: RepoInfo[]) => void = () => {};
 const calls: [string, unknown][] = [];
+let terminalList: unknown = { rev: 0, terminals: [] };
 
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(async (name: string, h: (e: { payload: unknown }) => void) => {
@@ -16,7 +17,7 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn((cmd: string, args?: unknown) => {
     calls.push([cmd, args]);
     if (cmd === "list_repos") return new Promise((r) => (resolveList = r));
-    if (cmd === "list_terminals") return Promise.resolve({ rev: 0, terminals: [] });
+    if (cmd === "list_terminals") return Promise.resolve(terminalList);
     return Promise.resolve(null);
   }),
 }));
@@ -76,6 +77,34 @@ describe("selection store", () => {
     handlers.get("terminals-changed")!({ payload: { rev: 3, terminals: [term("6")] } });
     expect(selection.value).toEqual({ kind: "repo", repoId: 1 });
     expect(calls.some(([c]) => c === "set_selection")).toBe(true);
+  });
+
+  it("terminal_selection_restored_when_terminals_load_first", async () => {
+    // ⌘R with a terminal selected: App loads terminals before the selection so the id resolves.
+    vi.resetModules();
+    terminalList = {
+      rev: 1,
+      terminals: [
+        {
+          id: "7", repoId: 1, shellName: "zsh", foreground: null, running: false,
+          exitMarker: null, createdAt: "1", dead: null, cwd: null,
+        },
+      ],
+    };
+    try {
+      const { initTerminals } = await import("./terminals.svelte");
+      const { selection, initSelection } = await import("./selection.svelte");
+      await initTerminals();
+      const last = { kind: "terminal", repoId: 1, terminalId: "7" };
+      const init = initSelection(last);
+      await vi.waitFor(() => expect(calls.some(([c]) => c === "list_repos")).toBe(true));
+      resolveList([repo(1)]);
+      await init;
+      expect(selection.value).toEqual(last);
+      expect(calls.some(([c]) => c === "set_selection")).toBe(false);
+    } finally {
+      terminalList = { rev: 0, terminals: [] };
+    }
   });
 
   it("select_unknown_repo_kept_until_repos_changed", async () => {

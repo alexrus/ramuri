@@ -57,17 +57,13 @@
       if (fatal) return;
       await initSettings();
       await initSnapshots();
+      // Terminals load before the selection: a restored terminal selection (⌘R) needs the list,
+      // or it falls back to the repo. The pool starts as soon as the list is known.
+      await initTerminals();
+      if (!destroyed) initTerminalPool(realXterm, terminalPoolEl);
       // Activity loads alongside the repo list: sections must not render with unknown activity.
       await Promise.all([initSelection(settings.value?.ui.lastSelection ?? null), initActivity()]);
-      await Promise.all([
-        initRepoStates(),
-        initJobs(),
-        // The pool starts as soon as the terminal list is known, not after the slowest init.
-        initTerminals().then(() => {
-          if (!destroyed) initTerminalPool(realXterm, terminalPoolEl);
-        }),
-        initGitHub(),
-      ]);
+      await Promise.all([initRepoStates(), initJobs(), initGitHub()]);
     })();
     return () => {
       destroyed = true;

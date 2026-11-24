@@ -53,7 +53,8 @@ export async function select(sel: Selection): Promise<void> {
 }
 
 /**
- * Call after `initSnapshots`. `lastSelection` is `settings.ui.lastSelection`;
+ * Call after `initSnapshots` and `initTerminals` (a restored terminal selection
+ * needs the terminal list, or it falls back to the repo). `lastSelection` is `settings.ui.lastSelection`;
  * it is resolved once repos and snapshots are loaded.
  */
 export async function initSelection(lastSelection: unknown): Promise<void> {

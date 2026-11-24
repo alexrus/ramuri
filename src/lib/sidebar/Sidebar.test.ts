@@ -134,6 +134,16 @@ describe("Sidebar", () => {
     expect(deactivateRepo).toHaveBeenCalledWith(2);
   });
 
+  it("deactivate_dialog_clips_long_labels", async () => {
+    const long = "x".repeat(50);
+    h.running[2] = [{ id: "t", foreground: { pid: 9, label: long } }];
+    render(Sidebar);
+    await fireEvent.click(screen.getByRole("button", { name: "Deactivate beta" }));
+    const code = screen.getByRole("dialog").querySelector("code")!;
+    expect(code.textContent).toBe("x".repeat(40) + "…");
+    expect(code.getAttribute("title")).toBe(long);
+  });
+
   it("drag_reorders_within_section", async () => {
     h.inactive = new Set([4]);
     render(Sidebar);

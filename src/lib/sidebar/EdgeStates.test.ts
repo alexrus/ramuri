@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
   state: undefined as any,
   handlers: {} as Record<string, (p: any) => void>,
   drag: null as ((e: { payload: any }) => void) | null,
+  running: {} as Record<number, { id: string; shellName: string; foreground: { pid: number; label: string } | null }[]>,
 }));
 const select = vi.fn(async (_s: unknown) => {});
 const rescanRepo = vi.fn(async (_id: number) => {});
@@ -39,7 +40,10 @@ vi.mock("../stores/repoStates.svelte", () => ({
 }));
 vi.mock("../stores/github.svelte", () => ({ branchGitHub: () => null }));
 vi.mock("../stores/jobs.svelte", () => ({ jobs: { busy: () => false } }));
-vi.mock("../stores/terminals.svelte", () => ({ terminalsFor: () => [], runningTerminals: () => [] }));
+vi.mock("../stores/terminals.svelte", () => ({
+  terminalsFor: () => [],
+  runningTerminals: (id: number) => h.running[id] ?? [],
+}));
 const openTerminal = vi.fn(async (_id: number) => "5");
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: async () => "/new/place" }));
 vi.mock("@tauri-apps/api/webview", () => ({
@@ -77,6 +81,7 @@ beforeEach(() => {
   h.snap = null;
   h.handlers = {};
   h.drag = null;
+  h.running = {};
   vi.clearAllMocks();
 });
 afterEach(() => cleanup());
@@ -206,6 +211,29 @@ describe("edge states", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Remove" }));
     expect(removeRepo).not.toHaveBeenCalled();
     expect(screen.getByText(/Files on disk are untouched/)).toBeTruthy();
+    await fireEvent.click(screen.getAllByRole("button", { name: "Remove" }).at(-1)!);
+    expect(removeRepo).toHaveBeenCalledWith(1);
+  });
+
+  it("folder_missing_remove_lists_running_processes", async () => {
+    const long = "npm run dev -- --port 5173 --host 0.0.0.0 --open --strictPort";
+    h.repos = [repo(1, "alpha")];
+    h.snap = { status: { kind: "error", errorKind: "folderMissing", message: "" }, data: null };
+    h.running[1] = [
+      { id: "a", shellName: "zsh", foreground: { pid: 9, label: long } },
+      { id: "b", shellName: "zsh", foreground: null },
+    ];
+    render(Sidebar);
+    await fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    const dialog = screen.getByRole("dialog");
+    const clipped = Array.from(long).slice(0, 40).join("") + "…";
+    const code = Array.from(dialog.querySelectorAll("code")).map((c) => [c.textContent, c.getAttribute("title")]);
+    expect(code).toEqual([
+      [clipped, long],
+      ["zsh", "zsh"],
+    ]);
+    expect(dialog.textContent).toMatch(/is running and will be stopped/);
+    expect(removeRepo).not.toHaveBeenCalled();
     await fireEvent.click(screen.getAllByRole("button", { name: "Remove" }).at(-1)!);
     expect(removeRepo).toHaveBeenCalledWith(1);
   });

@@ -102,15 +102,23 @@ impl AppState {
 /// The selected repo of the persisted `ui.lastSelection` (its `repoId`) gets
 /// the first scan.
 pub fn setup_core<R: Runtime>(app: &AppHandle<R>, data_dir: PathBuf) {
-    setup_core_with(app, data_dir, Some(GitHubConfig::default()));
+    setup_core_with(
+        app,
+        data_dir,
+        Some(GitHubConfig::default()),
+        Some(TerminalsConfig::default()),
+    );
 }
 
-/// [`setup_core`] with an injectable GitHub service config. `None` starts no
-/// service (no `gh`, no network): what the Tauri integration tests use.
+/// [`setup_core`] with injectable service configs. `github: None` starts no
+/// GitHub service (no `gh`, no network): what the Tauri integration tests use.
+/// `terminals: None` starts no terminal service; the integration tests pass a
+/// config with a fixed shell and a temp `HOME`, so no user dotfiles are read.
 pub fn setup_core_with<R: Runtime>(
     app: &AppHandle<R>,
     data_dir: PathBuf,
     github: Option<GitHubConfig>,
+    terminals: Option<TerminalsConfig>,
 ) {
     let (tx, rx) = watch::channel(None);
     app.manage(AppState::new(rx));
@@ -121,7 +129,7 @@ pub fn setup_core_with<R: Runtime>(
         let selected = last_selected_repo(&data_dir);
         let options = CoreOptions {
             github,
-            terminals_config: Some(TerminalsConfig::default()),
+            terminals_config: terminals,
             ..CoreOptions::default()
         };
         let ready = match Core::start_with(data_dir, sink, selected, options) {

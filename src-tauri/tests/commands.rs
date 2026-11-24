@@ -5,6 +5,7 @@ use std::process::Command;
 use std::sync::mpsc;
 use std::time::Duration;
 
+use branchkite_core::TerminalsConfig;
 use serde_json::{json, Value};
 use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets, INVOKE_KEY};
 use tauri::{App, Listener, WebviewWindow, WebviewWindowBuilder};
@@ -15,6 +16,8 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 
 /// A mock app with the BranchKite commands and Core started on `data_dir`,
 /// without the GitHub service: no test runs the real `gh` or reaches GitHub.
+/// Terminals run `/bin/sh` without shell integration and with `HOME` set to
+/// `data_dir/home`, so the user's shell and dotfiles are never used.
 fn app(
     data_dir: &Path,
 ) -> (
@@ -25,7 +28,15 @@ fn app(
         .invoke_handler(branchkite_app::invoke_handler())
         .build(mock_context(noop_assets()))
         .expect("failed to build mock app");
-    branchkite_app::setup_core_with(app.handle(), data_dir.to_path_buf(), None);
+    let home = data_dir.join("home");
+    std::fs::create_dir_all(&home).expect("temp home");
+    let terminals = TerminalsConfig {
+        shell: Some("/bin/sh".into()),
+        integration: false,
+        home: Some(home),
+        ..TerminalsConfig::default()
+    };
+    branchkite_app::setup_core_with(app.handle(), data_dir.to_path_buf(), None, Some(terminals));
     let webview = WebviewWindowBuilder::new(&app, "main", Default::default())
         .build()
         .expect("failed to build mock window");
@@ -466,16 +477,16 @@ fn open_list_close_roundtrip() {
     let repo_id = added["added"][0]["id"].clone();
 
     let terminal_id = invoke(&webview, "open_terminal", json!({ "repoId": repo_id }));
-    assert!(terminal_id.is_string(), "{terminal_id}");
-    let list = invoke(&webview, "list_terminals", json!({}));
-    assert_eq!(list["terminals"].as_array().unwrap().len(), 1, "{list}");
-
+    let opened = invoke(&webview, "list_terminals", json!({}));
+    // Close before asserting: a failed assertion must not leave the shell running.
     invoke(
         &webview,
         "close_terminal",
         json!({ "terminalId": terminal_id }),
     );
     let list = invoke(&webview, "list_terminals", json!({}));
+    assert!(terminal_id.is_string(), "{terminal_id}");
+    assert_eq!(opened["terminals"].as_array().unwrap().len(), 1, "{opened}");
     assert_eq!(list["terminals"].as_array().unwrap().len(), 0, "{list}");
 
     let mut events = vec![rx.recv_timeout(TIMEOUT).expect("terminals-changed")];
@@ -499,17 +510,19 @@ fn get_buffer_after_write() {
     invoke(
         &webview,
         "write_terminal",
-        json!({ "terminalId": terminal_id, "data": "echo hi\n" }),
+        // The echoed command line does not contain `42`; only the shell's output does.
+        json!({ "terminalId": terminal_id, "data": "echo $((40+2))\n" }),
     );
     let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    let mut header_ok = true;
     let found = loop {
         let raw = invoke_raw(
             &webview,
             "get_terminal_buffer",
             json!({ "terminalId": terminal_id }),
         );
-        assert!(raw.len() >= 8, "header present");
-        if String::from_utf8_lossy(&raw[8..]).contains("hi") {
+        header_ok &= raw.len() >= 8;
+        if raw.len() >= 8 && String::from_utf8_lossy(&raw[8..]).contains("42") {
             break true;
         }
         if std::time::Instant::now() > deadline {
@@ -522,7 +535,8 @@ fn get_buffer_after_write() {
         "close_terminal",
         json!({ "terminalId": terminal_id }),
     );
-    assert!(found, "buffer contains hi");
+    assert!(header_ok, "header present");
+    assert!(found, "buffer contains 42");
 }
 
 #[test]

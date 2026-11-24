@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { clip } from "../terminals/rowView";
+
   let {
     repoName,
     processes,
@@ -16,7 +18,7 @@
   <div class="dialog" role="dialog" aria-modal="true" aria-label="Deactivate {repoName}">
     <h3>Deactivate {repoName}?</h3>
     {#each processes as p}
-      <p><code>{p}</code> is running and will be stopped.</p>
+      <p><code title={p}>{clip(p)}</code> is running and will be stopped.</p>
     {/each}
     <div class="actions">
       <button class="btn" onclick={onCancel}>Cancel</button>

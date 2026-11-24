@@ -341,8 +341,9 @@ impl Terminals {
 
     /// [`Self::close`] for every terminal of `repo` with nothing in front
     /// right now (undebounced: the last poll saw the shell itself, or the
-    /// shell is dead). A command started just before (not `running` yet)
-    /// keeps its terminal.
+    /// shell is dead). A command seen in front by at least one poll (not
+    /// `running` yet) keeps its terminal; a command started after the last
+    /// poll is still closed.
     pub fn close_idle_terminals(&self, repo: RepoId) {
         self.mutate(|s, change| {
             let ids: Vec<TerminalId> = s
