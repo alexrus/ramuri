@@ -26,6 +26,10 @@ const ipc = vi.hoisted(() => ({
   openGithubUrl: vi.fn(),
   createPrUrl: vi.fn(),
 }));
+const actions = vi.hoisted(() => ({
+  openTerminalFor: vi.fn(async (_id: number) => {}),
+  requestCloseTerminal: vi.fn(),
+}));
 const onDeactivate = vi.fn();
 const select = vi.fn(async (_s: unknown) => {});
 const patchRepoState = vi.fn(async (_id: number, _p: unknown) => {});
@@ -48,6 +52,7 @@ vi.mock("../stores/repoStates.svelte", () => ({
 vi.mock("../stores/terminals.svelte", () => ({
   terminalsFor: () => h.terminals,
 }));
+vi.mock("../terminals/actions", () => actions);
 vi.mock("../stores/jobs.svelte", () => ({ jobs: { busy: () => false } }));
 vi.mock("../ipc", () => ipc);
 vi.mock("../stores/github.svelte", () => ({
@@ -106,6 +111,28 @@ describe("RepoCard", () => {
     expect(screen.queryByText("zsh")).toBeNull();
     expect(screen.queryByText(/In progress/)).toBeNull();
     expect(screen.queryByText("feature/a")).toBeNull();
+  });
+
+  it("menu_shows_terminals_after_spec_6", async () => {
+    const t = { id: "t1", repoId: 7, shellName: "zsh", foreground: null, running: false, exitMarker: null, createdAt: "1", dead: null, cwd: null };
+    h.terminals = [t];
+    render(RepoCard, { repo, onDeactivate });
+    await fireEvent.click(screen.getByRole("button", { name: "New terminal" }));
+    expect(actions.openTerminalFor).toHaveBeenCalledWith(7);
+    expect(screen.getByText("zsh")).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Close terminal" }));
+    expect(actions.requestCloseTerminal).toHaveBeenCalledWith(t);
+  });
+
+  it("running_row_has_running_class_and_title", () => {
+    h.terminals = [
+      { id: "t1", repoId: 7, shellName: "zsh", foreground: { pid: 1, label: "x".repeat(60) }, running: true, exitMarker: null, createdAt: "1", dead: null, cwd: null },
+    ];
+    const { container } = render(RepoCard, { repo, onDeactivate });
+    const row = container.querySelector(".row.term")!;
+    expect(row.classList.contains("running")).toBe(true);
+    expect(row.getAttribute("title")).toBe("x".repeat(60));
+    expect(row.textContent).toContain("x".repeat(40) + "…");
   });
 
   it("exit_marker_row_red", () => {

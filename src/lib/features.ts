@@ -2,6 +2,6 @@
 export const features = {
   remote: true,
   github: true,
-  terminals: false,
+  terminals: true,
   allBranchesModal: false,
 };

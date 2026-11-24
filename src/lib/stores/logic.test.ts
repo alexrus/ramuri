@@ -34,28 +34,33 @@ describe("applySnapshot", () => {
 describe("resolveSelection", () => {
   it("terminal_falls_back_to_repo", () => {
     const snaps = new Map([[1, snap(1, 1, ["main"])]]);
-    expect(resolveSelection({ kind: "terminal", repoId: 1, terminalId: "t" }, [repo(1)], snaps)).toEqual({
+    expect(resolveSelection({ kind: "terminal", repoId: 1, terminalId: "t" }, [repo(1)], snaps, () => false)).toEqual({
       kind: "repo",
       repoId: 1,
     });
   });
+  it("terminal_kept_while_open", () => {
+    const snaps = new Map([[1, snap(1, 1, ["main"])]]);
+    const sel = { kind: "terminal", repoId: 1, terminalId: "t" } as const;
+    expect(resolveSelection(sel, [repo(1)], snaps, (id) => id === "t")).toEqual(sel);
+  });
   it("removed_repo_falls_back_to_none", () => {
-    expect(resolveSelection({ kind: "repo", repoId: 2 }, [repo(1)], new Map())).toEqual({ kind: "none" });
-    expect(resolveSelection({ kind: "allBranches", repoId: 2 }, [repo(1)], new Map())).toEqual({ kind: "none" });
+    expect(resolveSelection({ kind: "repo", repoId: 2 }, [repo(1)], new Map(), () => false)).toEqual({ kind: "none" });
+    expect(resolveSelection({ kind: "allBranches", repoId: 2 }, [repo(1)], new Map(), () => false)).toEqual({ kind: "none" });
   });
   it("missing_branch_falls_back_to_repo", () => {
     const snaps = new Map([[1, snap(1, 1, ["main"])]]);
-    expect(resolveSelection({ kind: "branch", repoId: 1, name: "gone" }, [repo(1)], snaps)).toEqual({
+    expect(resolveSelection({ kind: "branch", repoId: 1, name: "gone" }, [repo(1)], snaps, () => false)).toEqual({
       kind: "repo",
       repoId: 1,
     });
   });
   it("branch_kept_while_no_data", () => {
     const sel = { kind: "branch", repoId: 1, name: "x" } as const;
-    expect(resolveSelection(sel, [repo(1)], new Map([[1, snap(1, 1, null)]]))).toEqual(sel);
-    expect(resolveSelection(sel, [repo(1)], new Map())).toEqual(sel);
+    expect(resolveSelection(sel, [repo(1)], new Map([[1, snap(1, 1, null)]]), () => false)).toEqual(sel);
+    expect(resolveSelection(sel, [repo(1)], new Map(), () => false)).toEqual(sel);
     const ok = new Map([[1, snap(1, 1, ["x"])]]);
-    expect(resolveSelection(sel, [repo(1)], ok)).toEqual(sel);
+    expect(resolveSelection(sel, [repo(1)], ok, () => false)).toEqual(sel);
   });
 });
 

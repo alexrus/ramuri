@@ -6,6 +6,7 @@
   import { select, selection } from "../stores/selection.svelte";
   import { selectionRepoId } from "../stores/selection-logic";
   import { snapshots } from "../stores/snapshots.svelte";
+  import { openTerminalFor, requestCloseTerminal } from "../terminals/actions";
   import { jobs } from "../stores/jobs.svelte";
   import { terminalsFor } from "../stores/terminals.svelte";
   import { allBranchesCount, inProgressRows } from "./inProgress";
@@ -156,6 +157,7 @@
     selected={isSel}
     onToggleCollapsed={() => void patchRepoState(repo.id, { cardCollapsed: !rs.cardCollapsed })}
     onSelect={() => void select({ kind: "repo", repoId: repo.id })}
+    onNewTerminal={() => void openTerminalFor(repo.id).catch((e) => console.error("open_terminal failed", e))}
     {onDeactivate}
   />
   {#if showStates && status && (!rs.cardCollapsed || status.kind === "error")}
@@ -231,6 +233,7 @@
           terminal={t}
           selected={selectedTerminal === t.id}
           onSelect={() => void select({ kind: "terminal", repoId: repo.id, terminalId: t.id })}
+          onClose={() => requestCloseTerminal(t)}
         />
       {/each}
       {#if progress && progress.total > 0}

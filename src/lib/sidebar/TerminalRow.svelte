@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { TerminalInfo } from "../generated/TerminalInfo";
+  import { terminalRowView } from "../terminals/rowView";
 
   let {
     terminal,
@@ -10,30 +11,25 @@
     terminal: TerminalInfo;
     selected?: boolean;
     onSelect: () => void;
-    /** Wired by Spec 6 (per-terminal close); the button is hidden until then. */
+    /** Per-terminal close; the button is hidden without it. */
     onClose?: () => void;
   } = $props();
 
-  const exited = $derived(terminal.exitMarker !== null);
-  const label = $derived(
-    exited
-      ? `${terminal.exitMarker!.label} · exited ${terminal.exitMarker!.code}`
-      : (terminal.foreground?.label ?? terminal.shellName),
-  );
+  const view = $derived(terminalRowView(terminal));
 </script>
 
 <div
   class="row term"
   class:selected
-  class:running={terminal.running}
+  class:running={view.tone === "running"}
   role="button"
   tabindex="0"
-  title={label}
+  title={view.title}
   onclick={onSelect}
   onkeydown={(e) => (e.key === "Enter" || e.key === " ") && onSelect()}
 >
   <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m4 17 6-6-6-6" /><path d="M12 19h8" /></svg>
-  <span class="lbl" class:exited>{label}</span>
+  <span class="lbl" class:exited={view.tone === "exited"}>{view.text}</span>
   {#if onClose}
   <button
     class="t-close"

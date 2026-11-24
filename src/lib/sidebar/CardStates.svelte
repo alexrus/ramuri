@@ -2,6 +2,7 @@
   import type { RepoInfo } from "../generated/RepoInfo";
   import type { SnapshotStatus } from "../generated/SnapshotStatus";
   import { features } from "../features";
+  import { openTerminalFor } from "../terminals/actions";
   import { locateRepo, removeRepo, rescanRepo } from "../ipc";
   import { open } from "@tauri-apps/plugin-dialog";
 
@@ -66,7 +67,7 @@
       {#if failure}<span class="fail">{failure}</span>{/if}
       <span class="btns">
         <button class="btn sm" data-no-drag onclick={() => void retry()}>Retry</button>
-        {#if features.terminals}<button class="btn sm" data-no-drag>Open terminal</button>{/if}
+        {#if features.terminals}<button class="btn sm" data-no-drag onclick={() => void openTerminalFor(repo.id).catch((e) => (failure = msg(e)))}>Open terminal</button>{/if}
       </span>
     </span>
   </div>

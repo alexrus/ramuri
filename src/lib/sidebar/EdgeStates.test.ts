@@ -40,6 +40,7 @@ vi.mock("../stores/repoStates.svelte", () => ({
 vi.mock("../stores/github.svelte", () => ({ branchGitHub: () => null }));
 vi.mock("../stores/jobs.svelte", () => ({ jobs: { busy: () => false } }));
 vi.mock("../stores/terminals.svelte", () => ({ terminalsFor: () => [], runningTerminals: () => [] }));
+const openTerminal = vi.fn(async (_id: number) => "5");
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: async () => "/new/place" }));
 vi.mock("@tauri-apps/api/webview", () => ({
   getCurrentWebview: () => ({
@@ -60,6 +61,7 @@ vi.mock("../ipc", () => ({
   removeRepo: (id: number) => removeRepo(id),
   locateRepo: (id: number, p: string) => locateRepo(id, p),
   pickAndAddRepos: () => pickAndAddRepos(),
+  openTerminal: (id: number) => openTerminal(id),
 }));
 
 import Sidebar from "./Sidebar.svelte";
@@ -178,9 +180,19 @@ describe("edge states", () => {
     h.snap = { status: { kind: "error", errorKind: "unreadable", message: "index corrupt" }, data: null };
     render(Sidebar);
     expect(screen.getByText("index corrupt")).toBeTruthy();
-    expect(screen.queryByText("Open terminal")).toBeNull();
     await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(rescanRepo).toHaveBeenCalledWith(1);
+  });
+
+  it("open_terminal_on_unreadable_selects_it", async () => {
+    h.repos = [repo(1, "alpha")];
+    h.snap = { status: { kind: "error", errorKind: "unreadable", message: "index corrupt" }, data: null };
+    render(Sidebar);
+    await fireEvent.click(screen.getByRole("button", { name: "Open terminal" }));
+    expect(openTerminal).toHaveBeenCalledWith(1);
+    await vi.waitFor(() =>
+      expect(select).toHaveBeenCalledWith({ kind: "terminal", repoId: 1, terminalId: "5" }),
+    );
   });
 
   it("folder_missing_locate_and_remove", async () => {

@@ -16,6 +16,7 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn((cmd: string, args?: unknown) => {
     calls.push([cmd, args]);
     if (cmd === "list_repos") return new Promise((r) => (resolveList = r));
+    if (cmd === "list_terminals") return Promise.resolve({ rev: 0, terminals: [] });
     return Promise.resolve(null);
   }),
 }));
@@ -42,12 +43,39 @@ describe("selection store", () => {
     expect(selection.repos.map((r) => r.id)).toEqual([1, 2]);
   });
 
-  it("select_resolves_terminal_to_repo", async () => {
+  it("select_keeps_terminal_until_terminals_changed", async () => {
+    // the terminals-changed event can trail the open_terminal reply: select trusts the id
     const { selection, select } = await import("./selection.svelte");
     await select({ kind: "terminal", repoId: 1, terminalId: "t" });
-    expect(selection.value).toEqual({ kind: "repo", repoId: 1 });
+    expect(selection.value).toEqual({ kind: "terminal", repoId: 1, terminalId: "t" });
     const last = calls.filter(([c]) => c === "set_selection").at(-1)!;
-    expect(last[1]).toEqual({ selection: { kind: "repo", repoId: 1 }, repoId: 1 });
+    expect(last[1]).toEqual({
+      selection: { kind: "terminal", repoId: 1, terminalId: "t" },
+      repoId: 1,
+    });
+  });
+
+  it("selection_falls_back_when_terminal_closes", async () => {
+    const { selection, select, initSelection } = await import("./selection.svelte");
+    const { initTerminals } = await import("./terminals.svelte");
+    const init = initSelection(null);
+    await vi.waitFor(() => expect(handlers.has("repos-changed")).toBe(true));
+    await vi.waitFor(() => expect(calls.some(([c]) => c === "list_repos")).toBe(true));
+    resolveList([repo(1)]);
+    await init;
+    await initTerminals();
+    const term = (id: string) => ({
+      id, repoId: 1, shellName: "zsh", foreground: null, running: false,
+      exitMarker: null, createdAt: "1", dead: null, cwd: null,
+    });
+    handlers.get("terminals-changed")!({ payload: { rev: 1, terminals: [term("5")] } });
+    await select({ kind: "terminal", repoId: 1, terminalId: "5" });
+    handlers.get("terminals-changed")!({ payload: { rev: 2, terminals: [term("5"), term("6")] } });
+    expect(selection.value).toEqual({ kind: "terminal", repoId: 1, terminalId: "5" });
+    calls.length = 0;
+    handlers.get("terminals-changed")!({ payload: { rev: 3, terminals: [term("6")] } });
+    expect(selection.value).toEqual({ kind: "repo", repoId: 1 });
+    expect(calls.some(([c]) => c === "set_selection")).toBe(true);
   });
 
   it("select_unknown_repo_kept_until_repos_changed", async () => {
@@ -82,12 +110,12 @@ describe("narrowSelection head rules", () => {
 
   it("head_sentinel_kept_while_detached", () => {
     const sel = { kind: "branch", repoId: 1, name: "HEAD" } as const;
-    expect(narrowSelection(sel, snapWith({ kind: "detached", sha: "abc" }))).toEqual(sel);
+    expect(narrowSelection(sel, snapWith({ kind: "detached", sha: "abc" }), () => false)).toEqual(sel);
   });
 
   it("head_sentinel_falls_back_when_attached", () => {
     const sel = { kind: "branch", repoId: 1, name: "HEAD" } as const;
-    expect(narrowSelection(sel, snapWith({ kind: "branch", name: "main" }, ["main"]))).toEqual({
+    expect(narrowSelection(sel, snapWith({ kind: "branch", name: "main" }, ["main"]), () => false)).toEqual({
       kind: "repo",
       repoId: 1,
     });
@@ -95,6 +123,6 @@ describe("narrowSelection head rules", () => {
 
   it("unborn_branch_selection_kept", () => {
     const sel = { kind: "branch", repoId: 1, name: "main" } as const;
-    expect(narrowSelection(sel, snapWith({ kind: "unborn", name: "main" }))).toEqual(sel);
+    expect(narrowSelection(sel, snapWith({ kind: "unborn", name: "main" }), () => false)).toEqual(sel);
   });
 });

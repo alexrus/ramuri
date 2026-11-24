@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, type Channel } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { AddResult } from "./generated/AddResult";
@@ -23,6 +23,8 @@ import type { OperationInfo } from "./generated/OperationInfo";
 import type { StashList } from "./generated/StashList";
 import type { RepoActivityEntry } from "./generated/RepoActivityEntry";
 import type { SwitchMode } from "./generated/SwitchMode";
+import type { RunningProcess } from "./generated/RunningProcess";
+import type { TerminalId } from "./generated/TerminalId";
 import type { TerminalList } from "./generated/TerminalList";
 import type { WorktreeFiles } from "./generated/WorktreeFiles";
 import type { CreatePrBlocked } from "./generated/CreatePrBlocked";
@@ -53,6 +55,9 @@ export interface EventMap {
   "repos-changed": RepoInfo[];
   "repo-activity": RepoActivityEntry;
   "terminals-changed": TerminalList;
+  "quit-requested": { processes: RunningProcess[] };
+  "menu-new-terminal": null;
+  "menu-close": null;
   "github-auth": GitHubAuth;
   "github-status": GitHubRepoStatus;
   "commit-checks": { repoId: RepoId; changes: Record<string, ChecksState> };
@@ -115,6 +120,34 @@ export const createBranch = (
 export const listTerminals = () => invoke<TerminalList>("list_terminals");
 export const closeTerminals = (repoId: RepoId) =>
   invoke<void>("close_terminals", { repoId });
+export const openTerminal = (repoId: RepoId) =>
+  invoke<TerminalId>("open_terminal", { repoId });
+export const writeTerminal = (terminalId: TerminalId, data: string) =>
+  invoke<void>("write_terminal", { terminalId, data });
+export const writeTerminalBinary = (terminalId: TerminalId, data: number[]) =>
+  invoke<void>("write_terminal_binary", { terminalId, data });
+export const resizeTerminal = (terminalId: TerminalId, cols: number, rows: number) =>
+  invoke<void>("resize_terminal", { terminalId, cols, rows });
+export const interruptTerminal = (terminalId: TerminalId) =>
+  invoke<void>("interrupt_terminal", { terminalId });
+export const clearTerminal = (terminalId: TerminalId) =>
+  invoke<void>("clear_terminal", { terminalId });
+export const closeTerminal = (terminalId: TerminalId) =>
+  invoke<void>("close_terminal", { terminalId });
+/** Raw bytes: an 8-byte little-endian offset of the first byte, then the buffer. */
+export const getTerminalBuffer = (terminalId: TerminalId) =>
+  invoke<ArrayBuffer>("get_terminal_buffer", { terminalId });
+export const markTerminalSeen = (terminalId: TerminalId) =>
+  invoke<void>("mark_terminal_seen", { terminalId });
+export const setShownTerminal = (terminalId: TerminalId | null) =>
+  invoke<void>("set_shown_terminal", { terminalId });
+/** Frames arrive on `channel` from the returned offset on. */
+export const attachTerminalOutput = (terminalId: TerminalId, channel: Channel<ArrayBuffer>) =>
+  invoke<number>("attach_terminal_output", { terminalId, channel });
+export const ackTerminalOutput = (terminalId: TerminalId, offset: number) =>
+  invoke<void>("ack_terminal_output", { terminalId, offset });
+export const runningProcesses = () => invoke<RunningProcess[]>("running_processes");
+export const openTerminalLink = (url: string) => invoke<void>("open_terminal_link", { url });
 export const getGithubAuth = () => invoke<GitHubAuth>("get_github_auth");
 export const getGithubStatuses = () =>
   invoke<GitHubRepoStatus[]>("get_github_statuses");

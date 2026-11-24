@@ -1,6 +1,7 @@
 import { listRepos, on, setSelection } from "../ipc";
 import type { RepoInfo } from "../generated/RepoInfo";
 import { snapshots, onSnapshotsChanged } from "./snapshots.svelte";
+import { onTerminalsChanged, terminalById } from "./terminals.svelte";
 import {
   NONE,
   narrowSelection,
@@ -31,8 +32,10 @@ export const selection = {
   },
 };
 
+const hasTerminal = (id: string) => terminalById(id) !== undefined;
+
 function reresolve() {
-  const next = resolveSelection(current, repoList, snapshots.map);
+  const next = resolveSelection(current, repoList, snapshots.map, hasTerminal);
   if (!sameSelection(next, current)) {
     current = next;
     void setSelection(next).catch((e) => console.error("set_selection failed", e));
@@ -42,7 +45,9 @@ function reresolve() {
 export async function select(sel: Selection): Promise<void> {
   // repoList may be stale (repos-added precedes repos-changed): keep an unknown
   // repo; removal is handled by `reresolve` on repos-changed.
-  const resolved = narrowSelection(sel, snapshots.map);
+  // A terminal is trusted for the same reason: `terminals-changed` may trail the
+  // `open_terminal` reply; `reresolve` drops it once the list says it is gone.
+  const resolved = sel.kind === "terminal" ? sel : narrowSelection(sel, snapshots.map, hasTerminal);
   current = resolved;
   await setSelection(resolved);
 }
@@ -60,11 +65,12 @@ export async function initSelection(lastSelection: unknown): Promise<void> {
     reresolve();
   });
   onSnapshotsChanged(reresolve);
+  onTerminalsChanged(reresolve);
   const listed = await listRepos();
   // a repos-changed event that landed meanwhile is newer
   if (!eventSeen) repoList = listed;
   reposLoaded = true;
-  const restored = resolveSelection(parseSelection(lastSelection), repoList, snapshots.map);
+  const restored = resolveSelection(parseSelection(lastSelection), repoList, snapshots.map, hasTerminal);
   current = restored;
   // Core was started with the raw last repo; tell it the resolved selection.
   if (!sameSelection(restored, parseSelection(lastSelection))) {

@@ -37,27 +37,34 @@ export function parseSelection(raw: unknown): Selection {
 }
 
 /**
- * Fallback rules: removed repo -> none; terminal -> repo; branch missing from a
+ * Fallback rules: removed repo -> none; terminal that no longer exists -> repo; branch missing from a
  * snapshot that has data -> repo (the `HEAD` sentinel lives while detached, an
  * unborn branch while it is `head`); a snapshot without data keeps the selection.
- * `repos` is only used to detect removal.
+ * `repos` is only used to detect removal; `hasTerminal` says whether a terminal id exists.
  */
 export function resolveSelection(
   sel: Selection,
   repos: RepoInfo[],
   snaps: Map<RepoId, RepoSnapshot>,
+  hasTerminal: (id: string) => boolean,
 ): Selection {
   if (sel.kind === "none") return sel;
   if (!repos.some((r) => r.id === sel.repoId)) return NONE;
-  return narrowSelection(sel, snaps);
+  return narrowSelection(sel, snaps, hasTerminal);
 }
 
 /**
- * The terminal -> repo and missing-branch -> repo rules only; never applies the
+ * The missing-terminal -> repo and missing-branch -> repo rules only; never applies the
  * "removed repo -> none" rule (used when the repo list may be stale).
  */
-export function narrowSelection(sel: Selection, snaps: Map<RepoId, RepoSnapshot>): Selection {
-  if (sel.kind === "terminal") return { kind: "repo", repoId: sel.repoId };
+export function narrowSelection(
+  sel: Selection,
+  snaps: Map<RepoId, RepoSnapshot>,
+  hasTerminal: (id: string) => boolean,
+): Selection {
+  if (sel.kind === "terminal") {
+    return hasTerminal(sel.terminalId) ? sel : { kind: "repo", repoId: sel.repoId };
+  }
   if (sel.kind === "branch") {
     const data = snaps.get(sel.repoId)?.data;
     if (data) {
