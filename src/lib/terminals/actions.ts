@@ -53,8 +53,15 @@ export interface QuitGroup {
   labels: string[];
 }
 
-/** The quit dialog's groups: one per repo, in the order the processes arrive (the core groups them by repo). */
-export function quitGroups(processes: RunningProcess[], repos: RepoInfo[]): QuitGroup[] {
+/**
+ * The quit dialog's groups: one per repo, in the order the processes arrive (the core groups
+ * them by repo). An empty label falls back to the terminal's shell name, then `?`.
+ */
+export function quitGroups(
+  processes: RunningProcess[],
+  repos: RepoInfo[],
+  shellName: (terminalId: string) => string | undefined = () => undefined,
+): QuitGroup[] {
   const groups: QuitGroup[] = [];
   for (const p of processes) {
     let g = groups.find((x) => x.repoId === p.repoId);
@@ -63,7 +70,7 @@ export function quitGroups(processes: RunningProcess[], repos: RepoInfo[]): Quit
       g = { repoId: p.repoId, name, labels: [] };
       groups.push(g);
     }
-    g.labels.push(p.label);
+    g.labels.push(p.label || shellName(p.terminalId) || "?");
   }
   return groups;
 }

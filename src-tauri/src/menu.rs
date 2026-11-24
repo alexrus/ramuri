@@ -148,17 +148,47 @@ pub fn on_menu_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
             emit_to_main(app, "menu-new-terminal");
         }
         CLOSE_ID => {
-            if windows::settings_focused(app) {
-                if let Some(settings) = app.get_webview_window(windows::SETTINGS) {
-                    if let Err(err) = settings.close() {
-                        eprintln!("BranchKite: could not close Settings: {err}");
+            let target = close_target(
+                windows::is_focused(app, windows::SETTINGS),
+                windows::is_visible(app, windows::MAIN),
+                windows::is_focused(app, windows::MAIN),
+            );
+            match target {
+                CloseTarget::Settings => {
+                    if let Some(settings) = app.get_webview_window(windows::SETTINGS) {
+                        if let Err(err) = settings.close() {
+                            eprintln!("BranchKite: could not close Settings: {err}");
+                        }
                     }
                 }
-            } else {
-                emit_to_main(app, "menu-close");
+                CloseTarget::Main => emit_to_main(app, "menu-close"),
+                CloseTarget::Nothing => {}
             }
         }
         _ => {}
+    }
+}
+
+/// What File → Close (⌘W) acts on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CloseTarget {
+    /// Close the Settings window.
+    Settings,
+    /// Let the main window's UI close its selected terminal or hide itself.
+    Main,
+    /// No window the user can see is focused: do nothing (a hidden main
+    /// window must not close, or ask to close, a terminal nobody sees).
+    Nothing,
+}
+
+/// The window ⌘W acts on: the focused one, and `main` only while visible.
+pub fn close_target(settings_focused: bool, main_visible: bool, main_focused: bool) -> CloseTarget {
+    if settings_focused {
+        CloseTarget::Settings
+    } else if main_visible && main_focused {
+        CloseTarget::Main
+    } else {
+        CloseTarget::Nothing
     }
 }
 
@@ -180,6 +210,24 @@ mod tests {
             Entry::Custom { id, .. } => Some(*id),
             _ => None,
         }
+    }
+
+    #[test]
+    fn close_target_settings_when_settings_focused() {
+        assert_eq!(close_target(true, true, false), CloseTarget::Settings);
+        assert_eq!(close_target(true, false, false), CloseTarget::Settings);
+    }
+
+    #[test]
+    fn close_target_main_only_when_visible_and_focused() {
+        assert_eq!(close_target(false, true, true), CloseTarget::Main);
+    }
+
+    #[test]
+    fn close_target_nothing_when_main_hidden_or_unfocused() {
+        assert_eq!(close_target(false, false, false), CloseTarget::Nothing);
+        assert_eq!(close_target(false, false, true), CloseTarget::Nothing);
+        assert_eq!(close_target(false, true, false), CloseTarget::Nothing);
     }
 
     #[test]

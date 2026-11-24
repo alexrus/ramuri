@@ -1,10 +1,19 @@
 <script lang="ts">
   import { confirmQuit } from "../ipc";
   import { selection } from "../stores/selection.svelte";
+  import { terminalById } from "../stores/terminals.svelte";
   import { quitGroups } from "./actions";
   import { quitRequest } from "./quitRequest.svelte";
+  import { clip } from "./rowView";
 
-  const groups = $derived(quitRequest.value ? quitGroups(quitRequest.value, selection.repos) : null);
+  const groups = $derived(
+    quitRequest.value
+      ? quitGroups(quitRequest.value, selection.repos, (id) => terminalById(id)?.shellName)
+      : null,
+  );
+
+  let cancelBtn = $state<HTMLButtonElement>();
+  $effect(() => cancelBtn?.focus());
 
   function quit() {
     quitRequest.clear();
@@ -13,7 +22,8 @@
 </script>
 
 {#if groups}
-  <div class="scrim">
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="scrim" data-no-drag onkeydown={(e) => e.key === "Escape" && quitRequest.clear()}>
     <div class="dialog" role="dialog" aria-modal="true" aria-label="Quit BranchKite">
       <h3>Quit BranchKite?</h3>
       <p>These will be stopped:</p>
@@ -21,12 +31,12 @@
         <div class="group" role="group" aria-label={g.name}>
           <div class="repo">{g.name}</div>
           <ul>
-            {#each g.labels as label, i (i)}<li>{label}</li>{/each}
+            {#each g.labels as label, i (i)}<li title={label}>{clip(label)}</li>{/each}
           </ul>
         </div>
       {/each}
       <div class="actions">
-        <button class="btn" onclick={() => quitRequest.clear()}>Cancel</button>
+        <button class="btn" bind:this={cancelBtn} onclick={() => quitRequest.clear()}>Cancel</button>
         <button class="btn danger-fill" onclick={quit}>Quit</button>
       </div>
     </div>

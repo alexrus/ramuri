@@ -35,6 +35,7 @@ vi.mock("../stores/terminals.svelte", () => ({
 }));
 
 import { onMenuClose } from "./actions";
+import { closeRequest } from "./closeRequest.svelte";
 import { quitRequest } from "./quitRequest.svelte";
 import QuitDialog from "./QuitDialog.svelte";
 import CloseTerminalDialog from "./CloseTerminalDialog.svelte";
@@ -53,6 +54,7 @@ beforeEach(() => {
   store.repos = [repo(1, "web"), repo(2, "api")];
   store.terminals = [];
   quitRequest.clear();
+  closeRequest.clear();
 });
 afterEach(() => cleanup());
 
@@ -95,6 +97,53 @@ describe("QuitDialog", () => {
     await fireEvent.click(await screen.findByRole("button", { name: "Quit" }));
 
     expect(ipc.confirmQuit).toHaveBeenCalledTimes(1);
+    expect(ipc.closeTerminal).not.toHaveBeenCalled();
+  });
+});
+
+describe("QuitDialog labels and keys", () => {
+  it("quit_dialog_truncates_long_labels_with_full_title", async () => {
+    const long = "x".repeat(50);
+    render(QuitDialog);
+    quitRequest.open([proc(1, "1", long)]);
+
+    const li = (await screen.findAllByRole("listitem"))[0];
+    expect(li.textContent?.trim()).toBe("x".repeat(40) + "…");
+    expect(li.getAttribute("title")).toBe(long);
+  });
+
+  it("quit_dialog_empty_label_falls_back_to_shell_or_question_mark", async () => {
+    store.terminals = [term({ id: "1", shellName: "zsh" })];
+    render(QuitDialog);
+    quitRequest.open([proc(1, "1", ""), proc(1, "9", "")]);
+
+    const items = await screen.findAllByRole("listitem");
+    expect(items.map((li) => li.textContent?.trim())).toEqual(["zsh", "?"]);
+  });
+
+  it("quit_dialog_focuses_cancel_and_escape_cancels", async () => {
+    render(QuitDialog);
+    quitRequest.open([proc(1, "1", "npm run dev")]);
+
+    const cancel = await screen.findByRole("button", { name: "Cancel" });
+    expect(document.activeElement).toBe(cancel);
+    await fireEvent.keyDown(cancel, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(ipc.confirmQuit).not.toHaveBeenCalled();
+  });
+
+  it("close_dialog_truncates_label_focuses_cancel_and_escape_cancels", async () => {
+    const long = "y".repeat(50);
+    render(CloseTerminalDialog);
+    closeRequest.open(term({ id: "7", running: true, foreground: { pid: 3, label: long } }));
+
+    const heading = await screen.findByRole("heading");
+    expect(heading.textContent).toBe(`Stop ${"y".repeat(40)}…?`);
+    expect(heading.getAttribute("title")).toBe(long);
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    expect(document.activeElement).toBe(cancel);
+    await fireEvent.keyDown(cancel, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(ipc.closeTerminal).not.toHaveBeenCalled();
   });
 });

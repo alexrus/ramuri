@@ -1,9 +1,13 @@
 <script lang="ts">
   import { closeTerminal } from "../ipc";
   import { closeRequest } from "./closeRequest.svelte";
+  import { clip } from "./rowView";
 
   const t = $derived(closeRequest.value);
-  const label = $derived(t ? (t.foreground?.label ?? t.shellName) : "");
+  const label = $derived(t ? t.foreground?.label || t.shellName : "");
+
+  let cancelBtn = $state<HTMLButtonElement>();
+  $effect(() => cancelBtn?.focus());
 
   function confirm() {
     const target = closeRequest.value;
@@ -13,12 +17,13 @@
 </script>
 
 {#if t}
-  <div class="scrim">
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="scrim" data-no-drag onkeydown={(e) => e.key === "Escape" && closeRequest.clear()}>
     <div class="dialog" role="dialog" aria-modal="true" aria-label="Stop {label}">
-      <h3>Stop {label}?</h3>
+      <h3 title={label}>Stop {clip(label)}?</h3>
       <p>Closing the terminal ends it.</p>
       <div class="actions">
-        <button class="btn" onclick={() => closeRequest.clear()}>Cancel</button>
+        <button class="btn" bind:this={cancelBtn} onclick={() => closeRequest.clear()}>Cancel</button>
         <button class="btn danger-fill" onclick={confirm}>Close</button>
       </div>
     </div>

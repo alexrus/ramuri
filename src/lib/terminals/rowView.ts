@@ -5,7 +5,7 @@ export type RowTone = "running" | "exited" | "idle";
 const MAX_CHARS = 40;
 
 /** First 40 characters plus `…` when longer. */
-function clip(text: string): string {
+export function clip(text: string): string {
   const chars = Array.from(text);
   return chars.length > MAX_CHARS ? chars.slice(0, MAX_CHARS).join("") + "…" : text;
 }

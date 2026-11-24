@@ -206,7 +206,10 @@ mod macos {
         };
         let selector = sel!(applicationShouldTerminate:);
         if class.instance_method(selector).is_some() {
-            eprintln!("BranchKite: app delegate already answers applicationShouldTerminate:; Dock Quit will not confirm");
+            eprintln!(
+                "BranchKite: app delegate already answers applicationShouldTerminate:; \
+                 Dock Quit will not confirm"
+            );
             return;
         }
 

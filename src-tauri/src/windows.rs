@@ -81,10 +81,17 @@ pub fn hide_main<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     }
 }
 
-/// True when the Settings window exists and has keyboard focus.
-pub fn settings_focused<R: Runtime>(app: &AppHandle<R>) -> bool {
-    app.get_webview_window(SETTINGS)
+/// True when the window `label` exists and has keyboard focus.
+pub fn is_focused<R: Runtime>(app: &AppHandle<R>, label: &str) -> bool {
+    app.get_webview_window(label)
         .and_then(|window| window.is_focused().ok())
+        .unwrap_or(false)
+}
+
+/// True when the window `label` exists and is visible (not hidden).
+pub fn is_visible<R: Runtime>(app: &AppHandle<R>, label: &str) -> bool {
+    app.get_webview_window(label)
+        .and_then(|window| window.is_visible().ok())
         .unwrap_or(false)
 }
 
@@ -129,8 +136,8 @@ fn add_dropped<R: Runtime>(app: AppHandle<R>, paths: Vec<PathBuf>) {
 /// passes `applicationShouldTerminate:` (both in [`crate::quit`]); a quit
 /// that goes through then arrives as [`RunEvent::ExitRequested`]
 /// (`AppHandle::exit`, the last window closing) or as [`RunEvent::Exit`]
-/// (`applicationWillTerminate`). Both run on the event-loop thread, outside any async task, so
-/// blocking there is allowed.
+/// (`applicationWillTerminate`). Both run on the event-loop thread, outside
+/// any async task, so blocking there is allowed.
 pub fn on_run_event<R: Runtime>(app: &AppHandle<R>, event: &RunEvent) {
     match event {
         #[cfg(target_os = "macos")]
