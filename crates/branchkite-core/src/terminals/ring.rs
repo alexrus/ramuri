@@ -60,11 +60,17 @@ impl RingBuffer {
     /// Bytes from `offset` to the end; `None` when `offset` was already
     /// dropped. An offset past the end yields an empty vec.
     pub fn slice_from(&self, offset: u64) -> Option<Vec<u8>> {
+        self.slice(offset, usize::MAX)
+    }
+
+    /// At most `max_len` bytes from `offset`; same rules as `slice_from`.
+    pub fn slice(&self, offset: u64, max_len: usize) -> Option<Vec<u8>> {
         if offset < self.start {
             return None;
         }
-        let skip = (offset - self.start).min(self.data.len() as u64) as usize;
-        Some(self.data.iter().skip(skip).copied().collect())
+        let from = (offset - self.start).min(self.data.len() as u64) as usize;
+        let to = from + (self.data.len() - from).min(max_len);
+        Some(self.data.range(from..to).copied().collect())
     }
 
     /// Empties the buffer; offsets keep counting.
@@ -113,5 +119,14 @@ mod tests {
         assert!(r.slice_from(0).is_none());
         assert_eq!(r.slice_from(r.end()).unwrap().len(), 0);
         assert_eq!(r.slice_from(18).unwrap(), vec![7, 7]);
+    }
+
+    #[test]
+    fn ring_slice_caps_length() {
+        let mut r = RingBuffer::new(8);
+        r.push(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+        assert_eq!(r.slice(3, 2).unwrap(), vec![4, 5]);
+        assert_eq!(r.slice(9, 5).unwrap(), vec![10]);
+        assert!(r.slice(1, 1).is_none());
     }
 }

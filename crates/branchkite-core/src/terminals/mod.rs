@@ -13,11 +13,13 @@ use crate::runtime::tuning::{
 
 pub mod env;
 pub mod osc133;
+pub mod output;
 pub mod pty;
 pub mod ring;
 
 pub use env::shell_env;
 pub use osc133::{Osc133Parser, ShellMark};
+pub use output::{OutputSink, TerminalOutput};
 pub use pty::{close_session, PtyProcess, ShellExit, SpawnSpec};
 pub use ring::RingBuffer;
 
