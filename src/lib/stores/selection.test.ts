@@ -125,6 +125,80 @@ describe("selection store", () => {
   });
 });
 
+describe("all branches selection", () => {
+  async function fresh() {
+    vi.resetModules();
+    calls.length = 0;
+    return await import("./selection.svelte");
+  }
+  const branch = { kind: "branch", repoId: 1, name: "feat" } as const;
+
+  it("open_all_branches_remembers_previous", async () => {
+    const { select, openAllBranches, backdropSelection, selection } = await fresh();
+    await select(branch);
+    await openAllBranches(1);
+    expect(selection.value).toEqual({ kind: "allBranches", repoId: 1 });
+    expect(backdropSelection()).toEqual(branch);
+    // opening again while open keeps the first remembered selection
+    await openAllBranches(1);
+    expect(backdropSelection()).toEqual(branch);
+  });
+
+  it("close_restores_previous", async () => {
+    const { select, openAllBranches, closeAllBranches, selection } = await fresh();
+    await select(branch);
+    await openAllBranches(1);
+    await closeAllBranches();
+    expect(selection.value).toEqual(branch);
+    // cleared: a second close is a no-op
+    await closeAllBranches();
+    expect(selection.value).toEqual(branch);
+  });
+
+  it("select_non_all_branches_clears_previous", async () => {
+    const { select, openAllBranches, closeAllBranches, backdropSelection, selection } = await fresh();
+    await select({ kind: "repo", repoId: 1 });
+    await openAllBranches(1);
+    // e.g. a successful Checkout selects the new branch directly
+    await select({ kind: "branch", repoId: 1, name: "new" });
+    expect(selection.value).toEqual({ kind: "branch", repoId: 1, name: "new" });
+    await openAllBranches(1);
+    expect(backdropSelection()).toEqual({ kind: "branch", repoId: 1, name: "new" });
+    await select({ kind: "repo", repoId: 1 });
+    await openAllBranches(1);
+    await select({ kind: "terminal", repoId: 1, terminalId: "t" });
+    await closeAllBranches();
+    expect(selection.value).toEqual({ kind: "terminal", repoId: 1, terminalId: "t" });
+  });
+
+  it("startup_all_branches_closes_to_repo", async () => {
+    const { initSelection, closeAllBranches, selection } = await fresh();
+    const init = initSelection({ kind: "allBranches", repoId: 1 });
+    await vi.waitFor(() => expect(calls.some(([c]) => c === "list_repos")).toBe(true));
+    resolveList([repo(1)]);
+    await init;
+    expect(selection.value).toEqual({ kind: "allBranches", repoId: 1 });
+    await closeAllBranches();
+    expect(selection.value).toEqual({ kind: "repo", repoId: 1 });
+  });
+
+  it("backdrop_is_previous_or_repo", async () => {
+    const { select, openAllBranches, backdropSelection } = await fresh();
+    expect(backdropSelection()).toEqual({ kind: "none" });
+    await select({ kind: "terminal", repoId: 1, terminalId: "t" });
+    expect(backdropSelection()).toEqual({ kind: "terminal", repoId: 1, terminalId: "t" });
+    await openAllBranches(1);
+    expect(backdropSelection()).toEqual({ kind: "terminal", repoId: 1, terminalId: "t" });
+    // startup: no previous
+    const m = await fresh();
+    const init = m.initSelection({ kind: "allBranches", repoId: 2 });
+    await vi.waitFor(() => expect(calls.some(([c]) => c === "list_repos")).toBe(true));
+    resolveList([repo(2)]);
+    await init;
+    expect(m.backdropSelection()).toEqual({ kind: "repo", repoId: 2 });
+  });
+});
+
 describe("narrowSelection head rules", () => {
   const snapWith = (head: unknown, names: string[] = []) =>
     new Map([

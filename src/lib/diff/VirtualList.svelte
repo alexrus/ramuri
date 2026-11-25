@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
 
   let {
     count,
@@ -8,12 +8,15 @@
     overscan = 20,
     row,
     onEnd,
+    onRange,
   }: {
     count: number;
     rowHeight: number;
     overscan?: number;
     row: Snippet<[number]>;
     onEnd?: () => void;
+    /** Called with the rendered window `[start, end)` whenever it changes. */
+    onRange?: (start: number, end: number) => void;
   } = $props();
 
   let scroller: HTMLElement | undefined = $state();
@@ -39,6 +42,12 @@
     Math.min(count, Math.floor(scrollTop / rowHeight) + Math.ceil(viewport / rowHeight) + overscan),
   );
   const indices = $derived(Array.from({ length: Math.max(0, end - start) }, (_, i) => start + i));
+
+  $effect(() => {
+    const s = start;
+    const e = end;
+    untrack(() => onRange?.(s, e));
+  });
 
   $effect(() => {
     if (count > 0 && end >= count) onEnd?.();

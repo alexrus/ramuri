@@ -44,3 +44,20 @@ describe("VirtualList", () => {
     expect(onEnd).toHaveBeenCalled();
   });
 });
+
+describe("VirtualList onRange", () => {
+  it("onRange_reports_window_and_follows_scroll", async () => {
+    stubViewport(200);
+    const onRange = vi.fn();
+    const { container } = render(VirtualList, { count: 1000, rowHeight: 20, overscan: 5, row, onRange });
+    await tick();
+    expect(onRange).toHaveBeenLastCalledWith(0, 15);
+    const scroller = container.querySelector(".scroller") as HTMLElement;
+    scroller.scrollTop = 2000;
+    await fireEvent.scroll(scroller);
+    expect(onRange).toHaveBeenLastCalledWith(95, 115);
+    const calls = onRange.mock.calls.length;
+    await fireEvent.scroll(scroller);
+    expect(onRange.mock.calls.length).toBe(calls);
+  });
+});

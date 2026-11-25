@@ -1,4 +1,5 @@
 import { listRepos, on, setSelection } from "../ipc";
+import type { RepoId } from "../generated/RepoId";
 import type { RepoInfo } from "../generated/RepoInfo";
 import { snapshots, onSnapshotsChanged } from "./snapshots.svelte";
 import { onTerminalsChanged, terminalById } from "./terminals.svelte";
@@ -14,6 +15,8 @@ import {
 let current = $state<Selection>(NONE);
 let repoList = $state<RepoInfo[]>([]);
 let reposLoaded = $state(false);
+/** Selection before the All branches modal opened (memory only); null when none remembered. */
+let previous = $state<Selection | null>(null);
 
 export const selection = {
   get value(): Selection {
@@ -48,8 +51,31 @@ export async function select(sel: Selection): Promise<void> {
   // A terminal is trusted for the same reason: `terminals-changed` may trail the
   // `open_terminal` reply; `reresolve` drops it once the list says it is gone.
   const resolved = sel.kind === "terminal" ? sel : narrowSelection(sel, snapshots.map, hasTerminal);
+  // Only the modal remembers where it came from; any other target forgets it, so a later
+  // direct select (e.g. after a Checkout) leaves no stale restore target.
+  if (resolved.kind === "allBranches") {
+    if (current.kind !== "allBranches") previous = current;
+  } else {
+    previous = null;
+  }
   current = resolved;
   await setSelection(resolved);
+}
+
+export async function openAllBranches(repoId: RepoId): Promise<void> {
+  await select({ kind: "allBranches", repoId });
+}
+
+/** Restores the selection from before the modal; at startup (none remembered) goes to the repo. */
+export async function closeAllBranches(): Promise<void> {
+  if (current.kind !== "allBranches") return;
+  await select(previous ?? { kind: "repo", repoId: current.repoId });
+}
+
+/** What the panel behind the modal shows: the selection before it opened, else the repo. */
+export function backdropSelection(): Selection {
+  if (current.kind !== "allBranches") return current;
+  return previous ?? { kind: "repo", repoId: current.repoId };
 }
 
 /**

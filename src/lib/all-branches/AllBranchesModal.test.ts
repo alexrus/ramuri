@@ -1,0 +1,164 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+
+const ipc = vi.hoisted(() => ({
+  getBranchDetails: vi.fn(),
+  getBranchPrs: vi.fn(),
+  setSelection: vi.fn(async () => {}),
+  openGithubUrl: vi.fn(async () => {}),
+}));
+vi.mock("../ipc", async (orig) => ({ ...(await orig<object>()), ...ipc }));
+
+import { snapshots } from "../stores/snapshots.svelte";
+import { githubStatuses } from "../stores/github.svelte";
+import { select, selection, openAllBranches } from "../stores/selection.svelte";
+import AllBranchesModal from "./AllBranchesModal.svelte";
+
+const NOW = Date.now();
+const local = (name: string, i = 0, extra: object = {}) => ({
+  name,
+  tipSha: `sha-${name}`,
+  tipTime: new Date(NOW - (i + 1) * 3_600_000).toISOString(),
+  isHead: false,
+  upstream: null,
+  mergedIntoBase: false,
+  ...extra,
+});
+
+function setSnap(locals: object[], remotes: object[] = [], status: object = { kind: "fresh" }) {
+  snapshots.map.set(1, {
+    repoId: 1,
+    version: 1,
+    status,
+    scanning: false,
+    scannedAt: null,
+    data: {
+      head: { kind: "branch", name: "main" },
+      operation: { kind: "none" },
+      base: { name: "main", source: "auto" },
+      localBranches: locals,
+      remoteBranches: remotes,
+      worktree: { changedPaths: 0 },
+      stashCount: 0,
+    },
+  } as never);
+}
+
+beforeEach(() => {
+  ipc.getBranchDetails.mockReset();
+  ipc.getBranchPrs.mockReset();
+  ipc.getBranchPrs.mockResolvedValue({});
+  ipc.getBranchDetails.mockImplementation(async (_i: number, s: string[]) => ({
+    version: 1,
+    commits: Object.fromEntries(s.map((x) => [x, { authorName: `by ${x}`, authorEmail: "e", subject: "s", authorTime: 1 }])),
+  }));
+  delete githubStatuses[1];
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+const rowsIn = (c: HTMLElement) => c.querySelectorAll("[data-row-key]");
+
+describe("AllBranchesModal", () => {
+  it("opens_with_filter_focused_and_defaults", async () => {
+    setSnap([local("main", 1, { isHead: true }), local("feat", 0)]);
+    render(AllBranchesModal, { repoId: 1 });
+    const input = screen.getByPlaceholderText("Filter branches");
+    await waitFor(() => expect(document.activeElement).toBe(input));
+    expect(screen.getByRole("button", { name: "All" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "Local" }).getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByText("Last commit ▾")).toBeTruthy();
+    expect(screen.getByText("2 branches")).toBeTruthy();
+    expect(screen.getByText("checked out")).toBeTruthy();
+    expect(screen.getByText("base")).toBeTruthy();
+    // newest first: feat before main
+    const names = [...document.querySelectorAll("[data-row-key]")].map((e) => e.getAttribute("data-row-key"));
+    expect(names).toEqual(["l:feat", "l:main"]);
+  });
+
+  it("esc_restores_previous_selection", async () => {
+    setSnap([local("feat")]);
+    await select({ kind: "branch", repoId: 1, name: "feat" });
+    await openAllBranches(1);
+    expect(selection.value.kind).toBe("allBranches");
+    render(AllBranchesModal, { repoId: 1 });
+    await fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(selection.value).toEqual({ kind: "branch", repoId: 1, name: "feat" }));
+  });
+
+  it("authors_loaded_for_visible_rows_only", async () => {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(320);
+    setSnap(Array.from({ length: 500 }, (_, i) => local(`b${i}`, i)));
+    render(AllBranchesModal, { repoId: 1 });
+    await waitFor(() => expect(ipc.getBranchDetails).toHaveBeenCalled());
+    const asked = new Set(ipc.getBranchDetails.mock.calls.flatMap((c) => c[1] as string[]));
+    expect(asked.size).toBeGreaterThan(0);
+    expect(asked.size).toBeLessThan(60);
+    expect(asked.has("sha-b499")).toBe(false);
+    await waitFor(() => expect(screen.getByText("by sha-b0")).toBeTruthy());
+  });
+
+  it("signed_out_all_pills_dash", async () => {
+    ipc.getBranchPrs.mockRejectedValue({ kind: "signedOut" });
+    githubStatuses[1] = {
+      repoId: 1, fetchedAt: null, state: { kind: "signedOut" }, stale: false, repo: null, branches: {},
+    } as never;
+    setSnap([local("a"), local("b")], [{ remote: "origin", name: "x", tipSha: "rx", tipTime: new Date(NOW).toISOString(), hasLocal: false }]);
+    const { container } = render(AllBranchesModal, { repoId: 1 });
+    await waitFor(() => expect(ipc.getBranchPrs).toHaveBeenCalled());
+    const cells = container.querySelectorAll("[data-cell='pr']");
+    expect(cells.length).toBe(3);
+    for (const c of cells) expect(c.textContent?.trim()).toBe("—");
+  });
+
+  it("shows_pr_pills_for_local_branches", async () => {
+    githubStatuses[1] = {
+      repoId: 1, fetchedAt: null, state: { kind: "ok" }, stale: false, repo: null,
+      branches: { a: { pr: { number: 48, url: "u", state: { kind: "open" }, isDraft: false }, checks: "passed", merged: false } },
+    } as never;
+    setSnap([local("a")]);
+    render(AllBranchesModal, { repoId: 1 });
+    expect(screen.getByText("#48 open")).toBeTruthy();
+  });
+
+  it("no_match_line_shows_filter_text", async () => {
+    setSnap([local("main"), local("feat")]);
+    render(AllBranchesModal, { repoId: 1 });
+    await fireEvent.input(screen.getByPlaceholderText("Filter branches"), { target: { value: "zzz" } });
+    expect(screen.getByText("No branches match", { exact: false }).textContent).toContain("zzz");
+    expect(document.querySelectorAll("[data-row-key]").length).toBe(0);
+  });
+
+  it("closes_when_snapshot_errors", async () => {
+    setSnap([local("feat")]);
+    await select({ kind: "repo", repoId: 1 });
+    await openAllBranches(1);
+    render(AllBranchesModal, { repoId: 1 });
+    expect(selection.value.kind).toBe("allBranches");
+    setSnap([local("feat")], [], { kind: "error", errorKind: "other", message: "boom" });
+    await waitFor(() => expect(selection.value).toEqual({ kind: "repo", repoId: 1 }));
+  });
+
+  it("virtual_list_renders_window_of_5000_rows", async () => {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+    setSnap(Array.from({ length: 5000 }, (_, i) => local(`b${i}`, i)));
+    const { container } = render(AllBranchesModal, { repoId: 1 });
+    await waitFor(() => expect(rowsIn(container).length).toBeGreaterThan(10));
+    expect(rowsIn(container).length).toBeLessThan(200);
+    expect(screen.getByText("5000 branches")).toBeTruthy();
+  });
+
+  it("scope_and_sort_toggle", async () => {
+    setSnap([local("b", 1), local("a", 0)], [{ remote: "origin", name: "x", tipSha: "rx", tipTime: new Date(NOW).toISOString(), hasLocal: false }]);
+    const { container } = render(AllBranchesModal, { repoId: 1 });
+    await fireEvent.click(screen.getByRole("button", { name: "Remote only" }));
+    expect([...rowsIn(container)].map((e) => e.getAttribute("data-row-key"))).toEqual(["r:origin/x"]);
+    await fireEvent.click(screen.getByRole("button", { name: "All" }));
+    await fireEvent.click(screen.getByText("Name"));
+    expect([...rowsIn(container)].map((e) => e.getAttribute("data-row-key"))).toEqual(["l:a", "l:b", "r:origin/x"]);
+    expect(screen.getByText("Name ▴")).toBeTruthy();
+  });
+});
