@@ -1,0 +1,34 @@
+import type { LastFetch } from "../generated/LastFetch";
+import type { RepoData } from "../generated/RepoData";
+import { ago } from "../remote/errorText";
+
+/** Binary units shown as KB / MB / GB: whole KB below 1 MiB, one decimal below 10, then whole. */
+export function formatSize(bytes: number): string {
+  const KB = 1024;
+  if (bytes < KB * KB) return `${Math.round(bytes / KB)} KB`;
+  const units = ["MB", "GB"];
+  let value = bytes / (KB * KB);
+  let i = 0;
+  while (value >= KB && i < units.length - 1) {
+    value /= KB;
+    i++;
+  }
+  const text = value < 10 ? value.toFixed(1).replace(/\.0$/, "") : String(Math.round(value));
+  return `${text} ${units[i]}`;
+}
+
+/** Versioned results: an older answer never replaces a newer one. */
+export function keepNewer<T extends { version: number }>(held: T | null, incoming: T): T {
+  return held && incoming.version < held.version ? held : incoming;
+}
+
+/** Tip SHA of the local branch named by `base`; null without one. */
+export function baseTip(data: RepoData | null | undefined): string | null {
+  const name = data?.base?.name;
+  if (!data || !name) return null;
+  return data.localBranches.find((b) => b.name === name)?.tipSha ?? null;
+}
+
+export function fetchedLabel(lf: LastFetch | null | undefined, now: number): string {
+  return lf ? `Fetched ${ago(lf.at, now)}` : "Never fetched";
+}

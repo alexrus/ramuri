@@ -139,3 +139,19 @@ describe("github store", () => {
     expect(openPrs(7)?.prs).toHaveLength(1);
   });
 });
+
+describe("seedOpenPrs", () => {
+  it("seed_open_prs_never_overwrites_event_list", async () => {
+    handlers.clear();
+    const { initGitHub, openPrs, seedOpenPrs } = await import("./github.svelte");
+    await initGitHub();
+    const list = (n: number) => ({ fetchedAt: null, stale: false, viewerLogin: "a", prs: [], truncated: false, n });
+    seedOpenPrs(9, list(1) as never);
+    expect((openPrs(9) as never as { n: number }).n).toBe(1);
+    emit("open-prs", { repoId: 9, list: list(2) });
+    seedOpenPrs(9, list(3) as never);
+    expect((openPrs(9) as never as { n: number }).n).toBe(2);
+    seedOpenPrs(10, null);
+    expect(openPrs(10)).toBeNull();
+  });
+});

@@ -64,6 +64,11 @@ export function openPrs(repoId: RepoId): OpenPrList | null {
   return prLists.get(repoId) ?? null;
 }
 
+/** Fills the list only when no event set one yet, so a late fetch never overwrites a newer list. */
+export function seedOpenPrs(repoId: RepoId, list: OpenPrList | null): void {
+  if (list && !prLists.has(repoId)) prLists.set(repoId, list);
+}
+
 /** Checks and PR lists belong to the signed-in account: dropped on leaving it. */
 function setAuth(a: GitHubAuth): void {
   githubAuth.value = a;
