@@ -553,3 +553,60 @@ fn open_terminal_link_rejects_other_schemes() {
 
     assert_eq!(err, json!("Not a web link"));
 }
+
+/// Adds a repo and waits for its first scan.
+fn add_scanned(webview: &WebviewWindow<tauri::test::MockRuntime>, repo: &Path) -> Value {
+    let result = invoke(webview, "add_repos", json!({ "paths": [repo] }));
+    let id = result["added"][0]["id"].clone();
+    wait_for_data(webview, &id);
+    id
+}
+
+#[test]
+fn get_repo_stats_roundtrip() {
+    let data = TempDir::new().unwrap();
+    let repo = TempDir::new().unwrap();
+    git_repo(repo.path());
+    let (_app, webview) = app(data.path());
+    let id = add_scanned(&webview, repo.path());
+
+    let stats = invoke(&webview, "get_repo_stats", json!({ "repoId": id }));
+
+    assert!(stats["version"].is_number(), "{stats}");
+    assert_eq!(stats["baseCommits"], json!(1), "{stats}");
+    assert!(stats["gitSizeBytes"].as_u64().unwrap() > 0, "{stats}");
+    assert_eq!(stats["remotes"], json!([]), "{stats}");
+}
+
+#[test]
+fn get_branch_details_roundtrip() {
+    let data = TempDir::new().unwrap();
+    let repo = TempDir::new().unwrap();
+    git_repo(repo.path());
+    let sha = String::from_utf8(
+        Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .current_dir(repo.path())
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap()
+    .trim()
+    .to_string();
+    let (_app, webview) = app(data.path());
+    let id = add_scanned(&webview, repo.path());
+
+    let details = invoke(
+        &webview,
+        "get_branch_details",
+        json!({ "repoId": id, "shas": [sha] }),
+    );
+
+    assert!(details["version"].is_number(), "{details}");
+    assert_eq!(
+        details["commits"][&sha]["subject"],
+        json!("init"),
+        "{details}"
+    );
+}

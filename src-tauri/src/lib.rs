@@ -224,6 +224,9 @@ pub fn invoke_handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync 
         commands::get_conflict_file,
         commands::get_delete_impact,
         commands::list_stashes,
+        commands::get_repo_stats,
+        commands::get_branch_details,
+        commands::reveal_repo,
         commands::detect_editors,
         commands::open_in_editor,
     ]

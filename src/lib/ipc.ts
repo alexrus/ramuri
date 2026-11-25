@@ -2,6 +2,7 @@ import { invoke, type Channel } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { AddResult } from "./generated/AddResult";
+import type { BranchDetails } from "./generated/BranchDetails";
 import type { BranchHistory } from "./generated/BranchHistory";
 import type { CommitInfo } from "./generated/CommitInfo";
 import type { ConflictFile } from "./generated/ConflictFile";
@@ -20,6 +21,7 @@ import type { KnownEditor } from "./generated/KnownEditor";
 import type { NameCheck } from "./generated/NameCheck";
 import type { OpError } from "./generated/OpError";
 import type { OperationInfo } from "./generated/OperationInfo";
+import type { RepoStats } from "./generated/RepoStats";
 import type { StashList } from "./generated/StashList";
 import type { RepoActivityEntry } from "./generated/RepoActivityEntry";
 import type { SwitchMode } from "./generated/SwitchMode";
@@ -301,6 +303,15 @@ export const getDeleteImpact = (
   });
 export const listStashes = (repoId: RepoId) =>
   invoke<{ version: number } & StashList>("list_stashes", { repoId });
+export const getRepoStats = (repoId: RepoId) =>
+  invoke<{ version: number } & RepoStats>("get_repo_stats", { repoId });
+export const getBranchDetails = (repoId: RepoId, shas: string[]) =>
+  invoke<{ version: number } & BranchDetails>("get_branch_details", {
+    repoId,
+    shas,
+  });
+export const revealRepo = (repoId: RepoId) =>
+  invoke<void>("reveal_repo", { repoId });
 export const detectEditors = () => invoke<KnownEditor[]>("detect_editors");
 export const openInEditor = (repoId: RepoId, path: string) =>
   invoke<void>("open_in_editor", { repoId, path });

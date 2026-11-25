@@ -11,11 +11,12 @@ use branchkite_core::branch_view::writes::DiscardSide;
 use branchkite_core::diff::{DiffSide, FileDiff, FileDiffResult};
 use branchkite_core::merge::{ConflictFile, OperationInfo};
 use branchkite_core::{
-    AddResult, ChecksState, Core, CreatePrBlocked, DeleteImpact, DeleteResult,
+    AddResult, BranchDetails, ChecksState, Core, CreatePrBlocked, DeleteImpact, DeleteResult,
     GeneratorAvailability, GitHubAuth, GitHubError, GitHubHealth, GitHubInterest, GitHubRepoStatus,
     GitOutput, JobId, KnownEditor, NameCheck, OpError, OpenPrList, RemotePr, RemoteRef,
-    RepoActivityEntry, RepoId, RepoInfo, RepoSnapshot, RepoState, RunningProcess, Settings,
-    StashList, SwitchError, SwitchMode, TerminalId, TerminalList, Versioned, WorktreeFiles,
+    RepoActivityEntry, RepoId, RepoInfo, RepoSnapshot, RepoState, RepoStats, RunningProcess,
+    Settings, StashList, SwitchError, SwitchMode, TerminalId, TerminalList, Versioned,
+    WorktreeFiles,
 };
 use serde_json::{json, Value};
 use tauri::ipc::{Channel, Response};
@@ -679,6 +680,50 @@ pub async fn list_stashes(
         core.list_stashes(repo_id).map_err(|e| e.to_string())
     })
     .await
+}
+
+#[tauri::command]
+pub async fn get_repo_stats(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+) -> Result<Versioned<RepoStats>, String> {
+    with_core(&state, move |core| {
+        core.get_repo_stats(repo_id).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn get_branch_details(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+    shas: Vec<String>,
+) -> Result<Versioned<BranchDetails>, String> {
+    with_core(&state, move |core| {
+        core.get_branch_details(repo_id, shas)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+/// Reveals the repo root in the system file manager.
+#[tauri::command]
+pub async fn reveal_repo<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+) -> Result<(), String> {
+    let root = with_core(&state, move |core| {
+        core.list_repos()
+            .into_iter()
+            .find(|r| r.id == repo_id)
+            .map(|r| r.root)
+            .ok_or_else(|| "Unknown repository".to_string())
+    })
+    .await?;
+    app.opener()
+        .reveal_item_in_dir(root)
+        .map_err(|err| err.to_string())
 }
 
 #[tauri::command]
