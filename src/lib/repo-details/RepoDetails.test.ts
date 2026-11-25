@@ -43,10 +43,11 @@ vi.mock("../stores/selection.svelte", () => ({
   },
 }));
 vi.mock("../stores/snapshots.svelte", () => ({
-  snapshots: { get: () => (h.data ? { data: h.data, status: h.status } : undefined) },
+  snapshots: { get: () => ({ data: h.data, status: h.status }) },
 }));
 vi.mock("../stores/repoStates.svelte", () => ({
-  repoStates: { get: () => ({ lastFetch: h.lastFetch }) },
+  repoStates: { get: () => ({ lastFetch: h.lastFetch }), },
+  patchRepoState: vi.fn(async () => {}),
 }));
 vi.mock("../stores/jobs.svelte", () => ({ jobs: { running: () => h.fetchJob, busy: () => !!h.fetchJob } }));
 vi.mock("../stores/github.svelte", () => ({

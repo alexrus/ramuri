@@ -11,7 +11,12 @@
   let { repoId }: { repoId: RepoId } = $props();
 
   const stashes = $derived(repoDetails.state.stashes?.stashes ?? null);
-  const blocked = $derived((snapshots.get(repoId)?.data?.operation.kind ?? "none") !== "none");
+  const unreadable = $derived.by(() => {
+    const st = snapshots.get(repoId)?.status;
+    return st?.kind === "error" && st.errorKind === "unreadable";
+  });
+  const blocked = $derived(unreadable || (snapshots.get(repoId)?.data?.operation.kind ?? "none") !== "none");
+  const tip = $derived(unreadable ? "Repository can't be read" : OPERATION_TIP);
   const now = $derived(Date.now());
 
   let errors = $state<Record<string, string>>({});
@@ -57,8 +62,8 @@
           <span class="s1">{s.message}</span>
           <span class="s2"><span class="mono">stash@{`{${s.index}}`}</span>{s.branch ? ` · ${s.branch}` : ""} · {files(s.fileCount)} · {age(s.createdAt)}</span>
           <span class="acts">
-            <button class="btn sm" disabled={blocked || busy !== null} title={blocked ? OPERATION_TIP : undefined} onclick={() => run(s, applyStash)}>Apply</button>
-            <button class="btn sm danger" disabled={blocked || busy !== null} title={blocked ? OPERATION_TIP : undefined} onclick={() => (confirming = s)}>Drop</button>
+            <button class="btn sm" disabled={blocked || busy !== null} title={blocked ? tip : undefined} onclick={() => run(s, applyStash)}>Apply</button>
+            <button class="btn sm danger" disabled={blocked || busy !== null} title={blocked ? tip : undefined} onclick={() => (confirming = s)}>Drop</button>
           </span>
           {#if errors[s.sha]}<span class="err" role="alert">{errors[s.sha]}</span>{/if}
         </div>

@@ -5,7 +5,12 @@
   import OpErrorAction from "../remote/OpErrorAction.svelte";
   import { remoteOps } from "../remote/remoteOps.svelte";
   import { repoStates } from "../stores/repoStates.svelte";
+  import { selection } from "../stores/selection.svelte";
+  import { snapshots } from "../stores/snapshots.svelte";
   import Header from "./Header.svelte";
+  import RemoveSection from "./RemoveSection.svelte";
+  import RepoDetailsError from "./RepoDetailsError.svelte";
+  import RepoSettings from "./RepoSettings.svelte";
   import PullRequests from "./PullRequests.svelte";
   import Remotes from "./Remotes.svelte";
   import StatsRow from "./StatsRow.svelte";
@@ -23,6 +28,13 @@
 
   // A failed manual fetch (panel scope); background failures use the banner.
   const fetchError = $derived(remoteOps.error("panel", repoId));
+  const repo = $derived(selection.repos.find((r) => r.id === repoId));
+  const snap = $derived(snapshots.get(repoId));
+  const status = $derived(snap?.status);
+  const folderMissing = $derived(status?.kind === "error" && status.errorKind === "folderMissing");
+  const unreadable = $derived(status?.kind === "error" && !folderMissing);
+  const loading = $derived(status?.kind === "firstLoad" && !snap?.data);
+  const loadError = $derived(repoDetails.state.statsError ?? repoDetails.state.stashError);
   let details = $state(false);
   $effect(() => {
     void fetchError;
@@ -43,17 +55,33 @@
       {#if details}<pre>{fetchError.error.stderr}</pre>{/if}
     </div>
   {/if}
+  {#if repo && status}<RepoDetailsError {repo} {status} />{/if}
   <div class="panel">
-    <StatsRow {repoId} />
-    <PullRequests {repoId} />
-    <div class="cols">
-      <div class="stack">
-        <Remotes />
-        <Stashes {repoId} />
+    {#if folderMissing}
+      <div class="cols one"><div class="stack"><RemoveSection {repoId} /></div></div>
+    {:else if loading}
+      <div class="skeletons" aria-busy="true">
+        {#each ["Pull requests", "Remotes", "Stashes", "Repository settings"] as name (name)}
+          <div class="sk-box" data-testid="section-skeleton" aria-label={name}><span class="sk"></span><span class="sk short"></span></div>
+        {/each}
       </div>
-      <!-- Right column: Task 6 adds Repository settings and Remove here. -->
-      <div class="stack" data-slot="repo-right"></div>
-    </div>
+    {:else}
+      {#if loadError}<div class="muted-err" role="status">Couldn't load all details: {loadError}</div>{/if}
+      <div class:dim={unreadable}>
+        <StatsRow {repoId} />
+        <PullRequests {repoId} />
+      </div>
+      <div class="cols">
+        <div class="stack" class:dim={unreadable}>
+          <Remotes />
+          <Stashes {repoId} />
+        </div>
+        <div class="stack">
+          <div class:dim={unreadable}><RepoSettings {repoId} /></div>
+          <RemoveSection {repoId} />
+        </div>
+      </div>
+    {/if}
   </div>
 </section>
 
@@ -66,5 +94,13 @@
   .x { font: inherit; font-size: 15px; line-height: 1; border: none; background: none; color: var(--muted); cursor: pointer; padding: 0 4px; }
   .panel { flex: 1; min-height: 0; overflow: auto; padding: 18px 20px 28px; }
   .cols { display: grid; grid-template-columns: 1fr 320px; gap: 16px; align-items: start; }
+  .cols.one { grid-template-columns: 320px; }
   .stack { display: flex; flex-direction: column; gap: 16px; }
+  .dim { opacity: 0.55; }
+  .muted-err { margin-bottom: 12px; font-size: 12px; color: var(--muted); }
+  .skeletons { display: flex; flex-direction: column; gap: 16px; max-width: 640px; }
+  .sk-box { background: var(--card); border: 1px solid var(--border); border-radius: 9px; padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+  .sk { height: 10px; width: 60%; border-radius: 5px; background: var(--badge); animation: pulse 1.4s ease-in-out infinite; }
+  .sk.short { width: 35%; }
+  @keyframes pulse { 50% { opacity: 0.45; } }
 </style>

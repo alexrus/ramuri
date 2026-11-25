@@ -3,16 +3,13 @@
   import type { SnapshotStatus } from "../generated/SnapshotStatus";
   import { features } from "../features";
   import { openTerminalFor } from "../terminals/actions";
-  import { clip } from "../terminals/rowView";
-  import { runningTerminals } from "../stores/terminals.svelte";
-  import { locateRepo, removeRepo, rescanRepo } from "../ipc";
+  import RemoveRepoDialog from "./RemoveRepoDialog.svelte";
+  import { locateRepo, rescanRepo } from "../ipc";
   import { open } from "@tauri-apps/plugin-dialog";
 
   let { repo, status }: { repo: RepoInfo; status: SnapshotStatus } = $props();
 
   let confirming = $state(false);
-  // Labels of the repo's running terminals, captured when the Remove dialog opens.
-  let processes = $state<string[]>([]);
   let failure = $state<string | null>(null);
   const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -29,19 +26,6 @@
     failure = null;
     try {
       await rescanRepo(repo.id);
-    } catch (e) {
-      failure = msg(e);
-    }
-  }
-  function askRemove() {
-    processes = runningTerminals(repo.id).map((t) => t.foreground?.label ?? t.shellName);
-    confirming = true;
-  }
-  async function remove() {
-    confirming = false;
-    failure = null;
-    try {
-      await removeRepo(repo.id);
     } catch (e) {
       failure = msg(e);
     }
@@ -63,7 +47,7 @@
       {#if failure}<span class="fail">{failure}</span>{/if}
       <span class="btns">
         <button class="btn sm" data-no-drag onclick={() => void locate()}>Locate…</button>
-        <button class="btn sm danger" data-no-drag onclick={askRemove}>Remove</button>
+        <button class="btn sm danger" data-no-drag onclick={() => ((failure = null), (confirming = true))}>Remove</button>
       </span>
     </span>
   </div>
@@ -82,19 +66,7 @@
 {/if}
 
 {#if confirming}
-  <div class="scrim">
-    <div class="dialog" role="dialog" aria-modal="true" aria-label="Remove {repo.name}">
-      <h3>Remove {repo.name}?</h3>
-      <p>It is removed from BranchKite only. Files on disk are untouched.</p>
-      {#each processes as p, i (i)}
-        <p><code title={p}>{clip(p)}</code> is running and will be stopped.</p>
-      {/each}
-      <div class="actions">
-        <button class="btn" onclick={() => (confirming = false)}>Cancel</button>
-        <button class="btn danger-fill" onclick={() => void remove()}>Remove</button>
-      </div>
-    </div>
-  </div>
+  <RemoveRepoDialog {repo} onClose={() => (confirming = false)} onError={(m) => (failure = m)} />
 {/if}
 
 <style>
@@ -147,11 +119,6 @@
   .btn.danger {
     color: var(--red);
   }
-  .danger-fill {
-    background: var(--red);
-    border-color: var(--red);
-    color: var(--card);
-  }
   .scanning {
     font-size: 11.5px;
     color: var(--muted);
@@ -201,43 +168,5 @@
     gap: 8px;
     align-items: center;
     padding: 8px;
-  }
-  .scrim {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.35);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: 100;
-  }
-  .dialog {
-    background: var(--window);
-    color: var(--text);
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    box-shadow: var(--shadow);
-    padding: 16px 18px;
-    min-width: 320px;
-    max-width: 460px;
-  }
-  h3 {
-    margin: 0 0 8px;
-    font-size: 14px;
-  }
-  p {
-    margin: 4px 0;
-    font-size: 12.5px;
-    color: var(--muted);
-  }
-  code {
-    font-family: ui-monospace, monospace;
-    color: var(--text);
-  }
-  .actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-    margin-top: 14px;
   }
 </style>
