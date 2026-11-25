@@ -170,6 +170,17 @@ describe("header", () => {
     spy.mockRestore();
   });
 
+  it("fetch_error_line_under_header", async () => {
+    ipc.fetchRepo.mockRejectedValueOnce({ kind: "network", message: "Couldn't reach origin", stderr: "boom", remote: "origin" });
+    mount();
+    expect(screen.queryByRole("alert")).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "Fetch" }));
+    const line = await screen.findByRole("alert");
+    expect(line.textContent).toContain("Couldn't reach origin");
+    await fireEvent.click(within(line).getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("fetch_disabled_while_running_or_unreadable", () => {
     h.fetchJob = { jobId: 1, auto: false, progress: null };
     mount();
