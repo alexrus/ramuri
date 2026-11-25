@@ -144,6 +144,17 @@ describe("all branches selection", () => {
     expect(backdropSelection()).toEqual(branch);
   });
 
+  it("backdrop_drops_deleted_previous_branch", async () => {
+    const { select, openAllBranches, backdropSelection } = await fresh();
+    const { snapshots } = await import("./snapshots.svelte");
+    await select(branch);
+    await openAllBranches(1);
+    snapshots.map.set(1, {
+      data: { head: { kind: "branch", name: "main" }, localBranches: [{ name: "main" }] },
+    } as any);
+    expect(backdropSelection()).toEqual({ kind: "repo", repoId: 1 });
+  });
+
   it("close_restores_previous", async () => {
     const { select, openAllBranches, closeAllBranches, selection } = await fresh();
     await select(branch);

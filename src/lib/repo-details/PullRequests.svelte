@@ -15,7 +15,11 @@
   const list = $derived(openPrs(repoId));
   const counts = $derived(list ? tabCounts(list) : { review: 0, mine: 0, all: 0 });
   const rows = $derived(list ? tabRows(list, tab) : []);
-  const now = $derived(Date.now());
+  let now = $state(Date.now());
+  $effect(() => {
+    const t = setInterval(() => (now = Date.now()), 60_000);
+    return () => clearInterval(t);
+  });
 </script>
 
 <div class="box prs">

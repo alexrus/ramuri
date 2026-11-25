@@ -5,11 +5,13 @@ import { ago } from "../remote/errorText";
 /** Binary units shown as KB / MB / GB: whole KB below 1 MiB, one decimal below 10, then whole. */
 export function formatSize(bytes: number): string {
   const KB = 1024;
-  if (bytes < KB * KB) return `${Math.round(bytes / KB)} KB`;
+  const kb = Math.round(bytes / KB);
+  if (kb < KB) return `${kb} KB`;
   const units = ["MB", "GB"];
   let value = bytes / (KB * KB);
   let i = 0;
-  while (value >= KB && i < units.length - 1) {
+  // Promote when rounding would show 1024 of the current unit.
+  while (i < units.length - 1 && (value < 10 ? Number(value.toFixed(1)) : Math.round(value)) >= KB) {
     value /= KB;
     i++;
   }

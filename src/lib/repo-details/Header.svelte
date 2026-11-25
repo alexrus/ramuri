@@ -66,7 +66,7 @@
   >
     {#if fetching}<span class="spin"></span>{/if}Fetch
   </button>
-  <button class="btn" title="Reveal in Finder" onclick={() => revealRepo(repoId)}>Reveal in Finder</button>
+  <button class="btn" title="Reveal in Finder" onclick={() => void revealRepo(repoId).catch((e) => console.error("revealRepo failed", e))}>Reveal in Finder</button>
 </div>
 
 <style>

@@ -17,7 +17,11 @@
   });
   const blocked = $derived(unreadable || (snapshots.get(repoId)?.data?.operation.kind ?? "none") !== "none");
   const tip = $derived(unreadable ? "Repository can't be read" : OPERATION_TIP);
-  const now = $derived(Date.now());
+  let now = $state(Date.now());
+  $effect(() => {
+    const t = setInterval(() => (now = Date.now()), 60_000);
+    return () => clearInterval(t);
+  });
 
   let errors = $state<Record<string, string>>({});
   let busy = $state<string | null>(null);

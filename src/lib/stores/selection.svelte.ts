@@ -75,7 +75,9 @@ export async function closeAllBranches(): Promise<void> {
 /** What the panel behind the modal shows: the selection before it opened, else the repo. */
 export function backdropSelection(): Selection {
   if (current.kind !== "allBranches") return current;
-  return previous ?? { kind: "repo", repoId: current.repoId };
+  // Same trust rule as `select`: a terminal is kept; a branch deleted meanwhile falls back to the repo.
+  if (!previous) return { kind: "repo", repoId: current.repoId };
+  return previous.kind === "terminal" ? previous : narrowSelection(previous, snapshots.map, hasTerminal);
 }
 
 /**

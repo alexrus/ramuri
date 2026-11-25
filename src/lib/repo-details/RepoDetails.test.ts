@@ -171,15 +171,31 @@ describe("header", () => {
     spy.mockRestore();
   });
 
-  it("fetch_error_line_under_header", async () => {
-    ipc.fetchRepo.mockRejectedValueOnce({ kind: "network", message: "Couldn't reach origin", stderr: "boom", remote: "origin" });
-    mount();
-    expect(screen.queryByRole("alert")).toBeNull();
+  it("failed_manual_fetch_shows_only_the_banner", async () => {
+    const error = { kind: "network", message: "Couldn't reach origin", stderr: "boom", remote: "origin" };
+    ipc.fetchRepo.mockImplementationOnce(async () => {
+      // core writes lastFetch for a manual fetch before the command rejects
+      h.lastFetch = { at: new Date(NOW).toISOString(), ok: false, auto: false, error };
+      throw error;
+    });
+    const { rerender } = mount();
     await fireEvent.click(screen.getByRole("button", { name: "Fetch" }));
-    const line = await screen.findByRole("alert");
-    expect(line.textContent).toContain("Couldn't reach origin");
-    await fireEvent.click(within(line).getByRole("button", { name: "Dismiss" }));
+    await vi.advanceTimersByTimeAsync(0);
+    await rerender({ repoId: 1 });
+    expect(screen.getByText(/Fetch failed/)).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getAllByText(/Couldn't reach origin/)).toHaveLength(1);
+  });
+
+  it("reveal_rejection_is_caught", async () => {
+    // an unhandled rejection would fail the vitest run
+    ipc.revealRepo.mockRejectedValueOnce(new Error("folder missing"));
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    mount();
+    await fireEvent.click(screen.getByRole("button", { name: /Reveal in Finder/ }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(err).toHaveBeenCalledWith("revealRepo failed", expect.any(Error));
+    err.mockRestore();
   });
 
   it("fetch_disabled_while_running_or_unreadable", () => {
@@ -283,6 +299,24 @@ describe("pull requests", () => {
     mount();
     await fireEvent.click(screen.getByText("Title 7"));
     expect(ipc.openGithubUrl).toHaveBeenCalledWith("https://github.com/o/r/pull/7");
+  });
+});
+
+describe("age tickers", () => {
+  it("pr_updated_label_advances_with_time", async () => {
+    h.prs = prList([pr(1, { reviewRequested: true })], { stale: true });
+    mount();
+    expect(screen.getByText("Updated 3 min ago")).toBeTruthy();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(screen.getByText("Updated 5 min ago")).toBeTruthy();
+  });
+
+  it("stash_age_advances_with_time", async () => {
+    h.state.stashes = { version: 1, stashes: [stash(0)] };
+    mount();
+    expect(screen.getByText(/2 h ago/)).toBeTruthy();
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(screen.getByText(/3 h ago/)).toBeTruthy();
   });
 });
 

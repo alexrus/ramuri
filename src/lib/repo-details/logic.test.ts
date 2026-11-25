@@ -10,6 +10,8 @@ describe("repo details logic", () => {
     expect(formatSize(2 * 1024 * 1024)).toBe("2 MB");
     expect(formatSize(44040192)).toBe("42 MB");
     expect(formatSize(3221225472)).toBe("3 GB");
+    expect(formatSize(1048575)).toBe("1 MB");
+    expect(formatSize(1073741823)).toBe("1 GB");
   });
 
   it("keep_newer_drops_older", () => {
