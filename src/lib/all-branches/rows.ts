@@ -1,0 +1,125 @@
+import type { ChecksState } from "../generated/ChecksState";
+import type { GitHubRepoStatus } from "../generated/GitHubRepoStatus";
+import type { RemotePr } from "../generated/RemotePr";
+import type { RepoData } from "../generated/RepoData";
+
+export type PrPill = { number: number; url: string; kind: "open" | "draft" | "merged" } | null;
+
+export interface Row {
+  key: string;
+  group: "local" | "remote";
+  name: string;
+  remote: string | null;
+  fullName: string;
+  tipSha: string;
+  tipTime: string;
+  isHead: boolean;
+  isBase: boolean;
+  upstream: { ahead: number; behind: number } | null;
+  checks: ChecksState | null;
+  pr: PrPill;
+}
+
+function pill(pr: { number: number; url: string; state: { kind: "open" | "merged" }; isDraft: boolean } | null | undefined): PrPill {
+  if (!pr) return null;
+  const kind = pr.state.kind === "merged" ? "merged" : pr.isDraft ? "draft" : "open";
+  return { number: pr.number, url: pr.url, kind };
+}
+
+export function buildRows(
+  data: RepoData,
+  gh: GitHubRepoStatus | null,
+  remotePrs: Record<string, RemotePr | null>,
+): Row[] {
+  const ok = gh !== null && gh.state.kind === "ok";
+  const rows: Row[] = [];
+  for (const b of data.localBranches) {
+    const g = ok ? gh.branches[b.name] : undefined;
+    rows.push({
+      key: `l:${b.name}`,
+      group: "local",
+      name: b.name,
+      remote: null,
+      fullName: b.name,
+      tipSha: b.tipSha,
+      tipTime: b.tipTime,
+      isHead: b.isHead,
+      isBase: data.base?.name === b.name,
+      upstream: b.upstream ? { ahead: b.upstream.ahead, behind: b.upstream.behind } : null,
+      checks: g ? g.checks : null,
+      pr: pill(g?.pr),
+    });
+  }
+  for (const b of data.remoteBranches) {
+    if (b.hasLocal || b.name === "HEAD") continue;
+    const fullName = `${b.remote}/${b.name}`;
+    rows.push({
+      key: `r:${fullName}`,
+      group: "remote",
+      name: b.name,
+      remote: b.remote,
+      fullName,
+      tipSha: b.tipSha,
+      tipTime: b.tipTime,
+      isHead: false,
+      isBase: false,
+      upstream: null,
+      checks: null,
+      pr: ok ? pill(remotePrs[fullName]) : null,
+    });
+  }
+  return rows;
+}
+
+export interface ViewOpts {
+  filter: string;
+  scope: "all" | "local" | "remote";
+  sort: { key: "name" | "lastCommit" | "author"; dir: "asc" | "desc" };
+  authors: Record<string, string>;
+}
+
+export interface ViewGroup {
+  group: "local" | "remote";
+  rows: { row: Row; match: [number, number] | null }[];
+}
+
+export function view(
+  rows: Row[],
+  o: ViewOpts,
+): { groups: ViewGroup[]; total: number; empty: boolean } {
+  const needle = o.filter.toLowerCase();
+  const sign = o.sort.dir === "asc" ? 1 : -1;
+  const cmp = (a: Row, b: Row): number => {
+    switch (o.sort.key) {
+      case "name":
+        return sign * a.fullName.localeCompare(b.fullName);
+      case "lastCommit":
+        return sign * (Date.parse(a.tipTime) - Date.parse(b.tipTime));
+      case "author": {
+        const x = o.authors[a.tipSha];
+        const y = o.authors[b.tipSha];
+        if (x === undefined && y === undefined) return 0;
+        if (x === undefined) return 1;
+        if (y === undefined) return -1;
+        return sign * x.localeCompare(y);
+      }
+    }
+  };
+  const groups: ViewGroup[] = [];
+  for (const group of ["local", "remote"] as const) {
+    if (o.scope !== "all" && o.scope !== group) continue;
+    const out: ViewGroup["rows"] = [];
+    for (const row of rows) {
+      if (row.group !== group) continue;
+      if (!needle) {
+        out.push({ row, match: null });
+        continue;
+      }
+      const i = row.fullName.toLowerCase().indexOf(needle);
+      if (i >= 0) out.push({ row, match: [i, i + needle.length] });
+    }
+    out.sort((a, b) => cmp(a.row, b.row));
+    if (out.length) groups.push({ group, rows: out });
+  }
+  return { groups, total: rows.length, empty: rows.length > 0 && groups.length === 0 };
+}
