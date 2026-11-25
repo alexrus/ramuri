@@ -178,6 +178,7 @@ pub fn invoke_handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync 
         commands::cancel_generation,
         commands::check_branch_name,
         commands::switch_branch,
+        commands::checkout_remote_branch,
         commands::create_branch,
         commands::list_terminals,
         commands::close_terminals,

@@ -17,8 +17,14 @@
 
   // Options only make sense for a dirty tree; any other failure is a plain error.
   const showOptions = $derived(req.files.length > 0 || !req.error);
-  const verb = $derived(req.kind === "create" ? "Create" : "Switch");
-  const title = $derived(req.kind === "create" ? `Create ${req.target}` : `Switch to ${req.target}`);
+  const verb = $derived(req.kind === "create" ? "Create" : req.kind === "checkout" ? "Checkout" : "Switch");
+  const title = $derived(
+    req.kind === "create"
+      ? `Create ${req.target}`
+      : req.kind === "checkout" && req.remote
+        ? `Check out ${req.remote.remote}/${req.remote.name}${req.target !== req.remote.name ? ` as ${req.target}` : ""}`
+        : `Switch to ${req.target}`,
+  );
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->

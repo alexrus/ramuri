@@ -1,0 +1,64 @@
+<script lang="ts">
+  export interface RemoteMenuItem {
+    id: "checkout" | "openPr" | "copyName";
+    label: string;
+    disabled?: boolean;
+    tooltip?: string;
+  }
+
+  let {
+    title,
+    items,
+    x,
+    y,
+    onPick,
+    onClose,
+  }: {
+    title: string;
+    items: RemoteMenuItem[];
+    x: number;
+    y: number;
+    onPick: (id: RemoteMenuItem["id"]) => void;
+    onClose: () => void;
+  } = $props();
+
+  const MARGIN = 4;
+  let el = $state<HTMLElement | null>(null);
+  let size = $state({ w: 236, h: 0 });
+
+  $effect(() => {
+    items;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    size = { w: r.width, h: r.height };
+  });
+
+  const left = $derived(Math.max(MARGIN, Math.min(x, window.innerWidth - size.w - MARGIN)));
+  const top = $derived(Math.max(MARGIN, Math.min(y, window.innerHeight - size.h - MARGIN)));
+</script>
+
+<svelte:window onkeydown={(e) => e.key === "Escape" && onClose()} onpointerdown={onClose} />
+
+<div class="ctx" bind:this={el} role="menu" tabindex="-1" data-no-drag style="left:{left}px;top:{top}px" onpointerdown={(e) => e.stopPropagation()}>
+  <div class="title">{title}</div>
+  {#each items as it (it.id)}
+    <button
+      class="it"
+      role="menuitem"
+      disabled={it.disabled}
+      title={it.tooltip}
+      onclick={() => {
+        onPick(it.id);
+        onClose();
+      }}>{it.label}</button
+    >
+  {/each}
+</div>
+
+<style>
+  .ctx { position: fixed; z-index: 90; width: 236px; background: var(--window); color: var(--text); border: 1px solid var(--border-strong); border-radius: 8px; box-shadow: var(--shadow); padding: 5px; font-size: 13px; cursor: default; }
+  .title { padding: 4px 9px 6px; font-weight: 600; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .it { display: block; width: 100%; text-align: left; font: inherit; padding: 5px 9px; border: none; border-radius: 5px; background: none; color: inherit; cursor: pointer; }
+  .it:hover:not(:disabled) { background: var(--blue); color: var(--card); }
+  .it:disabled { color: var(--faint); cursor: not-allowed; }
+</style>

@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { RepoInfo } from "../generated/RepoInfo";
   import { features } from "../features";
-  import { branchGitHub, githubRepo, repoGitHubState } from "../stores/github.svelte";
+  import { branchGitHub } from "../stores/github.svelte";
   import { patchRepoState, repoStates } from "../stores/repoStates.svelte";
   import { select, selection } from "../stores/selection.svelte";
   import { selectionRepoId } from "../stores/selection-logic";
@@ -22,8 +22,8 @@
   import CardToast from "./CardToast.svelte";
   import DeleteBranchDialog from "../remote/DeleteBranchDialog.svelte";
   import { remoteOps } from "../remote/remoteOps.svelte";
-  import { branchMenuItems, type MenuItem } from "./menu";
-  import { createPrUrl, openGithubUrl } from "../ipc";
+  import type { MenuItem } from "./menu";
+  import { branchMenuItems, menuCtxFor, runMenuItem } from "./branchMenuActions";
   import { newBranch } from "./newBranchState.svelte";
   import { confirmSwitch, startCreate, startSwitch, type SwitchRequest, type SwitchUi } from "./switchFlow";
 
@@ -87,53 +87,23 @@
     e.preventDefault();
     menu = { name, x: e.clientX, y: e.clientY };
   };
-  const hasOriginUpstream = (name: string) =>
-    data?.localBranches.find((b) => b.name === name)?.upstream?.refName.startsWith("refs/remotes/origin/") ?? false;
-  // Mirrors `create_pr_url`: a fork targets its parent; otherwise the base is needed.
-  const canCreatePr = () => {
-    const meta = githubRepo(repo.id);
-    return !!meta && (meta.parent !== null || !!data?.base);
-  };
-  const menuItems = (name: string) =>
-    branchMenuItems({
-      name,
-      isActive: name === activeName,
-      isBase: name === rows?.base?.name,
-      ahead: counts(name).ahead,
-      operationBusy: (data?.operation.kind ?? "none") !== "none",
-      pr: branchGitHub(repo.id, name),
-      github: repoGitHubState(repo.id) === "ok" ? "ok" : "hidden",
-      hasOriginUpstream: hasOriginUpstream(name),
-      canCreatePr: canCreatePr(),
-      activeName: activeName ?? undefined,
-    });
+  const menuItems = (name: string) => (data ? branchMenuItems(menuCtxFor(repo.id, name, data)) : []);
   const scope = $derived(`card:${repo.id}` as const);
   const stale = $derived(repoStates.get(repo.id)?.lastFetch?.ok === false);
   const push = (name: string) => void remoteOps.push(repo.id, name, scope);
   const pull = (name: string) => void remoteOps.pull(repo.id, name, scope);
   // Pull is refused during a merge or rebase (spec: Pull disabled).
   const pullDisabled = $derived((data?.operation.kind ?? "none") !== "none" ? "A merge or rebase is in progress" : null);
-  const pickMenu = (name: string, id: MenuItem["id"]) => {
-    if (id === "switch") openSwitch(name);
-    else if (id === "newBranch") {
+  const hooks = $derived({
+    switchTo: openSwitch,
+    newBranch: (name: string) => {
       if (name === activeName && !rows?.active.canNewBranch) return;
       newBranch.open(repo.id, name === activeName ? null : name);
-    } else if (id === "merge") void remoteOps.merge(repo.id, name, scope);
-    else if (id === "push") push(name);
-    else if (id === "openPr") {
-      const url = branchGitHub(repo.id, name)?.pr?.url;
-      if (url) void openGithubUrl(url).catch(() => {});
-    } else if (id === "createPr") {
-      // Errors are ignored on purpose: no noise.
-      void createPrUrl(repo.id, name)
-        .then((url) => openGithubUrl(url))
-        .catch(() => {});
-    }
-    else if (id === "delete") {
-      // Task 13 wires DeleteBranchDialog here.
-      deleting = name;
-    } else if (id === "copyName") void navigator.clipboard?.writeText(name);
-  };
+    },
+    remove: (name: string) => (deleting = name),
+    scope,
+  });
+  const pickMenu = (name: string, id: MenuItem["id"]) => runMenuItem(repo.id, name, id, hooks);
   const submitNew = async (name: string) => {
     const from = newBranch.value?.from ?? null;
     newBranch.close();

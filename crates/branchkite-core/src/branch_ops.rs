@@ -121,6 +121,26 @@ pub async fn switch_branch(
     run_switch(h, vec!["switch".into(), name.into()], stashed).await
 }
 
+/// Checks out the remote branch `<remote>/<name>` as a tracking local
+/// branch. `local_name == name`: `switch --track <remote>/<name>`;
+/// otherwise `switch -c <local_name> --track <remote>/<name>`.
+pub async fn checkout_remote(
+    h: &RepoHandle,
+    remote: &str,
+    name: &str,
+    local_name: &str,
+    mode: SwitchMode,
+) -> Result<(), SwitchError> {
+    let stashed = prepare(h, mode, true).await?;
+    let remote_ref = format!("{remote}/{name}");
+    let mut args: Vec<OsString> = vec!["switch".into()];
+    if local_name != name {
+        args.extend(["-c".into(), local_name.into()]);
+    }
+    args.extend(["--track".into(), remote_ref.into()]);
+    run_switch(h, args, stashed).await
+}
+
 /// Creates `name` and switches to it. `from = None`: from the active
 /// branch, changes come along (mode ignored). `from = Some(x)`: `mode`
 /// decides what happens to uncommitted changes, then `switch -c name x`.

@@ -708,6 +708,22 @@ impl Core {
             .block_on(branch_ops::switch_branch(&h, name, mode))
     }
 
+    /// Checks out `<remote>/<name>` as local branch `local_name`, tracking
+    /// it; see [`crate::branch_ops::checkout_remote`].
+    pub fn checkout_remote_branch(
+        &self,
+        id: RepoId,
+        remote: &str,
+        name: &str,
+        local_name: &str,
+        mode: SwitchMode,
+    ) -> Result<(), SwitchError> {
+        let h = self.handle(id).ok_or(RunError::RepoRemoved)?;
+        self.inner.rt.block_on(branch_ops::checkout_remote(
+            &h, remote, name, local_name, mode,
+        ))
+    }
+
     /// Creates branch `name` (from `from`, or the active branch) and
     /// switches to it; see [`crate::branch_ops`].
     pub fn create_branch(

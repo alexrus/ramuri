@@ -371,6 +371,24 @@ pub async fn switch_branch(
 
 /// The error is the tagged [`SwitchError`] object, not a string.
 #[tauri::command]
+pub async fn checkout_remote_branch(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+    remote: String,
+    name: String,
+    local_name: String,
+    mode: SwitchMode,
+) -> Result<(), SwitchError> {
+    let core = state.core().await.map_err(git_error)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        core.checkout_remote_branch(repo_id, &remote, &name, &local_name, mode)
+    })
+    .await
+    .map_err(|e| git_error(e.to_string()))?
+}
+
+/// The error is the tagged [`SwitchError`] object, not a string.
+#[tauri::command]
 pub async fn create_branch(
     state: State<'_, AppState>,
     repo_id: RepoId,

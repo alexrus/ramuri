@@ -2,8 +2,28 @@
   import { onMount, untrack } from "svelte";
   import type { RepoId } from "../generated/RepoId";
   import { githubStatuses } from "../stores/github.svelte";
-  import { closeAllBranches, selection } from "../stores/selection.svelte";
+  import { closeAllBranches, select, selection } from "../stores/selection.svelte";
   import { snapshots } from "../stores/snapshots.svelte";
+  import { jobs } from "../stores/jobs.svelte";
+  import { openGithubUrl } from "../ipc";
+  import DeleteBranchDialog from "../remote/DeleteBranchDialog.svelte";
+  import { branchMenuItems, menuCtxFor, runMenuItem } from "../sidebar/branchMenuActions";
+  import BranchMenu from "../sidebar/BranchMenu.svelte";
+  import { newBranch } from "../sidebar/newBranchState.svelte";
+  import SwitchDialog from "../sidebar/SwitchDialog.svelte";
+  import {
+    confirmSwitch,
+    OPERATION_TIP,
+    startCheckout,
+    startSwitch,
+    type SwitchRequest,
+    type SwitchUi,
+  } from "../sidebar/switchFlow";
+  import { waitForHead } from "./afterSwitch";
+  import { checkoutName } from "./checkoutName";
+  import RemoteRowMenu, { type RemoteMenuItem } from "./RemoteRowMenu.svelte";
+  import RowActions from "./RowActions.svelte";
+  import type { Row } from "./rows";
   import { createAllBranchesData } from "./allBranches.svelte";
   import BranchTable, { type Item, type Sort, type SortKey } from "./BranchTable.svelte";
   import { buildRows, view } from "./rows";
@@ -31,6 +51,69 @@
       ...g.rows.map((r) => ({ kind: "row" as const, row: r.row, match: r.match })),
     ]),
   );
+
+  const repoData = $derived(snap?.data ?? null);
+  const operationBusy = $derived((repoData?.operation.kind ?? "none") !== "none");
+  const localNames = $derived(repoData?.localBranches.map((b) => b.name) ?? []);
+  const localNameFor = (r: Row) => (r.remote === null ? r.name : checkoutName(localNames, r.remote, r.name));
+
+  let dialog = $state<SwitchRequest | null>(null);
+  let deleting = $state<string | null>(null);
+  let menu = $state<{ row: Row; x: number; y: number } | null>(null);
+  const ui: SwitchUi = { open: (req) => (dialog = req), close: () => (dialog = null) };
+
+  // Selecting a branch the snapshot does not list yet falls back to the repo: wait for the new head first.
+  async function finish(localName: string) {
+    await waitForHead(repoId, localName);
+    // The modal may have been closed meanwhile; do not override that choice.
+    if (selection.value.kind === "allBranches" && selection.value.repoId === repoId)
+      await select({ kind: "branch", repoId, name: localName });
+  }
+  const after = (ok: boolean, localName: string) => (ok ? finish(localName) : undefined);
+
+  function doSwitch(r: Row) {
+    if (r.isHead || operationBusy || jobs.busy(repoId)) return;
+    void startSwitch(repoId, r.name, repoData, ui).then((ok) => after(ok, r.name));
+  }
+  function doCheckout(r: Row) {
+    if (r.remote === null || operationBusy || jobs.busy(repoId)) return;
+    const local = localNameFor(r);
+    void startCheckout(repoId, r.remote, r.name, local, repoData, ui).then((ok) => after(ok, local));
+  }
+  const primary = (r: Row) => (r.group === "remote" ? doCheckout(r) : doSwitch(r));
+  const openMenu = (r: Row, e: MouseEvent) => {
+    e.preventDefault();
+    menu = { row: r, x: e.clientX, y: e.clientY };
+  };
+
+  const localHooks = {
+    switchTo: (name: string) => {
+      const r = rows.find((x) => x.key === `l:${name}`);
+      if (r) doSwitch(r);
+    },
+    remove: (name: string) => (deleting = name),
+    // The new-branch field lives in the card: close the modal, then open it.
+    newBranch: (name: string) => {
+      const isHead = repoData?.head.kind === "branch" && repoData.head.name === name;
+      void closeAllBranches().then(() => newBranch.open(repoId, isHead ? null : name));
+    },
+    get scope() {
+      return `card:${repoId}` as const;
+    },
+  };
+  function remoteItems(r: Row): RemoteMenuItem[] {
+    const items: RemoteMenuItem[] = [
+      { id: "checkout", label: "Checkout", ...(operationBusy ? { disabled: true, tooltip: OPERATION_TIP } : {}) },
+    ];
+    if (r.pr) items.push({ id: "openPr", label: `Open PR #${r.pr.number} on GitHub` });
+    items.push({ id: "copyName", label: "Copy name" });
+    return items;
+  }
+  function pickRemote(r: Row, id: RemoteMenuItem["id"]) {
+    if (id === "checkout") doCheckout(r);
+    else if (id === "openPr" && r.pr) void openGithubUrl(r.pr.url).catch(() => {});
+    else if (id === "copyName") void navigator.clipboard?.writeText(r.fullName);
+  }
 
   const DEFAULT_DIR: Record<SortKey, "asc" | "desc"> = { name: "asc", lastCommit: "desc", author: "asc" };
   function toggleSort(key: SortKey) {
@@ -60,7 +143,9 @@
   });
 
   function onKey(e: KeyboardEvent) {
-    if (e.key === "Escape" && !e.defaultPrevented) {
+    // A menu or dialog on top handles its own Escape.
+    const inOther = e.target instanceof Element && !!e.target.closest('[role="dialog"]:not([aria-label="All branches"])');
+    if (e.key === "Escape" && !e.defaultPrevented && !menu && !dialog && !deleting && !inOther) {
       e.preventDefault();
       void closeAllBranches();
     }
@@ -99,7 +184,18 @@
     {:else if rows.length === 0}
       <p class="none">No branches</p>
     {:else}
-      <BranchTable {items} authors={data.authors} {sort} onSort={toggleSort} onRange={(s, e) => (range = [s, e])} />
+      <BranchTable {items} authors={data.authors} {sort} onSort={toggleSort} onRange={(s, e) => (range = [s, e])} onOpen={primary} onMenu={openMenu}>
+        {#snippet actions(r)}
+          <RowActions
+            row={r}
+            localName={localNameFor(r)}
+            {operationBusy}
+            onSwitch={() => doSwitch(r)}
+            onDelete={() => (deleting = r.name)}
+            onCheckout={() => doCheckout(r)}
+          />
+        {/snippet}
+      </BranchTable>
     {/if}
     <div class="foot">
       <span>{shown.total} branches</span>
@@ -107,6 +203,41 @@
       <span>Right click = branch context menu</span>
     </div>
   </div>
+  {#if menu}
+    {@const m = menu}
+    {#if m.row.group === "local" && repoData}
+      <BranchMenu
+        title={m.row.name}
+        items={branchMenuItems(menuCtxFor(repoId, m.row.name, repoData))}
+        x={m.x}
+        y={m.y}
+        onPick={(id) => runMenuItem(repoId, m.row.name, id, localHooks)}
+        onClose={() => (menu = null)}
+      />
+    {:else if m.row.group === "remote"}
+      <RemoteRowMenu
+        title={m.row.fullName}
+        items={remoteItems(m.row)}
+        x={m.x}
+        y={m.y}
+        onPick={(id) => pickRemote(m.row, id)}
+        onClose={() => (menu = null)}
+      />
+    {/if}
+  {/if}
+  {#if deleting}
+    <DeleteBranchDialog {repoId} branch={deleting} base={repoData?.base?.name ?? null} onClose={() => (deleting = null)} />
+  {/if}
+  {#if dialog}
+    <SwitchDialog
+      req={dialog}
+      onCancel={() => (dialog = null)}
+      onConfirm={(mode) => {
+        const req = dialog;
+        if (req) void confirmSwitch(req, mode, ui).then((ok) => after(ok, req.target));
+      }}
+    />
+  {/if}
 </div>
 
 <style>

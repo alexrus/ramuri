@@ -1,4 +1,4 @@
-import { createBranch, getWorktreeFiles, switchBranch } from "../ipc";
+import { checkoutRemoteBranch, createBranch, getWorktreeFiles, switchBranch } from "../ipc";
 import type { RepoData } from "../generated/RepoData";
 import type { RepoActivity } from "../generated/RepoActivity";
 import type { RepoId } from "../generated/RepoId";
@@ -9,10 +9,15 @@ import type { Selection } from "../stores/selection-logic";
 
 export interface SwitchRequest {
   repoId: RepoId;
-  /** Switch to `target`, or create `target` (from `from`, `null` = the active branch). */
-  kind: "switch" | "create";
+  /**
+   * Switch to `target`, create `target` (from `from`, `null` = the active branch), or check out
+   * the remote branch `remote` as the new local branch `target`.
+   */
+  kind: "switch" | "create" | "checkout";
   target: string;
   from: string | null;
+  /** The remote branch of a `checkout`; `null` for the other kinds. */
+  remote: { remote: string; name: string } | null;
   /** Name shown as the current branch (stash message, dialog text). */
   current: string;
   files: WorktreeFile[];
@@ -56,6 +61,8 @@ const asSwitchError = (e: unknown): SwitchError =>
     : { kind: "git", stderr: String(e), stashed: null };
 
 function run(req: SwitchBase, mode: SwitchMode): Promise<void> {
+  if (req.kind === "checkout" && req.remote)
+    return checkoutRemoteBranch(req.repoId, req.remote.remote, req.remote.name, req.target, mode);
   return req.kind === "switch"
     ? switchBranch(req.repoId, req.target, mode)
     : createBranch(req.repoId, req.target, req.from, mode);
@@ -77,6 +84,7 @@ async function attempt(req: SwitchBase, mode: SwitchMode, ui: SwitchUi): Promise
       kind: req.kind,
       target: req.target,
       from: req.from,
+      remote: req.remote,
       current: req.current,
     };
     // `dirty` (tree changed after the UI judged it clean): ask the user. Other errors: show them.
@@ -89,7 +97,31 @@ async function attempt(req: SwitchBase, mode: SwitchMode, ui: SwitchUi): Promise
 
 /** Double click on a non-active branch. Resolves true when the switch ran. */
 export function startSwitch(repoId: RepoId, name: string, snapshot: RepoData | null, ui: SwitchUi): Promise<boolean> {
-  const base = { repoId, kind: "switch" as const, target: name, from: null, current: currentName(snapshot) };
+  const base = { repoId, kind: "switch" as const, target: name, from: null, remote: null, current: currentName(snapshot) };
+  if (isClean(snapshot)) return attempt(base, "plain", ui);
+  return openDialog(base, ui).then(() => false);
+}
+
+/**
+ * Check out the remote branch `<remote>/<name>` as the local branch `localName`. Clean tree: runs
+ * plain; dirty: the switch dialog. Resolves true when the checkout ran.
+ */
+export function startCheckout(
+  repoId: RepoId,
+  remote: string,
+  name: string,
+  localName: string,
+  snapshot: RepoData | null,
+  ui: SwitchUi,
+): Promise<boolean> {
+  const base = {
+    repoId,
+    kind: "checkout" as const,
+    target: localName,
+    from: null,
+    remote: { remote, name },
+    current: currentName(snapshot),
+  };
   if (isClean(snapshot)) return attempt(base, "plain", ui);
   return openDialog(base, ui).then(() => false);
 }
@@ -105,7 +137,7 @@ export function startCreate(
   snapshot: RepoData | null,
   ui: SwitchUi,
 ): Promise<boolean> {
-  const base = { repoId, kind: "create" as const, target: name, from, current: currentName(snapshot) };
+  const base = { repoId, kind: "create" as const, target: name, from, remote: null, current: currentName(snapshot) };
   if (from === null || isClean(snapshot)) return attempt(base, "plain", ui);
   return openDialog(base, ui).then(() => false);
 }

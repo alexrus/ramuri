@@ -1,0 +1,93 @@
+// @vitest-environment jsdom
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const h = vi.hoisted(() => ({ gh: {} as Record<string, any>, ghState: "ok", ghRepo: null as any }));
+const ipc = vi.hoisted(() => ({ createPrUrl: vi.fn(), openGithubUrl: vi.fn(async () => {}) }));
+const remote = vi.hoisted(() => ({ merge: vi.fn(), push: vi.fn() }));
+vi.mock("../ipc", () => ipc);
+vi.mock("../stores/github.svelte", () => ({
+  branchGitHub: (_id: number, name: string) => h.gh[name] ?? null,
+  repoGitHubState: () => h.ghState,
+  githubRepo: () => h.ghRepo,
+}));
+vi.mock("../remote/remoteOps.svelte", () => ({ remoteOps: remote }));
+
+import { branchMenuItems, menuCtxFor, runMenuItem } from "./branchMenuActions";
+
+const lb = (name: string, isHead = false, upstream: any = null) => ({
+  name,
+  tipSha: "b".repeat(40),
+  tipTime: "2026-01-01T00:00:00Z",
+  isHead,
+  upstream,
+  mergedIntoBase: false,
+});
+const data: any = {
+  head: { kind: "branch", name: "feat" },
+  operation: { kind: "none" },
+  base: { name: "main", source: { kind: "auto" } },
+  localBranches: [
+    lb("main"),
+    lb("feat", true),
+    lb("topic", false, { refName: "refs/remotes/origin/topic", ahead: 2, behind: 0 }),
+  ],
+  remoteBranches: [],
+  worktree: { staged: 0, unstaged: 0, untracked: 0, conflicted: 0, linesAdded: 0, linesRemoved: 0, changedPaths: 0 },
+  stashCount: 0,
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  h.gh = { topic: { pr: { number: 12, url: "https://gh/12", state: { kind: "open" } }, checks: "none", merged: false } };
+  h.ghState = "ok";
+  h.ghRepo = { owner: "o", name: "r", parent: null };
+});
+
+describe("branchMenuActions", () => {
+  it("menu_ctx_matches_card", () => {
+    expect(menuCtxFor(7, "topic", data)).toEqual({
+      name: "topic",
+      isActive: false,
+      isBase: false,
+      ahead: 2,
+      operationBusy: false,
+      pr: h.gh.topic,
+      github: "ok",
+      hasOriginUpstream: true,
+      canCreatePr: true,
+      activeName: "feat",
+    });
+    expect(branchMenuItems(menuCtxFor(7, "topic", data)).map((i) => i.id)).toEqual([
+      "switch",
+      "newBranch",
+      "merge",
+      "openPr",
+      "push",
+      "copyName",
+      "delete",
+    ]);
+    const base = menuCtxFor(7, "main", data);
+    expect(base.isBase).toBe(true);
+    expect(branchMenuItems(base).map((i) => i.id)).not.toContain("delete");
+    expect(menuCtxFor(7, "feat", { ...data, operation: { kind: "merge" } })).toMatchObject({
+      isActive: true,
+      operationBusy: true,
+    });
+  });
+
+  it("run_menu_item_dispatches", () => {
+    const hooks = { switchTo: vi.fn(), remove: vi.fn(), newBranch: vi.fn(), scope: "card:7" as const };
+    runMenuItem(7, "topic", "switch", hooks);
+    runMenuItem(7, "topic", "delete", hooks);
+    runMenuItem(7, "topic", "newBranch", hooks);
+    runMenuItem(7, "topic", "push", hooks);
+    runMenuItem(7, "topic", "merge", hooks);
+    runMenuItem(7, "topic", "openPr", hooks);
+    expect(hooks.switchTo).toHaveBeenCalledWith("topic");
+    expect(hooks.remove).toHaveBeenCalledWith("topic");
+    expect(hooks.newBranch).toHaveBeenCalledWith("topic");
+    expect(remote.push).toHaveBeenCalledWith(7, "topic", "card:7");
+    expect(remote.merge).toHaveBeenCalledWith(7, "topic", "card:7");
+    expect(ipc.openGithubUrl).toHaveBeenCalledWith("https://gh/12");
+  });
+});

@@ -9,3 +9,10 @@ export function checkoutName(localNames: string[], remote: string, name: string)
     if (!taken.has(candidate)) return candidate;
   }
 }
+
+/** The git command a Checkout runs; shown as the button tooltip. */
+export function checkoutCommand(localName: string, remote: string, name: string): string {
+  return localName === name
+    ? `git switch --track ${remote}/${name}`
+    : `git switch -c ${localName} --track ${remote}/${name}`;
+}

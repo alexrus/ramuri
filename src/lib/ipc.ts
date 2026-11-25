@@ -113,6 +113,14 @@ export const checkBranchName = (repoId: RepoId, name: string) =>
 export const switchBranch = (repoId: RepoId, name: string, mode: SwitchMode) =>
   invoke<void>("switch_branch", { repoId, name, mode });
 /** Rejects with a `SwitchError` object (tagged by `kind`). */
+export const checkoutRemoteBranch = (
+  repoId: RepoId,
+  remote: string,
+  name: string,
+  localName: string,
+  mode: SwitchMode,
+) => invoke<void>("checkout_remote_branch", { repoId, remote, name, localName, mode });
+/** Rejects with a `SwitchError` object (tagged by `kind`). */
 export const createBranch = (
   repoId: RepoId,
   name: string,

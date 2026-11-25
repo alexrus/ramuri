@@ -1,0 +1,55 @@
+import type { RepoData } from "../generated/RepoData";
+import type { RepoId } from "../generated/RepoId";
+import { createPrUrl, openGithubUrl } from "../ipc";
+import { branchGitHub, githubRepo, repoGitHubState } from "../stores/github.svelte";
+import { remoteOps, type Scope } from "../remote/remoteOps.svelte";
+import { cardRows } from "./cardRows";
+import { branchMenuItems, type MenuCtx, type MenuItem } from "./menu";
+
+export { branchMenuItems };
+
+/** What the context menu of branch `name` needs to know (shared by the sidebar card and the All branches modal). */
+export function menuCtxFor(repoId: RepoId, name: string, data: RepoData): MenuCtx {
+  const rows = cardRows(data);
+  const activeName = rows.active.selectName;
+  const upstream = data.localBranches.find((b) => b.name === name)?.upstream;
+  // Mirrors `create_pr_url`: a fork targets its parent; otherwise the base is needed.
+  const meta = githubRepo(repoId);
+  return {
+    name,
+    isActive: name === activeName,
+    isBase: name === rows.base?.name,
+    ahead: upstream?.ahead ?? 0,
+    operationBusy: data.operation.kind !== "none",
+    pr: branchGitHub(repoId, name),
+    github: repoGitHubState(repoId) === "ok" ? "ok" : "hidden",
+    hasOriginUpstream: upstream?.refName.startsWith("refs/remotes/origin/") ?? false,
+    canCreatePr: !!meta && (meta.parent !== null || !!data.base),
+    activeName,
+  };
+}
+
+export interface MenuHooks {
+  switchTo(name: string): void;
+  remove(name: string): void;
+  newBranch(name: string): void;
+  scope: Scope;
+}
+
+/** Runs a context menu item of branch `name`; the host supplies the parts that need its UI. */
+export function runMenuItem(repoId: RepoId, name: string, id: MenuItem["id"], hooks: MenuHooks): void {
+  if (id === "switch") hooks.switchTo(name);
+  else if (id === "newBranch") hooks.newBranch(name);
+  else if (id === "merge") void remoteOps.merge(repoId, name, hooks.scope);
+  else if (id === "push") void remoteOps.push(repoId, name, hooks.scope);
+  else if (id === "openPr") {
+    const url = branchGitHub(repoId, name)?.pr?.url;
+    if (url) void openGithubUrl(url).catch(() => {});
+  } else if (id === "createPr") {
+    // Errors are ignored on purpose: no noise.
+    void createPrUrl(repoId, name)
+      .then((url) => openGithubUrl(url))
+      .catch(() => {});
+  } else if (id === "delete") hooks.remove(name);
+  else if (id === "copyName") void navigator.clipboard?.writeText(name);
+}

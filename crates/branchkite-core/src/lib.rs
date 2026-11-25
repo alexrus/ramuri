@@ -27,7 +27,8 @@ pub use activity::{
     compute_activity, ActivityInputs, ActivityReason, RepoActivity, DEACTIVATION_GRACE,
 };
 pub use branch_ops::{
-    create_branch, switch_branch, DeleteImpact, DeleteResult, SwitchError, SwitchMode,
+    checkout_remote, create_branch, switch_branch, DeleteImpact, DeleteResult, SwitchError,
+    SwitchMode,
 };
 pub use branch_view::FileGroupMatcher;
 pub use details::{

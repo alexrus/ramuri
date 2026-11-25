@@ -1,0 +1,181 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
+
+const ipc = vi.hoisted(() => ({
+  getBranchDetails: vi.fn(),
+  getBranchPrs: vi.fn(),
+  setSelection: vi.fn(async () => {}),
+  openGithubUrl: vi.fn(async () => {}),
+  switchBranch: vi.fn(),
+  checkoutRemoteBranch: vi.fn(),
+  getWorktreeFiles: vi.fn(),
+}));
+vi.mock("../ipc", async (orig) => ({ ...(await orig<object>()), ...ipc }));
+const subs = vi.hoisted(() => new Set<() => void>());
+vi.mock("../stores/snapshots.svelte", async (orig) => ({
+  ...(await orig<object>()),
+  onSnapshotsChanged: (fn: () => void) => {
+    subs.add(fn);
+    return () => subs.delete(fn);
+  },
+}));
+
+import { snapshots } from "../stores/snapshots.svelte";
+import { githubStatuses } from "../stores/github.svelte";
+import { selection, openAllBranches, select } from "../stores/selection.svelte";
+import AllBranchesModal from "./AllBranchesModal.svelte";
+
+const NOW = Date.now();
+const local = (name: string, i = 0, extra: object = {}) => ({
+  name,
+  tipSha: `sha-${name}`,
+  tipTime: new Date(NOW - (i + 1) * 3_600_000).toISOString(),
+  isHead: false,
+  upstream: null,
+  mergedIntoBase: false,
+  ...extra,
+});
+const remote = (r: string, name: string, i = 0) => ({
+  remote: r,
+  name,
+  tipSha: `sha-${r}-${name}`,
+  tipTime: new Date(NOW - (i + 1) * 3_600_000).toISOString(),
+  hasLocal: false,
+});
+
+function setSnap(over: { locals?: object[]; remotes?: object[]; head?: string; operation?: object; changed?: number }) {
+  snapshots.map.set(1, {
+    repoId: 1,
+    version: 1,
+    status: { kind: "fresh" },
+    scanning: false,
+    scannedAt: null,
+    data: {
+      head: { kind: "branch", name: over.head ?? "feat" },
+      operation: over.operation ?? { kind: "none" },
+      base: { name: "main", source: "auto" },
+      localBranches: over.locals ?? [local("main", 2), local("feat", 1, { isHead: true }), local("topic", 0)],
+      remoteBranches: over.remotes ?? [],
+      worktree: { changedPaths: over.changed ?? 0 },
+      stashCount: 0,
+    },
+  } as never);
+}
+const emit = () => subs.forEach((f) => f());
+
+beforeEach(async () => {
+  vi.clearAllMocks();
+  subs.clear();
+  ipc.getBranchPrs.mockResolvedValue({});
+  ipc.getBranchDetails.mockResolvedValue({ version: 1, commits: {} });
+  ipc.switchBranch.mockResolvedValue(undefined);
+  ipc.checkoutRemoteBranch.mockResolvedValue(undefined);
+  ipc.getWorktreeFiles.mockResolvedValue({ version: 1, files: [{ path: "a.txt", status: "modified" }] });
+  delete githubStatuses[1];
+  setSnap({});
+  await select({ kind: "none" });
+  await openAllBranches(1);
+});
+afterEach(() => cleanup());
+
+const row = (c: HTMLElement, key: string) => c.querySelector(`[data-row-key="${key}"]`) as HTMLElement;
+const inRow = (c: HTMLElement, key: string, name: string) =>
+  [...row(c, key).querySelectorAll("button")].find((b) => b.textContent?.trim() === name) as HTMLButtonElement | undefined;
+
+describe("AllBranchesModal actions", () => {
+  it("current_row_shows_disabled_current", () => {
+    const { container } = render(AllBranchesModal, { repoId: 1 });
+    const cur = inRow(container, "l:feat", "Current")!;
+    expect(cur.disabled).toBe(true);
+    expect(inRow(container, "l:feat", "Switch")).toBeUndefined();
+    expect(inRow(container, "l:feat", "Delete")).toBeUndefined();
+  });
+
+  it("delete_hidden_on_base", () => {
+    const { container } = render(AllBranchesModal, { repoId: 1 });
+    expect(inRow(container, "l:main", "Switch")).toBeTruthy();
+    expect(inRow(container, "l:main", "Delete")).toBeUndefined();
+    expect(inRow(container, "l:topic", "Delete")).toBeTruthy();
+  });
+
+  it("checkout_tooltip_shows_command", () => {
+    setSnap({ remotes: [remote("upstream", "main"), remote("upstream", "fresh", 1)] });
+    const { container } = render(AllBranchesModal, { repoId: 1 });
+    expect(inRow(container, "r:upstream/main", "Checkout")!.title).toBe("git switch -c upstream-main --track upstream/main");
+    expect(inRow(container, "r:upstream/fresh", "Checkout")!.title).toBe("git switch --track upstream/fresh");
+  });
+
+  it("dirty_tree_checkout_opens_switch_dialog", async () => {
+    setSnap({ remotes: [remote("upstream", "main")], changed: 2 });
+    const { container } = render(AllBranchesModal, { repoId: 1 });
+    await fireEvent.click(inRow(container, "r:upstream/main", "Checkout")!);
+    const dlg = await screen.findByRole("dialog", { name: "Check out upstream/main as upstream-main" });
+    expect(ipc.checkoutRemoteBranch).not.toHaveBeenCalled();
+    expect(within(dlg).getByRole("button", { name: "Checkout" })).toBeTruthy();
+  });
+
+  it("double_click_runs_primary_action", async () => {
+    setSnap({ remotes: [remote("upstream", "main")] });
+    const { container } = render(AllBranchesModal, { repoId: 1 });
+    await fireEvent.dblClick(row(container, "l:feat"));
+    expect(ipc.switchBranch).not.toHaveBeenCalled();
+    await fireEvent.dblClick(row(container, "l:topic"));
+    expect(ipc.switchBranch).toHaveBeenCalledWith(1, "topic", "plain");
+    await fireEvent.dblClick(row(container, "r:upstream/main"));
+    expect(ipc.checkoutRemoteBranch).toHaveBeenCalledWith(1, "upstream", "main", "upstream-main", "plain");
+  });
+
+  it("success_selects_new_branch_after_snapshot", async () => {
+    const { container } = render(AllBranchesModal, { repoId: 1 });
+    await fireEvent.click(inRow(container, "l:topic", "Switch")!);
+    await waitFor(() => expect(ipc.switchBranch).toHaveBeenCalledWith(1, "topic", "plain"));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(selection.value.kind).toBe("allBranches");
+    setSnap({
+      head: "topic",
+      locals: [local("main", 2), local("feat", 1), local("topic", 0, { isHead: true })],
+    });
+    emit();
+    await waitFor(() => expect(selection.value).toEqual({ kind: "branch", repoId: 1, name: "topic" }));
+  });
+
+  it("failure_keeps_modal_open_with_inline_error", async () => {
+    ipc.switchBranch.mockRejectedValue({ kind: "git", stderr: "boom", stashed: null });
+    const { container } = render(AllBranchesModal, { repoId: 1 });
+    await fireEvent.click(inRow(container, "l:topic", "Switch")!);
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("boom");
+    expect(selection.value.kind).toBe("allBranches");
+    expect(screen.getByRole("dialog", { name: "All branches" })).toBeTruthy();
+  });
+
+  it("remote_menu_has_three_items", async () => {
+    githubStatuses[1] = { state: { kind: "ok" }, branches: {} } as never;
+    ipc.getBranchPrs.mockResolvedValue({
+      "upstream/main": { number: 9, url: "https://gh/9", state: { kind: "open" }, isDraft: false },
+    });
+    setSnap({ remotes: [remote("upstream", "main")] });
+    const { container } = render(AllBranchesModal, { repoId: 1 });
+    await waitFor(() => expect(row(container, "r:upstream/main").textContent).toContain("#9"));
+    await fireEvent.contextMenu(row(container, "r:upstream/main"));
+    const items = screen.getAllByRole("menuitem").map((i) => i.textContent?.trim());
+    expect(items).toEqual(["Checkout", "Open PR #9 on GitHub", "Copy name"]);
+  });
+
+  it("actions_disabled_during_rebase", () => {
+    setSnap({ operation: { kind: "rebase" }, remotes: [remote("upstream", "fresh")] });
+    const { container } = render(AllBranchesModal, { repoId: 1 });
+    expect(inRow(container, "l:topic", "Switch")!.disabled).toBe(true);
+    expect(inRow(container, "r:upstream/fresh", "Checkout")!.disabled).toBe(true);
+  });
+
+  it("local_menu_uses_branch_items", async () => {
+    const { container } = render(AllBranchesModal, { repoId: 1 });
+    await fireEvent.contextMenu(row(container, "l:topic"));
+    const items = screen.getAllByRole("menuitem").map((i) => i.textContent?.trim());
+    expect(items).toContain("Switch");
+    expect(items).toContain("New branch from this…");
+    expect(items).toContain("Delete…");
+  });
+});

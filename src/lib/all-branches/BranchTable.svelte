@@ -18,14 +18,20 @@
     onSort,
     onRange,
     actions,
+    onOpen,
+    onMenu,
   }: {
     items: Item[];
     authors: Record<string, string>;
     sort: Sort;
     onSort: (key: SortKey) => void;
     onRange: (start: number, end: number) => void;
-    /** Row action cell (Task 9: Switch / Delete / Checkout). */
+    /** Row action cell (Switch / Delete / Checkout). */
     actions?: Snippet<[Row]>;
+    /** Double click on a row. */
+    onOpen?: (row: Row) => void;
+    /** Right click on a row. */
+    onMenu?: (row: Row, e: MouseEvent) => void;
   } = $props();
 
   const now = Date.now();
@@ -89,7 +95,7 @@
           <div class="grp" data-group={it.group}>{GROUP_TITLE[it.group]} · {it.count}</div>
         {:else if it}
           {@const r = it.row}
-          <div class="tr data" class:cur={r.isHead} data-row-key={r.key}>
+          <div class="tr data" class:cur={r.isHead} data-row-key={r.key} role="row" tabindex="-1" ondblclick={() => onOpen?.(r)} oncontextmenu={(e) => onMenu?.(r, e)}>
             <svg class="i b-ico {tone(r)}" viewBox="0 0 24 24" aria-hidden="true"
               ><circle cx="6" cy="6" r="2.5" /><circle cx="6" cy="18" r="2.5" /><circle cx="18" cy="8" r="2.5" /><path d="M6 8.5v7" /><path d="M18 10.5c0 4-12 2-12 5" /></svg
             >

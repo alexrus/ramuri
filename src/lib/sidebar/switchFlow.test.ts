@@ -3,12 +3,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const ipc = vi.hoisted(() => ({
   switchBranch: vi.fn(),
+  checkoutRemoteBranch: vi.fn(),
   createBranch: vi.fn(),
   getWorktreeFiles: vi.fn(),
 }));
 vi.mock("../ipc", () => ipc);
 
-import { confirmSwitch, isTypingElsewhere, newBranchShortcutTarget, startCreate, startSwitch, type SwitchUi } from "./switchFlow";
+import { confirmSwitch, isTypingElsewhere, newBranchShortcutTarget, startCheckout, startCreate, startSwitch, type SwitchUi } from "./switchFlow";
 
 const data = (changed: number): any => ({
   head: { kind: "branch", name: "feat" },
@@ -22,6 +23,7 @@ beforeEach(() => {
   ipc.getWorktreeFiles.mockResolvedValue({ version: 1, files: [{ path: "a.txt", status: "modified" }] });
   ipc.switchBranch.mockResolvedValue(undefined);
   ipc.createBranch.mockResolvedValue(undefined);
+  ipc.checkoutRemoteBranch.mockResolvedValue(undefined);
 });
 
 describe("switchFlow", () => {
@@ -129,5 +131,38 @@ describe("switchFlow", () => {
     expect(newBranchShortcutTarget({ kind: "branch", repoId: 4, name: "x" })).toEqual({ repoId: 4, from: null });
     expect(newBranchShortcutTarget({ kind: "terminal", repoId: 5, terminalId: "t" })).toEqual({ repoId: 5, from: null });
     expect(newBranchShortcutTarget({ kind: "none" })).toBeNull();
+  });
+
+  it("start_checkout_clean_runs_plain", async () => {
+    const ui = mkUi();
+    const ok = await startCheckout(1, "upstream", "main", "upstream-main", data(0), ui);
+    expect(ok).toBe(true);
+    expect(ipc.checkoutRemoteBranch).toHaveBeenCalledWith(1, "upstream", "main", "upstream-main", "plain");
+    expect(ui.open).not.toHaveBeenCalled();
+    expect(ui.close).toHaveBeenCalled();
+  });
+
+  it("start_checkout_dirty_opens_dialog", async () => {
+    const ui = mkUi();
+    const ok = await startCheckout(1, "upstream", "main", "upstream-main", data(2), ui);
+    expect(ok).toBe(false);
+    expect(ipc.checkoutRemoteBranch).not.toHaveBeenCalled();
+    expect(ui.open).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "checkout",
+        target: "upstream-main",
+        remote: { remote: "upstream", name: "main" },
+        current: "feat",
+        error: null,
+      }),
+    );
+  });
+
+  it("confirm_checkout_passes_mode", async () => {
+    const ui = mkUi();
+    await startCheckout(1, "upstream", "main", "upstream-main", data(2), ui);
+    await confirmSwitch(ui.open.mock.calls[0][0], "stash", ui);
+    expect(ipc.checkoutRemoteBranch).toHaveBeenCalledWith(1, "upstream", "main", "upstream-main", "stash");
+    expect(ui.close).toHaveBeenCalled();
   });
 });
