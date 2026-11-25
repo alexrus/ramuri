@@ -3,7 +3,11 @@
 use crate::ids::RepoId;
 use crate::runtime::{Core, RunError, Versioned};
 
+use super::commits::{read_commits, BranchDetails};
 use super::stats::{read_stats, RepoStats};
+
+/// Most SHAs one `get_branch_details` call reads.
+const MAX_SHAS: usize = 500;
 
 impl Core {
     /// Repo stats on the base branch (see [`read_stats`]). Base commit and
@@ -37,6 +41,31 @@ impl Core {
         Ok(Versioned {
             version: got.version,
             value: stats,
+        })
+    }
+
+    /// Commit summaries for `shas`, read once per SHA and cached (commits are
+    /// immutable). Unknown or non-commit SHAs are absent from the result. At
+    /// most 500 SHAs are considered per call.
+    pub fn get_branch_details(
+        &self,
+        id: RepoId,
+        mut shas: Vec<String>,
+    ) -> Result<Versioned<BranchDetails>, RunError> {
+        let h = self.handle(id).ok_or(RunError::RepoRemoved)?;
+        shas.truncate(MAX_SHAS);
+        let missing = self.details_cache().commits_missing(id, &shas);
+        let version = if missing.is_empty() {
+            h.current().version
+        } else {
+            let got = self.block_on(h.query(move |ctx| read_commits(ctx, &missing)))?;
+            self.details_cache().put_commits(id, got.value);
+            got.version
+        };
+        let commits = self.details_cache().commits(id, &shas);
+        Ok(Versioned {
+            version,
+            value: BranchDetails { commits },
         })
     }
 }
