@@ -3,5 +3,5 @@ export const features = {
   remote: true,
   github: true,
   terminals: true,
-  allBranchesModal: false,
+  allBranchesModal: true,
 };

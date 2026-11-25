@@ -157,6 +157,14 @@ describe("RepoCard", () => {
     expect(patchRepoState).toHaveBeenCalledWith(7, { collapsedFolders: ["feature"] });
   });
 
+  it("menu_shows_all_branches_after_spec_7", async () => {
+    render(RepoCard, { repo, onDeactivate });
+    const row = screen.getByText("All branches").closest(".row")!;
+    expect(row.classList.contains("clickable")).toBe(true);
+    await fireEvent.click(row);
+    expect(select).toHaveBeenCalledWith({ kind: "allBranches", repoId: 7 });
+  });
+
   it("deactivate_button_calls_back", async () => {
     render(RepoCard, { repo, onDeactivate });
     await fireEvent.click(screen.getByRole("button", { name: "Deactivate core" }));

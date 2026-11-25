@@ -1,0 +1,101 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen } from "@testing-library/svelte";
+
+const h = vi.hoisted(() => ({
+  sel: { kind: "none" } as any,
+  backdrop: null as any,
+  repos: [{ id: 1, root: "/r", name: "r", identity: null }] as any[],
+}));
+
+// A stub Svelte component that renders a marker element (keeps the real children out of the test).
+const stub = vi.hoisted(() => (testid: string, text?: (props: any) => string) => (anchor: Comment, props: any) => {
+  const el = document.createElement("div");
+  el.dataset.testid = testid;
+  el.textContent = text ? text(props) : "";
+  anchor.before(el);
+});
+
+vi.mock("./lib/sidebar/Sidebar.svelte", () => ({ default: stub("sidebar") }));
+vi.mock("./lib/remote/BranchPanel.svelte", () => ({ default: stub("branch-panel") }));
+vi.mock("./lib/remote/StashChangesDialog.svelte", () => ({ default: stub("stash-dialog") }));
+vi.mock("./lib/terminals/TerminalPanel.svelte", () => ({ default: stub("terminal-panel") }));
+vi.mock("./lib/terminals/CloseTerminalDialog.svelte", () => ({ default: stub("close-dialog") }));
+vi.mock("./lib/terminals/QuitDialog.svelte", () => ({ default: stub("quit-dialog") }));
+vi.mock("./lib/repo-details/RepoDetails.svelte", () => ({
+  default: stub("repo-details", (p) => String(p.repoId)),
+}));
+vi.mock("./lib/all-branches/AllBranchesModal.svelte", () => ({
+  default: stub("all-branches-modal", (p) => String(p.repoId)),
+}));
+vi.mock("./lib/ipc", () => ({
+  on: async () => () => {},
+  getFatal: async () => null,
+}));
+vi.mock("./lib/terminals/actions", () => ({ onMenuClose: vi.fn(), onMenuNewTerminal: vi.fn() }));
+vi.mock("./lib/terminals/xtermPool", () => ({
+  disposeTerminalPool: vi.fn(),
+  initTerminalPool: vi.fn(),
+  realXterm: {},
+}));
+vi.mock("./lib/terminals/quitRequest.svelte", () => ({ quitRequest: { open: vi.fn() } }));
+vi.mock("./lib/remote/remoteOps.svelte", () => ({ remoteOps: { stashDialog: null } }));
+vi.mock("./lib/stores/settings.svelte", () => ({
+  initSettings: async () => {},
+  settings: { value: null },
+}));
+vi.mock("./lib/stores/snapshots.svelte", () => ({ initSnapshots: async () => {}, snapshots: { get: () => undefined } }));
+vi.mock("./lib/stores/activity.svelte", () => ({ initActivity: async () => {}, activity: { get: () => undefined } }));
+vi.mock("./lib/stores/github.svelte", () => ({ initGitHub: async () => {} }));
+vi.mock("./lib/stores/repoStates.svelte", () => ({ initRepoStates: async () => {} }));
+vi.mock("./lib/stores/jobs.svelte", () => ({ initJobs: async () => {} }));
+vi.mock("./lib/stores/terminals.svelte", () => ({ initTerminals: async () => {} }));
+vi.mock("./lib/stores/selection.svelte", () => ({
+  initSelection: async () => {},
+  selection: {
+    get value() {
+      return h.sel;
+    },
+    get repos() {
+      return h.repos;
+    },
+    get loaded() {
+      return true;
+    },
+  },
+  backdropSelection: () => h.backdrop ?? h.sel,
+}));
+
+import App from "./App.svelte";
+
+beforeEach(() => {
+  h.sel = { kind: "none" };
+  h.backdrop = null;
+});
+afterEach(() => cleanup());
+
+describe("App", () => {
+  it("repo_selection_renders_repo_details", () => {
+    h.sel = { kind: "repo", repoId: 1 };
+    render(App);
+    expect(screen.getByTestId("repo-details").textContent).toBe("1");
+    expect(screen.queryByTestId("all-branches-modal")).toBeNull();
+  });
+
+  it("all_branches_selection_renders_modal_over_previous_panel", () => {
+    h.sel = { kind: "allBranches", repoId: 1 };
+    h.backdrop = { kind: "branch", repoId: 1, name: "feat" };
+    render(App);
+    expect(screen.getByTestId("branch-panel")).toBeTruthy();
+    expect(screen.getByTestId("all-branches-modal").textContent).toBe("1");
+    expect(screen.queryByTestId("repo-details")).toBeNull();
+  });
+
+  it("all_branches_on_startup_restore_shows_repo_details_behind", () => {
+    h.sel = { kind: "allBranches", repoId: 1 };
+    h.backdrop = { kind: "repo", repoId: 1 };
+    render(App);
+    expect(screen.getByTestId("repo-details")).toBeTruthy();
+    expect(screen.getByTestId("all-branches-modal")).toBeTruthy();
+  });
+});

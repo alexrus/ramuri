@@ -3,6 +3,8 @@
   import EmptyDetail from "./lib/EmptyDetail.svelte";
   import FatalError from "./lib/FatalError.svelte";
   import BranchPanel from "./lib/remote/BranchPanel.svelte";
+  import RepoDetails from "./lib/repo-details/RepoDetails.svelte";
+  import AllBranchesModal from "./lib/all-branches/AllBranchesModal.svelte";
   import StashChangesDialog from "./lib/remote/StashChangesDialog.svelte";
   import { remoteOps } from "./lib/remote/remoteOps.svelte";
   import CloseTerminalDialog from "./lib/terminals/CloseTerminalDialog.svelte";
@@ -16,7 +18,7 @@
   import { getFatal, on } from "./lib/ipc";
   import { initSettings, settings } from "./lib/stores/settings.svelte";
   import { initSnapshots, snapshots } from "./lib/stores/snapshots.svelte";
-  import { initSelection, selection } from "./lib/stores/selection.svelte";
+  import { backdropSelection, initSelection, selection } from "./lib/stores/selection.svelte";
   import { activity, initActivity } from "./lib/stores/activity.svelte";
   import { initGitHub } from "./lib/stores/github.svelte";
   import { initRepoStates } from "./lib/stores/repoStates.svelte";
@@ -79,8 +81,11 @@
 {:else}
   <TwoPane>
     {#snippet sidebar()}<Sidebar />{/snippet}
-    {#snippet detail()}{#if selection.loaded && selection.repos.length === 0}<EmptyDetail />{:else if selection.value.kind === "branch"}<BranchPanel repoId={selection.value.repoId} name={selection.value.name} />{:else if selection.value.kind === "terminal"}{#key selection.value.terminalId}<TerminalPanel repoId={selection.value.repoId} terminalId={selection.value.terminalId} />{/key}{/if}{/snippet}
+    {#snippet detail()}{#if selection.loaded && selection.repos.length === 0}<EmptyDetail />{:else}{@const view = backdropSelection()}{#if view.kind === "repo"}{#key view.repoId}<RepoDetails repoId={view.repoId} />{/key}{:else if view.kind === "branch"}<BranchPanel repoId={view.repoId} name={view.name} />{:else if view.kind === "terminal"}{#key view.terminalId}<TerminalPanel repoId={view.repoId} terminalId={view.terminalId} />{/key}{/if}{/if}{/snippet}
   </TwoPane>
+  {#if selection.value.kind === "allBranches"}
+    {#key selection.value.repoId}<AllBranchesModal repoId={selection.value.repoId} />{/key}
+  {/if}
   <div bind:this={terminalPoolEl}></div>
   <CloseTerminalDialog />
   <QuitDialog />

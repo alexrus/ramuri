@@ -111,6 +111,14 @@ describe("Sidebar", () => {
     expect(select).toHaveBeenCalledWith({ kind: "repo", repoId: 4 });
   });
 
+  it("inactive_repo_name_opens_repo_details", async () => {
+    h.inactive = new Set([4]);
+    h.ui.inactiveCollapsed = false;
+    render(Sidebar);
+    await fireEvent.click(screen.getByRole("button", { name: "delta" }));
+    expect(select).toHaveBeenCalledWith({ kind: "repo", repoId: 4 });
+  });
+
   it("deactivate_dialog_only_when_running", async () => {
     render(Sidebar);
     await fireEvent.click(screen.getAllByRole("button", { name: "Deactivate alpha" })[0]);
