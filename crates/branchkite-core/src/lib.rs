@@ -3,6 +3,7 @@
 pub mod activity;
 pub mod branch_ops;
 pub mod branch_view;
+pub mod details;
 pub mod diff;
 pub mod editor;
 pub mod env;
@@ -29,6 +30,7 @@ pub use branch_ops::{
     create_branch, switch_branch, DeleteImpact, DeleteResult, SwitchError, SwitchMode,
 };
 pub use branch_view::FileGroupMatcher;
+pub use details::{host_of, parse_count_objects, read_stats, RemoteInfo, RepoStats};
 pub use editor::{EditorError, KnownEditor};
 pub use env::{resolve_login_env, EnvError, ProcEnv};
 pub use generator::GeneratorAvailability;

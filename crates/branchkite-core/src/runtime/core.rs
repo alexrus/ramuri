@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, SystemTime};
 
 use tokio::runtime::Handle;
@@ -35,6 +35,7 @@ use time::OffsetDateTime;
 use crate::activity::RepoActivity;
 use crate::branch_ops::{self, SwitchError, SwitchMode};
 use crate::branch_view::groups::FileGroupMatcher;
+use crate::details::DetailsCache;
 use crate::editor::{
     default_app_dirs, detect_with, editor_argv, resolve_known, spawn_detached, EditorError,
     KnownEditor,
@@ -182,6 +183,8 @@ pub(crate) struct Inner {
     generators_found: Mutex<GeneratorAvailability>,
     /// Set by `shutdown`: no actor starts after it.
     closed: AtomicBool,
+    /// Per-repo details caches (stats counts); dropped with the repo.
+    details: Mutex<DetailsCache>,
 }
 
 /// The core facade. See the module docs for the calling convention.
@@ -322,6 +325,7 @@ impl Core {
             generators: Arc::new(GenRegistry::default()),
             generators_found: Mutex::new(generators_found),
             closed: AtomicBool::new(false),
+            details: Mutex::new(DetailsCache::default()),
         });
 
         // The selected repo first, so its first snapshot also goes out first.
@@ -471,6 +475,7 @@ impl Core {
         // Non-blocking: the sessions end in the background.
         self.inner.terminals.close_terminals(id);
         let entry = self.stop_actor(id);
+        self.details_cache().forget(id);
         if let Err(err) = registry.remove_repo(id) {
             // Still registered: bring its actor back.
             if let Some(e) = entry {
@@ -491,6 +496,7 @@ impl Core {
     pub fn locate_repo(&self, id: RepoId, path: &Path) -> Result<RepoInfo, RegistryError> {
         let mut registry = lock(&self.inner.registry);
         let info = registry.locate_repo(id, path)?;
+        self.details_cache().forget(id);
         let (state, version) = match self.stop_actor(id) {
             Some(e) => (e.state, e.handle.current().version),
             None => (
@@ -602,6 +608,11 @@ impl Core {
     pub fn rescan_repo(&self, id: RepoId) -> Result<(), RunError> {
         self.handle(id).ok_or(RunError::RepoRemoved)?.reconcile();
         Ok(())
+    }
+
+    /// The details caches, locked.
+    pub(crate) fn details_cache(&self) -> MutexGuard<'_, DetailsCache> {
+        lock(&self.inner.details)
     }
 
     pub(crate) fn inner(&self) -> &Arc<Inner> {
