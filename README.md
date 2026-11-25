@@ -87,3 +87,5 @@ Plans, specs, mocks and the implementation handoff live in `docs/superpowers/` (
 - pin repos
 - cand faci drag & drop la un repo, trebuie sa poti selecta pozitia
 - trebuie sa avem stage/unstage group
+- cand inchizi un terminal ceva text nu se vede bine in dark mode
+- sa nu existe butoane in sidebar pt pull si push, doar new branch new terminal deactivate
