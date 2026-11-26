@@ -82,8 +82,8 @@ impl Drop for Fx {
 }
 
 /// Fake docker: `inspect` prints `inspect.json`, the live `events` streams new
-/// lines of `events.log`, `logs` sources `logs.sh` with `$last` set to the
-/// last argument. Every call is appended to `calls.txt`. Returns once the
+/// lines of `events.log`, `logs` and `compose` source `logs.sh` with `$last`
+/// set to the last argument. Every call is appended to `calls.txt`. Returns once the
 /// service has listed the fixture groups.
 fn fx(logs_sh: &str) -> Fx {
     let d = tempfile::tempdir().unwrap();
@@ -105,7 +105,7 @@ for a; do last=$a; done
 case "$1" in
   ps) printf 'a1\nb2\n';;
   inspect) cat "$d/inspect.json";;
-  logs) . "$d/logs.sh";;
+  logs|compose) . "$d/logs.sh";;
   stats) echo '{{"CPUPerc":"1.50%","MemUsage":"10MiB / 1GiB","NetIO":"1kB / 2kB"}}';;
   events)
     case "$*" in
@@ -187,6 +187,21 @@ fn write_inspect_mid_recreate(d: &Path, root: &Path, new: &str) {
     std::fs::rename(tmp, d.join("inspect.json")).unwrap();
 }
 
+/// Writes the fixture with the shop-api `api` container running or exited 0.
+fn write_inspect_api(d: &Path, root: &Path, running: bool) {
+    let text = FIXTURE.replace("__ROOT__", root.to_str().unwrap());
+    let mut items: Vec<serde_json::Value> = serde_json::from_str(&text).unwrap();
+    if !running {
+        let state = &mut items[0]["State"];
+        state["Status"] = "exited".into();
+        state["Running"] = false.into();
+        state.as_object_mut().unwrap().remove("Health");
+    }
+    let tmp = d.join("inspect.json.tmp");
+    std::fs::write(&tmp, serde_json::to_string(&items).unwrap()).unwrap();
+    std::fs::rename(tmp, d.join("inspect.json")).unwrap();
+}
+
 fn full_id(prefix: &str) -> String {
     prefix.repeat(64 / prefix.len())
 }
@@ -213,6 +228,49 @@ impl Fx {
                 out.clone() as Arc<dyn OutputSink>,
             )
             .unwrap()
+    }
+
+    fn attach_group(&self, out: &Arc<Collect>) -> LogStreamId {
+        let _g = self.rt.enter();
+        self.svc
+            .attach_logs(
+                LogTarget::Group {
+                    repo: REPO,
+                    project: "shop-api".into(),
+                    service: None,
+                },
+                LogRange::Tail,
+                false,
+                out.clone() as Arc<dyn OutputSink>,
+            )
+            .unwrap()
+    }
+
+    /// Sets the api container running or stopped and waits for the re-list.
+    fn set_api_running(&self, running: bool) {
+        write_inspect_api(self.d.path(), &self.root, running);
+        self.push_start_event(&full_id("a1a1"));
+        let deadline = Instant::now() + WAIT;
+        while self.svc.group(REPO, "shop-api").unwrap().running != u32::from(running) {
+            assert!(Instant::now() < deadline, "group never re-listed");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// The first call that starts with `prefix`.
+    fn wait_call_prefix(&self, prefix: &str) -> String {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            if let Some(c) = self.calls().into_iter().find(|c| c.starts_with(prefix)) {
+                return c;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "no call {prefix:?} in {:?}",
+                self.calls()
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     fn calls(&self) -> Vec<String> {
@@ -376,6 +434,50 @@ fn logs_resume_after_restart_with_same_id() {
     let line = format!("out-{id}\n");
     let text = out.wait_for(&line.repeat(2));
     assert_eq!(text, line.repeat(2));
+    out.assert_contiguous();
+}
+
+const ALL_STOPPED: &str = "\r\n\x1b[90m── All containers stopped ──\x1b[0m\r\n";
+const GROUP_FOLLOW: &str = "compose --ansi always -p shop-api logs -f";
+
+#[test]
+fn group_logs_resume_when_project_starts_again() {
+    let fx = fx(r#"echo "out""#);
+    let out = Arc::new(Collect::default());
+    fx.attach_group(&out);
+    out.wait_for("out\n");
+    fx.wait_call(&format!("{GROUP_FOLLOW} --tail 200"));
+
+    // Stop all: compose's process has exited; the stream closes and waits.
+    fx.set_api_running(false);
+    out.wait_for("All containers stopped");
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(out.text(), format!("out\n{ALL_STOPPED}"));
+
+    // Started again: re-attach with --since the time the process ended.
+    fx.set_api_running(true);
+    let call = fx.wait_call_prefix(&format!("{GROUP_FOLLOW} --since "));
+    let since = call.rsplit(' ').next().unwrap();
+    time::OffsetDateTime::parse(since, &time::format_description::well_known::Rfc3339)
+        .unwrap_or_else(|e| panic!("{call}: {e}"));
+    let text = out.wait_for(&format!("{ALL_STOPPED}out\n"));
+    assert_eq!(text, format!("out\n{ALL_STOPPED}out\n"));
+    out.assert_contiguous();
+}
+
+#[test]
+fn group_logs_opened_on_stopped_project_resume_on_start() {
+    let fx = fx(r#"echo "out""#);
+    fx.set_api_running(false);
+    let out = Arc::new(Collect::default());
+    fx.attach_group(&out);
+    let text = out.wait_for("All containers stopped");
+    assert_eq!(text, format!("out\n{ALL_STOPPED}"));
+
+    fx.set_api_running(true);
+    fx.wait_call_prefix(&format!("{GROUP_FOLLOW} --since "));
+    let text = out.wait_for(&format!("{ALL_STOPPED}out\n"));
+    assert_eq!(text, format!("out\n{ALL_STOPPED}out\n"));
     out.assert_contiguous();
 }
 

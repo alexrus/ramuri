@@ -12,7 +12,14 @@
 //! new id (a recreate: writes `── Recreated ──` first) or the same id running
 //! with a newer `started_at` (a start or restart). Either way it re-attaches
 //! with `--since <StartedAt>`, so nothing printed since that start is lost
-//! and nothing older is repeated. A group stream ends with its process.
+//! and nothing older is repeated.
+//!
+//! A group stream outlives its process too: `compose logs -f` exits once no
+//! container of the project (or of the chosen service) runs. The stream then
+//! waits for a re-list showing that, writes `── All containers stopped ──`,
+//! waits for a re-list with a running container and re-attaches with
+//! `--since <time the process ended>`. A panel opened on a stopped group
+//! shows the history, the closing line, and resumes the same way.
 
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -40,6 +47,8 @@ const CONTAINER_TAIL: &str = "1000";
 /// Lines shown first by a group stream.
 const GROUP_TAIL: &str = "200";
 const RECREATED: &str = "\r\n── Recreated ──\r\n";
+/// Muted (grey) closing line of a group stream.
+const ALL_STOPPED: &str = "\r\n\x1b[90m── All containers stopped ──\x1b[0m\r\n";
 
 /// How much history a stream starts with.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -159,17 +168,23 @@ fn group_argv(
     range: LogRange,
     timestamps: bool,
 ) -> Vec<OsString> {
+    group_argv_with(project, service, &range_args(range, GROUP_TAIL), timestamps)
+}
+
+/// [`group_argv`] with explicit range arguments.
+fn group_argv_with(
+    project: &str,
+    service: Option<&str>,
+    range: &[String],
+    timestamps: bool,
+) -> Vec<OsString> {
     let mut v: Vec<OsString> = ["compose", "--ansi", "always", "-p", project, "logs", "-f"]
         .map(OsString::from)
         .into();
     if timestamps {
         v.push("--timestamps".into());
     }
-    v.extend(
-        range_args(range, GROUP_TAIL)
-            .into_iter()
-            .map(OsString::from),
-    );
+    v.extend(range.iter().map(OsString::from));
     v.extend(service.map(OsString::from));
     v
 }
@@ -287,6 +302,69 @@ impl ContainerStream {
     }
 }
 
+/// Running containers of `project` in `repo` in `list`, only of `service`
+/// when set; 0 when the group is not listed.
+fn group_running(
+    list: &ContainerList,
+    repo: RepoId,
+    project: &str,
+    service: Option<&str>,
+) -> usize {
+    list.groups
+        .iter()
+        .filter(|g| g.repo_id == repo && g.project == project)
+        .flat_map(|g| &g.containers)
+        .filter(|c| service.is_none_or(|s| c.key.service == s))
+        .filter(|c| counts_as_running(c.state))
+        .count()
+}
+
+/// A group stream; see the module docs.
+struct GroupStream {
+    cli: DockerCli,
+    lists: watch::Receiver<ContainerList>,
+    repo: RepoId,
+    project: String,
+    service: Option<String>,
+    out: Out,
+}
+
+impl GroupStream {
+    async fn run(mut self, range: LogRange, timestamps: bool) {
+        let mut argv = group_argv(&self.project, self.service.as_deref(), range, timestamps);
+        loop {
+            self.out.run(&self.cli, &argv).await;
+            let ended = OffsetDateTime::now_utc();
+            // compose exits once no container of the project runs; the list
+            // can lag behind, so wait until it shows that too. A process that
+            // ended while containers still run waits here instead of looping.
+            if !self.wait_running(false).await {
+                return;
+            }
+            self.out.write(ALL_STOPPED);
+            if !self.wait_running(true).await {
+                return;
+            }
+            argv = group_argv_with(
+                &self.project,
+                self.service.as_deref(),
+                &since_args(Some(ended)),
+                timestamps,
+            );
+        }
+    }
+
+    /// Waits for a list where the followed containers run (`running`) or
+    /// none does; `false` when the service is gone.
+    async fn wait_running(&mut self, running: bool) -> bool {
+        let (repo, project, service) = (self.repo, &self.project, self.service.as_deref());
+        self.lists
+            .wait_for(|l| (group_running(l, repo, project, service) > 0) == running)
+            .await
+            .is_ok()
+    }
+}
+
 impl Containers {
     /// Starts a log stream into `sink`; see the module docs.
     pub fn attach_logs(
@@ -326,8 +404,15 @@ impl Containers {
             } => {
                 self.group(repo, &project)
                     .ok_or(DockerError::UnknownGroup)?;
-                let argv = group_argv(&project, service.as_deref(), range, timestamps);
-                Box::pin(async move { out.run(&cli, &argv).await })
+                let stream = GroupStream {
+                    cli,
+                    lists: self.subscribe(),
+                    repo,
+                    project,
+                    service,
+                    out,
+                };
+                Box::pin(stream.run(range, timestamps))
             }
         };
         let mut streams = self.log_streams();
