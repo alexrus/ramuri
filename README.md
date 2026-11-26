@@ -91,15 +91,14 @@ Plans, specs and mocks live in `docs/superpowers/` (start with `docs/superpowers
 - sa nu existe butoane in sidebar pt pull si push, doar new branch new terminal deactivate
 - repo details sus sa aiba buton de github
 - la all branches sa avem si local only
-- app sa aiba 750/1750 by default
+
 - nu avem scroll in stanga
-- ctrl+a selects text
 - manual de utilizare
 - pagina de website pe git
 - readme frumos
 - click dreapta sa fie ca de app, nu de browser
-- sa nu se paota selecta textul
-- bottom statusbar in care sa se scrie toate actiunile de git
+- sa nu se paota selecta textul,  ctrl+a selects text
+
 - pr check github actions
 - settings ca sa iti apara automat docker_conposurile
 - testat manual worktrees
