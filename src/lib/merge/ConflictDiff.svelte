@@ -57,7 +57,7 @@
   .note.err { color: var(--red); }
   .lines { flex: 1; min-height: 0; overflow: auto; font-family: ui-monospace, monospace; font-size: 12px; }
   .cl { display: flex; white-space: pre; line-height: 20px; }
-  .ln { width: 44px; flex: none; text-align: right; padding-right: 10px; color: var(--faint); user-select: none; }
+  .ln { width: 44px; flex: none; text-align: right; padding-right: 10px; color: var(--faint); -webkit-user-select: none; user-select: none; }
   .ours { background: var(--conflict-ours); }
   .theirs { background: var(--conflict-theirs); }
   .marker { background: var(--diff-hunk); color: var(--muted); }

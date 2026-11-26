@@ -47,7 +47,7 @@
   <div class="commit-row">
     <button class="btn primary" disabled={!info || st.disabled || busy || text.trim() === ""} onclick={() => void doCommit()}>{st.label}</button>
   </div>
-  {#if error}<pre class="commit-error">{error}</pre>{/if}
+  {#if error}<pre class="commit-error selectable">{error}</pre>{/if}
 </div>
 
 <style>

@@ -168,6 +168,7 @@
     color: var(--faint);
     text-align: right;
     padding-right: 10px;
+    -webkit-user-select: none;
     user-select: none;
   }
   .hunk {
@@ -183,6 +184,7 @@
   .mk {
     display: inline-block;
     width: 16px;
+    -webkit-user-select: none;
     user-select: none;
   }
   .add .mk {

@@ -384,6 +384,7 @@
     border-radius: 9px;
     padding: 6px 6px 8px;
     cursor: grab;
+    -webkit-user-select: none;
     user-select: none;
     color: var(--text);
     font-size: 13px;

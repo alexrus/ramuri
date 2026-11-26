@@ -19,7 +19,29 @@ describe("text selection", () => {
   });
 
   it("content_areas_are_selectable", () => {
-    for (const p of ["/src/lib/diff/DiffViewer.svelte", "/src/lib/branch-view/CommitDetails.svelte", "/src/lib/merge/ConflictDiff.svelte"])
+    for (const p of [
+      "/src/lib/diff/DiffViewer.svelte",
+      "/src/lib/branch-view/CommitDetails.svelte",
+      "/src/lib/merge/ConflictDiff.svelte",
+      // Commit / hook errors and the fatal "install git" hint must stay copyable.
+      "/src/lib/branch-view/CommitArea.svelte",
+      "/src/lib/merge/MergeCommitArea.svelte",
+      "/src/lib/merge/RebaseContinueArea.svelte",
+      "/src/lib/FatalError.svelte",
+    ])
       expect(sources[p], p).toMatch(/class="[^"]*\bselectable\b/);
+  });
+
+  it("none_rules_are_webkit_prefixed", () => {
+    // WKWebView needs the prefix; without it line numbers / markers inherit `.selectable`.
+    const bad = Object.entries(sources)
+      .filter(([, src]) => {
+        const css = styleOf(src);
+        const plain = css.match(/(?<!-webkit-)user-select:\s*none/g)?.length ?? 0;
+        const prefixed = css.match(/-webkit-user-select:\s*none/g)?.length ?? 0;
+        return plain !== prefixed;
+      })
+      .map(([p]) => p);
+    expect(bad).toEqual([]);
   });
 });
