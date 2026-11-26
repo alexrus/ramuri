@@ -39,7 +39,6 @@ pub enum GroupAction {
     RebuildUp,
     PullUp,
     Down,
-    DownVolumes,
 }
 
 fn argv(parts: &[&str]) -> Vec<OsString> {
@@ -110,14 +109,14 @@ pub fn group_argv(group: &ComposeGroup, a: GroupAction) -> Result<Vec<Vec<OsStri
             ])
         }
         GroupAction::Down => Ok(vec![with(compose_base(group)?, &["down"])]),
-        GroupAction::DownVolumes => Ok(vec![with(compose_base(group)?, &["down", "-v"])]),
     }
 }
 
 /// True when the image looks locally built by compose: `<project>-<service>`
-/// (or the older `<project>_<service>`).
+/// (or the older `<project>_<service>`); mirrors the UI's `canRebuild`.
 pub fn can_rebuild(c: &ContainerInfo, project: &str) -> bool {
-    c.image.starts_with(&format!("{project}-")) || c.image.starts_with(&format!("{project}_"))
+    let svc = &c.key.service;
+    c.image.starts_with(&format!("{project}-{svc}")) || c.image.starts_with(&format!("{project}_{svc}"))
 }
 
 impl Containers {
@@ -305,14 +304,6 @@ mod tests {
     }
 
     #[test]
-    fn down_volumes_has_v() {
-        let (d, f) = files();
-        let g = group(f, d.path());
-        let cmds = strs(group_argv(&g, GroupAction::DownVolumes).unwrap());
-        assert_eq!(&cmds[0][cmds[0].len() - 2..], ["down", "-v"]);
-    }
-
-    #[test]
     fn missing_config_file_refuses_up_but_allows_stop() {
         let (d, f) = files();
         std::fs::remove_file(&f[1]).unwrap();
@@ -335,6 +326,13 @@ mod tests {
     fn can_rebuild_matches_both_separators() {
         assert!(can_rebuild(&container("shop-api"), "shop"));
         assert!(can_rebuild(&container("shop_api:latest"), "shop"));
+    }
+
+    #[test]
+    fn can_rebuild_needs_the_service_in_the_name() {
+        // container() has service "api"
+        assert!(can_rebuild(&container("shop-api"), "shop"));
+        assert!(!can_rebuild(&container("shop-worker"), "shop"));
     }
 
     #[test]

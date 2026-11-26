@@ -3,4 +3,4 @@
 /**
  * Action on a whole compose project (⋯ menu of the group panel).
  */
-export type GroupAction = "start" | "stop" | "restart" | "rebuildUp" | "pullUp" | "down" | "downVolumes";
+export type GroupAction = "start" | "stop" | "restart" | "rebuildUp" | "pullUp" | "down";
