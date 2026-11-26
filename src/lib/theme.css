@@ -47,7 +47,10 @@ html, body, #app { height: 100%; }
 /* Only the panes scroll; the window itself never does. */
 html, body { overflow: hidden; }
 body { margin: 0; background: var(--window); color: var(--text);
-  font: 13px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif; }
+  font: 13px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+  /* Native-app feel: nothing is selectable unless it opts in with `.selectable` (see selectAll.ts). */
+  -webkit-user-select: none; user-select: none; }
+.selectable { -webkit-user-select: text; user-select: text; }
 /*
  * Filled buttons (`.btn.primary`, `.btn.danger-fill`): colors and hover live only here.
  * Components keep size and the grey hover of a plain `.btn`; `:root` lifts these rules above

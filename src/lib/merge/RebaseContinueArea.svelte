@@ -29,7 +29,7 @@
     <span class="hint">{info && info.conflicted > 0 ? "Resolve the conflicts to continue" : ""}</span>
     <button class="btn primary" disabled={!info || info.conflicted > 0 || busy} onclick={() => void go()}>Continue rebase</button>
   </div>
-  {#if error}<pre class="commit-error">{error}</pre>{/if}
+  {#if error}<pre class="commit-error selectable">{error}</pre>{/if}
 </div>
 
 <style>

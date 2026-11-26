@@ -72,5 +72,5 @@
     min-height: 0;
   }
   .detail { flex: 1; min-width: 0; min-height: 0; background: var(--window); }
-  .resizing { cursor: col-resize; user-select: none; }
+  .resizing { cursor: col-resize; -webkit-user-select: none; user-select: none; }
 </style>

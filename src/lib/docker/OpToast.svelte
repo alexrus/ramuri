@@ -26,7 +26,7 @@
     onfocusin={() => (focused = true)}
     onfocusout={() => (focused = false)}
   >
-    <span class="msg">{entry.message}</span>
+    <span class="msg selectable">{entry.message}</span>
     <button class="x" aria-label="Dismiss" title="Dismiss" onclick={() => dockerOps.dismiss(scope)}>&times;</button>
   </div>
 {/if}
@@ -49,7 +49,6 @@
     flex: 1;
     min-width: 0;
     overflow-wrap: anywhere;
-    user-select: text;
   }
   .x {
     all: unset;

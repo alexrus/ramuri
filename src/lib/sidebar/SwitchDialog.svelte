@@ -29,7 +29,7 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="scrim" data-no-drag onkeydown={(e) => e.key === "Escape" && onCancel()}>
-  <div class="dialog" role="dialog" aria-modal="true" aria-label={title}>
+  <div class="dialog selectable" role="dialog" aria-modal="true" aria-label={title}>
     <h3>{title}</h3>
     {#if showOptions}
     <p class="sub"><code>{req.current}</code> has uncommitted changes.</p>
@@ -87,7 +87,6 @@
     display: flex;
     flex-direction: column;
     gap: 10px;
-    user-select: text;
   }
   h3 {
     margin: 0;

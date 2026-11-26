@@ -102,6 +102,7 @@
   }
   .row {
     cursor: grab;
+    -webkit-user-select: none;
     user-select: none;
     display: flex;
     align-items: center;

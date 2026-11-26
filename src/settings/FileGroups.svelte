@@ -162,7 +162,7 @@
   .grps { position: relative; border-top: 1px solid var(--border); padding: 6px 8px; display: flex; flex-direction: column; gap: 2px; }
   .grp { display: grid; grid-template-columns: 18px 120px 1fr 24px; gap: 8px; align-items: start; padding: 6px; border-radius: 7px; }
   .grp:hover { background: var(--card-hover); }
-  .grip { color: var(--faint); cursor: grab; padding-top: 5px; font-size: 12px; user-select: none; }
+  .grip { color: var(--faint); cursor: grab; padding-top: 5px; font-size: 12px; -webkit-user-select: none; user-select: none; }
   .grp.locked .grip { cursor: default; }
   .g-name { width: 100%; box-sizing: border-box; }
   .chips { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; padding-top: 2px; font-size: 12px; }

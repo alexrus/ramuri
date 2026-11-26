@@ -87,7 +87,7 @@
     >
   </div>
   {#if branchView.commitError}
-    <pre class="commit-error" data-testid="commit-error">{branchView.commitError}</pre>
+    <pre class="commit-error selectable" data-testid="commit-error">{branchView.commitError}</pre>
   {/if}
 </div>
 

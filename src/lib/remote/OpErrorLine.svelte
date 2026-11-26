@@ -27,7 +27,7 @@
       <OpErrorAction {scope} {repoId} error={entry.error} onDetails={() => (details = !details)} />
       <button class="x" aria-label="Dismiss" onclick={() => remoteOps.dismiss(scope, repoId)}>×</button>
     </div>
-    {#if details}<pre>{entry.error.stderr}</pre>{/if}
+    {#if details}<pre class="selectable">{entry.error.stderr}</pre>{/if}
   </div>
 {/if}
 
@@ -35,6 +35,6 @@
   .err { border-bottom: 1px solid var(--border); background: var(--diff-del); color: var(--red); padding: 6px 16px; font-size: 12.5px; }
   .row { display: flex; align-items: center; gap: 10px; }
   .msg { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-  pre { margin: 6px 0 0; white-space: pre-wrap; font-family: ui-monospace, monospace; font-size: 11.5px; user-select: text; }
+  pre { margin: 6px 0 0; white-space: pre-wrap; font-family: ui-monospace, monospace; font-size: 11.5px; }
   .x { font: inherit; font-size: 15px; line-height: 1; border: none; background: none; color: var(--muted); cursor: pointer; padding: 0 4px; }
 </style>

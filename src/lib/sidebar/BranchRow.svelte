@@ -108,6 +108,7 @@
     min-height: 28px;
     box-sizing: border-box;
     cursor: pointer;
+    -webkit-user-select: none;
     user-select: none;
   }
   .row:hover {

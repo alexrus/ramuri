@@ -2,7 +2,7 @@
   let { message }: { message: string } = $props();
 </script>
 
-<main class="fatal" role="alert">
+<main class="fatal selectable" role="alert">
   <p class="message">{message}</p>
   <p class="hint">
     Ramuri needs Git. Install the Xcode Command Line Tools (<code>xcode-select --install</code>) and restart.

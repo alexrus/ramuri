@@ -18,7 +18,7 @@
     <svg class="i chev" class:open viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
     <span>Action output</span>
   </button>
-  {#if open}<pre bind:this={pre}>{lines.join("\n")}</pre>{/if}
+  {#if open}<pre class="selectable" bind:this={pre}>{lines.join("\n")}</pre>{/if}
 </div>
 
 <style>
@@ -61,7 +61,6 @@
     font-size: 11.5px;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-    user-select: text;
     color: var(--text);
   }
   .i {

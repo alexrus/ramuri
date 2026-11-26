@@ -80,7 +80,7 @@
 
 <style>
   .split { position: relative; display: grid; height: 100%; min-height: 0; min-width: 0; }
-  .split.resizing { cursor: col-resize; user-select: none; }
+  .split.resizing { cursor: col-resize; -webkit-user-select: none; user-select: none; }
   /* Zero-width marker on the column boundary; ResizeHandle centers itself on its right edge. */
   .slot { position: absolute; top: 0; bottom: 0; width: 0; }
 </style>

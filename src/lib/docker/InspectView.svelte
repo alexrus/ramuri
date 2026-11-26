@@ -105,7 +105,7 @@
         <div class="kv">
           {#each details.ports as p (`${p.container}:${p.hostPort}`)}
             <div class="k mono">{p.container}</div>
-            <div class="v"><button class="lnk" onclick={() => openPort(p.hostPort)}>localhost:{p.hostPort}</button></div>
+            <div class="v selectable"><button class="lnk" onclick={() => openPort(p.hostPort)}>localhost:{p.hostPort}</button></div>
             <div class="x"><button class="ib" title="Open in browser" aria-label="Open localhost:{p.hostPort}" onclick={() => openPort(p.hostPort)}><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6" /><path d="M10 14 21 3" /><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /></svg></button></div>
           {:else}
             <div class="none">No published ports</div>
@@ -115,8 +115,8 @@
       <div class="box">
         <div class="box-h">Container</div>
         <div class="kv">
-          <div class="k">Image</div><div class="v" title={details.image}>{details.image}</div><div></div>
-          <div class="k">Command</div><div class="v" title={details.command}>{details.command}</div><div></div>
+          <div class="k">Image</div><div class="v selectable" title={details.image}>{details.image}</div><div></div>
+          <div class="k">Command</div><div class="v selectable" title={details.command}>{details.command}</div><div></div>
           <div class="k">Health</div>
           {#if details.health}
             <div class="v {healthTone(details.health.status)}" title={details.health.lastOutput ?? ""}>
@@ -126,7 +126,7 @@
             <div class="v muted">No healthcheck</div>
           {/if}
           <div></div>
-          <div class="k">Restart policy</div><div class="v">{details.restartPolicy}</div><div></div>
+          <div class="k">Restart policy</div><div class="v selectable">{details.restartPolicy}</div><div></div>
         </div>
       </div>
     </div>
@@ -141,7 +141,7 @@
       <div class="kv">
         {#each details.env as [name, value], i (i)}
           <div class="k mono" title={name}>{name}</div>
-          <div class="v" title={revealed ? value : ""}>{revealed ? value : MASK}</div>
+          <div class="v selectable" title={revealed ? value : ""}>{revealed ? value : MASK}</div>
           <div class="x"><button class="ib" title="Copy value" aria-label="Copy {name}" onclick={() => copy(value)}><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg></button></div>
         {:else}
           <div class="none">No variables</div>
@@ -153,7 +153,7 @@
         <div class="box-h">Mounts</div>
         <div class="kv">
           {#each details.mounts as m, i (i)}
-            <div class="k mono" title={m.source}>{m.source}</div><div class="v" title={m.target}>{m.target} ({m.kind})</div><div></div>
+            <div class="k mono" title={m.source}>{m.source}</div><div class="v selectable" title={m.target}>{m.target} ({m.kind})</div><div></div>
           {:else}
             <div class="none">No mounts</div>
           {/each}
@@ -163,7 +163,7 @@
         <div class="box-h">Networks</div>
         <div class="kv">
           {#each details.networks as n (n.name)}
-            <div class="k mono" title={n.name}>{n.name}</div><div class="v">{n.ip}</div><div></div>
+            <div class="k mono" title={n.name}>{n.name}</div><div class="v selectable">{n.ip}</div><div></div>
           {:else}
             <div class="none">No networks</div>
           {/each}
@@ -243,7 +243,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    user-select: text;
   }
   .v.green {
     color: var(--green);

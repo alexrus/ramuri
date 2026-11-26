@@ -4,9 +4,11 @@ import { on } from "../lib/ipc";
 import { initGitHub } from "../lib/stores/github.svelte";
 import { initSettings } from "../lib/stores/settings.svelte";
 import { applyTheme } from "../lib/theme";
+import { installSelectAll } from "../lib/selectAll";
 import SettingsApp from "./SettingsApp.svelte";
 
 const app = mount(SettingsApp, { target: document.getElementById("app")! });
+installSelectAll();
 
 // Theme follows the settings: initial value, then every change. A failed init
 // (fatal startup) leaves the OS theme in place.

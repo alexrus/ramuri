@@ -14,7 +14,7 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="scrim" data-no-drag onkeydown={(e) => e.key === "Escape" && onCancel()}>
-  <div class="dialog" role="dialog" aria-modal="true" aria-label="Your local changes would be overwritten">
+  <div class="dialog selectable" role="dialog" aria-modal="true" aria-label="Your local changes would be overwritten">
     <h3>Your local changes would be overwritten</h3>
     <ul class="files">
       {#each files as f (f.path)}
@@ -31,7 +31,7 @@
 
 <style>
   .scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.35); display: flex; align-items: center; justify-content: center; z-index: 100; cursor: default; }
-  .dialog { background: var(--window); color: var(--text); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow); padding: 16px 18px; width: 440px; max-width: calc(100vw - 32px); display: flex; flex-direction: column; gap: 10px; user-select: text; }
+  .dialog { background: var(--window); color: var(--text); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow); padding: 16px 18px; width: 440px; max-width: calc(100vw - 32px); display: flex; flex-direction: column; gap: 10px; }
   h3 { margin: 0; font-size: 14px; }
   .sub { margin: 0; font-size: 12px; color: var(--muted); }
   .files { list-style: none; margin: 0; padding: 6px 10px; border: 1px solid var(--border); border-radius: 7px; font-size: 12px; max-height: 140px; overflow: auto; display: flex; flex-direction: column; gap: 3px; }
