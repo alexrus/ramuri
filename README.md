@@ -101,3 +101,5 @@ Plans, specs and mocks live in `docs/superpowers/` (start with `docs/superpowers
 - sa nu se paota selecta textul
 - bottom statusbar in care sa se scrie toate actiunile de git
 - pr check github actions
+- settings ca sa iti apara automat docker_conposurile
+- testat manual worktrees
