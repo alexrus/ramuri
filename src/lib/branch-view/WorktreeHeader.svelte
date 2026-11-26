@@ -1,9 +1,8 @@
 <script lang="ts">
   import type { RepoInfo } from "../generated/RepoInfo";
   import { requestRemoveWorktree } from "../stores/removeWorktree.svelte";
-  import { runningTerminals } from "../stores/terminals.svelte";
   import BranchMenu from "../sidebar/BranchMenu.svelte";
-  import { openWorktreeInEditor, revealWorktree } from "../sidebar/worktreeActions";
+  import { openWorktreeInEditor, removeBlockedReason, revealWorktree } from "../sidebar/worktreeActions";
 
   let { repo, changes, part }: { repo: RepoInfo; changes: number; part: "path" | "menu" } = $props();
 
@@ -11,13 +10,7 @@
   let menu = $state<{ x: number; y: number } | null>(null);
 
   // Remove is blocked while the worktree has work in it: a running terminal or anything in Changes.
-  const blocked = $derived(
-    runningTerminals(repo.id).length > 0
-      ? "A terminal is running in this worktree"
-      : changes > 0
-        ? "Commit or discard the changes first"
-        : null,
-  );
+  const blocked = $derived(removeBlockedReason(repo.id, changes));
   const items = $derived<{ id: Id; label: string; disabled?: boolean; tooltip?: string; separatorBefore?: boolean; danger?: boolean }[]>([
     { id: "reveal", label: "Reveal in Finder" },
     { id: "editor", label: "Open in editor" },

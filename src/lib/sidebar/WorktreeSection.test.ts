@@ -37,6 +37,7 @@ vi.mock("../stores/snapshots.svelte", () => ({
 }));
 vi.mock("../stores/terminals.svelte", () => ({
   terminalsFor: (id: number) => h.terminals[id] ?? [],
+  runningTerminals: (id: number) => (h.terminals[id] ?? []).filter((t) => t.running && t.dead === null),
 }));
 vi.mock("../stores/github.svelte", () => ({
   branchGitHub: (_id: number, name: string) => h.gh[name] ?? null,
@@ -186,6 +187,36 @@ describe("WorktreeSection", () => {
     await open();
     await fireEvent.click(screen.getByRole("menuitem", { name: "Remove worktree…" }));
     expect(removeWorktreeRequest.value).toBe(2);
+  });
+
+  it("remove_enabled_when_worktree_idle", async () => {
+    setup([wt("/w/a", "feat/a")], [kid(2, "/w/a")]);
+    await fireEvent.contextMenu(screen.getByRole("button", { name: /^feat\/a/ }));
+    const remove = screen.getByRole("menuitem", { name: "Remove worktree…" }) as HTMLButtonElement;
+    expect(remove.disabled).toBe(false);
+  });
+
+  it("remove_disabled_with_local_changes", async () => {
+    h.snaps[2] = {
+      data: data({
+        head: { kind: "branch", name: "feat/a" },
+        worktree: { staged: 0, unstaged: 1, untracked: 0, conflicted: 0, linesAdded: 1, linesRemoved: 0, changedPaths: 1 },
+      }),
+    };
+    setup([wt("/w/a", "feat/a")], [kid(2, "/w/a")]);
+    await fireEvent.contextMenu(screen.getByRole("button", { name: /^feat\/a/ }));
+    const remove = screen.getByRole("menuitem", { name: "Remove worktree…" }) as HTMLButtonElement;
+    expect(remove.disabled).toBe(true);
+    expect(remove.title).toBe("Commit or discard the changes first");
+  });
+
+  it("remove_disabled_with_running_terminal", async () => {
+    h.terminals[2] = [term("t1", 2, "npm test --watch")];
+    setup([wt("/w/a", "feat/a")], [kid(2, "/w/a")]);
+    await fireEvent.contextMenu(screen.getByRole("button", { name: /^feat\/a/ }));
+    const remove = screen.getByRole("menuitem", { name: "Remove worktree…" }) as HTMLButtonElement;
+    expect(remove.disabled).toBe(true);
+    expect(remove.title).toBe("A terminal is running in this worktree");
   });
 
   it("missing_row_only_offers_prune", async () => {

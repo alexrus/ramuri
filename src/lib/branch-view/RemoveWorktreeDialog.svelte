@@ -8,7 +8,8 @@
   const id = $derived(removeWorktreeRequest.value);
   const repo = $derived(id === null ? null : (selection.repos.find((r) => r.id === id) ?? null));
   const head = $derived(id === null ? null : (snapshots.get(id)?.data?.head ?? null));
-  const branch = $derived(head?.kind === "branch" ? head.name : "HEAD");
+  // A detached worktree keeps no branch, so the copy names none.
+  const branch = $derived(head && head.kind !== "detached" ? head.name : null);
 
   let busy = $state(false);
   let error = $state<string | null>(null);
@@ -40,7 +41,7 @@
 {#if repo}
   <div class="scrim">
     <div class="dialog" role="dialog" aria-modal="true" aria-label="Remove worktree {repo.name}">
-      <p class="q">Remove worktree <code>{repo.name}</code>? The folder is deleted. The branch <code>{branch}</code> is kept.</p>
+      <p class="q">Remove worktree <code>{repo.name}</code>? The folder is deleted.{#if branch}{" "}The branch <code>{branch}</code> is kept.{/if}</p>
       {#if error}<p class="err" role="alert">{error}</p>{/if}
       <div class="actions">
         <button class="btn" disabled={busy} onclick={close}>Cancel</button>

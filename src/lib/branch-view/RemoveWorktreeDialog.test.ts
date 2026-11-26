@@ -31,6 +31,14 @@ describe("RemoveWorktreeDialog", () => {
     );
   });
 
+  it("remove_confirm_copy_detached_has_no_branch_sentence", () => {
+    h.snap = { data: { head: { kind: "detached", sha: "abc1234" } } };
+    render(RemoveWorktreeDialog);
+    expect(screen.getByRole("dialog").querySelector("p")?.textContent).toBe(
+      "Remove worktree login-redirect? The folder is deleted.",
+    );
+  });
+
   it("remove_calls_ipc_and_closes", async () => {
     render(RemoveWorktreeDialog);
     await fireEvent.click(screen.getByRole("button", { name: "Remove" }));

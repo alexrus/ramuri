@@ -13,7 +13,7 @@
   import { openTerminalFor, requestCloseTerminal } from "../terminals/actions";
   import TerminalRow from "./TerminalRow.svelte";
   import WorktreeMenu from "./WorktreeMenu.svelte";
-  import { openWorktreeInEditor, revealWorktree } from "./worktreeActions";
+  import { openWorktreeInEditor, removeBlockedReason, revealWorktree } from "./worktreeActions";
   import WorktreeRowView from "./WorktreeRow.svelte";
   import { worktreeRows, type WorktreeRow } from "./worktreeRows";
 
@@ -79,6 +79,9 @@
     <WorktreeMenu
       folder={m.row.folder}
       missing={m.row.missing}
+      removeBlocked={m.row.repoId === null
+        ? null
+        : removeBlockedReason(m.row.repoId, snapshots.get(m.row.repoId)?.data?.worktree.changedPaths ?? 0)}
       x={m.x}
       y={m.y}
       onPick={(id) => pick(m.row, id)}

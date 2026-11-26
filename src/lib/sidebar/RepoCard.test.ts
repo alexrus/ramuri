@@ -72,6 +72,11 @@ vi.mock("../features", async (orig) => {
 vi.mock("../terminals/actions", () => actions);
 vi.mock("../stores/jobs.svelte", () => ({ jobs: { busy: () => false } }));
 vi.mock("../ipc", () => ipc);
+const switchSpy = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => true));
+vi.mock("./switchFlow", async (orig) => {
+  const m = await orig<typeof import("./switchFlow")>();
+  return { ...m, startSwitch: (...a: unknown[]) => switchSpy(...a) };
+});
 vi.mock("../stores/github.svelte", () => ({
   branchGitHub: (_id: number, name: string) => h.gh[name] ?? null,
   repoGitHubState: () => h.ghState,
@@ -123,6 +128,19 @@ afterEach(() => cleanup());
 
 describe("RepoCard", () => {
   const linked = (root: string, name: string) => ({ root, head: { kind: "branch", name }, prunable: false, locked: false });
+
+  it("base_row_double_click_switches", async () => {
+    render(RepoCard, { repo, onDeactivate });
+    await fireEvent.dblClick(screen.getByRole("button", { name: /^main/ }));
+    expect(switchSpy).toHaveBeenCalledWith(7, "main", h.data, expect.anything());
+  });
+
+  it("base_row_double_click_ignored_when_checked_out_in_worktree", async () => {
+    h.data.localBranches[0] = { ...lb("main"), checkedOutIn: "/w/base" };
+    render(RepoCard, { repo, onDeactivate });
+    await fireEvent.dblClick(screen.getByRole("button", { name: /^main/ }));
+    expect(switchSpy).not.toHaveBeenCalled();
+  });
 
   it("section_hidden_when_card_collapsed", () => {
     h.state.cardCollapsed = true;

@@ -94,6 +94,8 @@
 
   const openSwitch = (name: string) => {
     if (name === activeName || busy || data?.operation.kind !== "none") return;
+    // Checked out in a linked worktree: git refuses the switch (same guard as the menu).
+    if (data.localBranches.find((b) => b.name === name)?.checkedOutIn) return;
     void startSwitch(repo.id, name, data, ui);
   };
   const openMenu = (name: string, e: MouseEvent) => {
