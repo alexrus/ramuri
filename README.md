@@ -1,7 +1,7 @@
-# BranchKite
+# Ramuri
 A modern rust based git UI client
 
-macOS desktop app: Rust core (`crates/branchkite-core`), Tauri 2 shell (`src-tauri`), Svelte 5 UI (`src/`).
+macOS desktop app: Rust core (`crates/ramuri-core`), Tauri 2 shell (`src-tauri`), Svelte 5 UI (`src/`).
 
 ## Prerequisites
 
@@ -33,12 +33,12 @@ export PATH=/opt/homebrew/opt/rustup/bin:$PATH
 npm run tauri dev
 ```
 
-This starts the Vite dev server on `http://localhost:1420` and opens the BranchKite window with hot reload for the UI; Rust changes trigger a rebuild. The first run compiles all Rust dependencies and takes a few minutes.
+This starts the Vite dev server on `http://localhost:1420` and opens the Ramuri window with hot reload for the UI; Rust changes trigger a rebuild. The first run compiles all Rust dependencies and takes a few minutes.
 
 Stop it with `Ctrl+C` in that terminal. This also stops the Vite server; check that nothing is left on port 1420 (`lsof -i :1420`).
 
 - Add repositories by dropping Git folders on the window or with the `+` next to "Active repositories".
-- Settings opens only from the app menu (BranchKite → Settings…); there is no keyboard shortcut.
+- Settings opens only from the app menu (Ramuri → Settings…); there is no keyboard shortcut.
 
 ## Build a release bundle
 
@@ -65,14 +65,14 @@ npm run check                             # svelte-check / TypeScript
 Rust types shared with the UI are exported with ts-rs into `src/lib/generated/`. After changing an exported Rust type (Settings, RepoState, events, command payloads):
 
 ```sh
-npm run gen:types   # runs cargo test -p branchkite-core --features ts
+npm run gen:types   # runs cargo test -p ramuri-core --features ts
 ```
 
 Commit the regenerated files; `git status` must stay clean after running it on an unchanged tree.
 
 ## Where the app keeps its data
 
-`~/Library/Application Support/BranchKite/`: `settings.json` (theme, activity window, sidebar order, …), `registry.json` (the repo list), and per-repo `state.json` / `snapshot.json`. A corrupt `settings.json` is moved to `settings.json.bak` and defaults are used. To start from scratch, quit the app and delete that folder; your repositories on disk are never touched.
+`~/Library/Application Support/Ramuri/` (migrated once from `BranchKite/` on first start): `settings.json` (theme, activity window, sidebar order, …), `registry.json` (the repo list), and per-repo `state.json` / `snapshot.json`. A corrupt `settings.json` is moved to `settings.json.bak` and defaults are used. To start from scratch, quit the app and delete that folder; your repositories on disk are never touched.
 
 ## Feature status
 
