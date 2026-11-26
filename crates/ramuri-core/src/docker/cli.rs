@@ -1,0 +1,249 @@
+//! Thin wrapper around the `docker` executable.
+
+use std::ffi::{OsStr, OsString};
+use std::path::PathBuf;
+use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader, Lines};
+use tokio::process::{Child, ChildStdout, Command};
+
+use super::events::{is_relevant, parse_event, DockerEvent};
+use super::inspect::{parse_inspect, RawContainer};
+use super::DockerError;
+use crate::env::ProcEnv;
+use crate::terminals::OutputSink;
+
+/// Largest stderr kept for an error message.
+const STDERR_CAP: usize = 8 * 1024;
+const PROJECT_LABEL: &str = "com.docker.compose.project";
+
+/// Live resource usage of one container.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
+pub struct ContainerStats {
+    pub cpu_percent: f32,
+    pub mem_used: String,
+    pub mem_limit: String,
+    pub net_io: String,
+}
+
+#[derive(Deserialize)]
+struct RawStats {
+    #[serde(rename = "CPUPerc")]
+    cpu: String,
+    #[serde(rename = "MemUsage")]
+    mem: String,
+    #[serde(rename = "NetIO")]
+    net: String,
+}
+
+/// Located `docker` executable plus the PATH to run it with.
+#[derive(Clone, Debug)]
+pub struct DockerCli {
+    exe: PathBuf,
+    path: OsString,
+}
+
+fn spawn_err(e: std::io::Error) -> DockerError {
+    DockerError::Spawn(e.to_string())
+}
+
+fn failure(code: Option<i32>, stderr: &[u8]) -> DockerError {
+    let tail = &stderr[stderr.len().saturating_sub(STDERR_CAP)..];
+    DockerError::Command {
+        code,
+        stderr: String::from_utf8_lossy(tail).trim().to_string(),
+    }
+}
+
+impl DockerCli {
+    pub fn find(env: &ProcEnv) -> Option<DockerCli> {
+        Some(DockerCli {
+            exe: env.find_executable("docker")?,
+            path: env.path.clone(),
+        })
+    }
+
+    fn command<I, S>(&self, args: I) -> Command
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        let mut cmd = Command::new(&self.exe);
+        cmd.args(args)
+            .env("PATH", &self.path)
+            .stdin(Stdio::null())
+            .kill_on_drop(true);
+        cmd
+    }
+
+    /// Lists every compose container (running or not).
+    pub async fn list(&self) -> Result<Vec<RawContainer>, DockerError> {
+        let ps = self
+            .command([
+                "ps".to_string(),
+                "-aq".into(),
+                "--no-trunc".into(),
+                "--filter".into(),
+                format!("label={PROJECT_LABEL}"),
+            ])
+            .output()
+            .await
+            .map_err(spawn_err)?;
+        if !ps.status.success() {
+            return Err(failure(ps.status.code(), &ps.stderr));
+        }
+        let text = String::from_utf8_lossy(&ps.stdout);
+        let ids: Vec<&str> = text.split_whitespace().collect();
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let inspect = self
+            .command(std::iter::once("inspect").chain(ids))
+            .output()
+            .await
+            .map_err(spawn_err)?;
+        // A container removed between `ps` and `inspect` makes inspect exit 1,
+        // but stdout still holds the others.
+        if !inspect.status.success() && inspect.stdout.iter().all(u8::is_ascii_whitespace) {
+            return Err(failure(inspect.status.code(), &inspect.stderr));
+        }
+        parse_inspect(&inspect.stdout)
+    }
+
+    fn events_command(&self, since: &str, until: Option<i64>) -> Command {
+        let mut args = vec!["events".to_string(), "--since".into(), since.into()];
+        if let Some(u) = until {
+            args.push("--until".into());
+            args.push(u.to_string());
+        }
+        args.extend(["--filter", "type=container", "--format", "{{json .}}"].map(String::from));
+        self.command(args)
+    }
+
+    /// Relevant events between `since` and now.
+    pub async fn replay_events(&self, since: &str) -> Result<Vec<DockerEvent>, DockerError> {
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        let out = self
+            .events_command(since, Some(now))
+            .output()
+            .await
+            .map_err(spawn_err)?;
+        if !out.status.success() {
+            return Err(failure(out.status.code(), &out.stderr));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter_map(parse_event)
+            .filter(|e| is_relevant(&e.action))
+            .collect())
+    }
+
+    /// Starts `docker events` without an end; raw lines come from the reader.
+    pub fn follow_events(&self) -> Result<(Child, Lines<BufReader<ChildStdout>>), DockerError> {
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        let mut child = self
+            .events_command(&now.to_string(), None)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(spawn_err)?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| DockerError::Spawn("no stdout".into()))?;
+        Ok((child, BufReader::new(stdout).lines()))
+    }
+
+    /// Runs `docker <args>`, streaming stdout and stderr to `sink`.
+    pub async fn run(
+        &self,
+        args: &[OsString],
+        sink: Option<Arc<dyn OutputSink>>,
+    ) -> Result<(), DockerError> {
+        let mut child = self
+            .command(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(spawn_err)?;
+        let stdout = child.stdout.take().expect("piped stdout");
+        let stderr = child.stderr.take().expect("piped stderr");
+        let offset = AtomicU64::new(0);
+        let (_, err_bytes) = tokio::join!(
+            pump(stdout, sink.as_deref(), &offset, false),
+            pump(stderr, sink.as_deref(), &offset, true),
+        );
+        let status = child.wait().await.map_err(spawn_err)?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(failure(status.code(), &err_bytes))
+        }
+    }
+
+    /// One-shot resource usage of a container.
+    pub async fn stats(&self, id: &str) -> Result<ContainerStats, DockerError> {
+        let out = self
+            .command(["stats", "--no-stream", "--format", "{{json .}}", id])
+            .output()
+            .await
+            .map_err(spawn_err)?;
+        if !out.status.success() {
+            return Err(failure(out.status.code(), &out.stderr));
+        }
+        let bad =
+            |what: &str| DockerError::Spawn(format!("unexpected docker stats output: {what}"));
+        let raw: RawStats = serde_json::from_slice(&out.stdout).map_err(|e| bad(&e.to_string()))?;
+        let cpu_percent = raw
+            .cpu
+            .trim()
+            .trim_end_matches('%')
+            .parse()
+            .map_err(|_| bad(&raw.cpu))?;
+        let (mem_used, mem_limit) = raw.mem.split_once(" / ").ok_or_else(|| bad(&raw.mem))?;
+        Ok(ContainerStats {
+            cpu_percent,
+            mem_used: mem_used.to_string(),
+            mem_limit: mem_limit.to_string(),
+            net_io: raw.net,
+        })
+    }
+}
+
+/// Reads `r` to the end, forwarding chunks to `sink`. Returns the last
+/// `STDERR_CAP` bytes when `keep` is set, nothing otherwise.
+async fn pump<R: AsyncRead + Unpin>(
+    mut r: R,
+    sink: Option<&dyn OutputSink>,
+    offset: &AtomicU64,
+    keep: bool,
+) -> Vec<u8> {
+    let mut kept = Vec::new();
+    let mut buf = [0u8; 4096];
+    let mut attached = sink.is_some();
+    loop {
+        let n = match r.read(&mut buf).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => n,
+        };
+        if attached {
+            if let Some(s) = sink {
+                let at = offset.fetch_add(n as u64, Ordering::Relaxed);
+                attached = s.frame(at, &buf[..n]);
+            }
+        }
+        if keep {
+            kept.extend_from_slice(&buf[..n]);
+            if kept.len() > 2 * STDERR_CAP {
+                kept.drain(..kept.len() - STDERR_CAP);
+            }
+        }
+    }
+    kept
+}

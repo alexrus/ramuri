@@ -1,9 +1,13 @@
 //! Docker Compose containers per repo: model and state classification.
 
+pub mod cli;
+pub mod events;
 pub mod inspect;
 pub mod mapping;
 pub mod model;
 
+pub use cli::{ContainerStats, DockerCli};
+pub use events::{is_relevant, parse_event, DockerEvent, StopMemory};
 pub use inspect::{parse_inspect, PortBinding, RawContainer};
 pub use mapping::assign_groups;
 pub use model::{
