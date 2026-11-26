@@ -9,6 +9,8 @@ use super::model::{ComposeGroup, ContainerInfo, ContainerKey};
 use super::service::Containers;
 use super::DockerError;
 use crate::ids::RepoId;
+use crate::runtime::events::{CommandEvent, CommandPhase, CoreEvent};
+use crate::runtime::runner::next_job_id;
 use crate::terminals::OutputSink;
 
 /// Action on one container (⋯ menu of the container panel).
@@ -132,7 +134,7 @@ impl Containers {
             .group(repo, &key.project)
             .ok_or(DockerError::UnknownGroup)?;
         let cmds = container_argv(&group, &container, a)?;
-        self.run_all(cmds, sink).await
+        self.run_all(repo, cmds, sink).await
     }
 
     pub async fn group_action(
@@ -144,18 +146,40 @@ impl Containers {
     ) -> Result<(), DockerError> {
         let group = self.group(repo, project).ok_or(DockerError::UnknownGroup)?;
         let cmds = group_argv(&group, a)?;
-        self.run_all(cmds, sink).await
+        self.run_all(repo, cmds, sink).await
     }
 
-    /// Runs each command in order; stops at the first error.
+    /// Runs each command in order; stops at the first error. Each command
+    /// emits a `Command` event pair for the status bar (shown as `docker …`,
+    /// also when the standalone `docker-compose` fallback runs).
     async fn run_all(
         &self,
+        repo: RepoId,
         cmds: Vec<Vec<OsString>>,
         sink: Option<Arc<dyn OutputSink>>,
     ) -> Result<(), DockerError> {
         let cli = self.cli().ok_or(DockerError::NotAvailable)?;
         for cmd in cmds {
-            cli.run(&cmd, sink.clone()).await?;
+            let id = next_job_id();
+            let args: Vec<String> = cmd
+                .iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect();
+            let emit = |phase| {
+                self.sink.emit(CoreEvent::Command(CommandEvent {
+                    id,
+                    repo_id: repo,
+                    program: "docker".to_owned(),
+                    args: args.clone(),
+                    phase,
+                }))
+            };
+            emit(CommandPhase::Started);
+            let result = cli.run(&cmd, sink.clone()).await;
+            emit(CommandPhase::Finished {
+                ok: result.is_ok(),
+            });
+            result?;
         }
         Ok(())
     }

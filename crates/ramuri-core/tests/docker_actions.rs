@@ -10,7 +10,7 @@ use std::time::Duration;
 use ramuri_core::docker::{
     ContainerAction, ContainerKey, Containers, DockerConfig, DockerError, GroupAction,
 };
-use ramuri_core::runtime::CoreEvent;
+use ramuri_core::runtime::{CommandEvent, CommandPhase, CoreEvent};
 use ramuri_core::terminals::OutputSink;
 use ramuri_core::{ProcEnv, RepoId};
 use support::fake_cli::fake_cli_streaming;
@@ -32,6 +32,7 @@ impl OutputSink for Collect {
 
 struct Fx {
     svc: Arc<Containers>,
+    sink: Arc<RecordingSink>,
     d: tempfile::TempDir,
     _root: tempfile::TempDir,
 }
@@ -62,6 +63,7 @@ fn fx(rt: &tokio::runtime::Runtime) -> Fx {
     let script = format!(
         r#"d='{d}'
 echo "$*" >> "$d/calls.txt"
+case "$*" in *" pull"*) [ -f "$d/fail-pull" ] && exit 1;; esac
 case "$1" in
   ps) printf 'a1\nb2\n';;
   inspect) cat "$d/inspect.json";;
@@ -96,9 +98,20 @@ esac"#,
     );
     Fx {
         svc,
+        sink,
         d,
         _root: root_dir,
     }
+}
+
+fn commands(sink: &RecordingSink) -> Vec<CommandEvent> {
+    sink.events()
+        .into_iter()
+        .filter_map(|e| match e {
+            CoreEvent::Command(c) => Some(c),
+            _ => None,
+        })
+        .collect()
 }
 
 fn calls(d: &Path) -> Vec<String> {
@@ -145,4 +158,38 @@ fn container_action_unknown_key() {
         )
         .unwrap_err();
     assert_eq!(err, DockerError::UnknownContainer);
+}
+
+#[test]
+fn group_action_emits_command_events() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let fx = fx(&rt);
+    rt.block_on(fx.svc.group_action(REPO, "shop-api", GroupAction::Restart, None))
+        .unwrap();
+    let cmds = commands(&fx.sink);
+    assert_eq!(cmds.len(), 2, "{cmds:#?}");
+    assert_eq!(cmds[0].phase, CommandPhase::Started);
+    assert_eq!(cmds[1].phase, CommandPhase::Finished { ok: true });
+    assert_eq!(cmds[0].id, cmds[1].id);
+    assert_eq!(cmds[0].program, "docker");
+    assert_eq!(cmds[0].args, ["compose", "-p", "shop-api", "restart"]);
+    assert_eq!(cmds[0].repo_id, REPO);
+}
+
+#[test]
+fn failed_docker_step_finishes_not_ok() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let fx = fx(&rt);
+    std::fs::write(fx.d.path().join("fail-pull"), "").unwrap();
+    // PullUp needs the group's compose files on disk.
+    for f in ["docker-compose.yml", "docker-compose.override.yml"] {
+        std::fs::write(fx._root.path().canonicalize().unwrap().join(f), "").unwrap();
+    }
+    let res = rt.block_on(fx.svc.group_action(REPO, "shop-api", GroupAction::PullUp, None));
+    assert!(res.is_err());
+    let cmds = commands(&fx.sink);
+    assert_eq!(cmds.len(), 2, "up -d must not start: {cmds:#?}");
+    assert_eq!(cmds[0].phase, CommandPhase::Started);
+    assert_eq!(cmds[0].args.last().unwrap(), "pull");
+    assert_eq!(cmds[1].phase, CommandPhase::Finished { ok: false });
 }

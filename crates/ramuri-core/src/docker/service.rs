@@ -79,7 +79,7 @@ pub struct Containers {
     /// Runtime of the loop; runs `stop_running`'s commands.
     rt: Option<Handle>,
     config: DockerConfig,
-    sink: Arc<dyn EventSink>,
+    pub(super) sink: Arc<dyn EventSink>,
     state: Mutex<State>,
     emit_lock: Mutex<()>,
     callbacks: Mutex<Vec<Callback>>,
