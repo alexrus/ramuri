@@ -230,7 +230,7 @@
         {@const closed = rs.collapsedComposeGroups.includes(g.project)}
         <ComposeGroupRow group={g} collapsed={closed} selected={selectedGroup === g.project} onToggle={() => toggleGroup(g.project)} onSelect={() => void select({ kind: "composeGroup", repoId: repo.id, project: g.project })} />
         {#if !closed}
-          {#each g.containers as c (`${c.key.service}-${c.key.number}`)}
+          {#each g.containers as c (c.id)}
             <ContainerRow container={c} selected={isSelectedContainer(c.key)} onSelect={() => void select({ kind: "container", repoId: repo.id, key: c.key })} />
           {/each}
         {/if}

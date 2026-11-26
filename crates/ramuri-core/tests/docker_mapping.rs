@@ -205,3 +205,76 @@ fn symlinked_root_matches() {
     let map = assign_groups(&parse_at(&link), &[(RepoId(1), real.clone())], &no_stop);
     assert_eq!(map[&RepoId(1)].len(), 2);
 }
+
+/// The fixture's api container cloned under `id`, with `status` and `created`.
+fn api_copy(raw: &[RawContainer], id: &str, status: &str, created: &str) -> RawContainer {
+    let mut c = raw
+        .iter()
+        .find(|r| r.key.service == "api" && !r.oneoff)
+        .unwrap()
+        .clone();
+    c.id = id.to_string();
+    c.state.status = status.to_string();
+    c.state.health = None;
+    c.details["Created"] = created.into();
+    c
+}
+
+fn api_rows(map: &BTreeMap<RepoId, Vec<ComposeGroup>>) -> Vec<(&str, &str)> {
+    group(map, 1, "shop-api")
+        .containers
+        .iter()
+        .filter(|c| c.key.service == "api")
+        .map(|c| (c.id.as_str(), c.display.as_str()))
+        .collect()
+}
+
+#[test]
+fn recreate_keeps_one_container_per_key_preferring_running() {
+    let (_t, root) = canonical_tmp();
+    let mut raw = parse_at(&root);
+    let old = "a1".repeat(32);
+    // compose creates the replacement (same labels) before removing the old one.
+    raw.push(api_copy(&raw, "new", "created", "2026-11-25T10:00:00Z"));
+    let map = assign_groups(&raw, &[(RepoId(1), root.clone())], &no_stop);
+    assert_eq!(api_rows(&map), [(old.as_str(), "api")]);
+    let g = group(&map, 1, "shop-api");
+    assert_eq!(g.containers.len(), 2);
+    assert_eq!(g.running, 1);
+}
+
+#[test]
+fn recreate_prefers_newest_when_both_or_neither_run() {
+    let (_t, root) = canonical_tmp();
+    let base = parse_at(&root);
+    let repos = [(RepoId(1), root.clone())];
+    // Neither runs: the newer one wins, whatever the input order.
+    let older = api_copy(&base, "older", "exited", "2026-11-25T09:00:00Z");
+    let newer = api_copy(&base, "newer", "created", "2026-11-25T10:00:00Z");
+    for pair in [
+        [older.clone(), newer.clone()],
+        [newer.clone(), older.clone()],
+    ] {
+        let raw: Vec<RawContainer> = base
+            .iter()
+            .filter(|r| r.key.service != "api")
+            .cloned()
+            .chain(pair)
+            .collect();
+        let map = assign_groups(&raw, &repos, &no_stop);
+        assert_eq!(api_rows(&map), [("newer", "api")]);
+        assert_eq!(group(&map, 1, "shop-api").running, 0);
+    }
+    // Both run: the newer one wins.
+    let older = api_copy(&base, "older", "running", "2026-11-25T09:00:00Z");
+    let newer = api_copy(&base, "newer", "running", "2026-11-25T10:00:00Z");
+    let raw: Vec<RawContainer> = base
+        .iter()
+        .filter(|r| r.key.service != "api")
+        .cloned()
+        .chain([newer, older])
+        .collect();
+    let map = assign_groups(&raw, &repos, &no_stop);
+    assert_eq!(api_rows(&map), [("newer", "api")]);
+    assert_eq!(group(&map, 1, "shop-api").running, 1);
+}

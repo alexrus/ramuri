@@ -169,6 +169,24 @@ fn write_inspect(d: &Path, root: &Path, api: &str, started: &str) {
     std::fs::rename(tmp, d.join("inspect.json")).unwrap();
 }
 
+/// Writes the fixture plus a `created` (never started) replacement of the api
+/// container with id prefix `new`, as compose leaves it mid-recreate.
+fn write_inspect_mid_recreate(d: &Path, root: &Path, new: &str) {
+    let text = FIXTURE.replace("__ROOT__", root.to_str().unwrap());
+    let mut items: Vec<serde_json::Value> = serde_json::from_str(&text).unwrap();
+    let mut copy = items[0].clone();
+    copy["Id"] = full_id(new).into();
+    copy["Created"] = "2026-11-25T10:00:00Z".into();
+    copy["State"] = serde_json::json!({
+        "Status": "created", "ExitCode": 0,
+        "StartedAt": "0001-01-01T00:00:00Z", "FinishedAt": "0001-01-01T00:00:00Z"
+    });
+    items.push(copy);
+    let tmp = d.join("inspect.json.tmp");
+    std::fs::write(&tmp, serde_json::to_string(&items).unwrap()).unwrap();
+    std::fs::rename(tmp, d.join("inspect.json")).unwrap();
+}
+
 fn full_id(prefix: &str) -> String {
     prefix.repeat(64 / prefix.len())
 }
@@ -300,6 +318,47 @@ fn logs_reattach_on_recreate() {
     );
     out.assert_contiguous();
     fx.wait_call(&format!("logs -f --since 2026-11-25T10:00:00.25Z {new}"));
+}
+
+#[test]
+fn logs_stay_on_running_container_mid_recreate() {
+    let fx = fx(r#"echo "out-$last""#);
+    let out = Arc::new(Collect::default());
+    fx.attach("api", false, &out);
+    let old = full_id("a1a1");
+    out.wait_for(&format!("out-{old}"));
+    fx.wait_call(&format!("logs -f --tail 1000 {old}"));
+
+    // The replacement exists next to the running old container.
+    let lists = fx.calls().iter().filter(|c| c.starts_with("ps ")).count();
+    write_inspect_mid_recreate(fx.d.path(), &fx.root, "f6f6");
+    let new = full_id("f6f6");
+    fx.push_start_event(&new);
+    let deadline = Instant::now() + WAIT;
+    while fx.calls().iter().filter(|c| c.starts_with("ps ")).count() <= lists {
+        assert!(Instant::now() < deadline, "no re-list");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(!fx
+        .calls()
+        .iter()
+        .any(|c| c.starts_with("logs") && c.contains(&new)));
+    let api = fx.svc.find(REPO, &key("api")).unwrap();
+    assert_eq!(
+        (api.id.as_str(), api.display.as_str()),
+        (old.as_str(), "api")
+    );
+
+    // The old one is gone and the replacement runs: re-attach once.
+    write_inspect(fx.d.path(), &fx.root, "f6f6", "2026-11-25T10:00:00.25Z");
+    fx.push_start_event(&new);
+    let text = out.wait_for(&format!("out-{new}"));
+    assert_eq!(
+        text,
+        format!("out-{old}\n\r\n── Recreated ──\r\nout-{new}\n")
+    );
+    out.assert_contiguous();
 }
 
 #[test]
