@@ -18,6 +18,7 @@ vi.mock("@tauri-apps/api/core", () => ({
     calls.push([cmd, args]);
     if (cmd === "list_repos") return new Promise((r) => (resolveList = r));
     if (cmd === "list_terminals") return Promise.resolve(terminalList);
+    if (cmd === "list_containers") return Promise.resolve({ rev: 0, groups: [] });
     return Promise.resolve(null);
   }),
 }));
@@ -77,6 +78,44 @@ describe("selection store", () => {
     handlers.get("terminals-changed")!({ payload: { rev: 3, terminals: [term("6")] } });
     expect(selection.value).toEqual({ kind: "repo", repoId: 1 });
     expect(calls.some(([c]) => c === "set_selection")).toBe(true);
+  });
+
+  it("selection_survives_recreate", async () => {
+    vi.useFakeTimers();
+    try {
+      const { selection, select, initSelection } = await import("./selection.svelte");
+      const { initContainers } = await import("./containers.svelte");
+      const init = initSelection(null);
+      await vi.waitFor(() => expect(calls.some(([c]) => c === "list_repos")).toBe(true));
+      resolveList([repo(1)]);
+      await init;
+      await initContainers();
+      const key = { project: "shop", service: "api", number: 1 };
+      const group = (withApi: boolean) => ({
+        repoId: 1, project: "shop", configFilesMissing: null, running: 0, tone: "muted",
+        containers: withApi ? [{ key, display: "api", name: "shop-api-1", state: "running" }] : [],
+      });
+      const emit = (rev: number, withApi: boolean) =>
+        handlers.get("containers-changed")!({ payload: { rev, groups: [group(withApi)] } });
+      emit(1, true);
+      const sel = { kind: "container", repoId: 1, key } as const;
+      await select(sel);
+      // recreate: the key vanishes for under 2 s, then comes back
+      emit(2, false);
+      expect(selection.value).toEqual(sel);
+      vi.advanceTimersByTime(1500);
+      emit(3, true);
+      vi.advanceTimersByTime(5000);
+      expect(selection.value).toEqual(sel);
+      // gone for good: falls back to the group after 2 s
+      emit(4, false);
+      vi.advanceTimersByTime(1999);
+      expect(selection.value).toEqual(sel);
+      vi.advanceTimersByTime(2);
+      expect(selection.value).toEqual({ kind: "composeGroup", repoId: 1, project: "shop" });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("terminal_selection_restored_when_terminals_load_first", async () => {

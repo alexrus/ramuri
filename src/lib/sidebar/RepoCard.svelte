@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { RepoInfo } from "../generated/RepoInfo";
+  import type { ContainerKey } from "../generated/ContainerKey";
   import { features } from "../features";
   import { branchGitHub } from "../stores/github.svelte";
   import { patchRepoState, repoStates } from "../stores/repoStates.svelte";
@@ -65,6 +66,13 @@
   const quiet = $derived(selRepo !== null && !isSel);
   const selectedBranch = $derived(sel.kind === "branch" && sel.repoId === repo.id ? sel.name : null);
   const selectedTerminal = $derived(sel.kind === "terminal" && sel.repoId === repo.id ? sel.terminalId : null);
+  const selectedGroup = $derived(sel.kind === "composeGroup" && sel.repoId === repo.id ? sel.project : null);
+  const isSelectedContainer = (k: ContainerKey) =>
+    sel.kind === "container" &&
+    sel.repoId === repo.id &&
+    sel.key.project === k.project &&
+    sel.key.service === k.service &&
+    sel.key.number === k.number;
   const counts = (name: string) => {
     const u = data?.localBranches.find((b) => b.name === name)?.upstream;
     return { ahead: u?.ahead ?? 0, behind: u?.behind ?? 0 };
@@ -220,10 +228,10 @@
       {/each}
       {#each groups as g (g.project)}
         {@const closed = rs.collapsedComposeGroups.includes(g.project)}
-        <ComposeGroupRow group={g} collapsed={closed} selected={false} onToggle={() => toggleGroup(g.project)} onSelect={() => {}} />
+        <ComposeGroupRow group={g} collapsed={closed} selected={selectedGroup === g.project} onToggle={() => toggleGroup(g.project)} onSelect={() => void select({ kind: "composeGroup", repoId: repo.id, project: g.project })} />
         {#if !closed}
           {#each g.containers as c (`${c.key.service}-${c.key.number}`)}
-            <ContainerRow container={c} selected={false} onSelect={() => {}} />
+            <ContainerRow container={c} selected={isSelectedContainer(c.key)} onSelect={() => void select({ kind: "container", repoId: repo.id, key: c.key })} />
           {/each}
         {/if}
       {/each}

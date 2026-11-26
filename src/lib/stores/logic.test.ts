@@ -3,7 +3,7 @@ import type { RepoInfo } from "../generated/RepoInfo";
 import type { RepoSnapshot } from "../generated/RepoSnapshot";
 import type { RepoData } from "../generated/RepoData";
 import { applySnapshot } from "./snapshot-logic";
-import { resolveSelection } from "./selection-logic";
+import { parseSelection, resolveSelection } from "./selection-logic";
 import { clampWidth } from "../layout/width";
 
 function snap(repoId: number, version: number, branches: string[] | null = null): RepoSnapshot {
@@ -61,6 +61,38 @@ describe("resolveSelection", () => {
     expect(resolveSelection(sel, [repo(1)], new Map(), () => false)).toEqual(sel);
     const ok = new Map([[1, snap(1, 1, ["x"])]]);
     expect(resolveSelection(sel, [repo(1)], ok, () => false)).toEqual(sel);
+  });
+});
+
+describe("container selections", () => {
+  const key = { project: "shop", service: "api", number: 1 };
+  const none = () => false;
+  const lookup = (c: boolean, g: boolean) => ({ hasContainer: () => c, hasGroup: () => g });
+
+  it("parse_container_and_group", () => {
+    const c = { kind: "container", repoId: 1, key };
+    const g = { kind: "composeGroup", repoId: 1, project: "shop" };
+    expect(parseSelection(JSON.parse(JSON.stringify(c)))).toEqual(c);
+    expect(parseSelection(JSON.parse(JSON.stringify(g)))).toEqual(g);
+    expect(parseSelection({ kind: "container", repoId: 1, key: { project: "x" } })).toEqual({ kind: "none" });
+    expect(parseSelection({ kind: "composeGroup", repoId: 1 })).toEqual({ kind: "none" });
+  });
+
+  it("missing_container_falls_back_to_group", () => {
+    const sel = { kind: "container", repoId: 1, key } as const;
+    expect(resolveSelection(sel, [repo(1)], new Map(), none, lookup(false, true))).toEqual({
+      kind: "composeGroup",
+      repoId: 1,
+      project: "shop",
+    });
+    expect(resolveSelection(sel, [repo(1)], new Map(), none, lookup(false, false))).toEqual({ kind: "repo", repoId: 1 });
+    expect(resolveSelection(sel, [repo(1)], new Map(), none, lookup(true, true))).toEqual(sel);
+  });
+
+  it("missing_group_falls_back_to_repo", () => {
+    const sel = { kind: "composeGroup", repoId: 1, project: "shop" } as const;
+    expect(resolveSelection(sel, [repo(1)], new Map(), none, lookup(false, false))).toEqual({ kind: "repo", repoId: 1 });
+    expect(resolveSelection(sel, [repo(1)], new Map(), none, lookup(false, true))).toEqual(sel);
   });
 });
 

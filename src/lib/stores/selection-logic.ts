@@ -1,3 +1,4 @@
+import type { ContainerKey } from "../generated/ContainerKey";
 import type { RepoId } from "../generated/RepoId";
 import type { RepoInfo } from "../generated/RepoInfo";
 import type { RepoSnapshot } from "../generated/RepoSnapshot";
@@ -7,7 +8,15 @@ export type Selection =
   | { kind: "repo"; repoId: RepoId }
   | { kind: "branch"; repoId: RepoId; name: string }
   | { kind: "terminal"; repoId: RepoId; terminalId: string }
-  | { kind: "allBranches"; repoId: RepoId };
+  | { kind: "allBranches"; repoId: RepoId }
+  | { kind: "container"; repoId: RepoId; key: ContainerKey }
+  | { kind: "composeGroup"; repoId: RepoId; project: string };
+
+/** What the container store currently knows; used to drop selections whose target is gone. */
+export interface ContainerLookup {
+  hasContainer(repoId: RepoId, key: ContainerKey): boolean;
+  hasGroup(repoId: RepoId, project: string): boolean;
+}
 
 export const NONE: Selection = { kind: "none" };
 
@@ -31,6 +40,18 @@ export function parseSelection(raw: unknown): Selection {
       return typeof o.terminalId === "string"
         ? { kind: "terminal", repoId: id, terminalId: o.terminalId }
         : NONE;
+    case "container": {
+      const k = o.key as Record<string, unknown> | null;
+      return typeof k === "object" &&
+        k !== null &&
+        typeof k.project === "string" &&
+        typeof k.service === "string" &&
+        typeof k.number === "number"
+        ? { kind: "container", repoId: id, key: { project: k.project, service: k.service, number: k.number } }
+        : NONE;
+    }
+    case "composeGroup":
+      return typeof o.project === "string" ? { kind: "composeGroup", repoId: id, project: o.project } : NONE;
     default:
       return NONE;
   }
@@ -47,10 +68,11 @@ export function resolveSelection(
   repos: RepoInfo[],
   snaps: Map<RepoId, RepoSnapshot>,
   hasTerminal: (id: string) => boolean,
+  containers?: ContainerLookup,
 ): Selection {
   if (sel.kind === "none") return sel;
   if (!repos.some((r) => r.id === sel.repoId)) return NONE;
-  return narrowSelection(sel, snaps, hasTerminal);
+  return narrowSelection(sel, snaps, hasTerminal, containers);
 }
 
 /**
@@ -61,7 +83,18 @@ export function narrowSelection(
   sel: Selection,
   snaps: Map<RepoId, RepoSnapshot>,
   hasTerminal: (id: string) => boolean,
+  containers?: ContainerLookup,
 ): Selection {
+  // Missing container -> its group if present, else the repo; missing group -> repo.
+  if (containers && sel.kind === "container") {
+    if (containers.hasContainer(sel.repoId, sel.key)) return sel;
+    return containers.hasGroup(sel.repoId, sel.key.project)
+      ? { kind: "composeGroup", repoId: sel.repoId, project: sel.key.project }
+      : { kind: "repo", repoId: sel.repoId };
+  }
+  if (containers && sel.kind === "composeGroup") {
+    return containers.hasGroup(sel.repoId, sel.project) ? sel : { kind: "repo", repoId: sel.repoId };
+  }
   if (sel.kind === "terminal") {
     return hasTerminal(sel.terminalId) ? sel : { kind: "repo", repoId: sel.repoId };
   }
