@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/svelte";
+import { flush } from "../terminals/testFakes";
 
 const h = vi.hoisted(() => ({
   state: { cardCollapsed: false, grouping: false, collapsedFolders: [] as string[], collapsedComposeGroups: [] as string[] } as {
@@ -32,6 +33,9 @@ const ipc = vi.hoisted(() => ({
   revealRepo: vi.fn(),
   openInEditor: vi.fn(),
   openSettings: vi.fn(),
+  containerAction: vi.fn(async (..._a: unknown[]) => {}),
+  groupAction: vi.fn(async (..._a: unknown[]) => {}),
+  openContainerShell: vi.fn(async (..._a: unknown[]) => "9"),
 }));
 const actions = vi.hoisted(() => ({
   openTerminalFor: vi.fn(async (_id: number) => {}),
@@ -659,6 +663,63 @@ describe("RepoCard docker", () => {
     const buttons = Array.from(rows).flatMap((el) => within(el as HTMLElement).queryAllByRole("button"));
     expect(buttons).toHaveLength(1);
     expect(buttons[0].classList.contains("chev")).toBe(true);
+  });
+
+  const menuitem = (name: string) => screen.getByRole("menuitem", { name });
+
+  it("container_row_context_menu_runs_action", async () => {
+    h.groups = [group()];
+    render(RepoCard, { repo, onDeactivate });
+    await fireEvent.contextMenu(screen.getByText("api"));
+    await fireEvent.click(menuitem("Stop"));
+    await flush();
+    expect(ipc.containerAction).toHaveBeenCalledWith(7, { project: "shop", service: "api", number: 1 }, "stop");
+    expect(select).not.toHaveBeenCalled();
+    expect(patchRepoState).not.toHaveBeenCalled();
+  });
+
+  it("context_menu_has_no_destructive_items", async () => {
+    h.groups = [group()];
+    render(RepoCard, { repo, onDeactivate });
+    await fireEvent.contextMenu(screen.getByText("api"));
+    expect(screen.queryByRole("menuitem", { name: /Remove|Recreate|Rebuild/ })).toBeNull();
+  });
+
+  it("group_row_context_menu_runs_group_action", async () => {
+    h.groups = [group()];
+    render(RepoCard, { repo, onDeactivate });
+    await fireEvent.contextMenu(screen.getByText("shop"));
+    await fireEvent.click(menuitem("Stop all"));
+    await flush();
+    expect(ipc.groupAction).toHaveBeenCalledWith(7, "shop", "stop");
+    expect(select).not.toHaveBeenCalled();
+    expect(patchRepoState).not.toHaveBeenCalled();
+  });
+
+  it("context_menu_shell_opens_terminal", async () => {
+    h.groups = [group()];
+    render(RepoCard, { repo, onDeactivate });
+    await fireEvent.contextMenu(screen.getByText("api"));
+    await fireEvent.click(menuitem("Shell"));
+    await flush();
+    expect(ipc.openContainerShell).toHaveBeenCalledWith(7, { project: "shop", service: "api", number: 1 });
+    expect(select).toHaveBeenCalledWith({ kind: "terminal", repoId: 7, terminalId: "9" });
+  });
+
+  it("context_menu_failure_selects_row", async () => {
+    h.groups = [group()];
+    ipc.containerAction.mockRejectedValueOnce("docker failed (exit 1): boom");
+    render(RepoCard, { repo, onDeactivate });
+    await fireEvent.contextMenu(screen.getByText("api"));
+    await fireEvent.click(menuitem("Restart"));
+    await flush();
+    expect(select).toHaveBeenCalledWith({ kind: "container", repoId: 7, key: { project: "shop", service: "api", number: 1 } });
+  });
+
+  it("group_row_shows_docker_icon", () => {
+    h.groups = [group()];
+    const r = render(RepoCard, { repo, onDeactivate });
+    expect(r.container.querySelector('.grp svg[data-icon="docker"]')).toBeTruthy();
   });
 
   it("collapsed_card_shows_no_groups", () => {

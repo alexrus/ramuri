@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { DOCKER_PATH } from "./dockerIcon";
   import { onMount } from "svelte";
   import type { ContainerAction } from "../generated/ContainerAction";
   import type { ContainerInfo } from "../generated/ContainerInfo";
@@ -138,9 +139,7 @@
 <div class="panel">
   <header>
     <div class="hico {group?.tone ?? 'grey'}">
-      <svg class="i" viewBox="0 0 24 24" aria-hidden="true"
-        ><path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z" /><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65" /><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65" /></svg
-      >
+      <svg class="i docker" data-icon="docker" viewBox="0 0 24 24" aria-hidden="true"><path d={DOCKER_PATH} /></svg>
     </div>
     <div class="titles">
       <div class="crumb"><b>{project}</b></div>
@@ -375,6 +374,10 @@
   }
   .titles {
     min-width: 0;
+  }
+  .hico .docker {
+    fill: currentColor;
+    stroke: none;
   }
   .crumb {
     color: var(--muted);

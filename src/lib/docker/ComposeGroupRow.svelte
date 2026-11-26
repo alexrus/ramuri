@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { ComposeGroup } from "../generated/ComposeGroup";
+  import { DOCKER_PATH } from "./dockerIcon";
   import { groupRowView } from "./rowView";
 
   let {
@@ -8,18 +9,21 @@
     selected = false,
     onToggle,
     onSelect,
+    onContextMenu,
   }: {
     group: ComposeGroup;
     collapsed: boolean;
     selected?: boolean;
     onToggle: () => void;
     onSelect: () => void;
+    /** Right click: the card opens the row menu (reversible actions only). */
+    onContextMenu: (e: MouseEvent) => void;
   } = $props();
 
   const view = $derived(groupRowView(group));
 </script>
 
-<!-- The chevron is the only button; no context menu on purpose. -->
+<!-- The chevron is the only button; actions live in the right-click menu and the panel. -->
 <div
   class="row grp"
   class:closed={collapsed}
@@ -30,6 +34,10 @@
   tabindex="0"
   title={group.project}
   onclick={onSelect}
+  oncontextmenu={(e) => {
+    e.preventDefault();
+    onContextMenu(e);
+  }}
   onkeydown={(e) => (e.key === "Enter" || e.key === " ") && onSelect()}
 >
   <button
@@ -43,8 +51,7 @@
     onkeydown={(e) => e.stopPropagation()}
     ><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg></button
   >
-  <svg class="i gico {view.tone}" viewBox="0 0 24 24" aria-hidden="true"
-    ><path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z" /><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65" /><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65" /></svg
+  <svg class="i gico docker {view.tone}" data-icon="docker" viewBox="0 0 24 24" aria-hidden="true"><path d={DOCKER_PATH} /></svg
   >
   <span class="lbl">{group.project}</span>
   <span class="cnt">{view.count}</span>
@@ -97,6 +104,10 @@
   .cnt {
     font-size: 11.5px;
     color: var(--muted);
+  }
+  .gico.docker {
+    fill: currentColor;
+    stroke: none;
   }
   .gico.green {
     color: var(--green);

@@ -6,12 +6,19 @@
     container,
     selected = false,
     onSelect,
-  }: { container: ContainerInfo; selected?: boolean; onSelect: () => void } = $props();
+    onContextMenu,
+  }: {
+    container: ContainerInfo;
+    selected?: boolean;
+    onSelect: () => void;
+    /** Right click: the card opens the row menu (reversible actions only). */
+    onContextMenu: (e: MouseEvent) => void;
+  } = $props();
 
   const view = $derived(containerRowView(container));
 </script>
 
-<!-- No buttons and no context menu on purpose: actions live in the panel. -->
+<!-- No buttons on purpose: actions live in the right-click menu and the panel. -->
 <div
   class="row dk child {view.tone}"
   class:selected
@@ -20,6 +27,10 @@
   tabindex="0"
   title={view.title}
   onclick={onSelect}
+  oncontextmenu={(e) => {
+    e.preventDefault();
+    onContextMenu(e);
+  }}
   onkeydown={(e) => (e.key === "Enter" || e.key === " ") && onSelect()}
 >
   <svg class="i ico" viewBox="0 0 24 24" aria-hidden="true">

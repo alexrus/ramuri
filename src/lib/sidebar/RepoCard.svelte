@@ -13,6 +13,10 @@
   import { groupsFor } from "../stores/containers.svelte";
   import ComposeGroupRow from "../docker/ComposeGroupRow.svelte";
   import ContainerRow from "../docker/ContainerRow.svelte";
+  import type { ContainerInfo } from "../generated/ContainerInfo";
+  import { containerAction, groupAction, openContainerShell } from "../ipc";
+  import { attempt, containerScope, dockerOps, groupScope } from "../docker/dockerOps.svelte";
+  import { containerMenuItems, groupMenuItems, type ContainerMenuId, type GroupMenuId } from "../docker/rowMenu";
   import { allBranchesCount, inProgressRows } from "./inProgress";
   import { cardRows } from "./cardRows";
   import CardHeader from "./CardHeader.svelte";
@@ -89,6 +93,33 @@
   };
   let deleting = $state<string | null>(null);
   let menu = $state<{ name: string; x: number; y: number } | null>(null);
+  /** Right-click menu of a Docker row; actions run without opening the panel. */
+  let dockerMenu = $state<
+    ({ kind: "container"; c: ContainerInfo } | { kind: "group"; project: string }) & { x: number; y: number } | null
+  >(null);
+
+  async function pickContainer(c: ContainerInfo, id: ContainerMenuId) {
+    dockerMenu = null;
+    const key = c.key;
+    const scope = containerScope(repo.id, key);
+    // A failure selects the row, so the panel opens and shows the error toast.
+    const showError = () => void select({ kind: "container", repoId: repo.id, key });
+    if (id === "shell") {
+      await attempt(scope, "open_container_shell", async () => {
+        const terminalId = await openContainerShell(repo.id, key);
+        await select({ kind: "terminal", repoId: repo.id, terminalId });
+      });
+      if (dockerOps.error(scope)) showError();
+      return;
+    }
+    if (await dockerOps.run(scope, id, () => containerAction(repo.id, key, id))) showError();
+  }
+
+  async function pickGroup(project: string, id: GroupMenuId) {
+    dockerMenu = null;
+    const err = await dockerOps.run(groupScope(repo.id, project), id, () => groupAction(repo.id, project, id));
+    if (err) void select({ kind: "composeGroup", repoId: repo.id, project });
+  }
   const activeName = $derived(rows?.active.selectName ?? null);
   const fieldOpen = $derived(newBranch.value?.repoId === repo.id);
 
@@ -231,10 +262,10 @@
       {/each}
       {#each groups as g (g.project)}
         {@const closed = rs.collapsedComposeGroups.includes(g.project)}
-        <ComposeGroupRow group={g} collapsed={closed} selected={selectedGroup === g.project} onToggle={() => toggleGroup(g.project)} onSelect={() => void select({ kind: "composeGroup", repoId: repo.id, project: g.project })} />
+        <ComposeGroupRow group={g} collapsed={closed} selected={selectedGroup === g.project} onToggle={() => toggleGroup(g.project)} onSelect={() => void select({ kind: "composeGroup", repoId: repo.id, project: g.project })} onContextMenu={(e) => (dockerMenu = { kind: "group", project: g.project, x: e.clientX, y: e.clientY })} />
         {#if !closed}
           {#each g.containers as c (c.id)}
-            <ContainerRow container={c} selected={isSelectedContainer(c.key)} onSelect={() => void select({ kind: "container", repoId: repo.id, key: c.key })} />
+            <ContainerRow container={c} selected={isSelectedContainer(c.key)} onSelect={() => void select({ kind: "container", repoId: repo.id, key: c.key })} onContextMenu={(e) => (dockerMenu = { kind: "container", c, x: e.clientX, y: e.clientY })} />
           {/each}
         {/if}
       {/each}
@@ -294,6 +325,14 @@
       onPick={(id) => pickMenu(m.name, id)}
       onClose={() => (menu = null)}
     />
+  {/if}
+  {#if dockerMenu}
+    {@const dm = dockerMenu}
+    {#if dm.kind === "container"}
+      <BranchMenu title={dm.c.display} items={containerMenuItems(dm.c)} x={dm.x} y={dm.y} onPick={(id) => void pickContainer(dm.c, id)} onClose={() => (dockerMenu = null)} />
+    {:else}
+      <BranchMenu title={dm.project} items={groupMenuItems()} x={dm.x} y={dm.y} onPick={(id) => void pickGroup(dm.project, id)} onClose={() => (dockerMenu = null)} />
+    {/if}
   {/if}
   {#if deleting}
     <DeleteBranchDialog repoId={repo.id} branch={deleting} base={rows?.base?.name ?? null} onClose={() => (deleting = null)} />
