@@ -770,6 +770,11 @@ impl Actor {
             Ok(data) => {
                 self.failures = 0;
                 let data = with_activity(data, self.watcher_activity);
+                self.watch_shared.set_excluded(nested_linked_roots(
+                    &self.info.root,
+                    self.dirs.as_ref().map(|d| d.root.as_path()),
+                    &data,
+                ));
                 self.publish(|s| {
                     s.status = SnapshotStatus::Fresh;
                     s.scanning = false;
@@ -842,4 +847,24 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     // Every value locked here is replaced whole (a flag, a state copy), so a
     // panic cannot leave it half-updated.
     m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Roots of linked worktrees nested under the repo root, relative to it.
+/// Tries the canonical root too: linked roots are canonical when they exist.
+fn nested_linked_roots(
+    root: &std::path::Path,
+    canonical: Option<&std::path::Path>,
+    data: &RepoData,
+) -> Vec<std::path::PathBuf> {
+    data.linked_worktrees
+        .iter()
+        .filter_map(|w| {
+            [Some(root), canonical]
+                .into_iter()
+                .flatten()
+                .find_map(|r| w.root.strip_prefix(r).ok())
+                .filter(|rel| !rel.as_os_str().is_empty())
+                .map(|rel| rel.to_path_buf())
+        })
+        .collect()
 }

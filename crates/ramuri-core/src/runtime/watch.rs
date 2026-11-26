@@ -81,6 +81,9 @@ pub struct WatchShared {
     /// Flags of batches that did not fit in the channel. The actor drains
     /// them with every batch it receives.
     overflow: AtomicU8,
+    /// Roots of nested linked worktrees, relative to the work-tree root.
+    /// Their files belong to the child repo: never relevant to this one.
+    excluded: Mutex<Vec<PathBuf>>,
 }
 
 impl WatchShared {
@@ -91,6 +94,16 @@ impl WatchShared {
     /// Takes the flags of batches that did not fit in the channel.
     pub fn take_overflow(&self) -> FsBatch {
         FsBatch(self.overflow.swap(0, Ordering::AcqRel))
+    }
+
+    /// Replaces the nested linked-worktree roots (relative to the work-tree
+    /// root) whose paths the watcher drops.
+    pub fn set_excluded(&self, rel_roots: Vec<PathBuf>) {
+        *lock(&self.excluded) = rel_roots;
+    }
+
+    fn is_excluded(&self, rel: &Path) -> bool {
+        lock(&self.excluded).iter().any(|r| rel.starts_with(r))
     }
 
     fn set_matcher(&self, matcher: IgnoreMatcher) {
@@ -287,7 +300,7 @@ fn classify_path(dirs: &RepoDirs, shared: &WatchShared, path: &Path) -> FsBatch 
     if rel.components().next() == Some(Component::Normal(".git".as_ref())) {
         return FsBatch::default();
     }
-    if shared.is_ignored(rel, path.is_dir()) {
+    if shared.is_excluded(rel) || shared.is_ignored(rel, path.is_dir()) {
         return FsBatch::default();
     }
     FsBatch(FsBatch::RELEVANT | FsBatch::ACTIVITY)
@@ -301,7 +314,20 @@ fn git_path_relevant(rel: &Path) -> bool {
     {
         return false;
     }
-    match rel.components().next() {
+    let mut parts = rel.components();
+    match parts.next() {
+        // Another linked worktree's admin dir: only its existence and the
+        // files that change what it is count; its index and logs are noise.
+        Some(Component::Normal(first)) if first == "worktrees" => {
+            let _name = parts.next();
+            match parts.next() {
+                None => true,
+                Some(Component::Normal(f)) if parts.next().is_none() => {
+                    f == "HEAD" || f == "gitdir" || f == "locked"
+                }
+                Some(_) => false,
+            }
+        }
         Some(Component::Normal(first)) if first == "objects" => false,
         Some(Component::Normal(first)) if first == "logs" => rel == Path::new("logs/HEAD"),
         _ => true,
@@ -351,6 +377,67 @@ mod tests {
         assert_eq!(class("/r/.git/HEAD"), FsBatch(FsBatch::RELEVANT));
         assert_eq!(class("/r/.git/objects/ab/cd"), FsBatch::default());
         assert_eq!(class("/elsewhere/x"), FsBatch::default());
+    }
+
+    #[test]
+    fn classify_drops_child_root_paths() {
+        let shared = WatchShared::new();
+        shared.set_excluded(vec![PathBuf::from("wt/a")]);
+        let d = dirs();
+        let class = |p: &str| classify_path(&d, &shared, Path::new(p));
+        assert_eq!(class("/r/wt/a/src/x.rs"), FsBatch::default());
+        assert_eq!(class("/r/wt/a"), FsBatch::default());
+        assert_eq!(
+            class("/r/wt/b.rs"),
+            FsBatch(FsBatch::RELEVANT | FsBatch::ACTIVITY)
+        );
+        assert_eq!(
+            class("/r/wt/ab/x.rs"),
+            FsBatch(FsBatch::RELEVANT | FsBatch::ACTIVITY)
+        );
+    }
+
+    #[test]
+    fn worktrees_admin_paths_relevance() {
+        for p in [
+            "worktrees/a",
+            "worktrees/a/HEAD",
+            "worktrees/a/gitdir",
+            "worktrees/a/locked",
+        ] {
+            assert!(git_path_relevant(Path::new(p)), "{p}");
+        }
+        for p in [
+            "worktrees/a/index",
+            "worktrees/a/logs/HEAD",
+            "worktrees/a/ORIG_HEAD",
+        ] {
+            assert!(!git_path_relevant(Path::new(p)), "{p}");
+        }
+    }
+
+    #[test]
+    fn own_git_dir_still_relevant() {
+        let shared = WatchShared::new();
+        let d = RepoDirs {
+            root: PathBuf::from("/wt"),
+            git_dir: PathBuf::from("/main/.git/worktrees/a"),
+            common_dir: PathBuf::from("/main/.git"),
+        };
+        let class = |p: &str| classify_path(&d, &shared, Path::new(p));
+        assert_eq!(
+            class("/main/.git/worktrees/a/index"),
+            FsBatch(FsBatch::RELEVANT)
+        );
+        assert_eq!(
+            class("/main/.git/worktrees/a/logs/HEAD"),
+            FsBatch(FsBatch::RELEVANT)
+        );
+        assert_eq!(class("/main/.git/worktrees/b/index"), FsBatch::default());
+        assert_eq!(
+            class("/main/.git/worktrees/b/HEAD"),
+            FsBatch(FsBatch::RELEVANT)
+        );
     }
 
     #[test]
