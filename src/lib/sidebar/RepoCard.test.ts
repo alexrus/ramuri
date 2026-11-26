@@ -716,6 +716,18 @@ describe("RepoCard docker", () => {
     expect(select).toHaveBeenCalledWith({ kind: "container", repoId: 7, key: { project: "shop", service: "api", number: 1 } });
   });
 
+  it("context_menu_failure_keeps_open_group_panel", async () => {
+    // The group panel shows each container's toast; reselecting would unmount it and drop the error.
+    h.sel = { kind: "composeGroup", repoId: 7, project: "shop" };
+    h.groups = [group()];
+    ipc.containerAction.mockRejectedValueOnce("docker failed (exit 1): boom");
+    render(RepoCard, { repo, onDeactivate });
+    await fireEvent.contextMenu(screen.getByText("api"));
+    await fireEvent.click(menuitem("Restart"));
+    await flush();
+    expect(select).not.toHaveBeenCalled();
+  });
+
   it("group_row_shows_docker_icon", () => {
     h.groups = [group()];
     const r = render(RepoCard, { repo, onDeactivate });

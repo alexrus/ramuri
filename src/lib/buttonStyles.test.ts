@@ -21,4 +21,12 @@ describe("button styles", () => {
     expect(theme).toContain(".btn.primary:hover:not(:disabled)");
     expect(theme).toContain(".btn.danger-fill:hover:not(:disabled)");
   });
+
+  it("dark_hover_lightens_fills", () => {
+    // Dark mode puts dark text on the fill: darkening it on hover would cut contrast below AA.
+    const dark = theme.slice(theme.indexOf("prefers-color-scheme: dark"));
+    expect(dark).toMatch(/--fill-hover-mix:\s*white/);
+    expect(theme).toMatch(/\[data-theme="dark"\][^}]*--fill-hover-mix:\s*white/);
+    expect(theme).toContain("color-mix(in srgb, var(--red) 88%, var(--fill-hover-mix))");
+  });
 });

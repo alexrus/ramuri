@@ -102,14 +102,19 @@
     dockerMenu = null;
     const key = c.key;
     const scope = containerScope(repo.id, key);
-    // A failure selects the row, so the panel opens and shows the error toast.
-    const showError = () => void select({ kind: "container", repoId: repo.id, key });
+    // A failure selects the row so its panel shows the error toast, unless a panel that shows it
+    // is already open (this container, or its group: reselecting would unmount it and drop the error).
+    const showError = () => {
+      const shown =
+        sel.kind === "composeGroup" ? sel.repoId === repo.id && sel.project === key.project : isSelectedContainer(key);
+      if (!shown) void select({ kind: "container", repoId: repo.id, key });
+    };
     if (id === "shell") {
-      await attempt(scope, "open_container_shell", async () => {
+      const err = await attempt(scope, "open_container_shell", async () => {
         const terminalId = await openContainerShell(repo.id, key);
         await select({ kind: "terminal", repoId: repo.id, terminalId });
       });
-      if (dockerOps.error(scope)) showError();
+      if (err) showError();
       return;
     }
     if (await dockerOps.run(scope, id, () => containerAction(repo.id, key, id))) showError();
@@ -118,7 +123,7 @@
   async function pickGroup(project: string, id: GroupMenuId) {
     dockerMenu = null;
     const err = await dockerOps.run(groupScope(repo.id, project), id, () => groupAction(repo.id, project, id));
-    if (err) void select({ kind: "composeGroup", repoId: repo.id, project });
+    if (err && selectedGroup !== project) void select({ kind: "composeGroup", repoId: repo.id, project });
   }
   const activeName = $derived(rows?.active.selectName ?? null);
   const fieldOpen = $derived(newBranch.value?.repoId === repo.id);

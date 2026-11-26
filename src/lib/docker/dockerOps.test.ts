@@ -44,4 +44,14 @@ describe("attempt", () => {
     dockerOps.dismiss("group:1:d");
     spy.mockRestore();
   });
+
+  it("returns_this_attempts_error_and_clears_an_old_one", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    dockerOps.fail("group:1:e", "old");
+    expect(await attempt("group:1:e", "x", async () => {})).toBeNull();
+    expect(dockerOps.error("group:1:e")).toBeNull();
+    expect((await attempt("group:1:e", "x", () => Promise.reject("boom")))?.message).toBe("boom");
+    dockerOps.dismiss("group:1:e");
+    spy.mockRestore();
+  });
 });

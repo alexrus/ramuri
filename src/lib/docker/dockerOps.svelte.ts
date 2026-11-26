@@ -38,7 +38,7 @@ export const dockerOps = {
   dismiss(scope: OpScope): void {
     errors.delete(scope);
   },
-  /** Shows a failure of something that is not an action (e.g. Open shell). */
+  /** Shows a failure of something that is not an action (e.g. a shell). */
   fail(scope: OpScope, e: unknown): OpError {
     const err = opError(e);
     errors.set(scope, err);
@@ -123,12 +123,17 @@ export async function runAction(
   }
 }
 
-/** Runs something that is not an action (e.g. Open shell); a failure is logged as `what` and toasted in `scope`. */
-export async function attempt(scope: OpScope, what: string, fn: () => Promise<void>): Promise<void> {
+/**
+ * Runs something that is not an action (e.g. a shell); a failure is logged as `what` and toasted in
+ * `scope`. Clears an earlier error first; resolves with this attempt's failure, or `null`.
+ */
+export async function attempt(scope: OpScope, what: string, fn: () => Promise<void>): Promise<OpError | null> {
+  dockerOps.dismiss(scope);
   try {
     await fn();
+    return null;
   } catch (e) {
     console.error(`${what} failed`, e);
-    dockerOps.fail(scope, e);
+    return dockerOps.fail(scope, e);
   }
 }
