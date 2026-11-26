@@ -146,6 +146,11 @@ describe("menu", () => {
     expect(p).toMatchObject({ disabled: true, tooltip: "A merge or rebase is in progress" });
   });
 
+  it("menu_pull_disabled_for_worktree_branch", () => {
+    const p = branchMenuItems({ ...ctx, behind: 1, worktree: "wt-a" }, all).find((i) => i.id === "pull")!;
+    expect(p).toMatchObject({ disabled: true, tooltip: "Checked out in worktree wt-a" });
+  });
+
   it("menu_switch_disabled_during_operation", () => {
     const sw = branchMenuItems({ ...ctx, operationBusy: true }, all).find(
       (i) => i.id === "switch",

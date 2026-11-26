@@ -57,7 +57,7 @@ export function branchMenuItems(ctx: MenuCtx, f: Pick<typeof features, "remote" 
         ...(ctx.hasOriginUpstream ? {} : { disabled: true, tooltip: "Push the branch first" }),
       });
   }
-  if (f.remote && ctx.behind > 0) items.push({ id: "pull", label: "Pull", ...busy });
+  if (f.remote && ctx.behind > 0) items.push({ id: "pull", label: "Pull", ...locked });
   if (f.remote && ctx.ahead > 0) items.push({ id: "push", label: "Push" });
   items.push({ id: "copyName", label: "Copy name" });
   if (f.remote && !ctx.isBase && !ctx.isActive) items.push({ id: "delete", label: "Delete…", ...(ctx.worktree ? locked : {}) });
