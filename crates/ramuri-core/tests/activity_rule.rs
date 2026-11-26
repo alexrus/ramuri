@@ -15,6 +15,8 @@ fn inputs() -> ActivityInputs {
         manual_activated_at: None,
         manual_deactivated_at: None,
         terminal_running: false,
+        container_running: false,
+        container_started_at: None,
     }
 }
 
@@ -103,6 +105,69 @@ fn deactivation_beats_terminal() {
         manual_deactivated_at: Some(d),
         last_activity: Some(d - Duration::hours(1)),
         terminal_running: true,
+        ..inputs()
+    };
+    assert_eq!(compute_activity(&i, now, 2), RepoActivity::Inactive);
+}
+
+#[test]
+fn container_running_is_reason_without_expiry() {
+    let now = t0();
+    let i = ActivityInputs {
+        container_running: true,
+        ..inputs()
+    };
+    assert_eq!(
+        compute_activity(&i, now, 2),
+        RepoActivity::Active {
+            reasons: vec![ActivityReason::Container],
+            until: None,
+        }
+    );
+}
+
+#[test]
+fn deactivation_wins_over_running_container() {
+    let now = t0();
+    let d = now - Duration::minutes(5);
+    let i = ActivityInputs {
+        manual_deactivated_at: Some(d),
+        last_activity: Some(d - Duration::hours(1)),
+        container_running: true,
+        ..inputs()
+    };
+    assert_eq!(compute_activity(&i, now, 2), RepoActivity::Inactive);
+}
+
+#[test]
+fn container_start_after_deactivation_reactivates() {
+    let now = t0();
+    let d = now - Duration::minutes(5);
+    let i = ActivityInputs {
+        manual_deactivated_at: Some(d),
+        last_activity: Some(d - Duration::days(3)),
+        container_running: true,
+        container_started_at: Some(d + Duration::seconds(11)),
+        ..inputs()
+    };
+    assert_eq!(
+        compute_activity(&i, now, 2),
+        RepoActivity::Active {
+            reasons: vec![ActivityReason::Container],
+            until: None,
+        }
+    );
+}
+
+#[test]
+fn container_start_inside_grace_does_not_reactivate() {
+    let now = t0();
+    let d = now - Duration::minutes(5);
+    let i = ActivityInputs {
+        manual_deactivated_at: Some(d),
+        last_activity: Some(d - Duration::hours(1)),
+        container_running: true,
+        container_started_at: Some(d + Duration::seconds(5)),
         ..inputs()
     };
     assert_eq!(compute_activity(&i, now, 2), RepoActivity::Inactive);

@@ -4,7 +4,9 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration as StdDuration;
 
-use ramuri_core::providers::{NoTerminals, TerminalProvider};
+use ramuri_core::providers::{
+    ContainerChange, ContainerProvider, NoContainers, NoTerminals, TerminalProvider,
+};
 use ramuri_core::runtime::activity::{
     ActivityHandle, ActivityService, ActivityTee, RepoActivityEntry,
 };
@@ -14,6 +16,7 @@ use ramuri_core::{
     ActivityReason, Core, CoreOptions, Head, Operation, RepoActivity, RepoData, RepoId, RepoState,
     Settings, SnapshotErrorKind, Tuning, WorktreeCounts,
 };
+use support::containers::FakeContainers;
 use support::sink::RecordingSink;
 use support::terminals::FakeTerminals;
 use support::TestRepo;
@@ -74,6 +77,14 @@ struct Service {
 
 /// One repo (`ID`) whose last activity is `last`; window 2 days; clock at `t0`.
 fn service(last: OffsetDateTime, terminals: Arc<dyn TerminalProvider>) -> Service {
+    service_with(last, terminals, Arc::new(NoContainers))
+}
+
+fn service_with(
+    last: OffsetDateTime,
+    terminals: Arc<dyn TerminalProvider>,
+    containers: Arc<dyn ContainerProvider>,
+) -> Service {
     let clock = FakeClock::new(t0());
     let sink = Arc::new(RecordingSink::new());
     let (wake, wake_rx) = broadcast::channel(4);
@@ -81,6 +92,7 @@ fn service(last: OffsetDateTime, terminals: Arc<dyn TerminalProvider>) -> Servic
         clock.clone(),
         sink.clone(),
         terminals,
+        containers,
         vec![(ID, RepoState::default(), Some(snapshot(1, last)))],
         2,
         wake_rx,
@@ -270,6 +282,28 @@ async fn manual_action_breaks_freeze() {
 }
 
 #[tokio::test]
+async fn container_flag_activates_repo() {
+    let containers = Arc::new(FakeContainers::new());
+    // Long expired: inactive until a container runs.
+    let mut s = service_with(
+        t0() - Duration::days(30),
+        Arc::new(NoTerminals),
+        containers.clone(),
+    );
+    assert_eq!(s.handle.get(ID), Some(RepoActivity::Inactive));
+
+    containers.set_running(ID, true);
+    containers.fire(ID, ContainerChange::Running);
+    assert_eq!(
+        s.next().await.activity,
+        RepoActivity::Active {
+            reasons: vec![ActivityReason::Container],
+            until: None,
+        }
+    );
+}
+
+#[tokio::test]
 async fn terminal_flag_keeps_active() {
     let terminals = Arc::new(FakeTerminals::new());
     let last = t0() - Duration::hours(47);
@@ -387,6 +421,7 @@ async fn wake_rearms_timer() {
         clock.clone(),
         sink,
         Arc::new(NoTerminals),
+        Arc::new(NoContainers),
         // Expires at t0 + 1 h.
         vec![(
             ID,

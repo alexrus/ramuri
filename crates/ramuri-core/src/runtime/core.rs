@@ -46,7 +46,7 @@ use crate::generator::run::GenRegistry;
 use crate::github::host::{CoreGitHubHost, GitHubTee};
 use crate::github::service::{GitHubConfig, GitHubHandle, GitHubService, PollTarget};
 use crate::ids::{RepoId, TerminalId};
-use crate::providers::{NoTerminals, TerminalList, TerminalProvider};
+use crate::providers::{NoContainers, NoTerminals, TerminalList, TerminalProvider};
 use crate::queries::{check_name, worktree_files, NameCheck, WorktreeFiles};
 use crate::registry::{AddResult, Registry, RegistryError, RepoInfo};
 use crate::remote::autofetch::{self, AutoFetch, AutoFetchHandle, AutoFetchInput, CoreHost};
@@ -276,6 +276,8 @@ impl Core {
             options.clock.clone(),
             sink,
             terminals.clone(),
+            // Task 8 wires the real provider.
+            Arc::new(NoContainers),
             states
                 .iter()
                 .map(|(info, state)| (info.id, lock(state).clone(), None))

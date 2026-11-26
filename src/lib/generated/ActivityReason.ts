@@ -3,4 +3,4 @@
 /**
  * Why a repo is active.
  */
-export type ActivityReason = "recent" | "terminal" | "manual";
+export type ActivityReason = "recent" | "terminal" | "container" | "manual";

@@ -15,6 +15,7 @@ pub const DEACTIVATION_GRACE: Duration = Duration::seconds(10);
 pub enum ActivityReason {
     Recent,
     Terminal,
+    Container,
     Manual,
 }
 
@@ -26,7 +27,7 @@ pub enum ActivityReason {
 pub enum RepoActivity {
     Active {
         reasons: Vec<ActivityReason>,
-        /// Latest expiry of the time-based reasons; `None` while a terminal runs.
+        /// Latest expiry of the time-based reasons; `None` while a terminal or container runs.
         #[serde(with = "time::serde::rfc3339::option")]
         #[cfg_attr(feature = "ts", ts(type = "string | null"))]
         until: Option<OffsetDateTime>,
@@ -41,6 +42,11 @@ pub struct ActivityInputs {
     pub manual_activated_at: Option<OffsetDateTime>,
     pub manual_deactivated_at: Option<OffsetDateTime>,
     pub terminal_running: bool,
+    /// A container of the repo is running.
+    pub container_running: bool,
+    /// Latest container `start` event. Only lifts a manual deactivation; it
+    /// does not feed `Recent`.
+    pub container_started_at: Option<OffsetDateTime>,
 }
 
 /// Computes the activity of a repo at `now` with a window of `window_days`.
@@ -50,7 +56,8 @@ pub fn compute_activity(
     window_days: u32,
 ) -> RepoActivity {
     if let Some(d) = inputs.manual_deactivated_at {
-        let still_deactivated = match inputs.last_activity {
+        let latest = inputs.last_activity.max(inputs.container_started_at);
+        let still_deactivated = match latest {
             None => true,
             Some(last) => last <= d + DEACTIVATION_GRACE,
         };
@@ -72,6 +79,9 @@ pub fn compute_activity(
     if inputs.terminal_running {
         reasons.push(ActivityReason::Terminal);
     }
+    if inputs.container_running {
+        reasons.push(ActivityReason::Container);
+    }
     if manual.is_some() {
         reasons.push(ActivityReason::Manual);
     }
@@ -79,7 +89,7 @@ pub fn compute_activity(
         return RepoActivity::Inactive;
     }
 
-    let until = if inputs.terminal_running {
+    let until = if inputs.terminal_running || inputs.container_running {
         None
     } else {
         recent.max(manual)
