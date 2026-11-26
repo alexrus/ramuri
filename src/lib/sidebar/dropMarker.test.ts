@@ -8,7 +8,7 @@ function setup() {
   const rows = [0, 1, 2].map((i) => {
     const row = document.createElement("div");
     row.getBoundingClientRect = () =>
-      ({ top: i * 40, height: 40, bottom: (i + 1) * 40, left: 0, right: 100, width: 100 }) as DOMRect;
+      ({ top: i * 48, height: 40, bottom: i * 48 + 40, left: 0, right: 100, width: 100 }) as DOMRect;
     node.appendChild(row);
     return row;
   });
@@ -28,16 +28,31 @@ describe("dropMarker", () => {
     expect(indexAt(rows, 200)).toBe(3);
   });
 
-  it("show_marker_before_kth", () => {
+  it("show_marker_centered_in_gap_before_kth", () => {
     const { node, rows } = setup();
     showMarker(node, rows, 1);
-    expect(marker(node)!.style.top).toBe("39px");
+    // gap 40..48, centre 44, 4px line
+    expect(marker(node)!.style.top).toBe("42px");
+  });
+
+  it("show_marker_above_first", () => {
+    const { node, rows } = setup();
+    showMarker(node, rows, 0);
+    expect(marker(node)!.style.top).toBe("-6px");
   });
 
   it("show_marker_after_last", () => {
     const { node, rows } = setup();
     showMarker(node, rows, 3);
-    expect(marker(node)!.style.top).toBe("119px");
+    // last bottom 136 + 4
+    expect(marker(node)!.style.top).toBe("138px");
+  });
+
+  it("show_marker_is_thick_and_rounded", () => {
+    const { node, rows } = setup();
+    showMarker(node, rows, 1);
+    expect(marker(node)!.style.height).toBe("4px");
+    expect(marker(node)!.style.borderRadius).toBe("2px");
   });
 
   it("show_marker_reuses_element", () => {
