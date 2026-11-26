@@ -9,6 +9,8 @@ const h = vi.hoisted(() => ({
   running: {} as Record<number, { id: string; foreground: { pid: number; label: string } | null }[]>,
   ui: { repoOrder: [] as number[], inactiveCollapsed: true },
   containers: {} as Record<number, string[]>,
+  dragHandler: null as null | ((e: { payload: any }) => void),
+  listeners: {} as Record<string, (p: any) => void>,
 }));
 const patchSettings = vi.fn(async (_p: unknown) => {});
 const activateRepo = vi.fn(async (_id: number) => ({}));
@@ -56,10 +58,18 @@ vi.mock("../stores/containers.svelte", () => ({
   runningContainerLabels: (id: number) => h.containers[id] ?? [],
 }));
 vi.mock("@tauri-apps/api/webview", () => ({
-  getCurrentWebview: () => ({ onDragDropEvent: async () => () => {} }),
+  getCurrentWebview: () => ({
+    onDragDropEvent: async (cb: (e: { payload: any }) => void) => {
+      h.dragHandler = cb;
+      return () => {};
+    },
+  }),
 }));
 vi.mock("../ipc", () => ({
-  on: async () => () => {},
+  on: async (name: string, cb: (p: any) => void) => {
+    h.listeners[name] = cb;
+    return () => {};
+  },
   activateRepo: (id: number) => activateRepo(id),
   deactivateRepo: (id: number) => deactivateRepo(id),
 }));
@@ -229,5 +239,119 @@ describe("Sidebar", () => {
     window.dispatchEvent(mk("pointerup", 5));
     await tick();
     expect(patchSettings).toHaveBeenCalledWith({ ui: { repoOrder: [1, 2, 4, 3] } });
+  });
+});
+
+describe("Sidebar file drop position", () => {
+  const rect = (top: number, bottom: number) =>
+    ({ top, bottom, height: bottom - top, left: 0, right: 200, width: 200 }) as DOMRect;
+
+  function setup() {
+    h.inactive = new Set([4]);
+    render(Sidebar);
+    document.querySelector<HTMLElement>(".sb-wrap")!.getBoundingClientRect = () => rect(-30, 300);
+    const active = document.querySelector<HTMLElement>(".active")!;
+    active.getBoundingClientRect = () => rect(0, 120);
+    Array.from(active.querySelectorAll<HTMLElement>("[data-repo-id]")).forEach((r, i) => {
+      r.getBoundingClientRect = () => rect(i * 40, (i + 1) * 40);
+    });
+    return active;
+  }
+  const drag = async (type: string, y: number, x = 10) => {
+    h.dragHandler!({ payload: { type, position: { x, y }, paths: ["/x"] } });
+    await tick();
+  };
+  const added = async (ids: number[], skipped: unknown[] = []) => {
+    for (const id of ids) h.repos.push(repo(id, `n${id}`));
+    h.listeners["repos-added"]({ added: ids.map((id) => ({ id })), skipped });
+    await tick();
+  };
+  const marker = () => document.querySelector(".active .drop-marker");
+
+  afterEach(() => {
+    (window as any).devicePixelRatio = 1;
+  });
+
+  it("over_shows_marker", async () => {
+    setup();
+    await drag("over", 50);
+    expect(marker()).not.toBeNull();
+  });
+
+  it("over_outside_list_hides_marker", async () => {
+    setup();
+    await drag("over", 50);
+    await drag("over", 50, 500);
+    expect(marker()).toBeNull();
+  });
+
+  it("drop_inserts_added_at_position", async () => {
+    setup();
+    await drag("drop", 50);
+    await added([9]);
+    expect(patchSettings).toHaveBeenCalledWith({ ui: { repoOrder: [1, 9, 2, 3, 4] } });
+  });
+
+  it("drop_outside_sidebar_appends", async () => {
+    setup();
+    await drag("drop", 50, 500);
+    await added([9]);
+    expect(patchSettings).not.toHaveBeenCalled();
+  });
+
+  it("drop_all_skipped_no_reorder", async () => {
+    setup();
+    await drag("drop", 50);
+    await added([], [{ path: "/x", reason: "duplicate" }]);
+    await added([9]);
+    expect(patchSettings).not.toHaveBeenCalled();
+  });
+
+  it("picker_add_after_outside_drop_appends", async () => {
+    setup();
+    await drag("drop", 50, 500);
+    await added([9]);
+    await added([10]);
+    expect(patchSettings).not.toHaveBeenCalled();
+  });
+
+  it("leave_clears_marker_and_k", async () => {
+    setup();
+    await drag("over", 50);
+    await drag("leave", 0);
+    expect(marker()).toBeNull();
+    await added([9]);
+    expect(patchSettings).not.toHaveBeenCalled();
+  });
+
+  it("drop_position_is_css_px_on_macos_retina", async () => {
+    // wry's WKWebView reports drag positions in points (CSS px) even though Tauri types them as
+    // PhysicalPosition, so a Retina devicePixelRatio must not scale them.
+    setup();
+    (window as any).devicePixelRatio = 2;
+    await drag("drop", 100);
+    await added([9]);
+    expect(patchSettings).toHaveBeenCalledWith({ ui: { repoOrder: [1, 2, 9, 3, 4] } });
+  });
+
+  it("drop_above_list_in_sidebar_goes_first", async () => {
+    setup();
+    await drag("drop", -5);
+    await added([9]);
+    expect(patchSettings).toHaveBeenCalledWith({ ui: { repoOrder: [9, 1, 2, 3, 4] } });
+  });
+
+  it("drop_below_list_in_sidebar_goes_after_last_active", async () => {
+    setup();
+    await drag("drop", 250);
+    await added([9]);
+    expect(patchSettings).toHaveBeenCalledWith({ ui: { repoOrder: [1, 2, 3, 9, 4] } });
+  });
+
+  it("banner_keeps_cards_visible", async () => {
+    setup();
+    await drag("enter", 50);
+    expect(document.querySelector(".drop-ov")!.textContent).toContain("Drop to add 1 folder");
+    expect(document.querySelector('[data-repo-id="1"]')).not.toBeNull();
   });
 });

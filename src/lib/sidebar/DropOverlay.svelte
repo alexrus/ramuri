@@ -10,17 +10,20 @@
 </div>
 
 <style>
+  /* A banner at the top, so the cards (and the insertion marker) stay visible while aiming. */
   .drop-ov {
     position: absolute;
-    inset: 8px;
+    top: 8px;
+    left: 8px;
+    right: 8px;
+    padding: 8px 10px;
     border: 2px dashed var(--blue);
     border-radius: 10px;
-    background: color-mix(in srgb, var(--blue) 10%, transparent);
+    background: color-mix(in srgb, var(--sidebar) 85%, var(--blue));
     display: flex;
-    flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 6px;
+    gap: 8px;
     color: var(--blue);
     font-weight: 600;
     font-size: 13px;
@@ -28,8 +31,8 @@
     pointer-events: none;
   }
   .i {
-    width: 26px;
-    height: 26px;
+    width: 16px;
+    height: 16px;
     fill: none;
     stroke: currentColor;
     stroke-width: 2;

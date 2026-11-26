@@ -1,4 +1,5 @@
 import type { RepoId } from "../generated/RepoId";
+import { hideMarker, indexAt, showMarker } from "./dropMarker";
 
 export interface DragReorderParams {
   /** Ids of the reorderable section, in display order. */
@@ -20,38 +21,18 @@ export function dragReorder(node: HTMLElement, initial: DragReorderParams) {
   let startY = 0;
   let dragging = false;
   let k = 0;
-  let marker: HTMLElement | null = null;
   let captured: number | null = null;
 
   const rows = () => Array.from(node.querySelectorAll<HTMLElement>("[data-repo-id]"));
 
+  const others = () => rows().filter((r) => Number(r.dataset.repoId) !== movedId);
+
   function targetIndex(y: number): number {
-    let idx = 0;
-    for (const row of rows()) {
-      if (Number(row.dataset.repoId) === movedId) continue;
-      const r = row.getBoundingClientRect();
-      if (y > r.top + r.height / 2) idx++;
-    }
-    return idx;
+    return indexAt(others(), y);
   }
 
   function placeMarker() {
-    const others = rows().filter((r) => Number(r.dataset.repoId) !== movedId);
-    if (!marker) {
-      marker = document.createElement("div");
-      marker.className = "drop-marker";
-      marker.style.cssText =
-        "position:absolute;left:0;right:0;height:2px;background:var(--blue);pointer-events:none;";
-      node.appendChild(marker);
-    }
-    const base = node.getBoundingClientRect().top;
-    let y = 0;
-    if (others.length > 0) {
-      const ref = k < others.length ? others[k] : others[others.length - 1];
-      const r = ref.getBoundingClientRect();
-      y = (k < others.length ? r.top : r.bottom) - base;
-    }
-    marker.style.top = `${y - 1}px`;
+    showMarker(node, others(), k);
   }
 
   function cleanup() {
@@ -63,8 +44,7 @@ export function dragReorder(node: HTMLElement, initial: DragReorderParams) {
       }
       captured = null;
     }
-    marker?.remove();
-    marker = null;
+    hideMarker(node);
     movedId = null;
     dragging = false;
     window.removeEventListener("pointermove", move);

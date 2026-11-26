@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { RepoActivity } from "../generated/RepoActivity";
 import type { RepoInfo } from "../generated/RepoInfo";
-import { normalizeOrder, orderedSections, reorder } from "./order";
+import { insertAt, normalizeOrder, orderedSections, reorder } from "./order";
 
 const repo = (id: number): RepoInfo => ({ id, root: `/r/${id}`, name: `r${id}`, identity: null, parent: null });
 const A = 1, x = 2, B = 3, y = 4, C = 5;
@@ -39,5 +39,22 @@ describe("order", () => {
     const r = orderedSections(repos, [9, 1, 2], () => undefined);
     expect(r.active.map((i) => i.id)).toEqual([1, 2]);
     expect(r.inactive).toEqual([]);
+  });
+
+  it("insert_at_before_kth", () => {
+    expect(insertAt([1, 2, 3], [1, 2, 3], [9, 8], 1)).toEqual([1, 9, 8, 2, 3]);
+  });
+  it("insert_at_end_of_section", () => {
+    expect(insertAt([1, 2, 3, 4], [1, 2], [9], 5)).toEqual([1, 2, 9, 3, 4]);
+  });
+  it("insert_at_ids_already_in_order", () => {
+    expect(insertAt([1, 2, 9, 3], [1, 2, 9, 3], [9], 0)).toEqual([9, 1, 2, 3]);
+  });
+  it("insert_at_empty_section_appends", () => {
+    expect(insertAt([4, 5], [], [9], 0)).toEqual([4, 5, 9]);
+  });
+  it("insert_at_skips_other_section", () => {
+    // 2 is inactive; active section is [1, 3]
+    expect(insertAt([1, 2, 3], [1, 3], [9], 1)).toEqual([1, 2, 9, 3]);
   });
 });
