@@ -665,3 +665,61 @@ fn open_with_command_runs_it_and_labels_row() {
     assert!(text.contains("hi"), "{text:?}");
     terminals.shutdown();
 }
+
+#[test]
+fn command_terminal_counts_as_running_while_alive() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let sink = Arc::new(RecordingSink::new());
+    let config = TerminalsConfig {
+        home: Some(home.path().to_path_buf()),
+        ..sh_config()
+    };
+    let terminals = Terminals::new(config, proc_env(), dir.path(), sink.clone());
+    let repo_id = RepoId(1);
+    let cmd = TerminalCommand {
+        label: "api shell".into(),
+        command: "sleep 5".into(),
+    };
+    let t = terminals.open_with(repo_id, &root, Some(cmd)).unwrap();
+
+    let info = wait_term(&sink, t, |i| i.running);
+    assert_eq!(info.shell_name, "api shell");
+    assert!(terminals.running(repo_id));
+    let procs = terminals.running_processes();
+    assert_eq!(procs.len(), 1, "{procs:?}");
+    assert_eq!(procs[0].terminal_id, t);
+    assert_eq!(procs[0].label, "api shell");
+    // Polls see no group in front (`sh -c` execs the command): still running.
+    thread::sleep(Duration::from_millis(300));
+    assert!(terminals.running(repo_id));
+
+    terminals.close_idle_terminals(repo_id);
+    let ids: Vec<TerminalId> = terminals.list().terminals.iter().map(|t| t.id).collect();
+    assert_eq!(ids, vec![t]);
+    terminals.shutdown();
+}
+
+#[test]
+fn command_terminal_exit_zero_closes() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let sink = Arc::new(RecordingSink::new());
+    let config = TerminalsConfig {
+        home: Some(home.path().to_path_buf()),
+        ..sh_config()
+    };
+    let terminals = Terminals::new(config, proc_env(), dir.path(), sink.clone());
+    let cmd = TerminalCommand {
+        label: "api shell".into(),
+        command: "sleep 0.3; exit 0".into(),
+    };
+    let t = terminals.open_with(RepoId(1), &root, Some(cmd)).unwrap();
+    wait_list(&sink, |l| find(l, t).is_some());
+    wait_list(&sink, |l| find(l, t).is_none());
+    assert!(terminals.list().terminals.is_empty());
+    assert!(!terminals.running(RepoId(1)));
+    terminals.shutdown();
+}

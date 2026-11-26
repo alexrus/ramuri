@@ -197,6 +197,7 @@ impl Terminals {
             env.retain(|(k, _)| k != "HOME" && k != "ZDOTDIR");
             env.push(("HOME".into(), home.into()));
         }
+        let is_command = cmd.is_some();
         let (args, label) = match cmd {
             Some(cmd) => (
                 vec!["-l".into(), "-c".into(), OsString::from(cmd.command)],
@@ -223,6 +224,7 @@ impl Terminals {
             }
         })?;
         let pty = Arc::new(pty);
+        let shell_pid = pty.shell_pid() as u32;
         self.mutate(|s, change| {
             s.next_id += 1;
             let id = TerminalId(s.next_id);
@@ -253,7 +255,11 @@ impl Terminals {
                 shell_name: label.clone(),
                 pty,
                 output,
-                state: TerminalState::new(label),
+                state: if is_command {
+                    TerminalState::command(label, shell_pid)
+                } else {
+                    TerminalState::new(label)
+                },
                 reaped,
                 waiter: Some(waiter),
             };
