@@ -31,6 +31,53 @@ describe("applySnapshot", () => {
   });
 });
 
+describe("resolveSelection worktree fallback", () => {
+  const child = (id: number, parent: number): RepoInfo => ({ ...repo(id), parent });
+  const withHead = (repoId: number, head: RepoData["head"], branches: string[]): RepoSnapshot => {
+    const s = snap(repoId, 1, branches);
+    return { ...s, data: { ...(s.data as RepoData), head } };
+  };
+  const repos = [repo(1), child(2, 1)];
+
+  it("closed_child_terminal_lands_on_child_head_branch", () => {
+    const snaps = new Map([[2, withHead(2, { kind: "branch", name: "feat" }, ["main", "feat"])]]);
+    expect(resolveSelection({ kind: "terminal", repoId: 2, terminalId: "t" }, repos, snaps, () => false)).toEqual({
+      kind: "branch",
+      repoId: 2,
+      name: "feat",
+    });
+  });
+  it("closed_child_terminal_detached_lands_on_HEAD", () => {
+    const snaps = new Map([[2, withHead(2, { kind: "detached", sha: "abc" }, ["main"])]]);
+    expect(resolveSelection({ kind: "terminal", repoId: 2, terminalId: "t" }, repos, snaps, () => false)).toEqual({
+      kind: "branch",
+      repoId: 2,
+      name: "HEAD",
+    });
+  });
+  it("missing_child_branch_lands_on_child_head_branch", () => {
+    const snaps = new Map([[2, withHead(2, { kind: "branch", name: "feat" }, ["main", "feat"])]]);
+    expect(resolveSelection({ kind: "branch", repoId: 2, name: "gone" }, repos, snaps, () => false)).toEqual({
+      kind: "branch",
+      repoId: 2,
+      name: "feat",
+    });
+  });
+  it("child_without_snapshot_falls_back_to_parent_repo", () => {
+    expect(resolveSelection({ kind: "terminal", repoId: 2, terminalId: "t" }, repos, new Map(), () => false)).toEqual({
+      kind: "repo",
+      repoId: 1,
+    });
+  });
+  it("main_repo_terminal_still_falls_back_to_repo", () => {
+    const snaps = new Map([[1, snap(1, 1, ["main"])]]);
+    expect(resolveSelection({ kind: "terminal", repoId: 1, terminalId: "t" }, repos, snaps, () => false)).toEqual({
+      kind: "repo",
+      repoId: 1,
+    });
+  });
+});
+
 describe("resolveSelection", () => {
   it("terminal_falls_back_to_repo", () => {
     const snaps = new Map([[1, snap(1, 1, ["main"])]]);

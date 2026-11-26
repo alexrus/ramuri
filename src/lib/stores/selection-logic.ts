@@ -61,7 +61,9 @@ export function parseSelection(raw: unknown): Selection {
  * Fallback rules: removed repo -> none; terminal that no longer exists -> repo; branch missing from a
  * snapshot that has data -> repo (the `HEAD` sentinel lives while detached, an
  * unborn branch while it is `head`); a snapshot without data keeps the selection.
- * `repos` is only used to detect removal; `hasTerminal` says whether a terminal id exists.
+ * A linked worktree (child) has no repo view: its "repo" fallback is its head branch view
+ * (see `repoFallback`). `repos` detects removal and children; `hasTerminal` says whether a
+ * terminal id exists.
  */
 export function resolveSelection(
   sel: Selection,
@@ -72,31 +74,47 @@ export function resolveSelection(
 ): Selection {
   if (sel.kind === "none") return sel;
   if (!repos.some((r) => r.id === sel.repoId)) return NONE;
-  return narrowSelection(sel, snaps, hasTerminal, containers);
+  return narrowSelection(sel, snaps, hasTerminal, containers, repos);
+}
+
+/**
+ * Where a selection inside `repoId` falls back to. A main repo: its repo view. A linked
+ * worktree: its head branch view, as when clicking its worktree row ("HEAD" when
+ * detached); its parent's repo view while the child has no snapshot data.
+ */
+export function repoFallback(repoId: RepoId, snaps: Map<RepoId, RepoSnapshot>, repos: RepoInfo[] = []): Selection {
+  const parent = repos.find((r) => r.id === repoId)?.parent ?? null;
+  if (parent === null) return { kind: "repo", repoId };
+  const head = snaps.get(repoId)?.data?.head;
+  if (!head) return { kind: "repo", repoId: parent };
+  return { kind: "branch", repoId, name: head.kind === "detached" ? "HEAD" : head.name };
 }
 
 /**
  * The missing-terminal -> repo and missing-branch -> repo rules only; never applies the
- * "removed repo -> none" rule (used when the repo list may be stale).
+ * "removed repo -> none" rule (used when the repo list may be stale). "repo" is
+ * `repoFallback`, which needs `repos` to tell a linked worktree apart.
  */
 export function narrowSelection(
   sel: Selection,
   snaps: Map<RepoId, RepoSnapshot>,
   hasTerminal: (id: string) => boolean,
   containers?: ContainerLookup,
+  repos: RepoInfo[] = [],
 ): Selection {
+  const fallback = (id: RepoId): Selection => repoFallback(id, snaps, repos);
   // Missing container -> its group if present, else the repo; missing group -> repo.
   if (containers && sel.kind === "container") {
     if (containers.hasContainer(sel.repoId, sel.key)) return sel;
     return containers.hasGroup(sel.repoId, sel.key.project)
       ? { kind: "composeGroup", repoId: sel.repoId, project: sel.key.project }
-      : { kind: "repo", repoId: sel.repoId };
+      : fallback(sel.repoId);
   }
   if (containers && sel.kind === "composeGroup") {
-    return containers.hasGroup(sel.repoId, sel.project) ? sel : { kind: "repo", repoId: sel.repoId };
+    return containers.hasGroup(sel.repoId, sel.project) ? sel : fallback(sel.repoId);
   }
   if (sel.kind === "terminal") {
-    return hasTerminal(sel.terminalId) ? sel : { kind: "repo", repoId: sel.repoId };
+    return hasTerminal(sel.terminalId) ? sel : fallback(sel.repoId);
   }
   if (sel.kind === "branch") {
     const data = snaps.get(sel.repoId)?.data;
@@ -107,7 +125,7 @@ export function narrowSelection(
           ? data.head.kind === "detached"
           : data.localBranches.some((b) => b.name === sel.name) ||
             (data.head.kind === "unborn" && data.head.name === sel.name);
-      if (!kept) return { kind: "repo", repoId: sel.repoId };
+      if (!kept) return fallback(sel.repoId);
     }
   }
   return sel;
