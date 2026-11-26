@@ -99,7 +99,7 @@
   .branch-view { display: flex; flex-direction: column; height: 100%; min-width: 0; }
   header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; row-gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--border, #ddd); }
   h2 { margin: 0; font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  header > h2, .titles { flex: 1 1 auto; min-width: 180px; }
+  header > h2, .titles { flex: 1 1 180px; min-width: 180px; }
   .titles { display: flex; flex-direction: column; gap: 2px; }
   .tabs { display: inline-flex; flex: none; border: 1px solid var(--border, #ddd); border-radius: 6px; overflow: hidden; }
   .tabs button { flex: none; white-space: nowrap; border: 0; background: transparent; padding: 3px 10px; font-size: 12px; cursor: pointer; color: inherit; }
