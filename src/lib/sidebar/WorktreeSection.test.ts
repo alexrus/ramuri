@@ -163,6 +163,14 @@ describe("WorktreeSection", () => {
     ]);
   });
 
+  it("separator_right_before_remove", async () => {
+    setup([wt("/w/a", "feat/a")], [kid(2, "/w/a")]);
+    await fireEvent.contextMenu(screen.getByRole("button", { name: /^feat\/a/ }));
+    const remove = screen.getByRole("menuitem", { name: "Remove worktree\u2026" });
+    expect(remove.previousElementSibling?.getAttribute("role")).toBe("separator");
+    expect(screen.getAllByRole("separator")).toHaveLength(1);
+  });
+
   it("context_menu_actions", async () => {
     setup([wt("/w/a", "feat/a")], [kid(2, "/w/a")]);
     const open = () => fireEvent.contextMenu(screen.getByRole("button", { name: /^feat\/a/ }));

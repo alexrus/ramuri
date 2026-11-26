@@ -19,14 +19,14 @@
     onClose: () => void;
   } = $props();
 
-  const items = $derived<{ id: Id; label: string }[]>(
+  const items = $derived<{ id: Id; label: string; separatorBefore?: boolean; danger?: boolean }[]>(
     missing
       ? [{ id: "prune", label: "Prune missing worktrees" }]
       : [
           { id: "newTerminal", label: "New terminal here" },
           { id: "reveal", label: "Reveal in Finder" },
           { id: "editor", label: "Open in editor" },
-          { id: "remove", label: "Remove worktree…" },
+          { id: "remove", label: "Remove worktree…", separatorBefore: true, danger: true },
         ],
   );
 </script>
