@@ -108,7 +108,7 @@
   const mark = { add: "+", del: "−", context: " ", noNewline: " " } as const;
 </script>
 
-<div class="diff">
+<div class="diff selectable">
   {#if loading && !diff}
     <div class="skeleton" data-skeleton>
       {#each Array(12) as _, i}

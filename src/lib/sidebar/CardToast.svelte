@@ -46,7 +46,7 @@
       <OpErrorAction {scope} {repoId} error={entry.error} onDetails={toggleDetails} />
       <button class="x" aria-label="Dismiss" title="Dismiss" onclick={() => remoteOps.dismiss(scope, repoId)}>&times;</button>
     </div>
-    {#if details}<pre>{entry.error.stderr}</pre>{/if}
+    {#if details}<pre class="selectable">{entry.error.stderr}</pre>{/if}
   </div>
 {/if}
 
@@ -72,7 +72,6 @@
     overflow-wrap: anywhere;
     font-family: ui-monospace, monospace;
     font-size: 11px;
-    user-select: text;
   }
   .msg {
     flex: 1;

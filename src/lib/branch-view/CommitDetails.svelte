@@ -34,7 +34,7 @@
   {:else if !info}
     <div class="muted pad">Loading…</div>
   {:else}
-    <div class="meta">
+    <div class="meta selectable">
       <span class="t">{info.subject}</span>
       {#if info.body}<span class="b">{info.body}</span>{/if}
       <span class="m">

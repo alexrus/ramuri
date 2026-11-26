@@ -33,7 +33,7 @@
   });
 </script>
 
-<div class="cdiff" data-testid="conflict-diff">
+<div class="cdiff selectable" data-testid="conflict-diff">
   <div class="head"><b>{file.path}</b></div>
   {#if error}
     <div class="note err">{error}</div>
