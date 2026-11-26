@@ -166,12 +166,7 @@ impl DockerCli {
         args: &[OsString],
         sink: Option<Arc<dyn OutputSink>>,
     ) -> Result<(), DockerError> {
-        let mut child = self
-            .command(args)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(spawn_err)?;
+        let mut child = self.spawn_piped(args)?;
         let stdout = child.stdout.take().expect("piped stdout");
         let stderr = child.stderr.take().expect("piped stderr");
         let offset = AtomicU64::new(0);
@@ -185,6 +180,29 @@ impl DockerCli {
         } else {
             Err(failure(status.code(), &err_bytes))
         }
+    }
+
+    /// Fresh inspect of one container; `None` when it no longer exists.
+    pub async fn inspect(&self, id: &str) -> Result<Option<RawContainer>, DockerError> {
+        let out = self
+            .command(["inspect", id])
+            .output()
+            .await
+            .map_err(spawn_err)?;
+        // `No such object` exits 1 with `[]` on stdout.
+        if !out.status.success() && out.stdout.iter().all(u8::is_ascii_whitespace) {
+            return Err(failure(out.status.code(), &out.stderr));
+        }
+        Ok(parse_inspect(&out.stdout)?.into_iter().find(|c| c.id == id))
+    }
+
+    /// Starts `docker <args>` with stdout and stderr piped (killed on drop).
+    pub fn spawn_piped(&self, args: &[OsString]) -> Result<Child, DockerError> {
+        self.command(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(spawn_err)
     }
 
     /// One-shot resource usage of a container.
@@ -218,7 +236,7 @@ impl DockerCli {
 
 /// Reads `r` to the end, forwarding chunks to `sink`. Returns the last
 /// `STDERR_CAP` bytes when `keep` is set, nothing otherwise.
-async fn pump<R: AsyncRead + Unpin>(
+pub(super) async fn pump<R: AsyncRead + Unpin>(
     mut r: R,
     sink: Option<&dyn OutputSink>,
     offset: &AtomicU64,

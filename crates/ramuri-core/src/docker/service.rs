@@ -18,7 +18,7 @@
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
 use tokio::process::Child;
@@ -27,11 +27,13 @@ use tokio::sync::watch;
 use tokio::task::AbortHandle;
 use tokio::time::Instant;
 
-use super::cli::DockerCli;
+use super::cli::{ContainerStats, DockerCli};
 use super::events::{is_relevant, parse_event, StopMemory};
-use super::inspect::RawContainer;
+use super::inspect::{container_details, ContainerDetails, RawContainer};
+use super::logs::LogStreams;
 use super::mapping::assign_groups;
 use super::model::{counts_as_running, ComposeGroup, ContainerInfo, ContainerKey, ContainerList};
+use super::DockerError;
 use crate::env::ProcEnv;
 use crate::ids::RepoId;
 use crate::providers::{ContainerChange, ContainerProvider};
@@ -70,6 +72,8 @@ type Callback = Box<dyn Fn(RepoId, ContainerChange) + Send + Sync>;
 
 /// See the module docs.
 pub struct Containers {
+    /// Weak self, for tasks that must not keep the service alive.
+    me: Weak<Containers>,
     /// `None` when `docker` is not on `PATH`: the service stays empty.
     cli: Option<DockerCli>,
     /// Runtime of the loop; runs `stop_running`'s commands.
@@ -82,6 +86,7 @@ pub struct Containers {
     events: Mutex<EventsSlot>,
     task: Mutex<Option<AbortHandle>>,
     lists: watch::Sender<ContainerList>,
+    logs: Mutex<LogStreams>,
 }
 
 #[derive(Default)]
@@ -116,7 +121,8 @@ impl Containers {
     pub fn new(config: DockerConfig, env: ProcEnv, sink: Arc<dyn EventSink>) -> Arc<Containers> {
         let cli = DockerCli::find(&env);
         let rt = cli.as_ref().map(|_| Handle::current());
-        let svc = Arc::new(Containers {
+        let svc = Arc::new_cyclic(|me| Containers {
+            me: me.clone(),
             cli,
             rt,
             config,
@@ -127,6 +133,7 @@ impl Containers {
             events: Mutex::new(EventsSlot::default()),
             task: Mutex::new(None),
             lists: watch::Sender::new(ContainerList::default()),
+            logs: Mutex::new(LogStreams::default()),
         });
         if let (Some(cli), Some(rt)) = (svc.cli.clone(), svc.rt.as_ref()) {
             let task = rt.spawn(svc.clone().run(cli)).abort_handle();
@@ -165,8 +172,35 @@ impl Containers {
         self.lists.subscribe()
     }
 
-    /// Stops the loop and kills the events process.
+    /// Fresh `docker inspect` of a container, for the Inspect tab.
+    pub async fn details(
+        &self,
+        repo: RepoId,
+        key: &ContainerKey,
+    ) -> Result<ContainerDetails, DockerError> {
+        let cli = self.cli().ok_or(DockerError::NotAvailable)?;
+        let c = self.find(repo, key).ok_or(DockerError::UnknownContainer)?;
+        let raw = cli
+            .inspect(&c.id)
+            .await?
+            .ok_or(DockerError::UnknownContainer)?;
+        Ok(container_details(&raw))
+    }
+
+    /// One-shot `docker stats` of a container.
+    pub async fn stats(
+        &self,
+        repo: RepoId,
+        key: &ContainerKey,
+    ) -> Result<ContainerStats, DockerError> {
+        let cli = self.cli().ok_or(DockerError::NotAvailable)?;
+        let c = self.find(repo, key).ok_or(DockerError::UnknownContainer)?;
+        cli.stats(&c.id).await
+    }
+
+    /// Stops the loop and every log stream, and kills their processes.
     pub fn shutdown(&self) {
+        self.log_streams().shutdown();
         if let Some(task) = self.task.lock().unwrap().take() {
             task.abort();
         }
@@ -179,6 +213,23 @@ impl Containers {
 
     fn lock_state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap()
+    }
+
+    pub(super) fn runtime(&self) -> Option<&Handle> {
+        self.rt.as_ref()
+    }
+
+    pub(super) fn weak(&self) -> Weak<Containers> {
+        self.me.clone()
+    }
+
+    pub(super) fn log_streams(&self) -> MutexGuard<'_, LogStreams> {
+        self.logs.lock().unwrap()
+    }
+
+    /// The app saw a `stop` or `kill` for `id` before its `die`.
+    pub(super) fn saw_stop(&self, id: &str) -> bool {
+        self.lock_state().stops.saw_stop(id)
     }
 
     async fn run(self: Arc<Self>, cli: DockerCli) {

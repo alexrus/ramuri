@@ -1,0 +1,405 @@
+//! Log streams (spec "Right panel: container" Logs, "Right panel: compose
+//! group" Combined logs).
+//!
+//! Each stream is one task that owns its `docker logs` process (killed on
+//! drop), so aborting the task by `detach_logs` or `Containers::shutdown`
+//! kills the process. Bytes go to the sink with a running offset, and the
+//! lines the core writes take their place in that offset.
+//!
+//! A container stream outlives its process: when the process ends, a fresh
+//! inspect decides the closing line (only for an exited or dead container),
+//! then the task waits for a re-list that shows the same key with a new id
+//! (a recreate) and re-attaches with `--tail 0`. A group stream ends with
+//! its process.
+
+use std::collections::HashMap;
+use std::ffi::OsString;
+use std::fmt;
+use std::num::ParseIntError;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Weak};
+
+use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
+use tokio::task::AbortHandle;
+
+use super::cli::{pump, DockerCli};
+use super::model::{classify, ContainerKey, ContainerList, ContainerState};
+use super::service::Containers;
+use super::DockerError;
+use crate::ids::RepoId;
+use crate::terminals::OutputSink;
+
+/// Lines shown first by a container stream.
+const CONTAINER_TAIL: &str = "1000";
+/// Lines shown first by a group stream.
+const GROUP_TAIL: &str = "200";
+const RECREATED: &str = "\r\n── Recreated ──\r\n";
+
+/// How much history a stream starts with.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
+pub enum LogRange {
+    /// Last 1000 lines (container) or 200 lines (group).
+    Tail,
+    Since10m,
+    /// Since the container started.
+    All,
+}
+
+/// What a stream follows.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
+pub enum LogTarget {
+    Container {
+        repo: RepoId,
+        key: ContainerKey,
+    },
+    /// Combined logs of a compose project, optionally of one service.
+    Group {
+        repo: RepoId,
+        project: String,
+        service: Option<String>,
+    },
+}
+
+/// Id of a log stream, unique per app run. Serializes as a decimal string.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, PartialOrd, Ord)]
+#[serde(into = "String", try_from = "String")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "../../../src/lib/generated/", type = "string")
+)]
+pub struct LogStreamId(pub u64);
+
+impl fmt::Display for LogStreamId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl From<LogStreamId> for String {
+    fn from(id: LogStreamId) -> String {
+        id.to_string()
+    }
+}
+
+impl TryFrom<String> for LogStreamId {
+    type Error = ParseIntError;
+
+    fn try_from(s: String) -> Result<Self, Self::Error> {
+        s.parse().map(LogStreamId)
+    }
+}
+
+/// Tasks of the live streams; `shut` refuses new ones after shutdown.
+#[derive(Default)]
+pub(super) struct LogStreams {
+    shut: bool,
+    next: u64,
+    tasks: HashMap<LogStreamId, AbortHandle>,
+}
+
+impl LogStreams {
+    /// Aborts every stream and refuses new ones.
+    pub(super) fn shutdown(&mut self) {
+        self.shut = true;
+        for (_, task) in self.tasks.drain() {
+            task.abort();
+        }
+    }
+}
+
+fn range_args(range: LogRange, tail: &'static str) -> Vec<&'static str> {
+    match range {
+        LogRange::Tail => vec!["--tail", tail],
+        LogRange::Since10m => vec!["--since", "10m"],
+        LogRange::All => vec![],
+    }
+}
+
+/// `logs -f [--timestamps] <range> <id>`.
+fn container_argv(id: &str, range: &[&str], timestamps: bool) -> Vec<OsString> {
+    let mut v: Vec<OsString> = vec!["logs".into(), "-f".into()];
+    if timestamps {
+        v.push("--timestamps".into());
+    }
+    v.extend(range.iter().map(OsString::from));
+    v.push(id.into());
+    v
+}
+
+/// `compose -p P logs -f [--timestamps] <range> [<service>]`; compose colors
+/// the service prefixes itself.
+fn group_argv(
+    project: &str,
+    service: Option<&str>,
+    range: LogRange,
+    timestamps: bool,
+) -> Vec<OsString> {
+    let mut v: Vec<OsString> = ["compose", "-p", project, "logs", "-f"]
+        .map(OsString::from)
+        .into();
+    if timestamps {
+        v.push("--timestamps".into());
+    }
+    v.extend(
+        range_args(range, GROUP_TAIL)
+            .into_iter()
+            .map(OsString::from),
+    );
+    v.extend(service.map(OsString::from));
+    v
+}
+
+/// `── Container exited with code N ──` on its own line; red for an error.
+fn exit_line(code: i32, error: bool) -> String {
+    let text = format!("── Container exited with code {code} ──");
+    if error {
+        format!("\r\n\x1b[31m{text}\x1b[0m\r\n")
+    } else {
+        format!("\r\n{text}\r\n")
+    }
+}
+
+/// Id of `key` in `repo` in `list`.
+fn id_in(list: &ContainerList, repo: RepoId, key: &ContainerKey) -> Option<String> {
+    list.groups
+        .iter()
+        .filter(|g| g.repo_id == repo && g.project == key.project)
+        .flat_map(|g| &g.containers)
+        .find(|c| &c.key == key)
+        .map(|c| c.id.clone())
+}
+
+/// Output of one stream; every write advances the running offset.
+struct Out {
+    sink: Arc<dyn OutputSink>,
+    offset: AtomicU64,
+}
+
+impl Out {
+    fn write(&self, text: &str) {
+        let at = self.offset.fetch_add(text.len() as u64, Ordering::Relaxed);
+        self.sink.frame(at, text.as_bytes());
+    }
+
+    /// Runs `docker <argv>` until it exits, forwarding stdout and stderr.
+    async fn run(&self, cli: &DockerCli, argv: &[OsString]) {
+        let Ok(mut child) = cli.spawn_piped(argv) else {
+            return;
+        };
+        let stdout = child.stdout.take().expect("piped stdout");
+        let stderr = child.stderr.take().expect("piped stderr");
+        let sink = Some(&*self.sink);
+        tokio::join!(
+            pump(stdout, sink, &self.offset, false),
+            pump(stderr, sink, &self.offset, false),
+        );
+        let _ = child.wait().await;
+    }
+}
+
+/// A container stream; see the module docs.
+struct ContainerStream {
+    svc: Weak<Containers>,
+    cli: DockerCli,
+    lists: watch::Receiver<ContainerList>,
+    repo: RepoId,
+    key: ContainerKey,
+    id: String,
+    out: Out,
+}
+
+impl ContainerStream {
+    async fn run(mut self, range: LogRange, timestamps: bool) {
+        let mut range = range_args(range, CONTAINER_TAIL);
+        loop {
+            let argv = container_argv(&self.id, &range, timestamps);
+            self.out.run(&self.cli, &argv).await;
+            self.close_line().await;
+            let (repo, key, old) = (self.repo, &self.key, &self.id);
+            let new = match self
+                .lists
+                .wait_for(|l| id_in(l, repo, key).is_some_and(|id| &id != old))
+                .await
+            {
+                Ok(list) => id_in(&list, repo, key),
+                // The service is gone.
+                Err(_) => return,
+            };
+            let Some(new) = new else { return };
+            self.id = new;
+            self.out.write(RECREATED);
+            range = vec!["--tail", "0"];
+        }
+    }
+
+    /// Writes the closing line when the container has exited.
+    async fn close_line(&self) {
+        let Ok(Some(raw)) = self.cli.inspect(&self.id).await else {
+            return;
+        };
+        if !matches!(raw.state.status.as_str(), "exited" | "dead") {
+            return;
+        }
+        let saw_stop = self.svc.upgrade().is_some_and(|svc| svc.saw_stop(&self.id));
+        let error = classify(&raw.state, saw_stop) == ContainerState::Error;
+        self.out.write(&exit_line(raw.state.exit_code, error));
+    }
+}
+
+impl Containers {
+    /// Starts a log stream into `sink`; see the module docs.
+    pub fn attach_logs(
+        &self,
+        target: LogTarget,
+        range: LogRange,
+        timestamps: bool,
+        sink: Arc<dyn OutputSink>,
+    ) -> Result<LogStreamId, DockerError> {
+        let (Some(cli), Some(rt)) = (self.cli(), self.runtime()) else {
+            return Err(DockerError::NotAvailable);
+        };
+        let out = Out {
+            sink,
+            offset: AtomicU64::new(0),
+        };
+        let cli = cli.clone();
+        let job: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> = match target {
+            LogTarget::Container { repo, key } => {
+                let c = self.find(repo, &key).ok_or(DockerError::UnknownContainer)?;
+                let stream = ContainerStream {
+                    svc: self.weak(),
+                    cli,
+                    lists: self.subscribe(),
+                    repo,
+                    key,
+                    id: c.id,
+                    out,
+                };
+                Box::pin(stream.run(range, timestamps))
+            }
+            LogTarget::Group {
+                repo,
+                project,
+                service,
+            } => {
+                self.group(repo, &project)
+                    .ok_or(DockerError::UnknownGroup)?;
+                let argv = group_argv(&project, service.as_deref(), range, timestamps);
+                Box::pin(async move { out.run(&cli, &argv).await })
+            }
+        };
+        let mut streams = self.log_streams();
+        if streams.shut {
+            return Err(DockerError::NotAvailable);
+        }
+        streams.next += 1;
+        let id = LogStreamId(streams.next);
+        let svc = self.weak();
+        // The lock is held until the handle is stored, so a stream that ends
+        // at once still finds (and removes) its entry.
+        let task = rt.spawn(async move {
+            job.await;
+            if let Some(svc) = svc.upgrade() {
+                svc.log_streams().tasks.remove(&id);
+            }
+        });
+        streams.tasks.insert(id, task.abort_handle());
+        Ok(id)
+    }
+
+    /// Stops a stream and kills its process; unknown ids are ignored.
+    pub fn detach_logs(&self, id: LogStreamId) {
+        if let Some(task) = self.log_streams().tasks.remove(&id) {
+            task.abort();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn strs(v: Vec<OsString>) -> Vec<String> {
+        v.into_iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn container_argv_per_range() {
+        let argv = |r, ts| strs(container_argv("abc", &range_args(r, CONTAINER_TAIL), ts));
+        assert_eq!(
+            argv(LogRange::Tail, true),
+            ["logs", "-f", "--timestamps", "--tail", "1000", "abc"]
+        );
+        assert_eq!(
+            argv(LogRange::Since10m, false),
+            ["logs", "-f", "--since", "10m", "abc"]
+        );
+        assert_eq!(argv(LogRange::All, false), ["logs", "-f", "abc"]);
+    }
+
+    #[test]
+    fn group_argv_per_range_and_service() {
+        assert_eq!(
+            strs(group_argv("shop", None, LogRange::Tail, false)),
+            ["compose", "-p", "shop", "logs", "-f", "--tail", "200"]
+        );
+        assert_eq!(
+            strs(group_argv("shop", Some("api"), LogRange::Since10m, true)),
+            [
+                "compose",
+                "-p",
+                "shop",
+                "logs",
+                "-f",
+                "--timestamps",
+                "--since",
+                "10m",
+                "api"
+            ]
+        );
+        assert_eq!(
+            strs(group_argv("shop", None, LogRange::All, false)),
+            ["compose", "-p", "shop", "logs", "-f"]
+        );
+    }
+
+    #[test]
+    fn exit_line_red_only_for_error() {
+        assert_eq!(
+            exit_line(0, false),
+            "\r\n── Container exited with code 0 ──\r\n"
+        );
+        assert_eq!(
+            exit_line(1, true),
+            "\r\n\x1b[31m── Container exited with code 1 ──\x1b[0m\r\n"
+        );
+    }
+
+    #[test]
+    fn log_target_serializes_with_kind() {
+        let t = LogTarget::Group {
+            repo: RepoId(3),
+            project: "shop".into(),
+            service: None,
+        };
+        assert_eq!(
+            serde_json::to_string(&t).unwrap(),
+            r#"{"kind":"group","repo":3,"project":"shop","service":null}"#
+        );
+        assert_eq!(serde_json::to_string(&LogStreamId(7)).unwrap(), r#""7""#);
+        assert_eq!(
+            serde_json::to_string(&LogRange::Since10m).unwrap(),
+            r#""since10m""#
+        );
+    }
+}

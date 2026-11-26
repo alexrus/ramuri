@@ -4,6 +4,7 @@ pub mod actions;
 pub mod cli;
 pub mod events;
 pub mod inspect;
+pub mod logs;
 pub mod mapping;
 pub mod model;
 pub mod service;
@@ -11,7 +12,11 @@ pub mod service;
 pub use actions::{can_rebuild, container_argv, group_argv, ContainerAction, GroupAction};
 pub use cli::{ContainerStats, DockerCli};
 pub use events::{is_relevant, parse_event, DockerEvent, StopMemory};
-pub use inspect::{parse_inspect, PortBinding, RawContainer};
+pub use inspect::{
+    container_details, parse_inspect, ContainerDetails, HealthInfo, MountInfo, NetworkInfo,
+    PortBinding, RawContainer,
+};
+pub use logs::{LogRange, LogStreamId, LogTarget};
 pub use mapping::assign_groups;
 pub use model::{
     classify, counts_as_running, group_tone, ComposeGroup, ContainerInfo, ContainerKey,
