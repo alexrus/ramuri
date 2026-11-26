@@ -1,13 +1,31 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <!-- Ramuri app icon master (concept C1). Regenerate the set with: npm run gen:icon -->
+  <!-- Ramuri app icon master. Regenerate the set with: npm run gen:icon -->
   <!-- 100-unit artwork scaled into the macOS grid: 824x824 squircle, 100px transparent margin. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4a1d6e"/>
+      <stop offset="1" stop-color="#2b0f4a"/>
+    </linearGradient>
+    <path id="leaf" d="M0 0 C-5.5 -6 -5 -15 1.5 -21 C6.5 -14 5.5 -5.5 0 0 Z"/>
+  </defs>
   <g transform="translate(100 100) scale(8.24)">
-    <rect width="100" height="100" rx="22.5" fill="#0a64d8"/>
-    <path d="M36 32 V80" stroke="#b5d4f4" stroke-width="5.5" stroke-linecap="round"/>
-    <path d="M36 72 C36 58 66 62 66 48" fill="none" stroke="#fff" stroke-width="5.5" stroke-linecap="round"/>
-    <path d="M66 12 L80 29 L66 48 L52 29 Z" fill="#fff"/>
-    <path d="M66 12 L66 48 L52 29 Z" fill="#b5d4f4"/>
-    <circle cx="36" cy="80" r="6.5" fill="#b5d4f4" stroke="#0a64d8" stroke-width="3"/>
-    <circle cx="36" cy="32" r="6.5" fill="#b5d4f4" stroke="#0a64d8" stroke-width="3"/>
+    <rect width="100" height="100" rx="22.5" fill="url(#bg)"/>
+    <!-- leaves -->
+    <use href="#leaf" fill="#ff5a45" transform="translate(41 49) rotate(24) scale(1.55)"/>
+    <use href="#leaf" fill="#ff7a5c" transform="translate(37 50) rotate(-40) scale(1.0)"/>
+    <use href="#leaf" fill="#ff5a45" transform="translate(59 64) rotate(165) scale(1.05)"/>
+    <!-- branches -->
+    <g fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round">
+      <path d="M22 55 H43"/>
+      <path d="M53 55 C62 55 64 34 76 34"/>
+      <path d="M53 55 C62 55 64 76 76 76"/>
+    </g>
+    <!-- nodes -->
+    <circle cx="48" cy="55" r="5" fill="#3a1659" stroke="#fff" stroke-width="4"/>
+    <g fill="#fff" stroke="#ff5a45" stroke-width="5">
+      <circle cx="20" cy="55" r="6.5"/>
+      <circle cx="78" cy="34" r="6.5"/>
+      <circle cx="78" cy="76" r="6.5"/>
+    </g>
   </g>
 </svg>
