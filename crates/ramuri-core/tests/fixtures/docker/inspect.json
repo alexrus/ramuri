@@ -1,0 +1,462 @@
+[
+  {
+    "Id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+    "Created": "2026-11-25T09:14:02.001Z",
+    "Path": "node",
+    "Args": [
+      "server.js"
+    ],
+    "State": {
+      "Status": "running",
+      "Running": true,
+      "Paused": false,
+      "Restarting": false,
+      "OOMKilled": false,
+      "Dead": false,
+      "Pid": 4242,
+      "ExitCode": 0,
+      "Error": "",
+      "StartedAt": "2026-11-25T09:14:03.512345678Z",
+      "FinishedAt": "0001-01-01T00:00:00Z",
+      "Health": {
+        "Status": "healthy",
+        "FailingStreak": 0,
+        "Log": []
+      }
+    },
+    "Image": "sha256:1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a",
+    "Name": "/shop-api-api-1",
+    "RestartCount": 0,
+    "Driver": "overlayfs",
+    "Mounts": [
+      {
+        "Type": "bind",
+        "Source": "__ROOT__/src",
+        "Destination": "/app",
+        "Mode": "rw",
+        "RW": true,
+        "Propagation": "rprivate"
+      },
+      {
+        "Type": "volume",
+        "Name": "shop-api_data",
+        "Source": "/var/lib/docker/volumes/shop-api_data/_data",
+        "Destination": "/data",
+        "Driver": "local",
+        "Mode": "z",
+        "RW": true,
+        "Propagation": ""
+      }
+    ],
+    "Config": {
+      "Hostname": "a1a1a1a1a1a1",
+      "Image": "shop/api:dev",
+      "Env": [
+        "PATH=/usr/local/bin:/usr/bin",
+        "NODE_ENV=development",
+        "DATABASE_URL=postgres://app@db/shop"
+      ],
+      "Cmd": [
+        "node",
+        "server.js"
+      ],
+      "Labels": {
+        "com.docker.compose.project": "shop-api",
+        "com.docker.compose.service": "api",
+        "com.docker.compose.container-number": "1",
+        "com.docker.compose.oneoff": "False",
+        "com.docker.compose.project.working_dir": "__ROOT__",
+        "com.docker.compose.project.config_files": "__ROOT__/docker-compose.yml,__ROOT__/docker-compose.override.yml",
+        "com.docker.compose.version": "2.29.7"
+      },
+      "Healthcheck": {
+        "Test": [
+          "CMD-SHELL",
+          "curl -f /health"
+        ],
+        "Interval": 30000000000,
+        "Timeout": 5000000000,
+        "Retries": 3
+      }
+    },
+    "HostConfig": {
+      "NetworkMode": "shop-api_default",
+      "RestartPolicy": {
+        "Name": "unless-stopped",
+        "MaximumRetryCount": 0
+      }
+    },
+    "NetworkSettings": {
+      "Ports": {
+        "8080/tcp": [
+          {
+            "HostIp": "0.0.0.0",
+            "HostPort": "8080"
+          },
+          {
+            "HostIp": "::",
+            "HostPort": "8080"
+          }
+        ]
+      },
+      "Networks": {
+        "shop-api_default": {
+          "Aliases": [
+            "api"
+          ],
+          "NetworkID": "na1a1a1a1",
+          "IPAddress": "172.18.0.2",
+          "Gateway": "172.18.0.1"
+        }
+      }
+    }
+  },
+  {
+    "Id": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+    "Created": "2026-11-25T09:14:02.001Z",
+    "Path": "node",
+    "Args": [
+      "server.js"
+    ],
+    "State": {
+      "Status": "exited",
+      "Running": false,
+      "Paused": false,
+      "Restarting": false,
+      "OOMKilled": false,
+      "Dead": false,
+      "Pid": 0,
+      "ExitCode": 1,
+      "Error": "",
+      "StartedAt": "2026-11-25T09:14:03.512345678Z",
+      "FinishedAt": "2026-11-25T09:14:09.100Z"
+    },
+    "Image": "sha256:2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b",
+    "Name": "/shop-api-migrate-1",
+    "RestartCount": 0,
+    "Driver": "overlayfs",
+    "Mounts": [
+      {
+        "Type": "bind",
+        "Source": "__ROOT__/src",
+        "Destination": "/app",
+        "Mode": "rw",
+        "RW": true,
+        "Propagation": "rprivate"
+      },
+      {
+        "Type": "volume",
+        "Name": "shop-api_data",
+        "Source": "/var/lib/docker/volumes/shop-api_data/_data",
+        "Destination": "/data",
+        "Driver": "local",
+        "Mode": "z",
+        "RW": true,
+        "Propagation": ""
+      }
+    ],
+    "Config": {
+      "Hostname": "b2b2b2b2b2b2",
+      "Image": "migrate:latest",
+      "Env": [
+        "PATH=/usr/local/bin:/usr/bin",
+        "NODE_ENV=development",
+        "DATABASE_URL=postgres://app@db/shop"
+      ],
+      "Cmd": [
+        "node",
+        "server.js"
+      ],
+      "Labels": {
+        "com.docker.compose.project": "shop-api",
+        "com.docker.compose.service": "migrate",
+        "com.docker.compose.container-number": "1",
+        "com.docker.compose.oneoff": "False",
+        "com.docker.compose.project.working_dir": "__ROOT__",
+        "com.docker.compose.project.config_files": "__ROOT__/docker-compose.yml,__ROOT__/docker-compose.override.yml",
+        "com.docker.compose.version": "2.29.7"
+      }
+    },
+    "HostConfig": {
+      "NetworkMode": "shop-api_default",
+      "RestartPolicy": {
+        "Name": "unless-stopped",
+        "MaximumRetryCount": 0
+      }
+    },
+    "NetworkSettings": {
+      "Ports": {},
+      "Networks": {
+        "shop-api_default": {
+          "Aliases": [
+            "migrate"
+          ],
+          "NetworkID": "nb2b2b2b2",
+          "IPAddress": "172.18.0.2",
+          "Gateway": "172.18.0.1"
+        }
+      }
+    }
+  },
+  {
+    "Id": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+    "Created": "2026-11-25T09:14:02.001Z",
+    "Path": "node",
+    "Args": [
+      "server.js"
+    ],
+    "State": {
+      "Status": "running",
+      "Running": true,
+      "Paused": false,
+      "Restarting": false,
+      "OOMKilled": false,
+      "Dead": false,
+      "Pid": 4242,
+      "ExitCode": 0,
+      "Error": "",
+      "StartedAt": "2026-11-25T09:14:03.512345678Z",
+      "FinishedAt": "0001-01-01T00:00:00Z"
+    },
+    "Image": "sha256:3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c",
+    "Name": "/jobs-worker-1",
+    "RestartCount": 0,
+    "Driver": "overlayfs",
+    "Mounts": [
+      {
+        "Type": "bind",
+        "Source": "__ROOT__/local_docker/src",
+        "Destination": "/app",
+        "Mode": "rw",
+        "RW": true,
+        "Propagation": "rprivate"
+      },
+      {
+        "Type": "volume",
+        "Name": "jobs_data",
+        "Source": "/var/lib/docker/volumes/jobs_data/_data",
+        "Destination": "/data",
+        "Driver": "local",
+        "Mode": "z",
+        "RW": true,
+        "Propagation": ""
+      }
+    ],
+    "Config": {
+      "Hostname": "c3c3c3c3c3c3",
+      "Image": "worker:latest",
+      "Env": [
+        "PATH=/usr/local/bin:/usr/bin",
+        "NODE_ENV=development",
+        "DATABASE_URL=postgres://app@db/shop"
+      ],
+      "Cmd": [
+        "node",
+        "server.js"
+      ],
+      "Labels": {
+        "com.docker.compose.project": "jobs",
+        "com.docker.compose.service": "worker",
+        "com.docker.compose.container-number": "1",
+        "com.docker.compose.oneoff": "False",
+        "com.docker.compose.project.working_dir": "__ROOT__/local_docker",
+        "com.docker.compose.project.config_files": "__ROOT__/local_docker/compose.yml",
+        "com.docker.compose.version": "2.29.7"
+      }
+    },
+    "HostConfig": {
+      "NetworkMode": "jobs_default",
+      "RestartPolicy": {
+        "Name": "unless-stopped",
+        "MaximumRetryCount": 0
+      }
+    },
+    "NetworkSettings": {
+      "Ports": {},
+      "Networks": {
+        "jobs_default": {
+          "Aliases": [
+            "worker"
+          ],
+          "NetworkID": "nc3c3c3c3",
+          "IPAddress": "172.18.0.2",
+          "Gateway": "172.18.0.1"
+        }
+      }
+    }
+  },
+  {
+    "Id": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+    "Created": "2026-11-25T09:14:02.001Z",
+    "Path": "node",
+    "Args": [
+      "server.js"
+    ],
+    "State": {
+      "Status": "running",
+      "Running": true,
+      "Paused": false,
+      "Restarting": false,
+      "OOMKilled": false,
+      "Dead": false,
+      "Pid": 4242,
+      "ExitCode": 0,
+      "Error": "",
+      "StartedAt": "2026-11-25T09:14:03.512345678Z",
+      "FinishedAt": "0001-01-01T00:00:00Z"
+    },
+    "Image": "sha256:4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d",
+    "Name": "/jobs-worker-2",
+    "RestartCount": 0,
+    "Driver": "overlayfs",
+    "Mounts": [
+      {
+        "Type": "bind",
+        "Source": "__ROOT__/local_docker/src",
+        "Destination": "/app",
+        "Mode": "rw",
+        "RW": true,
+        "Propagation": "rprivate"
+      },
+      {
+        "Type": "volume",
+        "Name": "jobs_data",
+        "Source": "/var/lib/docker/volumes/jobs_data/_data",
+        "Destination": "/data",
+        "Driver": "local",
+        "Mode": "z",
+        "RW": true,
+        "Propagation": ""
+      }
+    ],
+    "Config": {
+      "Hostname": "d4d4d4d4d4d4",
+      "Image": "worker:latest",
+      "Env": [
+        "PATH=/usr/local/bin:/usr/bin",
+        "NODE_ENV=development",
+        "DATABASE_URL=postgres://app@db/shop"
+      ],
+      "Cmd": [
+        "node",
+        "server.js"
+      ],
+      "Labels": {
+        "com.docker.compose.project": "jobs",
+        "com.docker.compose.service": "worker",
+        "com.docker.compose.container-number": "2",
+        "com.docker.compose.oneoff": "False",
+        "com.docker.compose.project.working_dir": "__ROOT__/local_docker",
+        "com.docker.compose.project.config_files": "__ROOT__/local_docker/compose.yml",
+        "com.docker.compose.version": "2.29.7"
+      }
+    },
+    "HostConfig": {
+      "NetworkMode": "jobs_default",
+      "RestartPolicy": {
+        "Name": "unless-stopped",
+        "MaximumRetryCount": 0
+      }
+    },
+    "NetworkSettings": {
+      "Ports": {},
+      "Networks": {
+        "jobs_default": {
+          "Aliases": [
+            "worker"
+          ],
+          "NetworkID": "nd4d4d4d4",
+          "IPAddress": "172.18.0.3",
+          "Gateway": "172.18.0.1"
+        }
+      }
+    }
+  },
+  {
+    "Id": "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5",
+    "Created": "2026-11-25T09:14:02.001Z",
+    "Path": "node",
+    "Args": [
+      "server.js"
+    ],
+    "State": {
+      "Status": "exited",
+      "Running": false,
+      "Paused": false,
+      "Restarting": false,
+      "OOMKilled": false,
+      "Dead": false,
+      "Pid": 0,
+      "ExitCode": 0,
+      "Error": "",
+      "StartedAt": "2026-11-25T09:14:03.512345678Z",
+      "FinishedAt": "2026-11-25T10:00:00.000Z"
+    },
+    "Image": "sha256:5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+    "Name": "/shop-api-run-8f3a",
+    "RestartCount": 0,
+    "Driver": "overlayfs",
+    "Mounts": [
+      {
+        "Type": "bind",
+        "Source": "__ROOT__/src",
+        "Destination": "/app",
+        "Mode": "rw",
+        "RW": true,
+        "Propagation": "rprivate"
+      },
+      {
+        "Type": "volume",
+        "Name": "shop-api_data",
+        "Source": "/var/lib/docker/volumes/shop-api_data/_data",
+        "Destination": "/data",
+        "Driver": "local",
+        "Mode": "z",
+        "RW": true,
+        "Propagation": ""
+      }
+    ],
+    "Config": {
+      "Hostname": "e5e5e5e5e5e5",
+      "Image": "api:latest",
+      "Env": [
+        "PATH=/usr/local/bin:/usr/bin",
+        "NODE_ENV=development",
+        "DATABASE_URL=postgres://app@db/shop"
+      ],
+      "Cmd": [
+        "node",
+        "server.js"
+      ],
+      "Labels": {
+        "com.docker.compose.project": "shop-api",
+        "com.docker.compose.service": "api",
+        "com.docker.compose.container-number": "1",
+        "com.docker.compose.oneoff": "True",
+        "com.docker.compose.project.working_dir": "__ROOT__",
+        "com.docker.compose.project.config_files": "__ROOT__/docker-compose.yml,__ROOT__/docker-compose.override.yml",
+        "com.docker.compose.version": "2.29.7"
+      }
+    },
+    "HostConfig": {
+      "NetworkMode": "shop-api_default",
+      "RestartPolicy": {
+        "Name": "unless-stopped",
+        "MaximumRetryCount": 0
+      }
+    },
+    "NetworkSettings": {
+      "Ports": {},
+      "Networks": {
+        "shop-api_default": {
+          "Aliases": [
+            "api"
+          ],
+          "NetworkID": "ne5e5e5e5",
+          "IPAddress": "172.18.0.2",
+          "Gateway": "172.18.0.1"
+        }
+      }
+    }
+  }
+]

@@ -1,7 +1,11 @@
 //! Docker Compose containers per repo: model and state classification.
 
+pub mod inspect;
+pub mod mapping;
 pub mod model;
 
+pub use inspect::{parse_inspect, PortBinding, RawContainer};
+pub use mapping::assign_groups;
 pub use model::{
     classify, counts_as_running, group_tone, ComposeGroup, ContainerInfo, ContainerKey,
     ContainerList, ContainerState, GroupTone, RawState,
