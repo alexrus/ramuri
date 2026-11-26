@@ -35,8 +35,8 @@ use time::OffsetDateTime;
 use super::pty::session_pids;
 use super::{
     close_session, fg, integration, shell_env, Input, OutputSink, PtyProcess, RunningProcess,
-    ShellMark, SpawnSpec, TerminalBuffer, TerminalError, TerminalOutput, TerminalState,
-    TerminalsConfig,
+    ShellMark, SpawnSpec, TerminalBuffer, TerminalCommand, TerminalError, TerminalOutput,
+    TerminalState, TerminalsConfig,
 };
 use crate::env::ProcEnv;
 use crate::ids::{RepoId, TerminalId};
@@ -91,6 +91,8 @@ struct Shared {
 struct Term {
     repo_id: RepoId,
     created_at: OffsetDateTime,
+    /// Row label: the shell's name, or the command's label.
+    shell_name: String,
     pty: Arc<PtyProcess>,
     output: Arc<TerminalOutput>,
     state: TerminalState,
@@ -168,6 +170,17 @@ impl Terminals {
 
     /// Starts a shell in `root` at the last resized size.
     pub fn open(&self, repo_id: RepoId, root: &Path) -> Result<TerminalId, TerminalError> {
+        self.open_with(repo_id, root, None)
+    }
+
+    /// [`Self::open`], or with `cmd`: runs `$SHELL -l -c <command>` (no
+    /// shell integration) and lists the terminal as `cmd.label`.
+    pub fn open_with(
+        &self,
+        repo_id: RepoId,
+        root: &Path,
+        cmd: Option<TerminalCommand>,
+    ) -> Result<TerminalId, TerminalError> {
         if !root.is_dir() {
             return Err(TerminalError::RepoMissing(root.to_path_buf()));
         }
@@ -184,7 +197,16 @@ impl Terminals {
             env.retain(|(k, _)| k != "HOME" && k != "ZDOTDIR");
             env.push(("HOME".into(), home.into()));
         }
-        let args = integration::launch(&self.shell, self.integration_dir.as_deref(), &mut env);
+        let (args, label) = match cmd {
+            Some(cmd) => (
+                vec!["-l".into(), "-c".into(), OsString::from(cmd.command)],
+                cmd.label,
+            ),
+            None => (
+                integration::launch(&self.shell, self.integration_dir.as_deref(), &mut env),
+                self.shell_name.clone(),
+            ),
+        };
         let (pty, reader) = PtyProcess::spawn(SpawnSpec {
             shell: self.shell.clone(),
             args,
@@ -228,9 +250,10 @@ impl Terminals {
             let term = Term {
                 repo_id,
                 created_at: OffsetDateTime::now_utc(),
+                shell_name: label.clone(),
                 pty,
                 output,
-                state: TerminalState::new(self.shell_name.clone()),
+                state: TerminalState::new(label),
                 reaped,
                 waiter: Some(waiter),
             };
@@ -506,7 +529,7 @@ impl Terminals {
         TerminalInfo {
             id,
             repo_id: t.repo_id,
-            shell_name: self.shell_name.clone(),
+            shell_name: t.shell_name.clone(),
             foreground: t.state.foreground().cloned(),
             running: t.state.running(),
             exit_marker: t.state.exit_marker().cloned(),

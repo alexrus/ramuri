@@ -13,7 +13,8 @@ use std::time::{Duration, Instant};
 use ramuri_core::runtime::CoreEvent;
 use ramuri_core::{
     ActivityReason, Core, CoreOptions, ProcEnv, RepoActivity, RepoId, SnapshotStatus,
-    TerminalError, TerminalId, TerminalInfo, TerminalList, Terminals, TerminalsConfig,
+    TerminalCommand, TerminalError, TerminalId, TerminalInfo, TerminalList, Terminals,
+    TerminalsConfig,
 };
 use support::sink::RecordingSink;
 use support::TestRepo;
@@ -637,5 +638,30 @@ fn expiry_keeps_terminal_with_foreground() {
     let ids: Vec<TerminalId> = terminals.list().terminals.iter().map(|t| t.id).collect();
     assert_eq!(ids, vec![busy]);
     assert_ne!(busy, idle);
+    terminals.shutdown();
+}
+
+#[test]
+fn open_with_command_runs_it_and_labels_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let sink = Arc::new(RecordingSink::new());
+    let config = TerminalsConfig {
+        home: Some(home.path().to_path_buf()),
+        ..sh_config()
+    };
+    let terminals = Terminals::new(config, proc_env(), dir.path(), sink.clone());
+    let cmd = TerminalCommand {
+        label: "api shell".into(),
+        command: "echo hi; exit 3".into(),
+    };
+    let t = terminals.open_with(RepoId(1), &root, Some(cmd)).unwrap();
+
+    let info = wait_term(&sink, t, |i| i.dead.is_some());
+    assert_eq!(info.shell_name, "api shell");
+    assert_eq!(info.dead, Some(3));
+    let text = String::from_utf8_lossy(&terminals.buffer(t).unwrap().bytes).into_owned();
+    assert!(text.contains("hi"), "{text:?}");
     terminals.shutdown();
 }

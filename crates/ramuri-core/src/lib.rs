@@ -78,5 +78,6 @@ pub use snapshot::{
 };
 pub use stash::{StashEntry, StashList};
 pub use terminals::{
-    OutputSink, RunningProcess, TerminalBuffer, TerminalError, Terminals, TerminalsConfig,
+    OutputSink, RunningProcess, TerminalBuffer, TerminalCommand, TerminalError, Terminals,
+    TerminalsConfig,
 };

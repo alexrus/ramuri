@@ -6,8 +6,10 @@
 //! Its methods take `&self` and are synchronous: some run git (adding or
 //! locating a repo) or wait for an actor to stop (removing a repo). Call them
 //! from a blocking context (`spawn_blocking` or a thread outside the
-//! runtime), never from inside an async task. Only [`Core::shutdown`] is
-//! `async`.
+//! runtime), never from inside an async task. Only [`Core::shutdown`] and
+//! the Docker methods that run `docker` ([`Core::container_action`],
+//! [`Core::group_action`], [`Core::container_details`],
+//! [`Core::container_stats`]) are `async`.
 //!
 //! Wake detector (plan's call): a task ticks every [`Tuning::wake_tick`] and
 //! compares the wall-clock time that passed with the monotonic time that
@@ -36,6 +38,11 @@ use crate::activity::RepoActivity;
 use crate::branch_ops::{self, SwitchError, SwitchMode};
 use crate::branch_view::groups::FileGroupMatcher;
 use crate::details::DetailsCache;
+use crate::docker::{
+    counts_as_running, ContainerAction, ContainerDetails, ContainerKey, ContainerList,
+    ContainerStats, Containers, DockerConfig, DockerError, GroupAction, LogRange, LogStreamId,
+    LogTarget,
+};
 use crate::editor::{
     default_app_dirs, detect_with, editor_argv, resolve_known, spawn_detached, EditorError,
     KnownEditor,
@@ -46,7 +53,9 @@ use crate::generator::run::GenRegistry;
 use crate::github::host::{CoreGitHubHost, GitHubTee};
 use crate::github::service::{GitHubConfig, GitHubHandle, GitHubService, PollTarget};
 use crate::ids::{RepoId, TerminalId};
-use crate::providers::{NoContainers, NoTerminals, TerminalList, TerminalProvider};
+use crate::providers::{
+    ContainerProvider, NoContainers, NoTerminals, TerminalList, TerminalProvider,
+};
 use crate::queries::{check_name, worktree_files, NameCheck, WorktreeFiles};
 use crate::registry::{AddResult, Registry, RegistryError, RepoInfo};
 use crate::remote::autofetch::{self, AutoFetch, AutoFetchHandle, AutoFetchInput, CoreHost};
@@ -65,7 +74,8 @@ use crate::runtime::tuning::Tuning;
 use crate::settings::{load_settings, update_settings, ExternalEditor, Settings, SettingsError};
 use crate::snapshot::scan_repo;
 use crate::terminals::{
-    OutputSink, RunningProcess, TerminalBuffer, TerminalError, Terminals, TerminalsConfig,
+    OutputSink, RunningProcess, TerminalBuffer, TerminalCommand, TerminalError, Terminals,
+    TerminalsConfig,
 };
 
 /// Capacity of the wake broadcast; a lagging subscriber only misses wakes.
@@ -104,6 +114,14 @@ pub struct CoreOptions {
     /// `gh`, and the GitHub methods return the signed-out shape.
     /// [`Core::start`] passes `Some(GitHubConfig::default())`.
     pub github: Option<GitHubConfig>,
+    /// Container provider used when `docker` is `None`. Defaults to
+    /// [`NoContainers`] (tests inject fakes here).
+    pub containers: Arc<dyn ContainerProvider>,
+    /// Builds the [`Containers`] service (and uses it as the provider).
+    /// `None` (the default): no service, the container methods return
+    /// [`DockerError::NotAvailable`]. [`Core::start`] passes
+    /// `Some(DockerConfig::default())`.
+    pub docker: Option<DockerConfig>,
     /// Defaults to the macOS Trash ([`trash::delete`]).
     pub trash: TrashFn,
     /// Applications dirs searched for editor bundles. Defaults to
@@ -124,6 +142,8 @@ impl Default for CoreOptions {
             terminals: Arc::new(NoTerminals),
             terminals_config: None,
             github: None,
+            containers: Arc::new(NoContainers),
+            docker: None,
             trash: Arc::new(|path: &Path| trash::delete(path).map_err(io::Error::other)),
             editor_app_dirs: default_app_dirs(),
             env: None,
@@ -173,6 +193,10 @@ pub(crate) struct Inner {
     /// The terminal service, when [`CoreOptions::terminals_config`] is set
     /// (then also `terminals`).
     terminal_service: Option<Arc<Terminals>>,
+    containers: Arc<dyn ContainerProvider>,
+    /// The Docker service, when [`CoreOptions::docker`] is set (then also
+    /// `containers`).
+    container_service: Option<Arc<Containers>>,
     /// Set right after spawn when [`CoreOptions::github`] is given.
     github: OnceLock<GitHubHandle>,
     trash: TrashFn,
@@ -204,6 +228,7 @@ impl Core {
         let options = CoreOptions {
             github: Some(GitHubConfig::default()),
             terminals_config: Some(TerminalsConfig::default()),
+            docker: Some(DockerConfig::default()),
             ..CoreOptions::default()
         };
         Core::start_with(data_dir, sink, selected, options)
@@ -272,12 +297,20 @@ impl Core {
             Some(t) => t.clone(),
             None => options.terminals.clone(),
         };
+        // Container events also go straight to the app sink.
+        let container_service = options.docker.clone().map(|cfg| {
+            let _context = rt.enter();
+            Containers::new(cfg, env.clone(), sink.clone())
+        });
+        let containers: Arc<dyn ContainerProvider> = match &container_service {
+            Some(c) => c.clone(),
+            None => options.containers.clone(),
+        };
         let (activity, tee) = ActivityService::spawn(
             options.clock.clone(),
             sink,
             terminals.clone(),
-            // Task 8 wires the real provider.
-            Arc::new(NoContainers),
+            containers.clone(),
             states
                 .iter()
                 .map(|(info, state)| (info.id, lock(state).clone(), None))
@@ -299,6 +332,7 @@ impl Core {
             }
             None => (tee.clone(), None),
         };
+        let registered: Vec<RepoInfo> = states.iter().map(|(info, _)| info.clone()).collect();
         let ctx = ActorCtx {
             env,
             data_dir: data_dir.clone(),
@@ -321,6 +355,8 @@ impl Core {
             clock: options.clock,
             terminals,
             terminal_service,
+            containers,
+            container_service,
             github: OnceLock::new(),
             trash: options.trash,
             editor_app_dirs: options.editor_app_dirs,
@@ -337,6 +373,7 @@ impl Core {
         for (info, state) in first.into_iter().chain(rest) {
             inner.spawn_actor(info, state, 0);
         }
+        inner.set_container_repos(&registered);
 
         let wake_task = rt.spawn(wake_loop(inner.clone(), options.wall_clock));
         let autofetch = {
@@ -456,6 +493,7 @@ impl Core {
         }
         let list = registry.list_repos();
         drop(registry);
+        self.inner.set_container_repos(&list);
         self.inner.emit(CoreEvent::ReposAdded(result.clone()));
         if !result.added.is_empty() {
             self.inner.emit(CoreEvent::ReposChanged(list));
@@ -485,6 +523,7 @@ impl Core {
         }
         let list = registry.list_repos();
         drop(registry);
+        self.inner.set_container_repos(&list);
         self.inner.emit(CoreEvent::ReposChanged(list));
         Ok(())
     }
@@ -506,6 +545,7 @@ impl Core {
         self.inner.spawn_actor(info.clone(), state, version);
         let list = registry.list_repos();
         drop(registry);
+        self.inner.set_container_repos(&list);
         self.inner.emit(CoreEvent::ReposChanged(list));
         Ok(info)
     }
@@ -573,13 +613,16 @@ impl Core {
         )
     }
 
-    /// Closes the repo's terminals, then marks it deactivated (clearing a
-    /// manual activation). The caller confirms running processes first.
+    /// Closes the repo's terminals, stops its running containers
+    /// (`docker compose -p <project> stop`, in the background), then marks
+    /// it deactivated (clearing a manual activation). The caller confirms
+    /// running processes and containers first.
     pub fn deactivate_repo(&self, id: RepoId) -> Result<RepoState, RepoStateError> {
         if !lock(&self.inner.repos).contains_key(&id) {
             return Err(RepoStateError::UnknownId(id));
         }
         self.inner.terminals.close_terminals(id);
+        self.inner.containers.stop_running(id);
         let now = rfc3339(self.inner.clock.now());
         self.update_repo_state(
             id,
@@ -815,12 +858,22 @@ impl Core {
     /// gone (and closes the new terminal) or runs before the removal (whose
     /// `close_terminals` then closes it).
     pub fn open_terminal(&self, repo_id: RepoId) -> Result<TerminalId, TerminalError> {
+        self.open_terminal_with(repo_id, None)
+    }
+
+    /// [`Self::open_terminal`], optionally running `cmd` instead of an
+    /// interactive shell.
+    fn open_terminal_with(
+        &self,
+        repo_id: RepoId,
+        cmd: Option<TerminalCommand>,
+    ) -> Result<TerminalId, TerminalError> {
         let service = self.terminal_service()?;
         let root = lock(&self.inner.registry)
             .get(repo_id)
             .map(|info| info.root.clone())
             .ok_or(TerminalError::UnknownRepo(repo_id))?;
-        let id = service.open(repo_id, &root)?;
+        let id = service.open_with(repo_id, &root, cmd)?;
         if lock(&self.inner.registry).get(repo_id).is_none() {
             let _ = service.close(id);
             return Err(TerminalError::UnknownRepo(repo_id));
@@ -893,6 +946,112 @@ impl Core {
             .unwrap_or_default()
     }
 
+    fn container_service(&self) -> Result<&Arc<Containers>, DockerError> {
+        self.inner
+            .container_service
+            .as_ref()
+            .ok_or(DockerError::NotAvailable)
+    }
+
+    /// The compose groups of every repo (empty without Docker).
+    pub fn list_containers(&self) -> ContainerList {
+        self.inner.containers.list()
+    }
+
+    /// Running containers of the repo as "<display> (<project>)", for the
+    /// Deactivate confirm.
+    pub fn running_containers(&self, repo: RepoId) -> Vec<String> {
+        self.inner.containers.running_labels(repo)
+    }
+
+    /// Runs a container action; `sink` receives the command output.
+    pub async fn container_action(
+        &self,
+        repo: RepoId,
+        key: &ContainerKey,
+        action: ContainerAction,
+        sink: Option<Arc<dyn OutputSink>>,
+    ) -> Result<(), DockerError> {
+        self.container_service()?
+            .container_action(repo, key, action, sink)
+            .await
+    }
+
+    /// Runs a compose group action; `sink` receives the command output.
+    pub async fn group_action(
+        &self,
+        repo: RepoId,
+        project: &str,
+        action: GroupAction,
+        sink: Option<Arc<dyn OutputSink>>,
+    ) -> Result<(), DockerError> {
+        self.container_service()?
+            .group_action(repo, project, action, sink)
+            .await
+    }
+
+    /// Starts a log stream into `sink`.
+    pub fn attach_container_logs(
+        &self,
+        target: LogTarget,
+        range: LogRange,
+        timestamps: bool,
+        sink: Arc<dyn OutputSink>,
+    ) -> Result<LogStreamId, DockerError> {
+        self.container_service()?
+            .attach_logs(target, range, timestamps, sink)
+    }
+
+    /// Stops a log stream; unknown ids are ignored.
+    pub fn detach_container_logs(&self, id: LogStreamId) -> Result<(), DockerError> {
+        self.container_service()?.detach_logs(id);
+        Ok(())
+    }
+
+    /// Fresh `docker inspect` of a container.
+    pub async fn container_details(
+        &self,
+        repo: RepoId,
+        key: &ContainerKey,
+    ) -> Result<ContainerDetails, DockerError> {
+        self.container_service()?.details(repo, key).await
+    }
+
+    /// One-shot `docker stats` of a container.
+    pub async fn container_stats(
+        &self,
+        repo: RepoId,
+        key: &ContainerKey,
+    ) -> Result<ContainerStats, DockerError> {
+        self.container_service()?.stats(repo, key).await
+    }
+
+    /// Opens a terminal of the repo running a shell inside the container
+    /// (`docker exec`), labelled `<service> shell`. Refused when the
+    /// container does not count as running.
+    pub fn open_container_shell(
+        &self,
+        repo: RepoId,
+        key: &ContainerKey,
+    ) -> Result<TerminalId, String> {
+        let service = self.container_service().map_err(|e| e.to_string())?;
+        let c = service
+            .find(repo, key)
+            .ok_or_else(|| DockerError::UnknownContainer.to_string())?;
+        if !counts_as_running(c.state) {
+            return Err("Container is not running".to_owned());
+        }
+        let cmd = TerminalCommand {
+            label: format!("{} shell", key.service),
+            command: format!(
+                "docker exec -it {} sh -c 'command -v bash >/dev/null && exec bash || exec sh'",
+                c.name
+            ),
+        };
+        self.open_terminal_with(repo, Some(cmd))
+            .map_err(|e| e.to_string())
+    }
+
     /// Gives the repo's waiting scans priority and publishes the selection.
     pub fn set_selected_repo(&self, id: Option<RepoId>) {
         self.inner.ctx.limiter.set_selected(id);
@@ -933,7 +1092,8 @@ impl Core {
     }
 
     /// Closes every terminal (waiting for their sessions to end), stops the
-    /// wake task, auto-fetch (dropping its running fetches), the
+    /// Docker service (its loop and log streams; containers keep running),
+    /// the wake task, auto-fetch (dropping its running fetches), the
     /// GitHub service (dropping its requests) and every actor (each flushes
     /// its activity time). Idempotent. Other calls after it start no actor.
     pub async fn shutdown(&self) {
@@ -941,6 +1101,10 @@ impl Core {
         // Terminals first: their close sequence blocks up to the grace.
         if let Some(t) = self.inner.terminal_service.clone() {
             let _ = tokio::task::spawn_blocking(move || t.shutdown()).await;
+        }
+        // Never stops containers: they outlive the app.
+        if let Some(c) = &self.inner.container_service {
+            c.shutdown();
         }
         let task = lock(&self.wake_task).take();
         if let Some(task) = task {
@@ -985,6 +1149,10 @@ impl Drop for Core {
         if let Some(task) = lock(&self.wake_task).take() {
             task.abort();
         }
+        // Its loop task holds the service: stop it (containers keep running).
+        if let Some(c) = &self.inner.container_service {
+            c.shutdown();
+        }
         self.autofetch.stop();
         if let Some(gh) = self.github() {
             gh.stop();
@@ -1001,6 +1169,14 @@ fn rfc3339(t: OffsetDateTime) -> String {
 impl Inner {
     fn emit(&self, e: CoreEvent) {
         self.ctx.sink.emit(e);
+    }
+
+    /// Hands the registered repos to the Docker service. Call it with no
+    /// core lock held: it may emit and fire the activity callbacks.
+    fn set_container_repos(&self, repos: &[RepoInfo]) {
+        if let Some(c) = &self.container_service {
+            c.set_repos(repos.iter().map(|r| (r.id, r.root.clone())).collect());
+        }
     }
 
     /// Body of [`Core::update_repo_state`].
