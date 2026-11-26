@@ -141,10 +141,7 @@
   const menuItems = (name: string) => (data ? branchMenuItems(menuCtxFor(repo.id, name, data)) : []);
   const scope = $derived(`card:${repo.id}` as const);
   const stale = $derived(repoStates.get(repo.id)?.lastFetch?.ok === false);
-  const push = (name: string) => void remoteOps.push(repo.id, name, scope);
-  const pull = (name: string) => void remoteOps.pull(repo.id, name, scope);
   // Pull is refused during a merge or rebase (spec: Pull disabled).
-  const pullDisabled = $derived((data?.operation.kind ?? "none") !== "none" ? "A merge or rebase is in progress" : null);
   const hooks = $derived({
     switchTo: openSwitch,
     newBranch: (name: string) => {
@@ -207,9 +204,6 @@
         onSelect={() => selectBranch(rows.base!.name)}
         onOpen={() => openSwitch(rows.base!.name)}
         onContextMenu={(e) => openMenu(rows.base!.name, e)}
-        onPush={() => push(rows.base!.name)}
-        onPull={() => pull(rows.base!.name)}
-        {pullDisabled}
       />
     {/if}
     <BranchRow
@@ -226,9 +220,6 @@
       selected={selectedBranch === rows.active.selectName}
       onSelect={() => selectBranch(rows.active.selectName)}
       onContextMenu={(e) => openMenu(rows.active.selectName, e)}
-      onPush={() => push(rows.active.selectName)}
-      onPull={() => pull(rows.active.selectName)}
-      {pullDisabled}
       {stale}
     >
       {#snippet trailing()}
@@ -290,9 +281,6 @@
           onSelectBranch={selectBranch}
           onOpenBranch={openSwitch}
           onBranchMenu={openMenu}
-          onPush={push}
-          onPull={pull}
-          {pullDisabled}
           onMore={() => (expanded = true)}
         />
       {/if}

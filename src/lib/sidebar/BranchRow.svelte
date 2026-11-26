@@ -1,7 +1,6 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import type { ChecksState } from "../generated/ChecksState";
-  import { features } from "../features";
 
   type Badge = "merging" | "detached";
   const BADGE_TEXT: Record<Badge, string> = {
@@ -26,9 +25,6 @@
     onSelect,
     onOpen,
     onContextMenu,
-    onPush,
-    onPull,
-    pullDisabled = null,
     stale = false,
     trailing,
   }: {
@@ -52,12 +48,6 @@
     onOpen?: () => void;
     /** Hook for Task 9 (context menu). */
     onContextMenu?: (e: MouseEvent) => void;
-    /** When set, the ↑ counter is a button. */
-    onPush?: () => void;
-    /** When set, the ↓ counter is a button. */
-    onPull?: () => void;
-    /** When set, the ↓ button is disabled with this tooltip. */
-    pullDisabled?: string | null;
     /** Last fetch failed: the counters may be out of date. */
     stale?: boolean;
     /** Hook for Task 9 (new-branch button on the active row). */
@@ -66,7 +56,6 @@
 
   // The active row's icon is always blue; a tone class there would override it.
   const tone = $derived(variant === "active" ? "blue" : variant === "list" && iconTone === "none" ? checks : iconTone);
-  const remoteInteractive = features.remote;
   const plural = (n: number) => `${n} commit${n === 1 ? "" : "s"}`;
 </script>
 
@@ -99,41 +88,8 @@
   <span class="meta">
     {#if added > 0}<span class="add">+{added}</span>{/if}
     {#if removed > 0}<span class="del">&minus;{removed}</span>{/if}
-    {#if ahead > 0}
-      {#if onPush}
-        <button
-          class="ab"
-          data-interactive={remoteInteractive}
-          data-no-drag
-          aria-label="Push {plural(ahead)}"
-          title="Push {plural(ahead)}"
-          onclick={(e) => {
-            e.stopPropagation();
-            onPush();
-          }}
-          ondblclick={(e) => e.stopPropagation()}
-          onkeydown={(e) => e.stopPropagation()}>&uarr;{ahead}</button
-        >
-      {:else}<span class="ab" data-interactive={remoteInteractive}>&uarr;{ahead}</span>{/if}
-    {/if}
-    {#if behind > 0}
-      {#if onPull}
-        <button
-          class="ab"
-          data-interactive={remoteInteractive}
-          data-no-drag
-          aria-label="Pull {plural(behind)}"
-          title={pullDisabled ?? `Pull ${plural(behind)}`}
-          disabled={pullDisabled !== null}
-          onclick={(e) => {
-            e.stopPropagation();
-            if (pullDisabled === null) onPull();
-          }}
-          ondblclick={(e) => e.stopPropagation()}
-          onkeydown={(e) => e.stopPropagation()}>&darr;{behind}</button
-        >
-      {:else}<span class="ab" data-interactive={remoteInteractive}>&darr;{behind}</span>{/if}
-    {/if}
+    {#if ahead > 0}<span title="{plural(ahead)} to push">&uarr;{ahead}</span>{/if}
+    {#if behind > 0}<span title="{plural(behind)} to pull">&darr;{behind}</span>{/if}
     {#if stale}<span class="stale" title="Last fetch failed: values may be stale">&#9888;</span>{/if}
     {#if checks === "running"}<span class="ci yellow" title="Checks running"></span>{/if}
     {#if checks === "passed"}<span class="ci-ok" title="Checks passed">&#10003;</span>{/if}
@@ -240,20 +196,6 @@
     color: var(--muted);
     border: 1px solid var(--border);
     flex: none;
-  }
-  button.ab {
-    all: unset;
-    cursor: pointer;
-    border-radius: 4px;
-    padding: 0 2px;
-  }
-  button.ab:hover:not(:disabled) {
-    background: var(--card-hover);
-    color: var(--text);
-  }
-  button.ab:disabled {
-    cursor: default;
-    opacity: 0.5;
   }
   .stale {
     color: var(--yellow);

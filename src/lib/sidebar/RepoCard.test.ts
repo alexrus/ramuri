@@ -307,60 +307,47 @@ describe("RepoCard", () => {
       h.data.localBranches = [lb("main"), lb("feat", "2026-01-02T00:00:00Z", true, up(ahead, behind))];
     };
 
-    it("arrow_up_calls_push", async () => {
-      withUpstream(2, 0);
-      ipc.pushBranch.mockResolvedValue(undefined);
-      render(RepoCard, { repo, onDeactivate });
-      await fireEvent.click(screen.getByRole("button", { name: /Push 2 commits/ }));
-      expect(ipc.pushBranch).toHaveBeenCalledWith(7, "feat");
-    });
+    const pushViaMenu = async () => {
+      await fireEvent.contextMenu(screen.getByText("feat"));
+      await fireEvent.click(screen.getByRole("menuitem", { name: "Push" }));
+    };
 
-    it("arrow_down_calls_pull", async () => {
-      withUpstream(0, 3);
-      ipc.pullBranch.mockResolvedValue(undefined);
+    it("counters_are_not_buttons", async () => {
+      withUpstream(2, 3);
       render(RepoCard, { repo, onDeactivate });
-      await fireEvent.click(screen.getByRole("button", { name: /Pull 3 commits/ }));
-      expect(ipc.pullBranch).toHaveBeenCalledWith(7, "feat", false);
-    });
-
-    it("arrow_down_disabled_during_operation", async () => {
-      withUpstream(0, 3);
-      h.data.localBranches.push(lb("feature/a", "2026-01-03T00:00:00Z", false, up(0, 2)));
-      h.data.operation = { kind: "merge" };
-      render(RepoCard, { repo, onDeactivate });
-      for (const name of [/Pull 3 commits/, /Pull 2 commits/]) {
-        const btn = screen.getByRole("button", { name }) as HTMLButtonElement;
-        expect(btn.disabled).toBe(true);
-        expect(btn.title).toBe("A merge or rebase is in progress");
-        await fireEvent.click(btn);
-      }
+      expect(screen.queryByRole("button", { name: /Push|Pull/ })).toBeNull();
+      expect(screen.getByTitle("2 commits to push").textContent).toBe("↑2");
+      expect(screen.getByTitle("3 commits to pull").textContent).toBe("↓3");
+      await fireEvent.click(screen.getByTitle("3 commits to pull"));
       expect(ipc.pullBranch).not.toHaveBeenCalled();
     });
 
-    it("arrow_click_does_not_select", async () => {
-      withUpstream(2, 0);
-      ipc.pushBranch.mockResolvedValue(undefined);
+    it("menu_pull_calls_pull", async () => {
+      withUpstream(0, 3);
+      ipc.pullBranch.mockResolvedValue(undefined);
       render(RepoCard, { repo, onDeactivate });
-      await fireEvent.click(screen.getByRole("button", { name: /Push 2 commits/ }));
-      expect(select).not.toHaveBeenCalled();
+      await fireEvent.contextMenu(screen.getByText("feat"));
+      await fireEvent.click(screen.getByRole("menuitem", { name: "Pull" }));
+      expect(ipc.pullBranch).toHaveBeenCalledWith(7, "feat", false);
     });
 
-    it("arrow_error_shows_toast_on_card", async () => {
+    it("menu_error_shows_toast_on_card", async () => {
       withUpstream(2, 0);
       ipc.pushBranch.mockRejectedValue({ kind: "network", message: "Could not reach origin", stderr: "x", remote: "origin" });
       render(RepoCard, { repo, onDeactivate });
-      await fireEvent.click(screen.getByRole("button", { name: /Push 2 commits/ }));
+      await pushViaMenu();
       expect(await screen.findByText("Could not reach origin")).toBeTruthy();
       await fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
       expect(screen.queryByText("Could not reach origin")).toBeNull();
     });
 
-    it("arrow_local_changes_opens_stash_dialog", async () => {
+    it("menu_pull_local_changes_opens_stash_dialog", async () => {
       withUpstream(0, 1);
       ipc.pullBranch.mockRejectedValue({ kind: "localChanges", message: "local changes", stderr: "x", remote: null });
       ipc.getWorktreeFiles.mockResolvedValue({ files: [] });
       render(RepoCard, { repo, onDeactivate });
-      await fireEvent.click(screen.getByRole("button", { name: /Pull 1 commit/ }));
+      await fireEvent.contextMenu(screen.getByText("feat"));
+      await fireEvent.click(screen.getByRole("menuitem", { name: "Pull" }));
       await vi.waitFor(() => expect(remoteOps.stashDialog).toMatchObject({ repoId: 7, branch: "feat", op: "pull" }));
       remoteOps.cancelStash();
     });
@@ -382,7 +369,7 @@ describe("RepoCard", () => {
       render(RepoCard, { repo, onDeactivate });
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       try {
-        await fireEvent.click(screen.getByRole("button", { name: /Push 2 commits/ }));
+        await pushViaMenu();
         await vi.advanceTimersByTimeAsync(5900);
         expect(screen.queryByText("Could not reach origin")).not.toBeNull();
         await vi.advanceTimersByTimeAsync(200);
@@ -397,7 +384,7 @@ describe("RepoCard", () => {
       ipc.pushBranch.mockRejectedValue({ kind: "rejected", message: "Remote has new commits", stderr: "x", remote: "origin" });
       ipc.pullBranch.mockResolvedValue(undefined);
       render(RepoCard, { repo, onDeactivate });
-      await fireEvent.click(screen.getByRole("button", { name: /Push 2 commits/ }));
+      await pushViaMenu();
       const toast = await screen.findByRole("alert");
       expect(within(toast).getByText("Remote has new commits")).toBeTruthy();
       await fireEvent.click(within(toast).getByRole("button", { name: "Pull" }));
@@ -408,7 +395,7 @@ describe("RepoCard", () => {
       withUpstream(2, 0);
       ipc.pushBranch.mockRejectedValue({ kind: "network", message: "Could not reach origin", stderr: "x", remote: "origin" });
       render(RepoCard, { repo, onDeactivate });
-      await fireEvent.click(screen.getByRole("button", { name: /Push 2 commits/ }));
+      await pushViaMenu();
       const toast = await screen.findByRole("alert");
       await fireEvent.click(within(toast).getByRole("button", { name: "Retry" }));
       expect(ipc.pushBranch).toHaveBeenCalledTimes(2);
@@ -420,7 +407,7 @@ describe("RepoCard", () => {
       render(RepoCard, { repo, onDeactivate });
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       try {
-        await fireEvent.click(screen.getByRole("button", { name: /Push 2 commits/ }));
+        await pushViaMenu();
         const toast = await vi.waitFor(() => screen.getByRole("alert"));
         await fireEvent.click(within(toast).getByRole("button", { name: "Details" }));
         expect(screen.getByText("remote: hook said no")).toBeTruthy();
@@ -437,7 +424,7 @@ describe("RepoCard", () => {
       render(RepoCard, { repo, onDeactivate });
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       try {
-        await fireEvent.click(screen.getByRole("button", { name: /Push 2 commits/ }));
+        await pushViaMenu();
         const toast = await vi.waitFor(() => screen.getByRole("alert"));
         await fireEvent.mouseEnter(toast);
         await vi.advanceTimersByTimeAsync(10_000);
