@@ -24,6 +24,7 @@ import type { FileDiffResult } from "./generated/FileDiffResult";
 import type { GeneratorAvailability } from "./generated/GeneratorAvailability";
 import type { GeneratorJobEvent } from "./generated/GeneratorJobEvent";
 import type { GitOutput } from "./generated/GitOutput";
+import type { CommandEvent } from "./generated/CommandEvent";
 import type { GitJobEvent } from "./generated/GitJobEvent";
 import type { JobId } from "./generated/JobId";
 import type { KnownEditor } from "./generated/KnownEditor";
@@ -59,6 +60,7 @@ import { selectionRepoId } from "./stores/selection-logic";
 export interface EventMap {
   "repo-snapshot": RepoSnapshot;
   "git-job": GitJobEvent;
+  command: CommandEvent;
   "generator-job": GeneratorJobEvent;
   "settings-changed": Settings;
   "repo-state-changed": { repoId: RepoId; state: RepoState };

@@ -16,6 +16,8 @@
   import { disposeTerminalPool, initTerminalPool, realXterm } from "./lib/terminals/xtermPool";
   import Sidebar from "./lib/sidebar/Sidebar.svelte";
   import TwoPane from "./lib/layout/TwoPane.svelte";
+import StatusBar from "./lib/layout/StatusBar.svelte";
+import { initCommandStatus } from "./lib/stores/commandStatus.svelte";
   import { getFatal, on } from "./lib/ipc";
   import { initSettings, settings } from "./lib/stores/settings.svelte";
   import { initSnapshots, snapshots } from "./lib/stores/snapshots.svelte";
@@ -70,7 +72,7 @@
       if (!destroyed) initTerminalPool(realXterm, terminalPoolEl);
       // Activity loads alongside the repo list: sections must not render with unknown activity.
       await Promise.all([initSelection(settings.value?.ui.lastSelection ?? null), initActivity()]);
-      await Promise.all([initRepoStates(), initJobs(), initGitHub()]);
+      await Promise.all([initRepoStates(), initJobs(), initGitHub(), initCommandStatus()]);
     })();
     return () => {
       destroyed = true;
@@ -84,10 +86,15 @@
 {#if fatal}
   <FatalError message={fatal} />
 {:else}
+  <div class="app-column">
+    <div class="app-panes">
   <TwoPane>
     {#snippet sidebar()}<Sidebar />{/snippet}
     {#snippet detail()}{#if selection.loaded && selection.repos.length === 0}<EmptyDetail />{:else}{@const view = backdropSelection()}{#if view.kind === "repo"}{#key view.repoId}<RepoDetails repoId={view.repoId} />{/key}{:else if view.kind === "branch"}<BranchPanel repoId={view.repoId} name={view.name} />{:else if view.kind === "terminal"}{#key view.terminalId}<TerminalPanel repoId={view.repoId} terminalId={view.terminalId} />{/key}{:else if view.kind === "container"}{#key `${view.key.project}/${view.key.service}/${view.key.number}`}<ContainerPanel repoId={view.repoId} key={view.key} />{/key}{:else if view.kind === "composeGroup"}{#key view.project}<ComposeGroupPanel repoId={view.repoId} project={view.project} />{/key}{/if}{/if}{/snippet}
   </TwoPane>
+    </div>
+    <StatusBar />
+  </div>
   {#if selection.value.kind === "allBranches"}
     {#key selection.value.repoId}<AllBranchesModal repoId={selection.value.repoId} />{/key}
   {/if}
@@ -104,3 +111,8 @@
     />
   {/if}
 {/if}
+
+<style>
+  .app-column { display: flex; flex-direction: column; height: 100%; }
+  .app-panes { flex: 1; min-height: 0; }
+</style>
