@@ -523,3 +523,24 @@ fn prune_drops_missing_folder_record() {
     });
     rt.block_on(core.shutdown());
 }
+
+#[test]
+fn refused_remove_keeps_terminals_and_reports_git_error() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let fx = Fx::new();
+    let data = tempfile::tempdir().unwrap();
+    let sink = Arc::new(RecordingSink::new());
+    let terminals = Arc::new(FakeTerminals::new());
+    let (core, _main, child) = with_child(&fx, data.path(), &sink, terminals.clone(), "locked");
+    // Pre-checks pass (clean, idle), but git refuses a locked worktree.
+    fx.main
+        .git(&["worktree", "lock", child.root.to_str().unwrap()]);
+
+    let err = core.remove_worktree(child.id).unwrap_err();
+    assert!(matches!(err, WorktreeError::Git(_)), "{err:?}");
+    assert!(err.to_string().contains("lock"), "{err}");
+    assert!(child.root.exists());
+    assert!(!terminals.closed().contains(&child.id));
+    rt.block_on(core.shutdown());
+}

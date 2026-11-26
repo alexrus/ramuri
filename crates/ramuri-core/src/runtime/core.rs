@@ -879,7 +879,7 @@ impl Core {
     /// `--force`) on its parent's write runner. Refused while a terminal of
     /// the child runs a process, or while it has staged, unstaged, untracked
     /// or conflicted files (ignored files do not count). Idle terminals are
-    /// closed first. The child entry goes when the parent rescans.
+    /// closed after git succeeds. The child entry goes when the parent rescans.
     pub fn remove_worktree(&self, child: RepoId) -> Result<(), WorktreeError> {
         let info = lock(&self.inner.registry)
             .get(child)
@@ -900,13 +900,15 @@ impl Core {
         if counts.is_some_and(|c| c.staged + c.unstaged + c.untracked + c.conflicted > 0) {
             return Err(WorktreeError::HasChanges);
         }
-        self.inner.terminals.close_idle_terminals(child);
         let args = vec![
             "worktree".into(),
             "remove".into(),
             info.root.into_os_string(),
         ];
-        Ok(self.run_parent_write(&parent_handle, args)?)
+        self.run_parent_write(&parent_handle, args)?;
+        // Only after git removed it: a refused remove keeps the terminals.
+        self.inner.terminals.close_idle_terminals(child);
+        Ok(())
     }
 
     /// Runs `git worktree prune` on `parent`: drops the records of worktrees
