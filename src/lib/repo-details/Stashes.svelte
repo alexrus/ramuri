@@ -110,7 +110,6 @@
   .btn:hover:not(:disabled) { background: var(--card-hover); }
   .btn:disabled { opacity: 0.45; cursor: default; }
   .btn.danger { color: var(--red); }
-  .btn.danger-fill { background: var(--red); border-color: var(--red); color: #fff; }
   .scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.35); display: flex; align-items: center; justify-content: center; z-index: 100; }
   .dialog { background: var(--window); color: var(--text); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow); padding: 16px 18px; width: 400px; max-width: calc(100vw - 32px); }
   .dialog p { margin: 0 0 12px; word-break: break-word; }

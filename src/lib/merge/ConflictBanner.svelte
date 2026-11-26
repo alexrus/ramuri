@@ -62,5 +62,4 @@
   .dialog { background: var(--window); color: var(--text); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow); padding: 16px 18px; min-width: 320px; max-width: 460px; }
   h3 { margin: 0; font-size: 13.5px; font-weight: 600; }
   .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
-  .danger-fill { background: var(--red); border-color: var(--red); color: var(--card); }
 </style>

@@ -124,7 +124,6 @@
     cursor: pointer;
   }
   .btn:disabled { opacity: 0.5; cursor: default; }
-  .btn.primary { background: var(--blue, #2b6cb0); border-color: var(--blue, #2b6cb0); color: #fff; }
   .commit-error {
     margin: 0;
     max-height: 120px;

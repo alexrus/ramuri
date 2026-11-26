@@ -42,5 +42,4 @@
   .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
   .btn { font: inherit; font-size: 12px; padding: 4px 12px; border-radius: 6px; border: 1px solid var(--border-strong); background: var(--card); color: var(--text); cursor: pointer; }
   .btn:hover { background: var(--card-hover); }
-  .btn.primary { background: var(--blue); border-color: var(--blue); color: var(--card); }
 </style>

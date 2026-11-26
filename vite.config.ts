@@ -19,5 +19,7 @@ export default defineConfig(({ mode }) => ({
   test: {
     passWithNoTests: true,
     include: ["src/**/*.test.ts"],
+    // Keep theme.css text for buttonStyles.test.ts (`?raw`); other CSS stays stubbed.
+    css: { include: [/theme\.css/] },
   },
 }));

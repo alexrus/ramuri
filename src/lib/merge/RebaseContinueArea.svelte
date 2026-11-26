@@ -38,6 +38,5 @@
   .hint { flex: 1; font-size: 11.5px; color: var(--muted); }
   .btn { font: inherit; font-size: 12px; padding: 3px 10px; border-radius: 6px; border: 1px solid var(--border-strong); background: var(--card); color: var(--text); cursor: pointer; }
   .btn:disabled { opacity: 0.5; cursor: default; }
-  .btn.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
   .commit-error { margin: 0; max-height: 120px; overflow: auto; font-family: ui-monospace, monospace; font-size: 11px; white-space: pre-wrap; color: var(--red); }
 </style>

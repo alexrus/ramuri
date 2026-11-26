@@ -46,3 +46,17 @@
 html, body, #app { height: 100%; }
 body { margin: 0; background: var(--window); color: var(--text);
   font: 13px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif; }
+/*
+ * Filled buttons (`.btn.primary`, `.btn.danger-fill`): colors and hover live only here.
+ * Components keep size and the grey hover of a plain `.btn`; `:root` lifts these rules above
+ * a component's scoped `.btn:hover:not(:disabled)`, so a filled button never turns grey on hover.
+ * Text uses `--card` (white in light, dark in dark mode) for contrast on both fills.
+ */
+:root .btn.primary { background: var(--blue); border-color: var(--blue); color: var(--card); }
+:root .btn.primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--blue) 88%, black); border-color: color-mix(in srgb, var(--blue) 88%, black);
+}
+:root .btn.danger-fill { background: var(--red); border-color: var(--red); color: var(--card); }
+:root .btn.danger-fill:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--red) 88%, black); border-color: color-mix(in srgb, var(--red) 88%, black);
+}

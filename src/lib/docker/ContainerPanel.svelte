@@ -369,11 +369,6 @@
   .btn.danger {
     color: var(--red);
   }
-  .btn.primary {
-    background: var(--blue);
-    border-color: var(--blue);
-    color: #fff;
-  }
   .btn:disabled {
     opacity: 0.45;
     cursor: default;

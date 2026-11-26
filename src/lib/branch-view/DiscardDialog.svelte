@@ -77,5 +77,4 @@
     cursor: pointer;
   }
   .btn:hover { background: var(--card-hover); }
-  .danger-fill { background: var(--red); border-color: var(--red); color: var(--card); }
 </style>

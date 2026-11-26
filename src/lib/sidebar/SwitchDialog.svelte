@@ -186,9 +186,4 @@
   .btn:hover {
     background: var(--card-hover);
   }
-  .btn.primary {
-    background: var(--blue);
-    border-color: var(--blue);
-    color: var(--card);
-  }
 </style>

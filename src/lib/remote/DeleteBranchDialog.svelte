@@ -87,7 +87,7 @@
       {#if error}<p class="err" role="alert">{error}</p>{/if}
       <div class="actions">
         <button class="btn" onclick={onClose} disabled={busy}>Cancel</button>
-        <button class="btn danger" bind:this={confirmBtn} onclick={confirm} disabled={busy || !impact || checking}>Delete branch</button>
+        <button class="btn danger-fill" bind:this={confirmBtn} onclick={confirm} disabled={busy || !impact || checking}>Delete branch</button>
       </div>
     {/if}
   </div>
@@ -104,6 +104,4 @@
   .btn { font: inherit; font-size: 12px; padding: 4px 12px; border-radius: 6px; border: 1px solid var(--border-strong); background: var(--card); color: var(--text); cursor: pointer; }
   .btn:hover:not(:disabled) { background: var(--card-hover); }
   .btn:disabled { opacity: 0.5; cursor: default; }
-  .btn.primary { background: var(--blue); border-color: var(--blue); color: var(--card); }
-  .btn.danger { background: var(--red); border-color: var(--red); color: var(--card); }
 </style>

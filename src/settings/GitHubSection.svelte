@@ -74,5 +74,4 @@
   .copy { font: inherit; font-size: 11px; margin-left: 2px; padding: 0 3px; border: none; background: none; color: var(--muted); cursor: pointer; }
   .copy:hover { color: var(--text); }
   .btn { font: inherit; font-size: 12px; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--border-strong); background: var(--card); color: var(--text); cursor: pointer; }
-  .btn.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
 </style>
