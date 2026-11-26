@@ -44,6 +44,8 @@
 :root[data-theme="dark"] { color-scheme: dark; --scroll: rgba(255,255,255,.18); --scroll-hover: rgba(255,255,255,.32); }
 * { box-sizing: border-box; }
 html, body, #app { height: 100%; }
+/* Only the panes scroll; the window itself never does. */
+html, body { overflow: hidden; }
 body { margin: 0; background: var(--window); color: var(--text);
   font: 13px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif; }
 /*

@@ -179,6 +179,11 @@
     box-sizing: border-box;
     background: var(--sidebar);
   }
+  /* When the column overflows, children keep their height and the sidebar scrolls; otherwise a
+     child with `overflow: hidden` (the inactive card) is squashed out of reach. */
+  .sidebar > :global(*) {
+    flex-shrink: 0;
+  }
   .active {
     position: relative;
     display: flex;

@@ -84,15 +84,9 @@ Plans, specs and mocks live in `docs/superpowers/` (start with `docs/superpowers
 
 
 ## Bugs
-- pin repos
 - cand faci drag & drop la un repo, trebuie sa poti selecta pozitia
-- trebuie sa avem stage/unstage group
-- cand inchizi un terminal ceva text nu se vede bine in dark mode
-- sa nu existe butoane in sidebar pt pull si push, doar new branch new terminal deactivate
 - repo details sus sa aiba buton de github
 - la all branches sa avem si local only
-
-- nu avem scroll in stanga
 - manual de utilizare
 - pagina de website pe git
 - readme frumos
