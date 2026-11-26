@@ -29,6 +29,7 @@ function snap(version: number, remotes: [string, string][]) {
       remoteBranches: remotes.map(([remote, name]) => ({ remote, name, tipSha: `${remote}-${name}`, tipTime: "t", hasLocal: false })),
       worktree: { changedPaths: 0 },
       stashCount: 0,
+      linkedWorktrees: [],
     },
   } as never);
 }

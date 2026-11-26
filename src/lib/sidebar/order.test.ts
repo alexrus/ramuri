@@ -3,7 +3,7 @@ import type { RepoActivity } from "../generated/RepoActivity";
 import type { RepoInfo } from "../generated/RepoInfo";
 import { normalizeOrder, orderedSections, reorder } from "./order";
 
-const repo = (id: number): RepoInfo => ({ id, root: `/r/${id}`, name: `r${id}`, identity: null });
+const repo = (id: number): RepoInfo => ({ id, root: `/r/${id}`, name: `r${id}`, identity: null, parent: null });
 const A = 1, x = 2, B = 3, y = 4, C = 5;
 
 describe("order", () => {
@@ -30,5 +30,14 @@ describe("order", () => {
     const r = orderedSections([repo(1), repo(2), repo(3)], [3, 2, 1], (id) => acts[id]);
     expect(r.active.map((i) => i.id)).toEqual([3, 1]);
     expect(r.inactive.map((i) => i.id)).toEqual([2]);
+  });
+
+  it("order_skips_children", () => {
+    const child: RepoInfo = { ...repo(9), parent: 1 };
+    const repos = [repo(1), child, repo(2)];
+    expect(normalizeOrder([9, 2], repos)).toEqual([2, 1]);
+    const r = orderedSections(repos, [9, 1, 2], () => undefined);
+    expect(r.active.map((i) => i.id)).toEqual([1, 2]);
+    expect(r.inactive).toEqual([]);
   });
 });

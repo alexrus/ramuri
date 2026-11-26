@@ -23,7 +23,7 @@ vi.mock("@tauri-apps/api/core", () => ({
   }),
 }));
 
-const repo = (id: number): RepoInfo => ({ id, root: `/r${id}`, name: `r${id}`, identity: null });
+const repo = (id: number): RepoInfo => ({ id, root: `/r${id}`, name: `r${id}`, identity: null, parent: null });
 
 describe("selection store", () => {
   beforeEach(() => {

@@ -41,7 +41,7 @@ vi.mock("../stores/selection.svelte", () => ({
       return h.sel;
     },
     get repos() {
-      return [{ id: 1, root: "/Users/demo/Work/acme-web", name: "acme-web", identity: null }];
+      return [{ id: 1, root: "/Users/demo/Work/acme-web", name: "acme-web", identity: null, parent: null }];
     },
   },
 }));

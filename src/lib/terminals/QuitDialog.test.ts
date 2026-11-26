@@ -41,7 +41,7 @@ import QuitDialog from "./QuitDialog.svelte";
 import CloseTerminalDialog from "./CloseTerminalDialog.svelte";
 import { term } from "./testFakes";
 
-const repo = (id: number, name: string): RepoInfo => ({ id, root: `/r/${name}`, name, identity: null });
+const repo = (id: number, name: string): RepoInfo => ({ id, root: `/r/${name}`, name, identity: null, parent: null });
 const proc = (repoId: number, terminalId: string, label: string): RunningProcess => ({
   repoId,
   terminalId,

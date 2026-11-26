@@ -1,3 +1,4 @@
+import type { BranchHistory } from "../generated/BranchHistory";
 import type { RepoData } from "../generated/RepoData";
 
 export type Tab = "changes" | "history";
@@ -46,4 +47,26 @@ export interface Held {
 export function accept(held: Held | null, incoming: Held): boolean {
   if (!held || held.key !== incoming.key) return true;
   return incoming.version >= held.version;
+}
+
+export type EmptyHistoryNote = { kind: "sameAsBase" | "inBase"; base: string };
+
+/** Why a local non-base branch shows no history: nothing of its own, or all of it is in the base. */
+export function emptyHistoryNote(
+  data: RepoData | null,
+  name: string,
+  history: BranchHistory | null,
+  loading: boolean,
+  error: string | null,
+): EmptyHistoryNote | null {
+  if (!data || !data.base || !history || loading || error) return null;
+  if (history.groups.some((g) => g.total > 0 || g.commits.length > 0)) return null;
+  const base = data.base.name;
+  if (name === base || name === "HEAD") return null;
+  const branch = data.localBranches.find((b) => b.name === name);
+  if (!branch) return null;
+  const baseTip =
+    data.localBranches.find((b) => b.name === base)?.tipSha ??
+    data.remoteBranches.find((r) => r.remote === "origin" && r.name === base)?.tipSha;
+  return { kind: baseTip === branch.tipSha ? "sameAsBase" : "inBase", base };
 }

@@ -19,6 +19,7 @@
   import CardStates from "./CardStates.svelte";
   import BranchRow from "./BranchRow.svelte";
   import TerminalRow from "./TerminalRow.svelte";
+  import WorktreeSection from "./WorktreeSection.svelte";
   import InProgress from "./InProgress.svelte";
   import SwitchDialog from "./SwitchDialog.svelte";
   import NewBranchField from "./NewBranchField.svelte";
@@ -93,6 +94,8 @@
 
   const openSwitch = (name: string) => {
     if (name === activeName || busy || data?.operation.kind !== "none") return;
+    // Checked out in a linked worktree: git refuses the switch (same guard as the menu).
+    if (data.localBranches.find((b) => b.name === name)?.checkedOutIn) return;
     void startSwitch(repo.id, name, data, ui);
   };
   const openMenu = (name: string, e: MouseEvent) => {
@@ -235,6 +238,9 @@
           {/each}
         {/if}
       {/each}
+      {#if data}
+        <WorktreeSection parent={repo} {data} />
+      {/if}
       {#if progress && progress.total > 0}
         <InProgress
           repoId={repo.id}

@@ -21,6 +21,7 @@ fn branch(name: &str, upstream: Option<&str>) -> LocalBranch {
             behind: 0,
         }),
         merged_into_base: false,
+        checked_out_in: None,
     }
 }
 
@@ -38,6 +39,7 @@ fn data(branches: Vec<LocalBranch>) -> RepoData {
         remote_branches: vec![],
         worktree: WorktreeCounts::default(),
         stash_count: 0,
+        linked_worktrees: vec![],
         last_activity: None,
     }
 }

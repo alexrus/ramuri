@@ -78,6 +78,22 @@ pub async fn remove_repo(state: State<'_, AppState>, repo_id: RepoId) -> Result<
 }
 
 #[tauri::command]
+pub async fn remove_worktree(state: State<'_, AppState>, repo_id: RepoId) -> Result<(), String> {
+    with_core(&state, move |core| {
+        core.remove_worktree(repo_id).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn prune_worktrees(state: State<'_, AppState>, repo_id: RepoId) -> Result<(), String> {
+    with_core(&state, move |core| {
+        core.prune_worktrees(repo_id).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn locate_repo(
     state: State<'_, AppState>,
     repo_id: RepoId,

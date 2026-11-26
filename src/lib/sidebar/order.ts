@@ -2,8 +2,9 @@ import type { RepoActivity } from "../generated/RepoActivity";
 import type { RepoId } from "../generated/RepoId";
 import type { RepoInfo } from "../generated/RepoInfo";
 
-/** Drop ids of removed repos, append new repos in `repos` order. */
-export function normalizeOrder(order: RepoId[], repos: RepoInfo[]): RepoId[] {
+/** Drop ids of removed repos, append new repos in `repos` order. Linked worktrees (children) never appear. */
+export function normalizeOrder(order: RepoId[], all: RepoInfo[]): RepoId[] {
+  const repos = all.filter((r) => r.parent === null);
   const known = new Set(repos.map((r) => r.id));
   const seen = new Set<RepoId>();
   const out: RepoId[] = [];
@@ -24,10 +25,11 @@ export function normalizeOrder(order: RepoId[], repos: RepoInfo[]): RepoId[] {
 
 /** Split repos into active / inactive, both in global order. Unknown activity counts as active. */
 export function orderedSections(
-  repos: RepoInfo[],
+  all: RepoInfo[],
   order: RepoId[],
   activityOf: (id: RepoId) => RepoActivity | undefined,
 ): { active: RepoInfo[]; inactive: RepoInfo[] } {
+  const repos = all.filter((r) => r.parent === null);
   const byId = new Map(repos.map((r) => [r.id, r]));
   const active: RepoInfo[] = [];
   const inactive: RepoInfo[] = [];

@@ -72,7 +72,7 @@
   const after = (ok: boolean, localName: string) => (ok ? finish(localName) : undefined);
 
   function doSwitch(r: Row) {
-    if (r.isHead || operationBusy || jobs.busy(repoId)) return;
+    if (r.isHead || r.worktree || operationBusy || jobs.busy(repoId)) return;
     void startSwitch(repoId, r.name, repoData, ui).then((ok) => after(ok, r.name));
   }
   function doCheckout(r: Row) {

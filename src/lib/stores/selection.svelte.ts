@@ -82,7 +82,7 @@ export async function select(sel: Selection): Promise<void> {
   // repo; removal is handled by `reresolve` on repos-changed.
   // A terminal is trusted for the same reason: `terminals-changed` may trail the
   // `open_terminal` reply; `reresolve` drops it once the list says it is gone.
-  const resolved = sel.kind === "terminal" ? sel : narrowSelection(sel, snapshots.map, hasTerminal, containerLookup);
+  const resolved = sel.kind === "terminal" ? sel : narrowSelection(sel, snapshots.map, hasTerminal, containerLookup, repoList);
   // Only the modal remembers where it came from; any other target forgets it, so a later
   // direct select (e.g. after a Checkout) leaves no stale restore target.
   if (resolved.kind === "allBranches") {
@@ -110,7 +110,7 @@ export function backdropSelection(): Selection {
   if (current.kind !== "allBranches") return current;
   // Same trust rule as `select`: a terminal is kept; a branch deleted meanwhile falls back to the repo.
   if (!previous) return { kind: "repo", repoId: current.repoId };
-  return previous.kind === "terminal" ? previous : narrowSelection(previous, snapshots.map, hasTerminal, containerLookup);
+  return previous.kind === "terminal" ? previous : narrowSelection(previous, snapshots.map, hasTerminal, containerLookup, repoList);
 }
 
 /**

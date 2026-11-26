@@ -13,6 +13,7 @@ const br = (name: string, o: Partial<LocalBranch> = {}): LocalBranch => ({
   isHead: false,
   upstream: null,
   mergedIntoBase: false,
+  checkedOutIn: null,
   ...o,
 });
 const data = (locals: LocalBranch[], remotes: RepoData["remoteBranches"] = []): RepoData => ({
@@ -23,6 +24,7 @@ const data = (locals: LocalBranch[], remotes: RepoData["remoteBranches"] = []): 
   remoteBranches: remotes,
   worktree: { staged: 0, unstaged: 0, untracked: 0, conflicted: 0, linesAdded: 0, linesRemoved: 0, changedPaths: 0 },
   stashCount: 0,
+  linkedWorktrees: [],
   lastActivity: null,
 });
 const noGh = () => null;
@@ -104,5 +106,12 @@ describe("inProgress", () => {
   it("all_branches_count", () => {
     const rb = (hasLocal: boolean) => ({ remote: "origin", name: "x", tipSha: "", tipTime: "", hasLocal });
     expect(allBranchesCount(data([br("a"), br("b"), br("c")], [rb(true), rb(false)]))).toBe(4);
+  });
+});
+
+describe("inProgressRows worktrees", () => {
+  it("in_progress_excludes_checked_out_in", () => {
+    const d = data([br("a"), br("b", { checkedOutIn: "/w/b" }), br("c")]);
+    expect(names(inProgressRows(d, opts()))).toEqual(["c", "a"]);
   });
 });

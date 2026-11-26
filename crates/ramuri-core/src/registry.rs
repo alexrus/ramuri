@@ -29,6 +29,9 @@ pub struct RepoInfo {
     pub name: String,
     /// SHA of the oldest root commit reachable from HEAD; `None` on an unborn HEAD.
     pub identity: Option<String>,
+    /// Main repo this linked worktree hangs under; `None` for a top-level entry.
+    #[serde(default)]
+    pub parent: Option<RepoId>,
 }
 
 /// Why a path passed to [`Registry::add_repos`] was not added.
@@ -193,6 +196,7 @@ impl Registry {
                 id,
                 name: dir_name(&root),
                 identity: self.identity(&root),
+                parent: None,
                 root,
             };
             self.data.repos.push(info.clone());
@@ -245,6 +249,7 @@ impl Registry {
             id,
             name: dir_name(&root),
             identity,
+            parent: self.data.repos[idx].parent,
             root,
         };
         let previous = std::mem::replace(&mut self.data.repos[idx], updated.clone());
@@ -253,6 +258,49 @@ impl Registry {
             return Err(e.into());
         }
         Ok(updated)
+    }
+
+    /// Registers `root` (a linked worktree path reported by git) as a child of `parent`.
+    /// An existing entry for the same root is adopted: its `parent` is set, its id kept.
+    pub fn add_child(&mut self, root: &Path, parent: RepoId) -> Result<RepoInfo, RegistryError> {
+        self.index_of(parent)?;
+        let root = fs::canonicalize(root).map_err(|_| RegistryError::NotGit)?;
+        if let Some(idx) = self.data.repos.iter().position(|r| r.root == root) {
+            let previous = self.data.repos[idx].clone();
+            self.data.repos[idx].parent = Some(parent);
+            let updated = self.data.repos[idx].clone();
+            if let Err(e) = self.persist() {
+                self.data.repos[idx] = previous;
+                return Err(e.into());
+            }
+            return Ok(updated);
+        }
+        let id = RepoId(self.data.next_id);
+        let info = RepoInfo {
+            id,
+            name: dir_name(&root),
+            identity: self.identity(&root),
+            parent: Some(parent),
+            root,
+        };
+        self.data.next_id += 1;
+        self.data.repos.push(info.clone());
+        if let Err(e) = self.persist() {
+            self.data.repos.pop();
+            self.data.next_id -= 1;
+            return Err(e.into());
+        }
+        Ok(info)
+    }
+
+    /// Entries whose `parent` is `parent`, in insertion order.
+    pub fn children_of(&self, parent: RepoId) -> Vec<RepoInfo> {
+        self.data
+            .repos
+            .iter()
+            .filter(|r| r.parent == Some(parent))
+            .cloned()
+            .collect()
     }
 
     /// The entry with `id`, if any.

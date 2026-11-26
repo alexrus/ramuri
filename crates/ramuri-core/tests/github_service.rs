@@ -68,6 +68,7 @@ fn repo_data() -> RepoData {
         is_head: name == "main",
         upstream: None,
         merged_into_base: false,
+        checked_out_in: None,
     };
     RepoData {
         head: Head::Branch {
@@ -82,6 +83,7 @@ fn repo_data() -> RepoData {
         remote_branches: vec![],
         worktree: WorktreeCounts::default(),
         stash_count: 0,
+        linked_worktrees: vec![],
         last_activity: None,
     }
 }
@@ -150,6 +152,8 @@ struct FakeHost {
     interval: AtomicU32,
     env: ProcEnv,
     dir: PathBuf,
+    /// Child id to parent id (linked worktrees; never targets).
+    parents: Mutex<BTreeMap<RepoId, RepoId>>,
 }
 
 impl FakeHost {
@@ -161,6 +165,10 @@ impl FakeHost {
 impl GitHubHost for FakeHost {
     fn targets(&self) -> Vec<PollTarget> {
         self.targets.lock().unwrap().clone()
+    }
+
+    fn poll_owner(&self, id: RepoId) -> RepoId {
+        self.parents.lock().unwrap().get(&id).copied().unwrap_or(id)
     }
 
     fn interval_min(&self) -> u32 {
@@ -271,6 +279,7 @@ async fn prepare(targets: Vec<PollTarget>, interval: u32) -> Pre {
             git: "/usr/bin/git".into(),
         },
         dir: data,
+        parents: Mutex::new(BTreeMap::new()),
     });
     Pre {
         gh,
@@ -820,6 +829,60 @@ async fn interest_drives_commit_checks_and_open_prs() {
     r.advance(mins(5)).await;
     assert_eq!(r.count(Q_BRANCHES), 3);
     assert_eq!((r.count(Q_CHECKS), r.count(Q_OPEN)), (2, 2));
+}
+
+fn feat_history() -> GitHubInterest {
+    GitHubInterest {
+        history: Some(HistoryInterest {
+            branch: "feat".into(),
+            shas: vec![sha('c')],
+        }),
+        repo_details: false,
+    }
+}
+
+/// A selected linked worktree (child 2 of parent 1): the UI sends the
+/// history interest to the parent, which owns the GitHub data.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn selected_child_history_interest_on_parent_fetches_checks() {
+    let mut pre = prepare(vec![target(1, true, false)], 5).await;
+    pre.host
+        .parents
+        .lock()
+        .unwrap()
+        .insert(RepoId(2), RepoId(1));
+    pre.gh
+        .respond(Q_CHECKS, checks_reply(t0() - mins(60), Some("PENDING")));
+    pre.selected = Some(RepoId(2));
+    let r = pre.spawn();
+    r.idle_after(0).await;
+    assert_eq!(r.count(Q_CHECKS), 0);
+    r.after(|r| r.handle.set_interest(RepoId(1), feat_history()))
+        .await;
+    assert_eq!(r.count(Q_CHECKS), 1);
+    assert_eq!(
+        r.handle.commit_checks(RepoId(1), vec![sha('c')]),
+        Ok(BTreeMap::from([(sha('c'), ChecksState::Running)]))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn selecting_child_later_queues_parent_interest() {
+    let pre = prepare(vec![target(1, true, false)], 5).await;
+    pre.host
+        .parents
+        .lock()
+        .unwrap()
+        .insert(RepoId(2), RepoId(1));
+    let r = pre.spawn();
+    r.idle_after(0).await;
+    // Interest set while nothing is selected: nothing asked yet.
+    r.after(|r| r.handle.set_interest(RepoId(1), feat_history()))
+        .await;
+    assert_eq!(r.count(Q_CHECKS), 0);
+    // Fresh data: selecting the child queues the parent's interest.
+    r.after(|r| r.select.send(Some(RepoId(2))).unwrap()).await;
+    assert_eq!(r.count(Q_CHECKS), 1);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

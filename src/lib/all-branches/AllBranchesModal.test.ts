@@ -23,6 +23,7 @@ const local = (name: string, i = 0, extra: object = {}) => ({
   isHead: false,
   upstream: null,
   mergedIntoBase: false,
+  checkedOutIn: null,
   ...extra,
 });
 
@@ -41,6 +42,7 @@ function setSnap(locals: object[], remotes: object[] = [], status: object = { ki
       remoteBranches: remotes,
       worktree: { changedPaths: 0 },
       stashCount: 0,
+      linkedWorktrees: [],
     },
   } as never);
 }

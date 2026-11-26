@@ -39,6 +39,7 @@ fn info(id: RepoId, root: &Path) -> RepoInfo {
         root: root.to_path_buf(),
         name: root.file_name().unwrap().to_string_lossy().into_owned(),
         identity: None,
+        parent: None,
     }
 }
 
@@ -69,6 +70,7 @@ fn sample_data(head: &str) -> RepoData {
         remote_branches: vec![],
         worktree: WorktreeCounts::default(),
         stash_count: 0,
+        linked_worktrees: vec![],
         last_activity: None,
     }
 }

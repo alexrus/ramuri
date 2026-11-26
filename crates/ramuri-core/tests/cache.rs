@@ -21,6 +21,7 @@ fn sample_data() -> RepoData {
             ..WorktreeCounts::default()
         },
         stash_count: 2,
+        linked_worktrees: vec![],
         last_activity: Some(OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap()),
     }
 }

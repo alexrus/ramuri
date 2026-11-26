@@ -8,13 +8,14 @@
 //! index (taking the lock) even with `--no-optional-locks`.
 
 use std::collections::HashSet;
-use std::path::Path;
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
 
 use super::model::{Head, WorktreeCounts};
 use super::scan::{transient, ScanError};
 use crate::env::ProcEnv;
 
-/// Counts for the work tree of `root`. Lines cover index + work tree vs `HEAD`, from one
+/// Counts for the work tree of `root`, leaving out the `exclude` paths (relative to `root`). Lines cover index + work tree vs `HEAD`, from one
 /// non-cached `git diff-index`; on an unborn branch (no `HEAD` commit) the same command runs
 /// against the empty tree, so nothing is counted twice. Renames are detected (`-M`), so a moved file
 /// counts only its edited lines.
@@ -23,12 +24,22 @@ pub(super) fn scan_worktree(
     repo: &gix::Repository,
     root: &Path,
     head: &Head,
+    exclude: &[PathBuf],
 ) -> Result<WorktreeCounts, ScanError> {
-    let status = run(
-        env,
-        root,
-        &["status", "--porcelain=v2", "-z", "--untracked-files=all"],
-    )?;
+    // `exclude` holds paths relative to `root`, e.g. nested linked worktrees.
+    let mut args: Vec<OsString> = ["status", "--porcelain=v2", "-z", "--untracked-files=all"]
+        .map(OsString::from)
+        .into();
+    if !exclude.is_empty() {
+        args.extend(["--", "."].map(OsString::from));
+        // `literal`: a folder name with `*`, `?` or `[` must match itself, not as a glob.
+        args.extend(exclude.iter().map(|rel| {
+            let mut spec = OsString::from(":(exclude,top,literal)");
+            spec.push(rel);
+            spec
+        }));
+    }
+    let status = run(env, root, &args)?;
     let mut counts = parse_status(&status).map_err(ScanError::Transient)?;
 
     // Unborn: diff against the empty tree, whose id follows the repo's object format (gix
@@ -84,12 +95,14 @@ fn stash_count_gix(repo: &gix::Repository) -> Option<u32> {
 }
 
 /// Run a read-only git command; a non-zero exit is a transient scan error.
-fn run(env: &ProcEnv, root: &Path, args: &[&str]) -> Result<Vec<u8>, ScanError> {
+fn run<S: AsRef<OsStr>>(env: &ProcEnv, root: &Path, args: &[S]) -> Result<Vec<u8>, ScanError> {
     let out = env.git_read(root).args(args).output().map_err(transient)?;
     if !out.status.success() {
         return Err(ScanError::Transient(format!(
             "git {} failed: {}",
-            args.first().copied().unwrap_or_default(),
+            args.first()
+                .map(|a| a.as_ref().to_string_lossy())
+                .unwrap_or_default(),
             String::from_utf8_lossy(&out.stderr).trim()
         )));
     }

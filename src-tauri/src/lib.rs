@@ -158,6 +158,8 @@ pub fn invoke_handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync 
         commands::list_repos,
         commands::add_repos,
         commands::remove_repo,
+        commands::remove_worktree,
+        commands::prune_worktrees,
         commands::locate_repo,
         commands::get_snapshots,
         commands::get_settings,

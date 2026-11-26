@@ -64,7 +64,7 @@ pub use runtime::{
     Core, CoreEvent, CoreOptions, ErrorKind as SnapshotErrorKind, EventSink, GenFailKind, GenPhase,
     GeneratorJobEvent, GitJobEvent, GitOutput, JobId, JobKind, JobPhase, QueryCtx,
     RepoActivityEntry, RepoHandle, RepoSnapshot, RepoStateError, RunError, RunOpts, ScanFn,
-    SnapshotStatus, StartError, Tuning, Versioned,
+    SnapshotStatus, StartError, Tuning, Versioned, WorktreeError,
 };
 pub use settings::{
     default_file_groups, load_settings, update_settings, CommitGenerator, ExternalEditor,
@@ -73,8 +73,8 @@ pub use settings::{
     COLLAPSE_THRESHOLD_MAX, COLLAPSE_THRESHOLD_MIN, SOURCE_GROUP,
 };
 pub use snapshot::{
-    scan_repo, BaseInfo, BaseSource, Head, LocalBranch, Operation, RemoteBranch, RepoData,
-    ScanError, Upstream, WorktreeCounts,
+    scan_repo, BaseInfo, BaseSource, Head, LinkedWorktree, LocalBranch, Operation, RemoteBranch,
+    RepoData, ScanError, Upstream, WorktreeCounts,
 };
 pub use stash::{StashEntry, StashList};
 pub use terminals::{

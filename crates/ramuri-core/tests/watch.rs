@@ -44,6 +44,7 @@ fn info(id: RepoId, root: &Path) -> RepoInfo {
         root: root.to_path_buf(),
         name: root.file_name().unwrap().to_string_lossy().into_owned(),
         identity: None,
+        parent: None,
     }
 }
 

@@ -4,6 +4,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/sv
 
 const h = vi.hoisted(() => ({
   snap: null as any,
+  repos: [{ id: 1, name: "repo", root: "/r/repo", parent: null }] as any[],
+  running: [] as any[],
   subs: new Set<() => void>(),
 }));
 const ipc = vi.hoisted(() => ({
@@ -21,9 +23,15 @@ vi.mock("../stores/snapshots.svelte", () => ({
   },
 }));
 vi.mock("../stores/selection.svelte", () => ({
-  selection: { repos: [{ id: 1, name: "repo" }] },
+  selection: {
+    get repos() {
+      return h.repos;
+    },
+  },
 }));
+vi.mock("../stores/terminals.svelte", () => ({ runningTerminals: () => h.running }));
 
+import { removeWorktreeRequest } from "../stores/removeWorktree.svelte";
 import BranchView from "./BranchView.svelte";
 import { branchView, loadMoreHistory, openBranch, setTab } from "../stores/branchView.svelte";
 
@@ -50,7 +58,72 @@ beforeEach(() => {
   ipc.getWorktreeFiles.mockResolvedValue({ version: 1, files: [] });
   ipc.getBranchHistory.mockResolvedValue({ version: 1, ...hist("x") });
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  removeWorktreeRequest.value = null;
+  h.repos = [{ id: 1, name: "repo", root: "/r/repo", parent: null }];
+  h.running = [];
+});
+
+describe("BranchView worktree header", () => {
+  const asChild = (changedPaths = 0) => {
+    h.repos = [
+      { id: 1, name: "shop", root: "/r/shop", parent: null },
+      { id: 2, name: "login", root: "/w/shop.worktrees/login", parent: 1 },
+    ];
+    setSnap(data({ worktree: { changedPaths } }));
+  };
+  const openMenu = async () => {
+    await fireEvent.click(screen.getByRole("button", { name: "Worktree actions" }));
+    return screen.getByRole("menuitem", { name: "Remove worktree…" }) as HTMLButtonElement;
+  };
+
+  it("child_header_shows_badge_and_path", () => {
+    asChild();
+    render(BranchView, { repoId: 2, name: "feat" });
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("shop / feat");
+    expect(screen.getByText("worktree")).toBeTruthy();
+    expect(screen.getByText("/w/shop.worktrees/login")).toBeTruthy();
+  });
+
+  it("top_level_has_no_worktree_header", () => {
+    setSnap(data());
+    render(BranchView, { repoId: 1, name: "feat" });
+    expect(screen.queryByText("worktree")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Worktree actions" })).toBeNull();
+  });
+
+  it("menu_lists_actions_and_remove_requests_dialog", async () => {
+    asChild();
+    render(BranchView, { repoId: 2, name: "feat" });
+    const remove = await openMenu();
+    expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual([
+      "Reveal in Finder",
+      "Open in editor",
+      "Remove worktree…",
+    ]);
+    expect(remove.disabled).toBe(false);
+    await fireEvent.click(remove);
+    expect(removeWorktreeRequest.value).toBe(2);
+  });
+
+  it("remove_disabled_with_changes", async () => {
+    asChild(2);
+    render(BranchView, { repoId: 2, name: "feat" });
+    const remove = await openMenu();
+    expect(remove.disabled).toBe(true);
+    expect(remove.title).toBe("Commit or discard the changes first");
+  });
+
+  it("remove_disabled_with_running_terminal", async () => {
+    asChild();
+    h.running = [{ id: "t1" }];
+    render(BranchView, { repoId: 2, name: "feat" });
+    const remove = await openMenu();
+    expect(remove.disabled).toBe(true);
+    expect(remove.title).toBe("A terminal is running in this worktree");
+  });
+});
 
 describe("BranchView", () => {
   it("changes_count_from_snapshot", () => {

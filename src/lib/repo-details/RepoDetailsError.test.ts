@@ -24,7 +24,7 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({ open: async () => "/new/place" }))
 vi.mock("@tauri-apps/api/path", () => ({ homeDir: async () => "/Users/demo" }));
 vi.mock("./store.svelte", () => ({ repoDetails: { state: h.state, show: vi.fn(), hide: vi.fn(), reloadStashes: vi.fn() } }));
 vi.mock("../stores/selection.svelte", () => ({
-  selection: { get repos() { return [{ id: 1, root: "/w/core", name: "core", identity: null }]; } },
+  selection: { get repos() { return [{ id: 1, root: "/w/core", name: "core", identity: null, parent: null }]; } },
 }));
 vi.mock("../stores/snapshots.svelte", () => ({ snapshots: { get: () => ({ data: h.data, status: h.status }) } }));
 vi.mock("../stores/repoStates.svelte", () => ({

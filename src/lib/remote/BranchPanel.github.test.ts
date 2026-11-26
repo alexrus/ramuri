@@ -7,6 +7,8 @@ const h = vi.hoisted(() => ({
   gh: null as any,
   ghState: "ok" as string | null,
   checks: {} as Record<string, string>,
+  repos: [{ id: 1, name: "repo", parent: null }] as any[],
+  ghIds: new Set<number>(),
 }));
 const ipc = vi.hoisted(() => ({
   getWorktreeFiles: vi.fn(),
@@ -29,11 +31,17 @@ vi.mock("../stores/settings.svelte", () => ({
   onSettingsChanged: () => () => {},
 }));
 vi.mock("../stores/repoStates.svelte", () => ({ repoStates: { get: () => undefined } }));
-vi.mock("../stores/selection.svelte", () => ({ selection: { repos: [{ id: 1, name: "repo" }] } }));
+vi.mock("../stores/selection.svelte", () => ({
+  selection: {
+    get repos() {
+      return h.repos;
+    },
+  },
+}));
 vi.mock("../stores/github.svelte", () => ({
-  branchGitHub: () => h.gh,
-  repoGitHubState: () => h.ghState,
-  commitChecks: (_id: number, sha: string) => h.checks[sha],
+  branchGitHub: (id: number) => (h.ghIds.add(id), h.gh),
+  repoGitHubState: (id: number) => (h.ghIds.add(id), h.ghState),
+  commitChecks: (id: number, sha: string) => (h.ghIds.add(id), h.checks[sha]),
 }));
 
 import BranchPanel from "./BranchPanel.svelte";
@@ -76,11 +84,25 @@ beforeEach(() => {
   h.gh = null;
   h.ghState = "ok";
   h.checks = {};
+  h.repos = [{ id: 1, name: "repo", parent: null }];
+  h.ghIds.clear();
   ipc.getWorktreeFiles.mockResolvedValue({ version: 1, files: [] });
 });
 afterEach(cleanup);
 
 describe("BranchPanel github", () => {
+  it("child_uses_parent_github_data", async () => {
+    h.repos = [{ id: 1, name: "repo", parent: null }, { id: 2, name: "wt", parent: 1 }];
+    h.snap = { repoId: 2, version: 1, data: snap };
+    h.gh = pr("open");
+    ipc.getBranchHistory.mockResolvedValue({ version: 1, groups, nextCursor: null });
+    openBranch(2, "a");
+    render(BranchPanel, { repoId: 2, name: "a" });
+    await waitFor(() => expect(ipc.setGithubInterest).toHaveBeenCalled());
+    expect(lastInterest()![0]).toBe(1);
+    expect([...h.ghIds]).toEqual([1]);
+  });
+
   it("history_dots_only_remote_groups", async () => {
     // The Not pushed SHA is never asked, so the store has no state for it.
     h.checks = { [sha("d1")]: "passed", [sha("c1")]: "failed", [sha("e1")]: "running" };

@@ -7,7 +7,7 @@ use std::path::Path;
 
 use time::OffsetDateTime;
 
-use super::model::{BaseInfo, Head, LocalBranch, RemoteBranch, Upstream};
+use super::model::{BaseInfo, Head, LinkedWorktree, LocalBranch, RemoteBranch, Upstream};
 use super::scan::{to_datetime, transient, ScanError};
 use crate::env::ProcEnv;
 
@@ -28,6 +28,7 @@ pub(super) fn scan_local_branches(
     root: &Path,
     head: &Head,
     base: Option<&BaseInfo>,
+    linked: &[LinkedWorktree],
 ) -> Result<Vec<LocalBranch>, ScanError> {
     let head_name = match head {
         Head::Branch { name } => Some(name.as_str()),
@@ -72,6 +73,11 @@ pub(super) fn scan_local_branches(
             }
             _ => false,
         };
+        let checked_out_in = linked
+            .iter()
+            .filter(|w| !w.prunable)
+            .find(|w| matches!(&w.head, Head::Branch { name: n } if *n == name))
+            .map(|w| w.root.clone());
         out.push(LocalBranch {
             is_head: head_name == Some(name.as_str()),
             name,
@@ -79,6 +85,7 @@ pub(super) fn scan_local_branches(
             tip_time,
             upstream,
             merged_into_base,
+            checked_out_in,
         });
     }
     Ok(out)

@@ -18,6 +18,7 @@ const h = vi.hoisted(() => ({
   gh: {} as Record<string, any>,
   ghState: "ok" as string | null,
   ghRepo: null as any,
+  repos: [] as any[],
 }));
 const ipc = vi.hoisted(() => ({
   fetchRepo: vi.fn(),
@@ -27,6 +28,10 @@ const ipc = vi.hoisted(() => ({
   getWorktreeFiles: vi.fn(),
   openGithubUrl: vi.fn(),
   createPrUrl: vi.fn(),
+  pruneWorktrees: vi.fn(),
+  revealRepo: vi.fn(),
+  openInEditor: vi.fn(),
+  openSettings: vi.fn(),
 }));
 const actions = vi.hoisted(() => ({
   openTerminalFor: vi.fn(async (_id: number) => {}),
@@ -40,6 +45,9 @@ vi.mock("../stores/selection.svelte", () => ({
   selection: {
     get value() {
       return h.sel;
+    },
+    get repos() {
+      return h.repos;
     },
   },
   select: (s: unknown) => select(s),
@@ -64,6 +72,11 @@ vi.mock("../features", async (orig) => {
 vi.mock("../terminals/actions", () => actions);
 vi.mock("../stores/jobs.svelte", () => ({ jobs: { busy: () => false } }));
 vi.mock("../ipc", () => ipc);
+const switchSpy = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => true));
+vi.mock("./switchFlow", async (orig) => {
+  const m = await orig<typeof import("./switchFlow")>();
+  return { ...m, startSwitch: (...a: unknown[]) => switchSpy(...a) };
+});
 vi.mock("../stores/github.svelte", () => ({
   branchGitHub: (_id: number, name: string) => h.gh[name] ?? null,
   repoGitHubState: () => h.ghState,
@@ -80,14 +93,16 @@ const lb = (name: string, t = "2026-01-01T00:00:00Z", isHead = false, upstream: 
   isHead,
   upstream,
   mergedIntoBase: false,
+  checkedOutIn: null,
 });
-const repo = { id: 7, root: "/r/core", name: "core", identity: null };
+const repo = { id: 7, root: "/r/core", name: "core", identity: null, parent: null };
 const cardClasses = (c: HTMLElement) => c.querySelector(".card")!.classList;
 
 beforeEach(() => {
   h.state = { cardCollapsed: false, grouping: false, collapsedFolders: [], collapsedComposeGroups: [] };
   h.terminals = [];
   h.groups = [];
+  h.repos = [];
   h.sel = { kind: "none" };
   h.status = null;
   h.lastFetch = null;
@@ -104,6 +119,7 @@ beforeEach(() => {
     remoteBranches: [],
     worktree: { staged: 0, unstaged: 0, untracked: 0, conflicted: 0, linesAdded: 0, linesRemoved: 0, changedPaths: 0 },
     stashCount: 0,
+    linkedWorktrees: [],
     lastActivity: null,
   };
   vi.clearAllMocks();
@@ -111,6 +127,44 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe("RepoCard", () => {
+  const linked = (root: string, name: string) => ({ root, head: { kind: "branch", name }, prunable: false, locked: false });
+
+  it("base_row_double_click_switches", async () => {
+    render(RepoCard, { repo, onDeactivate });
+    await fireEvent.dblClick(screen.getByRole("button", { name: /^main/ }));
+    expect(switchSpy).toHaveBeenCalledWith(7, "main", h.data, expect.anything());
+  });
+
+  it("base_row_double_click_ignored_when_checked_out_in_worktree", async () => {
+    h.data.localBranches[0] = { ...lb("main"), checkedOutIn: "/w/base" };
+    render(RepoCard, { repo, onDeactivate });
+    await fireEvent.dblClick(screen.getByRole("button", { name: /^main/ }));
+    expect(switchSpy).not.toHaveBeenCalled();
+  });
+
+  it("section_hidden_when_card_collapsed", () => {
+    h.state.cardCollapsed = true;
+    h.data.linkedWorktrees = [linked("/w/a", "wt-branch")];
+    h.repos = [repo, { id: 8, root: "/w/a", name: "a", identity: null, parent: 7 }];
+    render(RepoCard, { repo, onDeactivate });
+    expect(screen.queryByText(/Worktrees/)).toBeNull();
+    expect(screen.queryByText("wt-branch")).toBeNull();
+  });
+
+  it("worktrees_section_between_docker_and_in_progress", () => {
+    h.data.linkedWorktrees = [linked("/w/a", "wt-branch")];
+    h.repos = [repo, { id: 8, root: "/w/a", name: "a", identity: null, parent: 7 }];
+    h.terminals = [{ id: "t1", repoId: 7, shellName: "zsh", foreground: null, running: false, exitMarker: null, createdAt: "1", dead: null, cwd: null }];
+    h.groups = [{ project: "shop", containers: [] }];
+    render(RepoCard, { repo, onDeactivate });
+    const order = (a: Node, b: Node) => a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING;
+    const term = screen.getAllByText("zsh")[0];
+    const head = screen.getByText("Worktrees · 1");
+    const prog = screen.getByText(/In progress/);
+    expect(order(term, head)).toBeTruthy();
+    expect(order(head, prog)).toBeTruthy();
+  });
+
   it("collapsed_card_header_and_active_only", () => {
     h.state.cardCollapsed = true;
     h.terminals = [{ id: "t1", repoId: 7, shellName: "zsh", foreground: null, running: false, exitMarker: null, createdAt: "1", dead: null, cwd: null }];

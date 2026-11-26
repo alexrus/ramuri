@@ -568,3 +568,26 @@ describe("HistoryTab resizable split", () => {
     expect(body().style.gridTemplateColumns).toBe("450px 1fr");
   });
 });
+
+describe("HistoryTab empty branch note", () => {
+  it("explains_branch_at_base_commit", async () => {
+    h.snap = {
+      repoId: 1,
+      version: 1,
+      data: {
+        ...snapData,
+        base: { name: "main", source: { kind: "auto" } },
+        localBranches: [
+          { name: "a", tipSha: "m1", upstream: null },
+          { name: "main", tipSha: "m1", upstream: null },
+        ],
+      },
+    };
+    ipc.getBranchHistory.mockResolvedValue({ version: 1, groups: [], nextCursor: null });
+    openBranch(1, "a");
+    render(HistoryTab, { repoId: 1, name: "a" });
+    const note = await screen.findByTestId("empty-history-note");
+    expect(note.textContent).toBe("a is at the same commit as main. No commits of its own yet.");
+    expect(note.querySelectorAll("code")).toHaveLength(2);
+  });
+});

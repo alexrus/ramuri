@@ -13,6 +13,7 @@
   import { activateRepo, deactivateRepo, on, pickAndAddRepos } from "../ipc";
   import type { RepoId } from "../generated/RepoId";
   import type { RepoInfo } from "../generated/RepoInfo";
+  import { childrenOf } from "../stores/worktrees";
   import { normalizeOrder, orderedSections, reorder } from "./order";
   import { dragReorder } from "./dragReorder";
   import RepoCard from "./RepoCard.svelte";
@@ -27,8 +28,9 @@
   let pending = $state<{ repo: RepoInfo; processes: string[] } | null>(null);
 
   function deactivate(repo: RepoInfo) {
+    const ids = [repo.id, ...childrenOf(selection.repos, repo.id).map((c) => c.id)];
     const processes = [
-      ...runningTerminals(repo.id).map((t) => t.foreground?.label ?? t.shellName),
+      ...ids.flatMap((id) => runningTerminals(id)).map((t) => t.foreground?.label ?? t.shellName),
       ...runningContainerLabels(repo.id),
     ];
     if (processes.length === 0) {
@@ -101,7 +103,7 @@
   {#if notice}
     <AddedNotice added={notice.added.length} skipped={notice.skipped} onDismiss={() => (notice = null)} />
   {/if}
-  {#if selection.loaded && selection.repos.length === 0}<EmptyState />{/if}
+  {#if selection.loaded && !selection.repos.some((r) => r.parent === null)}<EmptyState />{/if}
   <div class="active" use:dragReorder={{ ids: () => activeIds, onDrop: dropIn(activeIds) }}>
     {#each sections.active as r (r.id)}
       <RepoCard repo={r} onDeactivate={() => deactivate(r)} />

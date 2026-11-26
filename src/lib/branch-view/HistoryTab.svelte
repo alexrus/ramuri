@@ -8,22 +8,38 @@
   import CommitDetails from "./CommitDetails.svelte";
   import CommitDiff from "./CommitDiff.svelte";
   import CommitRow from "./CommitRow.svelte";
+  import { snapshots } from "../stores/snapshots.svelte";
   import { flattenHistory, groupTitle } from "./history";
+  import { emptyHistoryNote } from "./logic";
 
   const ROW_HEIGHT = 30;
 
   let {
+    repoId,
+    name,
     notPulledAction,
     commitCheck,
     prSeparator,
   }: {
     repoId: RepoId;
+    name?: string;
     notPulledAction?: Snippet;
     commitCheck?: Snippet<[string]>;
     prSeparator?: Snippet;
   } = $props();
 
   const items = $derived(flattenHistory(branchView.history, !!prSeparator));
+  const note = $derived(
+    name === undefined
+      ? null
+      : emptyHistoryNote(
+          snapshots.get(repoId)?.data ?? null,
+          name,
+          branchView.history,
+          branchView.loadingHistory,
+          branchView.historyError,
+        ),
+  );
   const nowSec = () => Math.floor(Date.now() / 1000);
   // One minute timer for every row: relative times keep up while the tab stays open.
   let tick = $state(nowSec());
@@ -49,7 +65,17 @@
   {#snippet list()}
     <div class="commits" class:open>
       {#if items.length === 0 && !branchView.loadingHistory}
-        <div class="empty">No commits</div>
+        {#if note}
+          <div class="empty" data-testid="empty-history-note">
+            {#if note.kind === "sameAsBase"}
+              <code>{name}</code> is at the same commit as <code>{note.base}</code>. No commits of its own yet.
+            {:else}
+              All commits on <code>{name}</code> are already in <code>{note.base}</code>.
+            {/if}
+          </div>
+        {:else}
+          <div class="empty">No commits</div>
+        {/if}
       {/if}
       <VirtualList count={items.length} rowHeight={ROW_HEIGHT} onEnd={() => void loadMoreHistory()}>
         {#snippet row(i)}

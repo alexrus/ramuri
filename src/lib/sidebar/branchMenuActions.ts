@@ -3,6 +3,7 @@ import type { RepoId } from "../generated/RepoId";
 import { createPrUrl, openGithubUrl } from "../ipc";
 import { branchGitHub, githubRepo, repoGitHubState } from "../stores/github.svelte";
 import { remoteOps, type Scope } from "../remote/remoteOps.svelte";
+import { folderName } from "../all-branches/rows";
 import { cardRows } from "./cardRows";
 import { branchMenuItems, type MenuCtx, type MenuItem } from "./menu";
 
@@ -12,7 +13,8 @@ export { branchMenuItems };
 export function menuCtxFor(repoId: RepoId, name: string, data: RepoData): MenuCtx {
   const rows = cardRows(data);
   const activeName = rows.active.selectName;
-  const upstream = data.localBranches.find((b) => b.name === name)?.upstream;
+  const local = data.localBranches.find((b) => b.name === name);
+  const upstream = local?.upstream;
   // Mirrors `create_pr_url`: a fork targets its parent; otherwise the base is needed.
   const meta = githubRepo(repoId);
   return {
@@ -26,6 +28,7 @@ export function menuCtxFor(repoId: RepoId, name: string, data: RepoData): MenuCt
     hasOriginUpstream: upstream?.refName.startsWith("refs/remotes/origin/") ?? false,
     canCreatePr: !!meta && (meta.parent !== null || !!data.base),
     activeName,
+    ...(local?.checkedOutIn ? { worktree: folderName(local.checkedOutIn) } : {}),
   };
 }
 

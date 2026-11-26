@@ -91,6 +91,10 @@ export const addRepos = (paths: string[]) =>
   invoke<AddResult>("add_repos", { paths });
 export const removeRepo = (repoId: RepoId) =>
   invoke<void>("remove_repo", { repoId });
+export const removeWorktree = (repoId: RepoId) =>
+  invoke<void>("remove_worktree", { repoId });
+export const pruneWorktrees = (repoId: RepoId) =>
+  invoke<void>("prune_worktrees", { repoId });
 export const locateRepo = (repoId: RepoId, path: string) =>
   invoke<RepoInfo>("locate_repo", { repoId, path });
 export const getSnapshots = () => invoke<RepoSnapshot[]>("get_snapshots");

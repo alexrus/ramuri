@@ -12,6 +12,7 @@ const local = (name: string, tipTime: string, extra: object = {}) => ({
   isHead: false,
   upstream: null,
   mergedIntoBase: false,
+  checkedOutIn: null,
   ...extra,
 });
 const remote = (r: string, name: string, tipTime: string, hasLocal = false) => ({
@@ -40,6 +41,7 @@ function data(): RepoData {
     ],
     worktree: { changedPaths: 0 },
     stashCount: 0,
+    linkedWorktrees: [],
     lastActivity: null,
   } as unknown as RepoData;
 }
@@ -156,5 +158,16 @@ describe("view", () => {
 
   it("total_counts_before_filter", () => {
     expect(view(rows(), opts({ filter: "dev", scope: "local" })).total).toBe(5);
+  });
+});
+
+describe("worktree tag", () => {
+  it("all_branches_tags_worktree_branch", () => {
+    const d = data();
+    d.localBranches[1] = local("dev", "2026-01-01T00:00:00Z", { checkedOutIn: "/w/shop.worktrees/dev-tree" }) as any;
+    const rows = buildRows(d, null, {});
+    expect(rows.find((r) => r.name === "dev")?.worktree).toBe("dev-tree");
+    expect(rows.find((r) => r.name === "feat")?.worktree).toBeNull();
+    expect(rows.filter((r) => r.group === "remote").every((r) => r.worktree === null)).toBe(true);
   });
 });

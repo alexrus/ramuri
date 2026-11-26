@@ -1,5 +1,12 @@
-<script lang="ts">
-  import type { MenuItem } from "./menu";
+<script lang="ts" generics="T extends string">
+  interface Item {
+    id: T;
+    label: string;
+    disabled?: boolean;
+    tooltip?: string;
+    separatorBefore?: boolean;
+    danger?: boolean;
+  }
 
   let {
     title,
@@ -10,10 +17,10 @@
     onClose,
   }: {
     title: string;
-    items: MenuItem[];
+    items: Item[];
     x: number;
     y: number;
-    onPick: (id: MenuItem["id"]) => void;
+    onPick: (id: T) => void;
     onClose: () => void;
   } = $props();
 
@@ -46,8 +53,10 @@
 >
   <div class="title">{title}</div>
   {#each items as it (it.id)}
+    {#if it.separatorBefore}<div class="sep" role="separator"></div>{/if}
     <button
       class="it"
+      class:danger={it.danger}
       role="menuitem"
       disabled={it.disabled}
       title={it.tooltip}
@@ -96,6 +105,18 @@
   .it:hover:not(:disabled) {
     background: var(--blue);
     color: var(--card);
+  }
+  .sep {
+    height: 1px;
+    margin: 4px 2px;
+    background: var(--border);
+  }
+  .it.danger {
+    color: var(--red);
+  }
+  .it.danger:hover:not(:disabled) {
+    color: var(--card);
+    background: var(--red);
   }
   .it:disabled {
     color: var(--faint);

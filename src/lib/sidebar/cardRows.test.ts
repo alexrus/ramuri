@@ -10,6 +10,7 @@ const lb = (name: string, ahead = 0, behind = 0): LocalBranch => ({
   isHead: false,
   upstream: { refName: `refs/remotes/origin/${name}`, ahead, behind },
   mergedIntoBase: false,
+  checkedOutIn: null,
 });
 const data = (o: Partial<RepoData> = {}): RepoData => ({
   head: { kind: "branch", name: "feat" },
@@ -19,6 +20,7 @@ const data = (o: Partial<RepoData> = {}): RepoData => ({
   remoteBranches: [],
   worktree: { staged: 0, unstaged: 0, untracked: 0, conflicted: 0, linesAdded: 5, linesRemoved: 2, changedPaths: 1 },
   stashCount: 0,
+  linkedWorktrees: [],
   lastActivity: null,
   ...o,
 });

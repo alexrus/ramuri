@@ -34,6 +34,7 @@ const local = (name: string, i = 0, extra: object = {}) => ({
   isHead: false,
   upstream: null,
   mergedIntoBase: false,
+  checkedOutIn: null,
   ...extra,
 });
 const remote = (r: string, name: string, i = 0) => ({
@@ -59,6 +60,7 @@ function setSnap(over: { locals?: object[]; remotes?: object[]; head?: string; o
       remoteBranches: over.remotes ?? [],
       worktree: { changedPaths: over.changed ?? 0 },
       stashCount: 0,
+      linkedWorktrees: [],
     },
   } as never);
 }
@@ -90,6 +92,20 @@ describe("AllBranchesModal actions", () => {
     expect(cur.disabled).toBe(true);
     expect(inRow(container, "l:feat", "Switch")).toBeUndefined();
     expect(inRow(container, "l:feat", "Delete")).toBeUndefined();
+  });
+
+  it("worktree_branch_is_tagged_and_guarded", async () => {
+    setSnap({ locals: [local("main", 2), local("feat", 1, { isHead: true }), local("topic", 0, { checkedOutIn: "/w/topic-tree" })] });
+    const { container } = render(AllBranchesModal, { repoId: 1 });
+    expect(row(container, "l:topic").textContent).toContain("worktree");
+    expect(row(container, "l:feat").textContent).not.toContain("worktree");
+    for (const name of ["Switch", "Delete"]) {
+      const b = inRow(container, "l:topic", name)!;
+      expect(b.disabled).toBe(true);
+      expect(b.title).toBe("Checked out in worktree topic-tree");
+    }
+    await fireEvent.dblClick(row(container, "l:topic"));
+    expect(ipc.switchBranch).not.toHaveBeenCalled();
   });
 
   it("delete_hidden_on_base", () => {

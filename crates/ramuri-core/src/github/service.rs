@@ -51,6 +51,11 @@ pub struct PollTarget {
 pub trait GitHubHost: Send + Sync + 'static {
     /// Every registered repo.
     fn targets(&self) -> Vec<PollTarget>;
+    /// The repo whose GitHub data covers `id`: the parent of a child entry
+    /// (a linked worktree, never a target), else `id` itself.
+    fn poll_owner(&self, id: RepoId) -> RepoId {
+        id
+    }
     /// `Settings.auto_fetch_interval_min` (0 = Off).
     fn interval_min(&self) -> u32;
     fn env(&self) -> ProcEnv;
@@ -283,6 +288,8 @@ impl GitHubService {
             open_prs: HashMap::new(),
             loop_state: LoopState::default(),
         }));
+        // A linked worktree's GitHub data lives under its parent.
+        let initial = selected.borrow().map(|id| host.poll_owner(id));
         let (tx, rx) = mpsc::unbounded_channel();
         let svc = Service {
             client: GitHubClient::new(cfg.api_url.clone(), cfg.request_timeout),
@@ -301,7 +308,7 @@ impl GitHubService {
             gate: RateGate::default(),
             health,
             repos: HashMap::new(),
-            selected: *selected.borrow(),
+            selected: initial,
             pending: VecDeque::new(),
             jobs: JoinSet::new(),
             running: HashMap::new(),
@@ -861,17 +868,19 @@ impl Service {
     }
 
     fn on_select(&mut self, sel: Option<RepoId>) {
-        self.selected = sel;
-        let Some(id) = sel else {
+        // A linked worktree's GitHub data (and the UI's interest) lives under
+        // its parent, so the selection is the poll owner.
+        self.selected = sel.map(|id| self.host.poll_owner(id));
+        let Some(owner) = self.selected else {
             return;
         };
         let now = self.clock.now();
-        let fetched = self.read().statuses.get(&id).and_then(|s| s.fetched_at);
+        let fetched = self.read().statuses.get(&owner).and_then(|s| s.fetched_at);
         let stale = fetched.is_none_or(|f| now - f > std_to_time(tuning::SELECT_STALE));
         if stale {
-            self.repos.entry(id).or_default().force = true;
+            self.repos.entry(owner).or_default().force = true;
         } else {
-            self.queue_interest(id);
+            self.queue_interest(owner);
         }
     }
 
@@ -884,7 +893,9 @@ impl Service {
             return;
         };
         let now = self.clock.now();
-        let e = self.repos.entry(ev.repo_id).or_default();
+        // A push from a linked worktree refreshes its parent's data.
+        let owner = self.host.poll_owner(ev.repo_id);
+        let e = self.repos.entry(owner).or_default();
         match ev.kind {
             JobKind::Push => {
                 e.force = true;
