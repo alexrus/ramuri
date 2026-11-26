@@ -76,7 +76,7 @@ Commit the regenerated files; `git status` must stay clean after running it on a
 
 ## Feature status
 
-Features of specs not built yet are hidden behind flags in `src/lib/features.ts` (`remote`, `github`, `terminals`, `allBranchesModal`, all `false`). Each later spec flips its own flag, so push / pull, merge, delete, GitHub PR status, terminals and the All branches modal are not visible yet.
+Features of specs not built yet are hidden behind flags in `src/lib/features.ts` (`remote`, `github`, `terminals`, `allBranchesModal`, `docker`). Each spec flips its own flag when it is wired in; `docker` is on, so Docker containers per repo (Compose groups and standalone containers in the sidebar, with logs, inspect and actions) are visible. They need the `docker` CLI on `PATH`.
 
 ## Docs
 
