@@ -18,6 +18,10 @@
 //! a frozen repo.
 //! Every `Active -> Inactive` transition calls
 //! [`TerminalProvider::close_idle_terminals`] for the repo (spec 6).
+//! A linked worktree (an entry with a parent) is never published and never
+//! scheduled: its last activity and running terminals count toward its
+//! parent, its manual times do not. Its idle terminals close with the
+//! parent's.
 //! The timer is re-armed when its deadline changes and on every wake (the
 //! monotonic clock does not advance while the machine sleeps).
 
@@ -55,7 +59,7 @@ enum Msg {
     Snapshot(RepoSnapshot),
     State(RepoId, RepoState),
     Window(u32),
-    Repos(Vec<RepoId>),
+    Repos(Vec<(RepoId, Option<RepoId>)>),
     Terminal(RepoId),
     Container(RepoId, ContainerChange),
     Sync(oneshot::Sender<()>),
@@ -120,7 +124,9 @@ impl EventSink for ActivityTee {
                 Some(Msg::State(*repo_id, state.clone()))
             }
             CoreEvent::SettingsChanged(s) => Some(Msg::Window(s.activity_window_days)),
-            CoreEvent::ReposChanged(list) => Some(Msg::Repos(list.iter().map(|r| r.id).collect())),
+            CoreEvent::ReposChanged(list) => {
+                Some(Msg::Repos(list.iter().map(|r| (r.id, r.parent)).collect()))
+            }
             // Added repos get their entry from the `RepoStateChanged` that
             // `add_repos` sends first.
             _ => None,
@@ -145,7 +151,7 @@ impl ActivityService {
         inner_sink: Arc<dyn EventSink>,
         terminals: Arc<dyn TerminalProvider>,
         containers: Arc<dyn ContainerProvider>,
-        initial: Vec<(RepoId, RepoState, Option<RepoSnapshot>)>,
+        initial: Vec<(RepoId, Option<RepoId>, RepoState, Option<RepoSnapshot>)>,
         window_days: u32,
         wake: broadcast::Receiver<()>,
     ) -> (ActivityHandle, ActivityTee) {
@@ -155,7 +161,11 @@ impl ActivityService {
 
         let now = clock.now();
         let mut entries = BTreeMap::new();
-        for (id, state, snapshot) in initial {
+        let mut parent_of = BTreeMap::new();
+        for (id, parent, state, snapshot) in initial {
+            if let Some(parent) = parent {
+                parent_of.insert(id, parent);
+            }
             let mut entry = RepoEntry::new(&state, terminals.running(id), containers.running(id));
             if let Some(s) = &snapshot {
                 entry.frozen = is_error(s);
@@ -164,10 +174,19 @@ impl ActivityService {
                     entry.has_data = true;
                 }
             }
-            entry.last = compute_activity(&entry.inputs, now, window_days);
-            entry.due = next_change(&entry.inputs, now, window_days);
-            lock(&published).insert(id, entry.last.clone());
             entries.insert(id, entry);
+        }
+        let parents: Vec<RepoId> = entries
+            .keys()
+            .copied()
+            .filter(|id| !parent_of.contains_key(id))
+            .collect();
+        for id in parents {
+            let inputs = effective_inputs(&entries, &parent_of, id).expect("listed");
+            let entry = entries.get_mut(&id).expect("listed");
+            entry.last = compute_activity(&inputs, now, window_days);
+            entry.due = next_change(&inputs, now, window_days);
+            lock(&published).insert(id, entry.last.clone());
         }
 
         // Weak: the provider outlives nothing it should keep alive.
@@ -191,6 +210,7 @@ impl ActivityService {
             terminals,
             containers,
             entries,
+            parent_of,
             window_days,
             published: published.clone(),
             events: events.clone(),
@@ -246,6 +266,8 @@ struct Service {
     terminals: Arc<dyn TerminalProvider>,
     containers: Arc<dyn ContainerProvider>,
     entries: BTreeMap<RepoId, RepoEntry>,
+    /// Linked worktree -> its main repo.
+    parent_of: BTreeMap<RepoId, RepoId>,
     window_days: u32,
     published: Arc<Mutex<BTreeMap<RepoId, RepoActivity>>>,
     events: broadcast::Sender<RepoActivityEntry>,
@@ -331,9 +353,19 @@ impl Service {
                     self.recompute_all();
                 }
             }
-            Msg::Repos(ids) => {
-                self.entries.retain(|id, _| ids.contains(id));
-                lock(&self.published).retain(|id, _| ids.contains(id));
+            Msg::Repos(list) => {
+                self.entries
+                    .retain(|id, _| list.iter().any(|(i, _)| i == id));
+                self.parent_of = list
+                    .iter()
+                    .filter_map(|(id, parent)| parent.map(|p| (*id, p)))
+                    .collect();
+                // A child (or a removed repo) has no published activity.
+                lock(&self.published).retain(|id, _| {
+                    self.entries.contains_key(id) && !self.parent_of.contains_key(id)
+                });
+                // Children came or went: their parents' inputs changed.
+                self.recompute_all();
             }
             Msg::Terminal(id) => {
                 let running = self.terminals.running(id);
@@ -382,14 +414,23 @@ impl Service {
     /// [`Self::recompute`]; `thaw` also recomputes a frozen repo (it stays
     /// frozen for every other input).
     fn recompute_with(&mut self, id: RepoId, announce: bool, thaw: bool) {
+        // A child's change recomputes its parent; the child's own manual
+        // times and first value never count.
+        if let Some(parent) = self.parent_of.get(&id) {
+            let parent = *parent;
+            return self.recompute_with(parent, false, false);
+        }
         let now = self.clock.now();
         let window_days = self.window_days;
+        let Some(inputs) = effective_inputs(&self.entries, &self.parent_of, id) else {
+            return;
+        };
         let Some(entry) = self.entries.get_mut(&id) else {
             return;
         };
         if !entry.frozen || thaw {
-            entry.due = next_change(&entry.inputs, now, window_days);
-            let next = compute_activity(&entry.inputs, now, window_days);
+            entry.due = next_change(&inputs, now, window_days);
+            let next = compute_activity(&inputs, now, window_days);
             if next == entry.last && !announce {
                 return;
             }
@@ -403,6 +444,9 @@ impl Service {
             entry.last = next;
             if closes {
                 self.terminals.close_idle_terminals(id);
+                for (child, _) in self.parent_of.iter().filter(|(_, p)| **p == id) {
+                    self.terminals.close_idle_terminals(*child);
+                }
             }
         } else if !announce {
             return;
@@ -415,7 +459,12 @@ impl Service {
     }
 
     fn recompute_all(&mut self) {
-        let ids: Vec<RepoId> = self.entries.keys().copied().collect();
+        let ids: Vec<RepoId> = self
+            .entries
+            .keys()
+            .copied()
+            .filter(|id| !self.parent_of.contains_key(id))
+            .collect();
         for id in ids {
             self.recompute(id, false);
         }
@@ -432,11 +481,29 @@ impl Service {
     /// task ran late): the timer then fires at once.
     fn next_deadline(&self) -> Option<OffsetDateTime> {
         self.entries
-            .values()
-            .filter(|e| !e.frozen)
-            .filter_map(|e| e.due)
+            .iter()
+            .filter(|(id, e)| !e.frozen && !self.parent_of.contains_key(id))
+            .filter_map(|(_, e)| e.due)
             .min()
     }
+}
+
+/// A repo's inputs as the rule sees them: its own, with the last activity
+/// and running terminals of its linked worktrees folded in. `None` for an
+/// unknown id.
+fn effective_inputs(
+    entries: &BTreeMap<RepoId, RepoEntry>,
+    parent_of: &BTreeMap<RepoId, RepoId>,
+    id: RepoId,
+) -> Option<ActivityInputs> {
+    let mut inputs = entries.get(&id)?.inputs.clone();
+    for child in parent_of.iter().filter(|(_, p)| **p == id).map(|(c, _)| c) {
+        if let Some(c) = entries.get(child) {
+            inputs.last_activity = inputs.last_activity.max(c.inputs.last_activity);
+            inputs.terminal_running |= c.inputs.terminal_running;
+        }
+    }
+    Some(inputs)
 }
 
 /// The first moment after `now` a time-based reason expires, even while a

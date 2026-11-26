@@ -94,7 +94,7 @@ fn service_with(
         sink.clone(),
         terminals,
         containers,
-        vec![(ID, RepoState::default(), Some(snapshot(1, last)))],
+        vec![(ID, None, RepoState::default(), Some(snapshot(1, last)))],
         2,
         wake_rx,
     );
@@ -426,6 +426,7 @@ async fn wake_rearms_timer() {
         // Expires at t0 + 1 h.
         vec![(
             ID,
+            None,
             RepoState::default(),
             Some(snapshot(1, t0() - Duration::hours(47))),
         )],
@@ -449,6 +450,141 @@ async fn wake_rearms_timer() {
         .expect("timer fires on time")
         .unwrap();
     assert_eq!(e.activity, RepoActivity::Inactive);
+}
+
+// ---- Linked worktrees ----
+
+const CHILD: RepoId = RepoId(2);
+
+/// `ID` (last activity `parent_last`, no snapshot data for the child unless
+/// `child_last`) with `CHILD` hanging under it.
+fn service_with_child(
+    parent_last: OffsetDateTime,
+    child_state: RepoState,
+    child_last: Option<OffsetDateTime>,
+    terminals: Arc<dyn TerminalProvider>,
+) -> Service {
+    let clock = FakeClock::new(t0());
+    let sink = Arc::new(RecordingSink::new());
+    let (wake, wake_rx) = broadcast::channel(4);
+    let child_snapshot = child_last.map(|l| RepoSnapshot {
+        repo_id: CHILD,
+        ..snapshot(1, l)
+    });
+    let (handle, tee) = ActivityService::spawn(
+        clock.clone(),
+        sink.clone(),
+        terminals,
+        Arc::new(NoContainers),
+        vec![
+            (
+                ID,
+                None,
+                RepoState::default(),
+                Some(snapshot(1, parent_last)),
+            ),
+            (CHILD, Some(ID), child_state, child_snapshot),
+        ],
+        2,
+        wake_rx,
+    );
+    let events = handle.subscribe();
+    Service {
+        clock,
+        sink,
+        handle,
+        tee,
+        wake,
+        events,
+    }
+}
+
+#[tokio::test]
+async fn child_activity_keeps_parent_active() {
+    let old = t0() - Duration::days(10);
+    let recent = t0() - Duration::hours(47);
+    let mut s = service_with_child(
+        old,
+        RepoState::default(),
+        Some(recent),
+        Arc::new(NoTerminals),
+    );
+    assert_eq!(
+        s.handle.get(ID),
+        Some(recent_until(t0() + Duration::hours(1)))
+    );
+
+    // The timer follows the child's expiry.
+    s.clock.advance(Duration::minutes(61));
+    let e = s.next().await;
+    assert_eq!(e.repo_id, ID);
+    assert_eq!(e.activity, RepoActivity::Inactive);
+}
+
+#[tokio::test]
+async fn child_terminal_keeps_parent_active() {
+    let terminals = Arc::new(FakeTerminals::new());
+    let old = t0() - Duration::days(10);
+    let mut s = service_with_child(old, RepoState::default(), None, terminals.clone());
+    assert_eq!(s.handle.get(ID), Some(RepoActivity::Inactive));
+
+    terminals.set_running(CHILD, true);
+    terminals.fire(CHILD);
+    assert_eq!(
+        s.next().await.activity,
+        RepoActivity::Active {
+            reasons: vec![ActivityReason::Terminal],
+            until: None,
+        }
+    );
+}
+
+#[tokio::test]
+async fn child_manual_activation_ignored() {
+    let old = t0() - Duration::days(10);
+    let state = RepoState {
+        manual_activated_at: Some(t0()),
+        ..RepoState::default()
+    };
+    let s = service_with_child(old, state, None, Arc::new(NoTerminals));
+    assert_eq!(s.handle.get(ID), Some(RepoActivity::Inactive));
+}
+
+#[tokio::test]
+async fn child_publishes_nothing() {
+    let mut s = service_with_child(
+        t0() - Duration::days(10),
+        RepoState::default(),
+        Some(t0()),
+        Arc::new(NoTerminals),
+    );
+    assert_eq!(s.handle.get(CHILD), None);
+    assert!(s.handle.get_all().iter().all(|e| e.repo_id != CHILD));
+    // A later child input still publishes only the parent.
+    s.tee.emit(CoreEvent::RepoSnapshot(RepoSnapshot {
+        repo_id: CHILD,
+        ..snapshot(2, t0())
+    }));
+    s.handle.settled().await;
+    assert!(s.activity_events().iter().all(|e| e.repo_id != CHILD));
+    assert_eq!(s.handle.get(CHILD), None);
+}
+
+#[tokio::test]
+async fn parent_expiry_closes_child_idle_terminals() {
+    let terminals = Arc::new(FakeTerminals::new());
+    let mut s = service_with_child(
+        t0() - Duration::hours(47),
+        RepoState::default(),
+        None,
+        terminals.clone(),
+    );
+    s.handle.settled().await;
+    assert!(terminals.closed().is_empty());
+
+    s.clock.advance(Duration::minutes(61));
+    assert_eq!(s.next().await.activity, RepoActivity::Inactive);
+    assert_eq!(terminals.closed(), vec![ID, CHILD]);
 }
 
 // ---- Core level ----

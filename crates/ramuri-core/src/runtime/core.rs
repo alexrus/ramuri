@@ -316,7 +316,7 @@ impl Core {
             containers.clone(),
             states
                 .iter()
-                .map(|(info, state)| (info.id, lock(state).clone(), None))
+                .map(|(info, state)| (info.id, info.parent, lock(state).clone(), None))
                 .collect(),
             settings.activity_window_days,
             wake.subscribe(),
