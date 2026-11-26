@@ -232,7 +232,7 @@ impl Out {
 
     /// Runs `docker <argv>` until it exits, forwarding stdout and stderr.
     async fn run(&self, cli: &DockerCli, argv: &[OsString]) {
-        let Ok(mut child) = cli.spawn_piped(argv) else {
+        let Ok(mut child) = cli.spawn_piped(argv).await else {
             return;
         };
         let stdout = child.stdout.take().expect("piped stdout");

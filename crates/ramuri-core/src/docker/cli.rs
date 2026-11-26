@@ -1,7 +1,7 @@
 //! Thin wrapper around the `docker` executable.
 
 use std::ffi::{OsStr, OsString};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -9,6 +9,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdout, Command};
+use tokio::sync::OnceCell;
 
 use super::events::{is_relevant, parse_event, DockerEvent};
 use super::inspect::{parse_inspect, RawContainer};
@@ -47,6 +48,19 @@ struct RawStats {
 pub struct DockerCli {
     exe: PathBuf,
     path: OsString,
+    /// Shared by clones, so the compose check runs once.
+    compose: Arc<Compose>,
+}
+
+/// How compose commands run: `docker compose …` (the plugin) or, when the
+/// plugin is missing, the standalone `docker-compose …`.
+#[derive(Debug)]
+struct Compose {
+    /// `docker-compose` on `PATH`, if any.
+    standalone: Option<PathBuf>,
+    /// Set on first compose use: the standalone executable when
+    /// `docker compose version` fails, `None` for the plugin.
+    resolved: OnceCell<Option<PathBuf>>,
 }
 
 fn spawn_err(e: std::io::Error) -> DockerError {
@@ -66,6 +80,10 @@ impl DockerCli {
         Some(DockerCli {
             exe: env.find_executable("docker")?,
             path: env.path.clone(),
+            compose: Arc::new(Compose {
+                standalone: env.find_executable("docker-compose"),
+                resolved: OnceCell::new(),
+            }),
         })
     }
 
@@ -74,12 +92,52 @@ impl DockerCli {
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
     {
-        let mut cmd = Command::new(&self.exe);
+        self.command_of(&self.exe, args)
+    }
+
+    fn command_of<I, S>(&self, exe: &Path, args: I) -> Command
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        let mut cmd = Command::new(exe);
         cmd.args(args)
             .env("PATH", &self.path)
             .stdin(Stdio::null())
             .kill_on_drop(true);
         cmd
+    }
+
+    /// `docker <args>`, except that `compose …` runs as `docker-compose …`
+    /// when the compose plugin is missing and the standalone binary exists.
+    async fn docker_command(&self, args: &[OsString]) -> Command {
+        if args.first().is_some_and(|a| a == "compose") {
+            if let Some(standalone) = self.standalone_compose().await {
+                return self.command_of(standalone, &args[1..]);
+            }
+        }
+        self.command(args)
+    }
+
+    /// The standalone `docker-compose` to use instead of the plugin; checked
+    /// once, with `docker compose version`. Without a standalone binary the
+    /// plugin is used as is (a failure then shows as the command's error).
+    async fn standalone_compose(&self) -> Option<&Path> {
+        let standalone = self.compose.standalone.as_deref()?;
+        self.compose
+            .resolved
+            .get_or_init(|| async {
+                let plugin_works = self
+                    .command(["compose", "version"])
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                    .await
+                    .is_ok_and(|s| s.success());
+                (!plugin_works).then(|| standalone.to_path_buf())
+            })
+            .await
+            .as_deref()
     }
 
     /// Lists every compose container (running or not).
@@ -172,7 +230,7 @@ impl DockerCli {
         args: &[OsString],
         sink: Option<Arc<dyn OutputSink>>,
     ) -> Result<(), DockerError> {
-        let mut child = self.spawn_piped(args)?;
+        let mut child = self.spawn_piped(args).await?;
         let stdout = child.stdout.take().expect("piped stdout");
         let stderr = child.stderr.take().expect("piped stderr");
         let offset = AtomicU64::new(0);
@@ -202,9 +260,11 @@ impl DockerCli {
         Ok(parse_inspect(&out.stdout)?.into_iter().find(|c| c.id == id))
     }
 
-    /// Starts `docker <args>` with stdout and stderr piped (killed on drop).
-    pub fn spawn_piped(&self, args: &[OsString]) -> Result<Child, DockerError> {
-        self.command(args)
+    /// Starts `docker <args>` with stdout and stderr piped (killed on drop);
+    /// `compose …` may run as `docker-compose …` (see `docker_command`).
+    pub async fn spawn_piped(&self, args: &[OsString]) -> Result<Child, DockerError> {
+        self.docker_command(args)
+            .await
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()

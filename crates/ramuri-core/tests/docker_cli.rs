@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use ramuri_core::docker::{DockerCli, DockerError};
 use ramuri_core::terminals::OutputSink;
 use ramuri_core::ProcEnv;
-use support::fake_cli::{fake_cli, recorded_args};
+use support::fake_cli::{fake_cli, fake_cli_streaming, recorded_args};
 
 const FIXTURE: &str = include_str!("fixtures/docker/inspect.json");
 
@@ -164,4 +164,123 @@ async fn replay_and_follow_events() {
     assert_eq!(&args[..3], ["events", "--since", "200"]);
     assert!(!args.contains(&"--until".to_string()));
     let _ = child.kill().await;
+}
+
+/// Fake `docker` whose compose plugin works or not, plus a fake standalone
+/// `docker-compose`. Each appends its argv to `<name>.txt`.
+fn fake_compose_pair(dir: &Path, plugin_works: bool) {
+    let calls = |name: &str| dir.join(format!("{name}.txt")).display().to_string();
+    let plugin = if plugin_works {
+        "echo plugin"
+    } else {
+        "echo 'docker: unknown command: docker compose' >&2; exit 1"
+    };
+    fake_cli_streaming(
+        dir,
+        "docker",
+        &format!(
+            "echo \"$*\" >> '{}'\ncase \"$1\" in compose) {plugin};; esac",
+            calls("docker")
+        ),
+    );
+    fake_cli_streaming(
+        dir,
+        "docker-compose",
+        &format!(
+            "echo \"$*\" >> '{}'\necho standalone",
+            calls("docker-compose")
+        ),
+    );
+}
+
+fn lines_of(dir: &Path, name: &str) -> Vec<String> {
+    std::fs::read_to_string(dir.join(format!("{name}.txt")))
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+fn os_args(v: &[&str]) -> Vec<std::ffi::OsString> {
+    v.iter().map(Into::into).collect()
+}
+
+fn sink_text(sink: &Collect) -> String {
+    String::from_utf8(sink.0.lock().unwrap().clone()).unwrap()
+}
+
+#[tokio::test]
+async fn compose_uses_plugin_when_it_works() {
+    let dir = tempfile::tempdir().unwrap();
+    fake_compose_pair(dir.path(), true);
+    let c = cli(dir.path());
+    let sink = Arc::new(Collect::default());
+    c.run(
+        &os_args(&["compose", "-p", "shop", "stop"]),
+        Some(sink.clone() as Arc<dyn OutputSink>),
+    )
+    .await
+    .unwrap();
+    c.run(&os_args(&["compose", "-p", "shop", "start"]), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        lines_of(dir.path(), "docker"),
+        [
+            "compose version",
+            "compose -p shop stop",
+            "compose -p shop start"
+        ]
+    );
+    assert!(lines_of(dir.path(), "docker-compose").is_empty());
+    assert_eq!(sink_text(&sink), "plugin\n");
+}
+
+#[tokio::test]
+async fn compose_falls_back_to_docker_compose() {
+    let dir = tempfile::tempdir().unwrap();
+    fake_compose_pair(dir.path(), false);
+    let c = cli(dir.path());
+    let sink = Arc::new(Collect::default());
+    c.run(
+        &os_args(&["compose", "-p", "shop", "stop"]),
+        Some(sink.clone() as Arc<dyn OutputSink>),
+    )
+    .await
+    .unwrap();
+    // A clone shares the detection: no second probe.
+    let mut child = c
+        .clone()
+        .spawn_piped(&os_args(&[
+            "compose", "--ansi", "always", "-p", "shop", "logs", "-f",
+        ]))
+        .await
+        .unwrap();
+    child.wait().await.unwrap();
+    // Plain docker commands are untouched.
+    c.run(&os_args(&["ps"]), None).await.unwrap();
+    assert_eq!(lines_of(dir.path(), "docker"), ["compose version", "ps"]);
+    assert_eq!(
+        lines_of(dir.path(), "docker-compose"),
+        ["-p shop stop", "--ansi always -p shop logs -f"]
+    );
+    assert_eq!(sink_text(&sink), "standalone\n");
+}
+
+#[tokio::test]
+async fn compose_without_plugin_or_standalone_fails_as_command() {
+    let dir = tempfile::tempdir().unwrap();
+    fake_compose_pair(dir.path(), false);
+    std::fs::remove_file(dir.path().join("docker-compose")).unwrap();
+    let err = cli(dir.path())
+        .run(&os_args(&["compose", "-p", "shop", "stop"]), None)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err,
+        DockerError::Command {
+            code: Some(1),
+            stderr: "docker: unknown command: docker compose".into()
+        }
+    );
 }
