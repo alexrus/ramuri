@@ -108,3 +108,20 @@ describe("worktree guard", () => {
     expect(items.find((i) => i.id === "newBranch")?.disabled).toBeUndefined();
   });
 });
+
+describe("menuCtxFor isBase", () => {
+  const gh = { remote: true, github: true };
+  const up = { refName: "refs/remotes/origin/main", ahead: 0, behind: 0 };
+
+  it("create_pr_hidden_when_base_is_active", () => {
+    const d = { ...data, head: { kind: "branch", name: "main" }, localBranches: [lb("main", true, up), lb("feat")] };
+    const c = menuCtxFor(1 as any, "main", d);
+    expect(c.isBase).toBe(true);
+    expect(branchMenuItems(c, gh).map((i) => i.id)).not.toContain("createPr");
+  });
+
+  it("is_base_when_base_is_not_local", () => {
+    const d = { ...data, localBranches: [lb("feat", true)] };
+    expect(menuCtxFor(1 as any, "main", d).isBase).toBe(true);
+  });
+});

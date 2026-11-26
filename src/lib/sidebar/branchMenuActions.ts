@@ -20,7 +20,8 @@ export function menuCtxFor(repoId: RepoId, name: string, data: RepoData): MenuCt
   return {
     name,
     isActive: name === activeName,
-    isBase: name === rows.base?.name,
+    // From `data.base`, not `rows.base`: that row is null when the base is active or not local.
+    isBase: name === data.base?.name,
     ahead: upstream?.ahead ?? 0,
     behind: upstream?.behind ?? 0,
     operationBusy: data.operation.kind !== "none",
