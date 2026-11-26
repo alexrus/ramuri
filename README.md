@@ -89,3 +89,11 @@ Plans, specs, mocks and the implementation handoff live in `docs/superpowers/` (
 - trebuie sa avem stage/unstage group
 - cand inchizi un terminal ceva text nu se vede bine in dark mode
 - sa nu existe butoane in sidebar pt pull si push, doar new branch new terminal deactivate
+- repo details sus sa aiba buton de github
+- la all branches sa avem si local only
+- app sa aiba 750/1750 by default
+- nu avem scroll in stanga
+- ctrl+a selects text
+- manual de utilizare
+- pagina de website pe git
+- readme frumos
