@@ -23,7 +23,7 @@
   import { checkoutName } from "./checkoutName";
   import RemoteRowMenu, { type RemoteMenuItem } from "./RemoteRowMenu.svelte";
   import RowActions from "./RowActions.svelte";
-  import type { Row } from "./rows";
+  import type { Row, Section } from "./rows";
   import { createAllBranchesData } from "./allBranches.svelte";
   import BranchTable, { type Item, type Sort, type SortKey } from "./BranchTable.svelte";
   import { buildRows, view } from "./rows";
@@ -32,7 +32,7 @@
 
   // Filter, scope and sort live in component state: they reset on each open.
   let filter = $state("");
-  let scope = $state<"all" | "local" | "remote">("all");
+  let scope = $state<"all" | Section>("all");
   let sort = $state<Sort>({ key: "lastCommit", dir: "desc" });
   let range = $state<[number, number]>([0, 0]);
   let input: HTMLInputElement | undefined = $state();
@@ -151,9 +151,10 @@
     }
   }
 
-  const SCOPES: ["all" | "local" | "remote", string][] = [
+  const SCOPES: ["all" | Section, string][] = [
     ["all", "All"],
-    ["local", "Local"],
+    ["synced", "Synced"],
+    ["local", "Local only"],
     ["remote", "Remote only"],
   ];
 </script>
@@ -179,8 +180,10 @@
         <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>
       </button>
     </div>
-    {#if shown.empty}
+    {#if shown.empty && filter}
       <p class="none">No branches match <code>{filter}</code></p>
+    {:else if shown.empty}
+      <p class="none">No branches in this view</p>
     {:else if rows.length === 0}
       <p class="none">No branches</p>
     {:else}

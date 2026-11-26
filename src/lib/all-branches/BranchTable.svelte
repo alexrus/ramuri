@@ -3,7 +3,7 @@
   import VirtualList from "../diff/VirtualList.svelte";
   import { openGithubUrl } from "../ipc";
   import { ago } from "../remote/errorText";
-  import type { Row, ViewGroup } from "./rows";
+  import type { Row, Section, ViewGroup } from "./rows";
 
   export type SortKey = "name" | "lastCommit" | "author";
   export type Sort = { key: SortKey; dir: "asc" | "desc" };
@@ -35,7 +35,7 @@
   } = $props();
 
   const now = Date.now();
-  const GROUP_TITLE = { local: "Local", remote: "Remote only" } as const;
+  const GROUP_TITLE: Record<Section, string> = { synced: "Synced", local: "Local only", remote: "Remote only" };
   const SORT_LABEL: [SortKey, string][] = [
     ["name", "Name"],
     ["lastCommit", "Last commit"],

@@ -3,7 +3,7 @@ import type { BranchGitHub } from "../generated/BranchGitHub";
 import type { GitHubRepoStatus } from "../generated/GitHubRepoStatus";
 import type { RemotePr } from "../generated/RemotePr";
 import type { RepoData } from "../generated/RepoData";
-import { buildRows, view, type ViewOpts } from "./rows";
+import { buildRows, view, type Section, type ViewOpts } from "./rows";
 
 const local = (name: string, tipTime: string, extra: object = {}) => ({
   name,
@@ -53,7 +53,7 @@ const opts = (o: Partial<ViewOpts> = {}): ViewOpts => ({
   authors: {},
   ...o,
 });
-const names = (v: ReturnType<typeof view>, g: "local" | "remote") =>
+const names = (v: ReturnType<typeof view>, g: Section) =>
   v.groups.find((x) => x.group === g)?.rows.map((r) => r.row.fullName);
 
 const okGh = (branches: Record<string, BranchGitHub>): GitHubRepoStatus =>
@@ -105,7 +105,30 @@ describe("buildRows", () => {
 });
 
 describe("view", () => {
-  const rows = () => buildRows(data(), null, {});
+  // Upstreams stripped so all locals share one section; `real` keeps them.
+  const rows = () => buildRows(data(), null, {}).map((r) => ({ ...r, upstream: null }));
+  const real = () => buildRows(data(), null, {});
+
+  it("sections_split_local_by_upstream", () => {
+    const v = view(real(), opts());
+    expect(v.groups.map((g) => g.group)).toEqual(["synced", "local", "remote"]);
+    expect(names(v, "synced")).toEqual(["main"]);
+    expect(names(v, "local")).toEqual(["feat", "dev"]);
+    expect(v.groups[0].rows[0].row.group).toBe("local");
+  });
+
+  it("scope_synced_and_local_only", () => {
+    expect(view(real(), opts({ scope: "synced" })).groups.map((g) => g.group)).toEqual(["synced"]);
+    expect(names(view(real(), opts({ scope: "local" })), "local")).toEqual(["feat", "dev"]);
+    const miss = view(real(), opts({ scope: "local", filter: "main" }));
+    expect(miss.groups).toEqual([]);
+    expect(miss.empty).toBe(true);
+  });
+
+  it("filter_applies_per_section", () => {
+    const v = view(real(), opts({ filter: "ma" }));
+    expect(v.groups.map((g) => g.group)).toEqual(["synced", "remote"]);
+  });
 
   it("default_sort_newest_first_per_group", () => {
     const v = view(rows(), opts());

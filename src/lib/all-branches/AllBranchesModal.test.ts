@@ -71,7 +71,7 @@ describe("AllBranchesModal", () => {
     const input = screen.getByPlaceholderText("Filter branches");
     await waitFor(() => expect(document.activeElement).toBe(input));
     expect(screen.getByRole("button", { name: "All" }).getAttribute("aria-pressed")).toBe("true");
-    expect(screen.getByRole("button", { name: "Local" }).getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByRole("button", { name: "Local only" }).getAttribute("aria-pressed")).toBe("false");
     expect(screen.getByText("Last commit ▾")).toBeTruthy();
     expect(screen.getByText("2 branches")).toBeTruthy();
     expect(screen.getByText("checked out")).toBeTruthy();
@@ -151,6 +151,33 @@ describe("AllBranchesModal", () => {
     await waitFor(() => expect(rowsIn(container).length).toBeGreaterThan(10));
     expect(rowsIn(container).length).toBeLessThan(200);
     expect(screen.getByText("5000 branches")).toBeTruthy();
+  });
+
+  it("synced_and_local_only_scopes", async () => {
+    setSnap([local("a", 0, { upstream: { refName: "refs/remotes/origin/a", ahead: 0, behind: 0 } }), local("b", 1)]);
+    const { container } = render(AllBranchesModal, { repoId: 1 });
+    const keys = () => [...rowsIn(container)].map((e) => e.getAttribute("data-row-key"));
+    expect(screen.getByText("Synced · 1")).toBeTruthy();
+    expect(screen.getByText("Local only · 1")).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Synced" }));
+    expect(keys()).toEqual(["l:a"]);
+    await fireEvent.click(screen.getByRole("button", { name: "Local only" }));
+    expect(keys()).toEqual(["l:b"]);
+  });
+
+  it("empty_section_without_filter_says_so", async () => {
+    setSnap([local("b", 1)]);
+    render(AllBranchesModal, { repoId: 1 });
+    await fireEvent.click(screen.getByRole("button", { name: "Synced" }));
+    expect(screen.getByText("No branches in this view")).toBeTruthy();
+    expect(screen.queryByText(/No branches match/)).toBeNull();
+  });
+
+  it("synced_row_keeps_local_actions", async () => {
+    setSnap([local("a", 0, { upstream: { refName: "refs/remotes/origin/a", ahead: 0, behind: 0 } })]);
+    render(AllBranchesModal, { repoId: 1 });
+    expect(screen.getByRole("button", { name: "Switch" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Checkout" })).toBeNull();
   });
 
   it("scope_and_sort_toggle", async () => {
