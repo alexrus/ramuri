@@ -15,7 +15,9 @@
         "label": "main",
         "title": "Ramuri",
         "width": 1200,
-        "height": 780
+        "height": 780,
+        "minWidth": 975,
+        "minHeight": 625
       }
     ],
     "security": {
