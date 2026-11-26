@@ -37,8 +37,8 @@ describe("headerButtons", () => {
     expect(headerButtons(c({ state: "stopped" }))).toEqual(["start"]);
     expect(headerButtons(c({ state: "error", exitCode: 1 }))).toEqual(["start"]);
   });
-  it("paused_shows_unpause", () => {
-    expect(headerButtons(c({ state: "paused" }))).toEqual(["unpause"]);
+  it("paused_shows_restart_and_unpause", () => {
+    expect(headerButtons(c({ state: "paused" }))).toEqual(["restart", "unpause"]);
   });
   it("running_states_show_restart_and_stop", () => {
     for (const state of ["running", "unhealthy", "starting"] as const) {

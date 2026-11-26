@@ -166,6 +166,14 @@ describe("ContainerPanel", () => {
     expect(ipc.containerAction).toHaveBeenCalledWith(1, key, "start", undefined);
   });
 
+  it("paused_shows_restart_and_unpause", async () => {
+    await show(info({ state: "paused" }));
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    expect(button("Restart")).toBeTruthy();
+    await fireEvent.click(button("Unpause"));
+    expect(ipc.containerAction).toHaveBeenCalledWith(1, key, "unpause", undefined);
+  });
+
   it("buttons_disabled_while_action_runs", async () => {
     await show();
     await fireEvent.click(button("Stop"));

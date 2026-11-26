@@ -11,9 +11,9 @@ export function isRunning(c: ContainerInfo): boolean {
   return c.state === "running" || c.state === "unhealthy" || c.state === "starting";
 }
 
-/** Header buttons: Start when not running, Unpause when paused, else Restart + Stop. */
+/** Header buttons: Start when not running, else Restart + Stop; Unpause replaces Stop when paused. */
 export function headerButtons(c: ContainerInfo): HeaderButton[] {
-  if (c.state === "paused") return ["unpause"];
+  if (c.state === "paused") return ["restart", "unpause"];
   return isRunning(c) ? ["restart", "stop"] : ["start"];
 }
 
