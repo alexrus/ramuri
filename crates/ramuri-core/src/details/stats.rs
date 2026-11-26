@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::github::links::repo_url;
 use crate::github::parse_github_remote;
 use crate::runtime::QueryCtx;
 
@@ -19,7 +20,8 @@ pub struct RemoteInfo {
     /// Only when a `pushurl` is set and differs from `fetch_url`.
     pub push_url: Option<String>,
     pub host: Option<String>,
-    pub is_github: bool,
+    /// The repo's github.com page, when the fetch URL is a GitHub remote.
+    pub github_url: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -156,7 +158,10 @@ fn read_remotes(ctx: &QueryCtx) -> io::Result<Vec<RemoteInfo>> {
             let push_url = push.filter(|p| Some(p) != fetch_url.as_ref());
             RemoteInfo {
                 host: fetch_url.as_deref().and_then(host_of),
-                is_github: fetch_url.as_deref().and_then(parse_github_remote).is_some(),
+                github_url: fetch_url
+                    .as_deref()
+                    .and_then(parse_github_remote)
+                    .map(|slug| repo_url(&slug)),
                 name,
                 fetch_url,
                 push_url,

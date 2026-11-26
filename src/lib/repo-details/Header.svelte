@@ -14,14 +14,15 @@
 
 <script lang="ts">
   import type { RepoId } from "../generated/RepoId";
-  import { revealRepo } from "../ipc";
+  import { openGithubUrl, revealRepo } from "../ipc";
   import { remoteOps } from "../remote/remoteOps.svelte";
   import { jobs } from "../stores/jobs.svelte";
   import { repoStates } from "../stores/repoStates.svelte";
   import { selection } from "../stores/selection.svelte";
   import { snapshots } from "../stores/snapshots.svelte";
   import { tildePath } from "../terminals/header";
-  import { fetchedLabel } from "./logic";
+  import { fetchedLabel, githubRemoteUrl } from "./logic";
+  import { repoDetails } from "./store.svelte";
 
   let { repoId }: { repoId: RepoId } = $props();
 
@@ -32,6 +33,7 @@
     return s?.kind === "error" && s.errorKind === "unreadable";
   });
   const fetching = $derived(!!jobs.running(repoId, "fetch"));
+  const ghUrl = $derived(githubRemoteUrl(repoDetails.state.stats?.remotes));
 
   let home = $state<string | null>(null);
   $effect(() => {
@@ -67,6 +69,10 @@
     {#if fetching}<span class="spin"></span>{/if}Fetch
   </button>
   <button class="btn" title="Reveal in Finder" onclick={() => void revealRepo(repoId).catch((e) => console.error("revealRepo failed", e))}>Reveal in Finder</button>
+  {#if ghUrl}
+    {@const url = ghUrl}
+    <button class="btn" title={url} onclick={() => void openGithubUrl(url).catch((e) => console.error("openGithubUrl failed", e))}>View on GitHub</button>
+  {/if}
 </div>
 
 <style>

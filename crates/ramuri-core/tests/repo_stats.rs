@@ -206,6 +206,7 @@ fn remotes_listed_with_push_url_only_when_different() {
     assert!(none.remotes.is_empty());
     repo.git(&["remote", "add", "origin", "git@github.com:o/r.git"]);
     repo.git(&["remote", "add", "upstream", "https://gitlab.com/o/r.git"]);
+    repo.git(&["remote", "add", "web", "https://github.com/o/w.git"]);
     repo.git(&[
         "config",
         "remote.upstream.pushurl",
@@ -213,12 +214,14 @@ fn remotes_listed_with_push_url_only_when_different() {
     ]);
     let s = with_ctx(&repo, |ctx| read_stats(ctx, None, None)).unwrap();
     let origin = s.remotes.iter().find(|r| r.name == "origin").unwrap();
-    assert!(origin.is_github);
+    assert_eq!(origin.github_url.as_deref(), Some("https://github.com/o/r"));
     assert_eq!(origin.host.as_deref(), Some("github.com"));
     assert_eq!(origin.fetch_url.as_deref(), Some("git@github.com:o/r.git"));
     assert_eq!(origin.push_url, None);
     let up = s.remotes.iter().find(|r| r.name == "upstream").unwrap();
-    assert!(!up.is_github);
+    assert_eq!(up.github_url, None);
+    let web = s.remotes.iter().find(|r| r.name == "web").unwrap();
+    assert_eq!(web.github_url.as_deref(), Some("https://github.com/o/w"));
     assert_eq!(up.push_url.as_deref(), Some("git@gitlab.com:me/r.git"));
 }
 

@@ -1,6 +1,6 @@
 //! Pure GitHub link helpers (spec 5: Create PR, Opening links).
 
-use super::model::{CreatePrBlocked, GitHubRepoStatus, RepoGitHubState};
+use super::model::{CreatePrBlocked, GitHubRepoStatus, RepoGitHubState, RepoSlug};
 use crate::snapshot::RepoData;
 
 const GITHUB: &str = "https://github.com/";
@@ -68,6 +68,15 @@ pub fn create_pr_url(
         encode(name, false),
         encode(base, true),
     ))
+}
+
+/// The repo's home page on github.com.
+pub fn repo_url(slug: &RepoSlug) -> String {
+    format!(
+        "{GITHUB}{}/{}",
+        encode(&slug.owner, false),
+        encode(&slug.name, false)
+    )
 }
 
 /// True only for `https://github.com/` URLs: exact scheme and host (so no
