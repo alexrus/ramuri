@@ -13,6 +13,7 @@ pub mod query;
 pub mod runner;
 pub mod tuning;
 pub mod watch;
+pub(crate) mod worktrees;
 
 pub use self::core::{Core, CoreOptions, RepoStateError, StartError, TrashFn, WallClock};
 pub use activity::{ActivityHandle, ActivityService, ActivityTee, RepoActivityEntry};

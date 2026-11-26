@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::{Duration, SystemTime};
 
 use tokio::runtime::Handle;
@@ -71,8 +71,9 @@ use crate::runtime::limiter::ScanLimiter;
 use crate::runtime::query::Versioned;
 use crate::runtime::runner::{RunError, WriteLocks};
 use crate::runtime::tuning::Tuning;
+use crate::runtime::worktrees::{plan_reconcile, LinkedList, WorktreeTee};
 use crate::settings::{load_settings, update_settings, ExternalEditor, Settings, SettingsError};
-use crate::snapshot::scan_repo;
+use crate::snapshot::{scan_repo, LinkedWorktree};
 use crate::terminals::{
     OutputSink, RunningProcess, TerminalBuffer, TerminalCommand, TerminalError, Terminals,
     TerminalsConfig,
@@ -215,6 +216,8 @@ pub(crate) struct Inner {
 pub struct Core {
     inner: Arc<Inner>,
     wake_task: Mutex<Option<JoinHandle<()>>>,
+    /// Reconciles child entries from the parents' linked worktree lists.
+    reconcile_task: Mutex<Option<JoinHandle<()>>>,
     autofetch: AutoFetchHandle,
 }
 
@@ -332,6 +335,13 @@ impl Core {
             }
             None => (tee.clone(), None),
         };
+        // Snapshots then go WorktreeTee -> (GitHubTee ->) ActivityTee: the
+        // reconcile task sees every parent's fresh linked worktree list.
+        let (linked_tx, linked_rx) = mpsc::unbounded_channel();
+        let actor_sink: Arc<dyn EventSink> = Arc::new(WorktreeTee {
+            inner: actor_sink,
+            tx: linked_tx,
+        });
         let registered: Vec<RepoInfo> = states.iter().map(|(info, _)| info.clone()).collect();
         let ctx = ActorCtx {
             env,
@@ -376,6 +386,7 @@ impl Core {
         inner.set_container_repos(&registered);
 
         let wake_task = rt.spawn(wake_loop(inner.clone(), options.wall_clock));
+        let reconcile_task = rt.spawn(reconcile_loop(Arc::downgrade(&inner), linked_rx));
         let autofetch = {
             let _context = rt.enter();
             AutoFetch::spawn(
@@ -403,6 +414,7 @@ impl Core {
         let core = Core {
             inner,
             wake_task: Mutex::new(Some(wake_task)),
+            reconcile_task: Mutex::new(Some(reconcile_task)),
             autofetch,
         };
         core.fill_unset_editor();
@@ -501,31 +513,28 @@ impl Core {
         result
     }
 
-    /// Closes the repo's terminals, stops its actor (flushing its activity),
-    /// then drops it from the registry, which deletes `repos/<id>/`, then
-    /// emits `ReposChanged`.
+    /// Removes every child entry of the repo first, then the repo itself:
+    /// each one's terminals are closed, its actor stopped (flushing its
+    /// activity), then it is dropped from the registry, which deletes
+    /// `repos/<id>/`. Emits `ReposChanged`. A child that fails to go stops
+    /// the removal with its error; children already removed stay removed
+    /// (they come back with the parent's next scan).
     pub fn remove_repo(&self, id: RepoId) -> Result<(), RegistryError> {
         let mut registry = lock(&self.inner.registry);
         if registry.get(id).is_none() {
             return Err(RegistryError::UnknownId(id));
         }
-        // Non-blocking: the sessions end in the background.
-        self.inner.terminals.close_terminals(id);
-        let entry = self.stop_actor(id);
-        self.details_cache().forget(id);
-        if let Err(err) = registry.remove_repo(id) {
-            // Still registered: bring its actor back.
-            if let Some(e) = entry {
-                let version = e.handle.current().version;
-                self.inner.spawn_actor(e.info, e.state, version);
-            }
-            return Err(err);
-        }
+        let children = registry.children_of(id);
+        let result = children
+            .iter()
+            .map(|c| c.id)
+            .chain([id])
+            .try_for_each(|r| self.inner.remove_entry(&mut registry, r));
         let list = registry.list_repos();
         drop(registry);
         self.inner.set_container_repos(&list);
         self.inner.emit(CoreEvent::ReposChanged(list));
-        Ok(())
+        result
     }
 
     /// Re-points repo `id` at `path` (same repository; runs git) and
@@ -535,7 +544,7 @@ impl Core {
         let mut registry = lock(&self.inner.registry);
         let info = registry.locate_repo(id, path)?;
         self.details_cache().forget(id);
-        let (state, version) = match self.stop_actor(id) {
+        let (state, version) = match self.inner.stop_actor(id) {
             Some(e) => (e.state, e.handle.current().version),
             None => (
                 Arc::new(Mutex::new(load_repo_state(&self.inner.data_dir, id))),
@@ -613,15 +622,20 @@ impl Core {
         )
     }
 
-    /// Closes the repo's terminals, stops its running containers
-    /// (`docker compose -p <project> stop`, in the background), then marks
-    /// it deactivated (clearing a manual activation). The caller confirms
-    /// running processes and containers first.
+    /// Closes the repo's terminals and those of its child entries, stops
+    /// its running containers (`docker compose -p <project> stop`, in the
+    /// background), then marks it deactivated (clearing a manual
+    /// activation). The caller confirms running processes and containers
+    /// first.
     pub fn deactivate_repo(&self, id: RepoId) -> Result<RepoState, RepoStateError> {
         if !lock(&self.inner.repos).contains_key(&id) {
             return Err(RepoStateError::UnknownId(id));
         }
+        let children = lock(&self.inner.registry).children_of(id);
         self.inner.terminals.close_terminals(id);
+        for child in children {
+            self.inner.terminals.close_terminals(child.id);
+        }
         self.inner.containers.stop_running(id);
         let now = rfc3339(self.inner.clock.now());
         self.update_repo_state(
@@ -650,6 +664,18 @@ impl Core {
     pub fn rescan_repo(&self, id: RepoId) -> Result<(), RunError> {
         self.handle(id).ok_or(RunError::RepoRemoved)?.reconcile();
         Ok(())
+    }
+
+    /// What auto-fetch reads (test hook).
+    #[doc(hidden)]
+    pub fn auto_fetch_inputs(&self) -> Vec<AutoFetchInput> {
+        self.inner.auto_fetch_inputs()
+    }
+
+    /// What the GitHub service reads (test hook).
+    #[doc(hidden)]
+    pub fn github_targets(&self) -> Vec<PollTarget> {
+        self.inner.github_targets()
     }
 
     /// The details caches, locked.
@@ -1110,6 +1136,10 @@ impl Core {
         if let Some(task) = task {
             task.abort();
         }
+        let task = lock(&self.reconcile_task).take();
+        if let Some(task) = task {
+            task.abort();
+        }
         self.autofetch.stop();
         if let Some(gh) = self.github() {
             gh.stop();
@@ -1130,23 +1160,15 @@ impl Core {
         }
         while stopping.join_next().await.is_some() {}
     }
-
-    /// Takes the repo's actor out of the map and waits until it stopped.
-    fn stop_actor(&self, id: RepoId) -> Option<Entry> {
-        let entry = lock(&self.inner.repos).remove(&id);
-        // It may not have asked for its first slot yet.
-        self.inner.ctx.limiter.cancel_reservation(id);
-        if let Some(e) = &entry {
-            self.inner.rt.block_on(e.handle.shutdown());
-        }
-        entry
-    }
 }
 
 impl Drop for Core {
     fn drop(&mut self) {
         // Actors stop on their own once their handles (in `inner`) drop.
         if let Some(task) = lock(&self.wake_task).take() {
+            task.abort();
+        }
+        if let Some(task) = lock(&self.reconcile_task).take() {
             task.abort();
         }
         // Its loop task holds the service: stop it (containers keep running).
@@ -1171,12 +1193,111 @@ impl Inner {
         self.ctx.sink.emit(e);
     }
 
-    /// Hands the registered repos to the Docker service. Call it with no
-    /// core lock held: it may emit and fire the activity callbacks.
+    /// Hands the registered main repos to the Docker service: child
+    /// entries get no containers, so a container in a nested linked
+    /// worktree maps to its parent. Call it with no core lock held: it may
+    /// emit and fire the activity callbacks.
     fn set_container_repos(&self, repos: &[RepoInfo]) {
         if let Some(c) = &self.container_service {
-            c.set_repos(repos.iter().map(|r| (r.id, r.root.clone())).collect());
+            c.set_repos(
+                repos
+                    .iter()
+                    .filter(|r| r.parent.is_none())
+                    .map(|r| (r.id, r.root.clone()))
+                    .collect(),
+            );
         }
+    }
+
+    /// Takes the repo's actor out of the map and waits until it stopped.
+    fn stop_actor(&self, id: RepoId) -> Option<Entry> {
+        let entry = lock(&self.repos).remove(&id);
+        // It may not have asked for its first slot yet.
+        self.ctx.limiter.cancel_reservation(id);
+        if let Some(e) = &entry {
+            self.rt.block_on(e.handle.shutdown());
+        }
+        entry
+    }
+
+    /// Closes the entry's terminals, stops its actor, then drops it from
+    /// `registry` (deleting `repos/<id>/`). On a registry failure the actor
+    /// is brought back. The caller holds the registry lock; actors never
+    /// take it, so waiting on one under it cannot deadlock.
+    fn remove_entry(&self, registry: &mut Registry, id: RepoId) -> Result<(), RegistryError> {
+        // Non-blocking: the sessions end in the background.
+        self.terminals.close_terminals(id);
+        let entry = self.stop_actor(id);
+        lock(&self.details).forget(id);
+        if let Err(err) = registry.remove_repo(id) {
+            // Still registered: bring its actor back.
+            if let Some(e) = entry {
+                let version = e.handle.current().version;
+                self.spawn_actor(e.info, e.state, version);
+            }
+            return Err(err);
+        }
+        Ok(())
+    }
+
+    /// Makes the registry's children of `parent` match `listed` (its last
+    /// fresh scan): new linked worktrees become child entries (an entry
+    /// already registered at that root is adopted, keeping its id), entries
+    /// of worktrees gone are removed. Emits `ReposChanged` when anything
+    /// changed. Ignored for an unknown or child `parent`.
+    ///
+    /// Blocks (stops actors): run it on the blocking pool. It never waits on
+    /// the parent's actor, only on the actors of removed children.
+    pub(crate) fn reconcile_children(&self, parent: RepoId, listed: &[LinkedWorktree]) {
+        if self.closed.load(Ordering::SeqCst) {
+            return;
+        }
+        let mut registry = lock(&self.registry);
+        let parent_root = match registry.get(parent) {
+            Some(p) if p.parent.is_none() => p.root.clone(),
+            _ => return,
+        };
+        let plan = plan_reconcile(listed, &registry.children_of(parent));
+        let mut changed = false;
+        for id in plan.remove {
+            match self.remove_entry(&mut registry, id) {
+                Ok(()) => changed = true,
+                Err(e) => eprintln!("Ramuri: could not remove worktree entry {id}: {e}"),
+            }
+        }
+        // `add_child` does not guard against the parent's own root.
+        for root in plan.add.iter().filter(|r| **r != parent_root) {
+            match registry.add_child(root, parent) {
+                Ok(info) => {
+                    changed = true;
+                    self.start_child(info);
+                }
+                // E.g. the folder went away meanwhile: the next scan retries.
+                Err(e) => eprintln!("Ramuri: could not add worktree {}: {e}", root.display()),
+            }
+        }
+        if !changed {
+            return;
+        }
+        let list = registry.list_repos();
+        drop(registry);
+        self.set_container_repos(&list);
+        self.emit(CoreEvent::ReposChanged(list));
+    }
+
+    /// Starts the actor of a new child entry, its state loaded as is (no
+    /// manual activation). An adopted entry that already runs only gets its
+    /// new `parent`.
+    fn start_child(&self, info: RepoInfo) {
+        {
+            let mut repos = lock(&self.repos);
+            if let Some(e) = repos.get_mut(&info.id) {
+                e.info.parent = info.parent;
+                return;
+            }
+        }
+        let state = load_repo_state(&self.data_dir, info.id);
+        self.spawn_actor(info, Arc::new(Mutex::new(state)), 0);
     }
 
     /// Body of [`Core::update_repo_state`].
@@ -1239,7 +1360,12 @@ impl Inner {
 
     /// What auto-fetch needs about every running repo.
     pub(crate) fn auto_fetch_inputs(&self) -> Vec<AutoFetchInput> {
-        let entries: Vec<Entry> = lock(&self.repos).values().cloned().collect();
+        // Child entries share the parent's refs: only the parent fetches.
+        let entries: Vec<Entry> = lock(&self.repos)
+            .values()
+            .filter(|e| e.info.parent.is_none())
+            .cloned()
+            .collect();
         entries
             .into_iter()
             .map(|e| {
@@ -1259,17 +1385,24 @@ impl Inner {
         lock(&self.settings).auto_fetch_interval_min
     }
 
-    /// What the GitHub service needs about every running repo.
+    /// What the GitHub service needs about every running main repo. Child
+    /// entries do not poll (the UI reads their branches from the parent's
+    /// data); a selected child selects its parent.
     pub(crate) fn github_targets(&self) -> Vec<PollTarget> {
         let selected = *self.selected.borrow();
         let entries: Vec<Entry> = lock(&self.repos).values().cloned().collect();
+        let selected_parent = entries
+            .iter()
+            .find(|e| Some(e.info.id) == selected)
+            .and_then(|e| e.info.parent);
         entries
             .into_iter()
+            .filter(|e| e.info.parent.is_none())
             .map(|e| PollTarget {
                 id: e.info.id,
                 data: e.handle.current().data,
                 active: autofetch::is_active(self.activity.get(e.info.id).as_ref()),
-                selected: selected == Some(e.info.id),
+                selected: selected == Some(e.info.id) || selected_parent == Some(e.info.id),
             })
             .collect()
     }
@@ -1378,6 +1511,29 @@ async fn wake_loop(inner: Arc<Inner>, clock: WallClock) {
             // A failed check is retried next tick.
             let _ = tokio::task::spawn_blocking(move || inner.recheck_roots()).await;
         }
+    }
+}
+
+/// Feeds the parents' linked worktree lists to
+/// [`Inner::reconcile_children`] on the blocking pool, one batch at a time
+/// (only the newest list per parent of a batch counts). Weak: the task never
+/// keeps the core alive.
+async fn reconcile_loop(inner: Weak<Inner>, mut rx: mpsc::UnboundedReceiver<LinkedList>) {
+    while let Some((id, list)) = rx.recv().await {
+        let mut latest = BTreeMap::from([(id, list)]);
+        while let Ok((id, list)) = rx.try_recv() {
+            latest.insert(id, list);
+        }
+        let Some(inner) = inner.upgrade() else {
+            return;
+        };
+        // A panic is logged by the runtime; the next list retries.
+        let _ = tokio::task::spawn_blocking(move || {
+            for (parent, listed) in latest {
+                inner.reconcile_children(parent, &listed);
+            }
+        })
+        .await;
     }
 }
 

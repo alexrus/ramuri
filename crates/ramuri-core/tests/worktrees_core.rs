@@ -1,0 +1,366 @@
+//! Linked worktrees become auto-managed child entries: the parent's scan lists
+//! them and `Core` adds, adopts and removes the children.
+
+mod support;
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use ramuri_core::docker::DockerConfig;
+use ramuri_core::runtime::{CoreEvent, RepoSnapshot, SnapshotStatus};
+use ramuri_core::{repo_dir, Core, CoreOptions, ProcEnv, RepoId, RepoInfo, Tuning};
+use support::fake_cli::fake_cli_streaming;
+use support::sink::RecordingSink;
+use support::terminals::FakeTerminals;
+use support::{query_env, TestRepo};
+use tempfile::TempDir;
+use tokio::runtime::Runtime;
+
+const WAIT: Duration = Duration::from_secs(15);
+
+fn runtime() -> Runtime {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(4)
+        .enable_all()
+        .build()
+        .unwrap()
+}
+
+fn options() -> CoreOptions {
+    CoreOptions {
+        tuning: Tuning {
+            debounce_quiet: Duration::from_millis(20),
+            debounce_max: Duration::from_millis(80),
+            ..Tuning::default()
+        },
+        ..CoreOptions::default()
+    }
+}
+
+fn start_opts(data_dir: &Path, sink: &Arc<RecordingSink>, opts: CoreOptions) -> Core {
+    Core::start_with(data_dir.to_path_buf(), sink.clone(), None, opts).expect("core starts")
+}
+
+fn start(data_dir: &Path, sink: &Arc<RecordingSink>) -> Core {
+    start_opts(data_dir, sink, options())
+}
+
+/// A main checkout with one commit, plus a temp dir for sibling worktrees.
+struct Fx {
+    main: TestRepo,
+    /// Holds sibling worktree folders; deleted with the fixture.
+    siblings: TempDir,
+}
+
+impl Fx {
+    fn new() -> Fx {
+        let main = TestRepo::new();
+        main.write("a.txt", "a\n");
+        main.commit("initial");
+        let siblings = tempfile::tempdir().unwrap();
+        Fx { main, siblings }
+    }
+
+    /// Canonical path of sibling worktree `name` (not created).
+    fn sibling(&self, name: &str) -> PathBuf {
+        self.siblings.path().canonicalize().unwrap().join(name)
+    }
+
+    /// `git worktree add <path> -b <branch>`.
+    fn add_worktree(&self, path: &Path, branch: &str) {
+        self.main.git(&[
+            "worktree",
+            "add",
+            "-q",
+            path.to_str().unwrap(),
+            "-b",
+            branch,
+        ]);
+    }
+}
+
+fn add_one(core: &Core, root: &Path) -> RepoId {
+    let result = core.add_repos(&[root.to_path_buf()]);
+    assert_eq!(result.added.len(), 1, "{result:?}");
+    result.added[0].id
+}
+
+fn wait_until(what: &str, f: impl Fn() -> bool) {
+    let deadline = Instant::now() + WAIT;
+    while !f() {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Waits for the child of `parent` at `root` and returns it.
+fn wait_child(core: &Core, parent: RepoId, root: &Path) -> RepoInfo {
+    wait_until("child entry", || child_at(core, root).is_some());
+    let child = child_at(core, root).unwrap();
+    assert_eq!(child.parent, Some(parent));
+    child
+}
+
+fn child_at(core: &Core, root: &Path) -> Option<RepoInfo> {
+    core.list_repos()
+        .into_iter()
+        .find(|r| r.root == root && r.parent.is_some())
+}
+
+fn is_fresh(e: &CoreEvent, id: RepoId) -> bool {
+    matches!(e, CoreEvent::RepoSnapshot(RepoSnapshot { repo_id, status: SnapshotStatus::Fresh, scanning: false, .. }) if *repo_id == id)
+}
+
+#[test]
+fn existing_worktree_becomes_child() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let fx = Fx::new();
+    let wt = fx.sibling("wt");
+    fx.add_worktree(&wt, "feat");
+    let data = tempfile::tempdir().unwrap();
+    let sink = Arc::new(RecordingSink::new());
+    let core = start(data.path(), &sink);
+
+    let main = add_one(&core, fx.main.path());
+    let child = wait_child(&core, main, &wt);
+    assert_eq!(core.list_repos().len(), 2);
+    assert_eq!(child.name, "wt");
+    sink.wait_for(
+        |e| matches!(e, CoreEvent::ReposChanged(l) if l.iter().any(|r| r.id == child.id)),
+        WAIT,
+    );
+    // The child has its own actor.
+    sink.wait_for(|e| is_fresh(e, child.id), WAIT);
+    rt.block_on(core.shutdown());
+}
+
+#[test]
+fn worktree_added_later_appears() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let fx = Fx::new();
+    let data = tempfile::tempdir().unwrap();
+    let sink = Arc::new(RecordingSink::new());
+    let core = start(data.path(), &sink);
+    let main = add_one(&core, fx.main.path());
+    sink.wait_for(|e| is_fresh(e, main), WAIT);
+    assert_eq!(core.list_repos().len(), 1);
+
+    let wt = fx.sibling("later");
+    fx.add_worktree(&wt, "later");
+    wait_child(&core, main, &wt);
+    rt.block_on(core.shutdown());
+}
+
+#[test]
+fn worktree_removed_drops_child() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let fx = Fx::new();
+    let wt = fx.sibling("gone");
+    fx.add_worktree(&wt, "gone");
+    let data = tempfile::tempdir().unwrap();
+    let sink = Arc::new(RecordingSink::new());
+    let core = start(data.path(), &sink);
+    let main = add_one(&core, fx.main.path());
+    let child = wait_child(&core, main, &wt);
+    sink.wait_for(|e| is_fresh(e, child.id), WAIT);
+    let dir = repo_dir(data.path(), child.id);
+    wait_until("child cache dir", || dir.exists());
+
+    fx.main.git(&["worktree", "remove", wt.to_str().unwrap()]);
+    wait_until("child removed", || core.list_repos().len() == 1);
+    assert_eq!(core.list_repos()[0].id, main);
+    assert!(core.handle(child.id).is_none());
+    assert!(!dir.exists(), "repos/<id>/ of the child is deleted");
+    rt.block_on(core.shutdown());
+}
+
+#[test]
+fn hand_added_worktree_is_adopted() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let fx = Fx::new();
+    let wt = fx.sibling("hand");
+    fx.add_worktree(&wt, "hand");
+    let data = tempfile::tempdir().unwrap();
+    let sink = Arc::new(RecordingSink::new());
+    let core = start(data.path(), &sink);
+
+    let wt_id = add_one(&core, &wt);
+    let main = add_one(&core, fx.main.path());
+    let child = wait_child(&core, main, &wt);
+    assert_eq!(child.id, wt_id, "the hand-added entry keeps its id");
+    assert_eq!(core.list_repos().len(), 2);
+    // Its running actor now counts as a child: not an auto-fetch input.
+    let ids: Vec<RepoId> = core.auto_fetch_inputs().iter().map(|i| i.id).collect();
+    assert_eq!(ids, [main]);
+    rt.block_on(core.shutdown());
+}
+
+#[test]
+fn removing_parent_removes_children() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let fx = Fx::new();
+    let wt = fx.sibling("kid");
+    fx.add_worktree(&wt, "kid");
+    let data = tempfile::tempdir().unwrap();
+    let sink = Arc::new(RecordingSink::new());
+    let core = start(data.path(), &sink);
+    let main = add_one(&core, fx.main.path());
+    let child = wait_child(&core, main, &wt);
+
+    core.remove_repo(main).unwrap();
+    assert!(core.list_repos().is_empty());
+    assert!(core.handle(child.id).is_none());
+    assert!(!repo_dir(data.path(), child.id).exists());
+    assert!(!repo_dir(data.path(), main).exists());
+    // The worktree itself is untouched.
+    assert!(wt.exists());
+    rt.block_on(core.shutdown());
+}
+
+#[test]
+fn child_not_in_autofetch_or_github_targets() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let fx = Fx::new();
+    let wt = fx.sibling("quiet");
+    fx.add_worktree(&wt, "quiet");
+    let data = tempfile::tempdir().unwrap();
+    let sink = Arc::new(RecordingSink::new());
+    let core = start(data.path(), &sink);
+    let main = add_one(&core, fx.main.path());
+    let child = wait_child(&core, main, &wt);
+    wait_until("child actor", || core.handle(child.id).is_some());
+
+    let ids: Vec<RepoId> = core.auto_fetch_inputs().iter().map(|i| i.id).collect();
+    assert_eq!(ids, [main]);
+    let targets = core.github_targets();
+    assert_eq!(targets.iter().map(|t| t.id).collect::<Vec<_>>(), [main]);
+    assert!(!targets[0].selected);
+
+    // Selecting the child selects its parent for GitHub polling.
+    core.set_selected_repo(Some(child.id));
+    let targets = core.github_targets();
+    assert_eq!(targets.len(), 1);
+    assert!(targets[0].selected);
+    rt.block_on(core.shutdown());
+}
+
+#[test]
+fn child_gets_no_manual_activation() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let fx = Fx::new();
+    let wt = fx.sibling("idle");
+    fx.add_worktree(&wt, "idle");
+    let data = tempfile::tempdir().unwrap();
+    let sink = Arc::new(RecordingSink::new());
+    let core = start(data.path(), &sink);
+    let main = add_one(&core, fx.main.path());
+    let child = wait_child(&core, main, &wt);
+    wait_until("child actor", || core.get_repo_state(child.id).is_some());
+
+    assert!(core
+        .get_repo_state(main)
+        .unwrap()
+        .manual_activated_at
+        .is_some());
+    assert_eq!(
+        core.get_repo_state(child.id).unwrap().manual_activated_at,
+        None
+    );
+    rt.block_on(core.shutdown());
+}
+
+#[test]
+fn deactivate_closes_child_terminals() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let fx = Fx::new();
+    let wt = fx.sibling("term");
+    fx.add_worktree(&wt, "term");
+    let data = tempfile::tempdir().unwrap();
+    let sink = Arc::new(RecordingSink::new());
+    let terminals = Arc::new(FakeTerminals::new());
+    let opts = CoreOptions {
+        terminals: terminals.clone(),
+        ..options()
+    };
+    let core = start_opts(data.path(), &sink, opts);
+    let main = add_one(&core, fx.main.path());
+    let child = wait_child(&core, main, &wt);
+
+    core.deactivate_repo(main).unwrap();
+    let closed = terminals.closed();
+    assert!(closed.contains(&main), "{closed:?}");
+    assert!(closed.contains(&child.id), "{closed:?}");
+    rt.block_on(core.shutdown());
+}
+
+/// Fake `docker`: `ps` lists two containers, `inspect` prints the fixture,
+/// the `events` replay prints nothing, the live `events` blocks until killed.
+fn fake_docker(d: &Path, root: &Path) {
+    let fixture =
+        include_str!("fixtures/docker/inspect.json").replace("__ROOT__", root.to_str().unwrap());
+    std::fs::write(d.join("inspect.json"), fixture).unwrap();
+    std::fs::write(d.join("config.json"), r#"{"currentContext":"default"}"#).unwrap();
+    let script = format!(
+        r#"d='{d}'
+case "$1" in
+  ps) printf 'a1\nb2\n';;
+  inspect) cat "$d/inspect.json";;
+  events) case "$*" in *--until*) ;; *) exec sleep 60;; esac;;
+esac"#,
+        d = d.display()
+    );
+    fake_cli_streaming(d, "docker", &script);
+}
+
+#[test]
+fn containers_in_a_nested_worktree_map_to_the_parent() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let fx = Fx::new();
+    // The fixture's `jobs` project runs in `<root>/local_docker`: make that
+    // folder a nested linked worktree.
+    let nested = fx.main.path().join("local_docker");
+    fx.add_worktree(&nested, "jobs");
+    let d = tempfile::tempdir().unwrap();
+    fake_docker(d.path(), fx.main.path());
+    let base = query_env();
+    let env = ProcEnv {
+        path: format!("{}:{}", d.path().display(), base.path.to_string_lossy()).into(),
+        ..base
+    };
+    let data = tempfile::tempdir().unwrap();
+    let sink = Arc::new(RecordingSink::new());
+    let opts = CoreOptions {
+        env: Some(env),
+        docker: Some(DockerConfig {
+            relist_debounce: Duration::from_millis(50),
+            retry: Duration::from_millis(50),
+            context_poll: Duration::from_millis(50),
+            context_file: Some(d.path().join("config.json")),
+        }),
+        ..options()
+    };
+    let core = start_opts(data.path(), &sink, opts);
+    let main = add_one(&core, fx.main.path());
+    let child = wait_child(&core, main, &nested);
+    wait_until("both compose groups listed", || {
+        core.list_containers().groups.len() == 2
+    });
+
+    let groups = core.list_containers().groups;
+    for g in &groups {
+        assert_eq!(g.repo_id, main, "group {} maps to the parent", g.project);
+    }
+    assert!(core.running_containers(child.id).is_empty());
+    rt.block_on(core.shutdown());
+}
