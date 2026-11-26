@@ -34,7 +34,8 @@ pub(super) fn list_linked_worktrees(
 
 /// Parse porcelain `-z` output: NUL-terminated attribute records, entries separated by an
 /// empty record. The first entry is the main checkout and is skipped, as is any entry with
-/// neither a branch nor a detached HEAD (e.g. bare).
+/// neither a branch nor a detached HEAD (e.g. bare), and a detached entry at the null OID
+/// (`git worktree add` mid-checkout).
 pub(super) fn parse_worktree_list(out: &[u8]) -> Vec<LinkedWorktree> {
     let mut entries: Vec<Vec<&[u8]>> = vec![Vec::new()];
     for record in out.split(|b| *b == 0) {
@@ -83,6 +84,8 @@ fn parse_entry(records: &[&[u8]]) -> Option<LinkedWorktree> {
     }
     let head = match (branch, detached, sha) {
         (Some(name), _, _) => Head::Branch { name },
+        // `git worktree add` writes the null OID first: skip the half-written entry.
+        (None, true, Some(sha)) if sha.bytes().all(|b| b == b'0') => return None,
         (None, true, Some(sha)) => Head::Detached { sha },
         _ => return None,
     };
@@ -133,5 +136,21 @@ mod tests {
              worktree /nonexistent/bare\0\0"
         );
         assert!(parse_worktree_list(out.as_bytes()).is_empty());
+    }
+
+    /// `git worktree add` first writes the null OID to the new HEAD (and locks the entry
+    /// "initializing"); that half-written entry is not a worktree yet.
+    #[test]
+    fn half_written_entry_with_null_head_is_skipped() {
+        let null = "0".repeat(40);
+        let out = format!(
+            "worktree /nonexistent/main\0HEAD {SHA}\0branch refs/heads/main\0\0\
+             worktree /nonexistent/new\0HEAD {null}\0detached\0locked initializing\0\0\
+             worktree /nonexistent/d\0HEAD {SHA}\0detached\0\0"
+        );
+        let list = parse_worktree_list(out.as_bytes());
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].root, PathBuf::from("/nonexistent/d"));
+        assert_eq!(list[0].head, Head::Detached { sha: SHA.into() });
     }
 }
