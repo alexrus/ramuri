@@ -60,6 +60,8 @@ npm test                                  # Vitest UI tests
 npm run check                             # svelte-check / TypeScript
 ```
 
+Every pull request runs `.github/workflows/pr-check.yml` on Linux: `cargo fmt --check` plus the full UI checks (`npm run check`, `npm test`, `npm run build`). `ramuri-core` uses macOS-only libc APIs, so Rust clippy and tests do not run in CI; run them locally before opening a PR.
+
 ## Generated TypeScript types
 
 Rust types shared with the UI are exported with ts-rs into `src/lib/generated/`. After changing an exported Rust type (Settings, RepoState, events, command payloads):
