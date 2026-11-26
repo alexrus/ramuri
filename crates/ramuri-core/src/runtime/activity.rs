@@ -212,6 +212,7 @@ impl ActivityService {
             entries,
             parent_of,
             pending: BTreeSet::new(),
+            known: BTreeSet::new(),
             window_days,
             published: published.clone(),
             events: events.clone(),
@@ -272,6 +273,9 @@ struct Service {
     /// Entries created by an input before a `Msg::Repos` named them: not
     /// yet known as top-level or child, so not computed or published.
     pending: BTreeSet<RepoId>,
+    /// Ids the last `Msg::Repos` named (children included): their first
+    /// input is never pending.
+    known: BTreeSet<RepoId>,
     window_days: u32,
     published: Arc<Mutex<BTreeMap<RepoId, RepoActivity>>>,
     events: broadcast::Sender<RepoActivityEntry>,
@@ -364,6 +368,7 @@ impl Service {
                     .iter()
                     .filter_map(|(id, parent)| parent.map(|p| (*id, p)))
                     .collect();
+                self.known = list.iter().map(|(id, _)| *id).collect();
                 self.pending.retain(|id| self.entries.contains_key(id));
                 // A child (or a removed repo) has no published activity.
                 lock(&self.published).retain(|id, _| {
@@ -416,7 +421,9 @@ impl Service {
             id,
             RepoEntry::new(&RepoState::default(), terminal_running, container_running),
         );
-        self.pending.insert(id);
+        if !self.known.contains(&id) {
+            self.pending.insert(id);
+        }
         true
     }
 

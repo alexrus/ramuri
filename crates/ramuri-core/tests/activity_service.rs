@@ -651,6 +651,49 @@ async fn top_level_repo_announced_once_repos_event_arrives() {
     assert_eq!(s.activity_events().len(), 1);
 }
 
+#[tokio::test]
+async fn child_named_by_repos_first_counts_for_parent() {
+    let mut s = service(t0() - Duration::days(10), Arc::new(NoTerminals));
+    assert_eq!(s.handle.get(ID), Some(RepoActivity::Inactive));
+    s.tee.emit(CoreEvent::ReposChanged(vec![
+        repo_info(ID, None),
+        repo_info(CHILD, Some(ID)),
+    ]));
+    s.handle.settled().await;
+    s.tee.emit(CoreEvent::RepoSnapshot(RepoSnapshot {
+        repo_id: CHILD,
+        ..snapshot(1, t0())
+    }));
+    let e = s.next().await;
+    assert_eq!(e.repo_id, ID);
+    assert!(matches!(e.activity, RepoActivity::Active { .. }));
+    s.assert_quiet().await;
+    assert!(s.activity_events().iter().all(|e| e.repo_id != CHILD));
+    assert_eq!(s.handle.get(CHILD), None);
+}
+
+#[tokio::test]
+async fn top_level_named_by_repos_first_announced_on_first_input() {
+    let other = RepoId(3);
+    let mut s = service(t0() - Duration::days(10), Arc::new(NoTerminals));
+    s.tee.emit(CoreEvent::ReposChanged(vec![
+        repo_info(ID, None),
+        repo_info(other, None),
+    ]));
+    s.handle.settled().await;
+    assert!(s.activity_events().is_empty());
+    s.tee.emit(CoreEvent::RepoStateChanged {
+        repo_id: other,
+        state: RepoState {
+            manual_activated_at: Some(t0()),
+            ..RepoState::default()
+        },
+    });
+    let e = s.next().await;
+    assert_eq!(e.repo_id, other);
+    assert!(matches!(e.activity, RepoActivity::Active { .. }));
+}
+
 // ---- Core level ----
 
 fn runtime() -> tokio::runtime::Runtime {
