@@ -97,7 +97,81 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+const twoGroups = (threshold = 10) => ({
+  stagedPosition: "below",
+  fileGroupsCollapseThreshold: threshold,
+  generator: "none",
+  fileGroups: [
+    { name: "Docs", patterns: [] },
+    { name: "Source", patterns: [] },
+  ],
+});
+const groupBox = (side: "changes" | "staged", label: string) =>
+  within(list(side)).getByRole("checkbox", { name: label }) as HTMLInputElement;
+
 describe("ChangesTab", () => {
+  it("group_stage_changes_side", async () => {
+    h.settings = twoGroups();
+    setFiles([wf("a.md"), wf("b.md"), wf("main.rs", { group: 1 })]);
+    render(BranchView, { repoId: 1, name: "feat" });
+    await waitFor(() => expect(row("changes", "a.md")).toBeTruthy());
+    const box = groupBox("changes", "Stage group Docs");
+    await fireEvent.click(box);
+    expect(ipc.stage).toHaveBeenCalledTimes(1);
+    expect(ipc.stage).toHaveBeenCalledWith(1, ["a.md", "b.md"]);
+    expect(box.checked).toBe(false);
+  });
+
+  it("group_unstage_staged_side", async () => {
+    h.settings = twoGroups();
+    setFiles([
+      wf("a.md", { indexStatus: "M", worktreeStatus: "." }),
+      wf("new.md", { origPath: "old.md", indexStatus: "R", worktreeStatus: "." }),
+    ]);
+    render(BranchView, { repoId: 1, name: "feat" });
+    await waitFor(() => expect(row("staged", "a.md")).toBeTruthy());
+    const box = groupBox("staged", "Unstage group Docs");
+    expect(box.checked).toBe(true);
+    await fireEvent.click(box);
+    expect(ipc.unstage).toHaveBeenCalledTimes(1);
+    expect(ipc.unstage).toHaveBeenCalledWith(1, ["a.md", "new.md", "old.md"]);
+  });
+
+  it("group_stage_collapsed_group", async () => {
+    h.settings = twoGroups(1);
+    setFiles([wf("a.md"), wf("b.md")]);
+    render(BranchView, { repoId: 1, name: "feat" });
+    const header = await screen.findByRole("button", { name: /Docs · 2/ });
+    expect(header.getAttribute("aria-expanded")).toBe("false");
+    expect(row("changes", "a.md")).toBeNull();
+    await fireEvent.click(groupBox("changes", "Stage group Docs"));
+    expect(ipc.stage).toHaveBeenCalledWith(1, ["a.md", "b.md"]);
+  });
+
+  it("group_check_does_not_toggle_collapse", async () => {
+    h.settings = twoGroups();
+    setFiles([wf("a.md")]);
+    render(BranchView, { repoId: 1, name: "feat" });
+    await waitFor(() => expect(row("changes", "a.md")).toBeTruthy());
+    await fireEvent.click(groupBox("changes", "Stage group Docs"));
+    expect(screen.getByRole("button", { name: /Docs · 1/ }).getAttribute("aria-expanded")).toBe("true");
+    expect(row("changes", "a.md")).toBeTruthy();
+  });
+
+  it("group_stage_skips_conflicted", async () => {
+    h.settings = twoGroups();
+    setFiles([wf("a.md"), wf("c.md", { conflicted: true, worktreeStatus: "U", indexStatus: "U" })]);
+    render(BranchView, { repoId: 1, name: "feat" });
+    await waitFor(() => expect(row("changes", "a.md")).toBeTruthy());
+    await fireEvent.click(groupBox("changes", "Stage group Docs"));
+    expect(ipc.stage).toHaveBeenCalledWith(1, ["a.md"]);
+    cleanup();
+    setFiles([wf("c.md", { conflicted: true, worktreeStatus: "U", indexStatus: "U" })]);
+    render(BranchView, { repoId: 1, name: "feat" });
+    await waitFor(() => expect(row("changes", "c.md")).toBeTruthy());
+    expect(groupBox("changes", "Stage group Docs").disabled).toBe(true);
+  });
+
   it("file_groups_change_reloads_files", async () => {
     const s = (names: string[]) => ({
       stagedPosition: "below",

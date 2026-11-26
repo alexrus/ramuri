@@ -37,6 +37,7 @@ import {
   nextSelected,
   splitLists,
   stagePaths,
+  groupStagePaths,
   viewSettings,
   type FileGroupView,
   type Selected,
@@ -587,6 +588,15 @@ export function unstageAll(): Promise<void> {
   const paths = splitLists(files).staged.flatMap((f) => stagePaths(f, "staged"));
   if (paths.length === 0) return Promise.resolve();
   return write(() => unstage(repoId, paths));
+}
+
+/** Stages (Changes) or unstages (Staged) every file of one group in a single call. */
+export function stageGroup(groupFiles: WorktreeFile[], side: Side): Promise<void> {
+  if (!cur) return Promise.resolve();
+  const { repoId } = cur;
+  const paths = groupStagePaths(groupFiles, side);
+  if (paths.length === 0) return Promise.resolve();
+  return write(() => (side === "changes" ? stage(repoId, paths) : unstage(repoId, paths)));
 }
 
 export function discardFile(f: WorktreeFile, side: Side): Promise<void> {

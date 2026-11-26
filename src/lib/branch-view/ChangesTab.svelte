@@ -16,6 +16,7 @@
     selectFile,
     showFullDiff,
     stageAll,
+    stageGroup,
     toggleFile,
     toggleGroup,
     unstageAll,
@@ -87,6 +88,7 @@
             toggled={branchView.toggledGroups}
             selected={branchView.selectedFile}
             onToggleGroup={toggleGroup}
+            onCheckGroup={(fs) => void stageGroup(fs, side)}
             onSelect={(f) => selectFile(f.path, side)}
             onCheck={(f) => void toggleFile(f, side)}
             onMenu={(e, f) => (menu = { x: e.clientX, y: e.clientY, file: f, side })}
