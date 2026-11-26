@@ -2,6 +2,7 @@
 //! command per `Core` method and forwards core events to every window.
 
 pub mod commands;
+pub mod data_dir;
 pub mod menu;
 pub mod quit;
 pub mod sink;

@@ -13,8 +13,9 @@ fn main() {
         .on_menu_event(menu::on_menu_event)
         .on_window_event(windows::on_window_event)
         .setup(|app| {
-            // `~/Library/Application Support/BranchKite/` (spec), not the bundle-id dir.
-            let data_dir = app.path().data_dir()?.join("BranchKite");
+            // `~/Library/Application Support/Ramuri/` (spec), not the bundle-id dir;
+            // moved once from `BranchKite/` (the name before the rename).
+            let data_dir = ramuri_app::data_dir::resolve(&app.path().data_dir()?);
             ramuri_app::setup_core(app.handle(), data_dir);
             // Dock → Quit confirms like ⌘Q (no-op outside macOS).
             quit::install_should_terminate(app.handle().clone());
