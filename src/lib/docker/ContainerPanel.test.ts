@@ -54,7 +54,7 @@ vi.mock("../stores/selection.svelte", () => ({
   select: sel.select,
   selection: {
     get repos() {
-      return [{ id: 1, root: "/w/shop", name: "shop", identity: null }];
+      return [{ id: 1, root: "/w/shop", name: "shop", identity: null, parent: null }];
     },
   },
 }));

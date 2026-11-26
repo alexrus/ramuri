@@ -394,3 +394,101 @@ fn get_returns_entry_by_id() {
     reg.remove_repo(info.id).unwrap();
     assert_eq!(reg.get(info.id), None);
 }
+
+/// Main repo plus a linked worktree `wt` (new branch `x`) in a separate temp dir.
+fn repo_with_linked(holder: &Path) -> (TestRepo, PathBuf) {
+    let repo = TestRepo::new();
+    repo.commit("init");
+    let wt = holder.join("wt");
+    repo.git(&["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "x"]);
+    (repo, wt)
+}
+
+#[test]
+fn old_registry_without_parent_loads() {
+    let dir = data_dir();
+    let repo = TestRepo::new();
+    repo.commit("init");
+    let root = canon(repo.path());
+    fs::write(
+        dir.path().join("registry.json"),
+        format!(
+            r#"{{ "schema": 1, "data": {{ "nextId": 2, "repos": [
+                {{ "id": 1, "root": {:?}, "name": "r", "identity": null }} ] }} }}"#,
+            root.to_str().unwrap()
+        ),
+    )
+    .unwrap();
+    let reg = Registry::load(dir.path(), env());
+    assert_eq!(reg.list_repos().len(), 1);
+    assert_eq!(reg.list_repos()[0].parent, None);
+}
+
+#[test]
+fn add_child_creates_entry_with_parent() {
+    let holder = tempfile::tempdir().unwrap();
+    let (repo, wt) = repo_with_linked(holder.path());
+    let dir = data_dir();
+    let mut reg = Registry::load(dir.path(), env());
+    let main = reg.add_repos(&[repo.path().to_path_buf()]).added[0].id;
+    let child = reg.add_child(&wt, main).unwrap();
+    assert_eq!(child.parent, Some(main));
+    assert_eq!(child.root, canon(&wt));
+    let reloaded = Registry::load(dir.path(), env());
+    assert_eq!(reloaded.get(child.id), Some(&child));
+}
+
+#[test]
+fn add_child_adopts_existing_entry() {
+    let holder = tempfile::tempdir().unwrap();
+    let (repo, wt) = repo_with_linked(holder.path());
+    let dir = data_dir();
+    let mut reg = Registry::load(dir.path(), env());
+    let main = reg.add_repos(&[repo.path().to_path_buf()]).added[0].id;
+    let existing = reg.add_repos(std::slice::from_ref(&wt)).added[0].id;
+    let child = reg.add_child(&wt, main).unwrap();
+    assert_eq!(child.id, existing);
+    assert_eq!(child.parent, Some(main));
+    assert_eq!(reg.list_repos().len(), 2);
+}
+
+#[test]
+fn add_repos_on_child_root_is_already_added() {
+    let holder = tempfile::tempdir().unwrap();
+    let (repo, wt) = repo_with_linked(holder.path());
+    let dir = data_dir();
+    let mut reg = Registry::load(dir.path(), env());
+    let main = reg.add_repos(&[repo.path().to_path_buf()]).added[0].id;
+    reg.add_child(&wt, main).unwrap();
+    let res = reg.add_repos(std::slice::from_ref(&wt));
+    assert_eq!(res.skipped[0].reason, SkipReason::AlreadyAdded);
+}
+
+#[test]
+fn add_child_unknown_parent_errors() {
+    let holder = tempfile::tempdir().unwrap();
+    let (_repo, wt) = repo_with_linked(holder.path());
+    let dir = data_dir();
+    let mut reg = Registry::load(dir.path(), env());
+    let err = reg.add_child(&wt, ramuri_core::RepoId(99)).unwrap_err();
+    assert!(matches!(err, RegistryError::UnknownId(_)), "{err:?}");
+}
+
+#[test]
+fn children_of_lists_only_that_parent() {
+    let holder = tempfile::tempdir().unwrap();
+    let (repo, wt) = repo_with_linked(holder.path());
+    let other = TestRepo::new();
+    other.commit("init");
+    let wt2 = holder.path().join("wt2");
+    other.git(&["worktree", "add", "-q", wt2.to_str().unwrap(), "-b", "y"]);
+    let dir = data_dir();
+    let mut reg = Registry::load(dir.path(), env());
+    let a = reg.add_repos(&[repo.path().to_path_buf()]).added[0].id;
+    let b = reg.add_repos(&[other.path().to_path_buf()]).added[0].id;
+    let ca = reg.add_child(&wt, a).unwrap();
+    let cb = reg.add_child(&wt2, b).unwrap();
+    assert_eq!(reg.children_of(a), vec![ca.clone()]);
+    assert_eq!(reg.children_of(b), vec![cb]);
+    assert!(reg.children_of(ca.id).is_empty());
+}

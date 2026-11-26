@@ -5,7 +5,7 @@ import { cleanup, render, screen } from "@testing-library/svelte";
 const h = vi.hoisted(() => ({
   sel: { kind: "none" } as any,
   backdrop: null as any,
-  repos: [{ id: 1, root: "/r", name: "r", identity: null }] as any[],
+  repos: [{ id: 1, root: "/r", name: "r", identity: null, parent: null }] as any[],
 }));
 
 // A stub Svelte component that renders a marker element (keeps the real children out of the test).

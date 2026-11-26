@@ -71,7 +71,7 @@ vi.mock("../ipc", () => ({
 import Sidebar from "./Sidebar.svelte";
 import EmptyDetail from "../EmptyDetail.svelte";
 
-const repo = (id: number, name: string) => ({ id, root: `/r/${name}`, name, identity: null });
+const repo = (id: number, name: string) => ({ id, root: `/r/${name}`, name, identity: null, parent: null });
 const info = (id: number) => repo(id, `r${id}`);
 
 beforeEach(() => {

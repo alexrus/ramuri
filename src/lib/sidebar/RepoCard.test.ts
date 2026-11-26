@@ -81,7 +81,7 @@ const lb = (name: string, t = "2026-01-01T00:00:00Z", isHead = false, upstream: 
   upstream,
   mergedIntoBase: false,
 });
-const repo = { id: 7, root: "/r/core", name: "core", identity: null };
+const repo = { id: 7, root: "/r/core", name: "core", identity: null, parent: null };
 const cardClasses = (c: HTMLElement) => c.querySelector(".card")!.classList;
 
 beforeEach(() => {

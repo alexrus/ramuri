@@ -66,7 +66,7 @@ vi.mock("../ipc", () => ({
 
 import Sidebar from "./Sidebar.svelte";
 
-const repo = (id: number, name: string) => ({ id, root: `/r/${name}`, name, identity: null });
+const repo = (id: number, name: string) => ({ id, root: `/r/${name}`, name, identity: null, parent: null });
 
 beforeAll(() => {
   if (!("PointerEvent" in globalThis)) {

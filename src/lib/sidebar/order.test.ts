@@ -3,7 +3,7 @@ import type { RepoActivity } from "../generated/RepoActivity";
 import type { RepoInfo } from "../generated/RepoInfo";
 import { normalizeOrder, orderedSections, reorder } from "./order";
 
-const repo = (id: number): RepoInfo => ({ id, root: `/r/${id}`, name: `r${id}`, identity: null });
+const repo = (id: number): RepoInfo => ({ id, root: `/r/${id}`, name: `r${id}`, identity: null, parent: null });
 const A = 1, x = 2, B = 3, y = 4, C = 5;
 
 describe("order", () => {

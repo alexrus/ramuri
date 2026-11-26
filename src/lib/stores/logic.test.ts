@@ -17,7 +17,7 @@ function snap(repoId: number, version: number, branches: string[] | null = null)
   return { repoId, version, status: { kind: "fresh" }, scanning: false, data, scannedAt: null };
 }
 
-const repo = (id: number): RepoInfo => ({ id, root: `/r${id}`, name: `r${id}`, identity: null });
+const repo = (id: number): RepoInfo => ({ id, root: `/r${id}`, name: `r${id}`, identity: null, parent: null });
 
 describe("applySnapshot", () => {
   it("drops_older_or_equal_version", () => {

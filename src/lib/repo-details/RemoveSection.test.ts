@@ -11,7 +11,7 @@ const h = vi.hoisted(() => ({
 vi.mock("../ipc", () => ({ removeRepo: h.removeRepo, closeTerminals: h.closeTerminals }));
 vi.mock("../stores/terminals.svelte", () => ({ runningTerminals: () => h.running }));
 vi.mock("../stores/selection.svelte", () => ({
-  selection: { get repos() { return [{ id: 1, root: "/w/core", name: "core", identity: null }]; } },
+  selection: { get repos() { return [{ id: 1, root: "/w/core", name: "core", identity: null, parent: null }]; } },
 }));
 
 import RemoveSection from "./RemoveSection.svelte";
@@ -65,7 +65,7 @@ describe("remove section", () => {
 
   it("card_states_remove_still_works", async () => {
     render(CardStates, {
-      repo: { id: 1, root: "/w/core", name: "core", identity: null },
+      repo: { id: 1, root: "/w/core", name: "core", identity: null, parent: null },
       status: { kind: "error", errorKind: "folderMissing", message: "" },
     });
     await fireEvent.click(screen.getByRole("button", { name: "Remove" }));

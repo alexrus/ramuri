@@ -38,7 +38,7 @@ vi.mock("./store.svelte", () => ({ repoDetails: { state: h.state, ...store } }))
 vi.mock("../stores/selection.svelte", () => ({
   selection: {
     get repos() {
-      return [{ id: 1, root: "/Users/demo/Work/acme-web", name: "acme-web", identity: null }];
+      return [{ id: 1, root: "/Users/demo/Work/acme-web", name: "acme-web", identity: null, parent: null }];
     },
   },
 }));

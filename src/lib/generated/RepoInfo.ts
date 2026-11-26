@@ -16,4 +16,8 @@ name: string,
 /**
  * SHA of the oldest root commit reachable from HEAD; `None` on an unborn HEAD.
  */
-identity: string | null, };
+identity: string | null, 
+/**
+ * Main repo this linked worktree hangs under; `None` for a top-level entry.
+ */
+parent: RepoId | null, };

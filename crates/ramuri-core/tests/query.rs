@@ -77,6 +77,7 @@ fn spawn(ctx: &ActorCtx, root: &Path, id: RepoId) -> RepoHandle {
         root: root.to_path_buf(),
         name: root.file_name().unwrap().to_string_lossy().into_owned(),
         identity: None,
+        parent: None,
     };
     RepoHandle::spawn(ctx.clone(), info, Default::default())
 }
