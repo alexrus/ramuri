@@ -12,7 +12,8 @@ use std::time::{Duration, Instant};
 
 use ramuri_core::runtime::actor::{ActorCtx, RepoHandle};
 use ramuri_core::runtime::{
-    CoreEvent, EventSink, GitOutput, JobId, JobKind, JobPhase, RunOpts, ScanLimiter,
+    CommandEvent, CommandPhase, CoreEvent, EventSink, GitOutput, JobId, JobKind, JobPhase,
+    RunOpts, ScanLimiter,
 };
 use ramuri_core::{resolve_login_env, RepoId, RepoInfo};
 use support::TestRepo;
@@ -76,6 +77,17 @@ impl TimedSink {
             .find(|(_, p, _)| matches!(p, JobPhase::Finished { .. }))
             .expect("job finished")
             .0
+    }
+
+    /// Every `Command` event of `job`, oldest first.
+    fn commands(&self, job: JobId) -> Vec<CommandEvent> {
+        self.events()
+            .into_iter()
+            .filter_map(|(_, e)| match e {
+                CoreEvent::Command(c) if c.id == job => Some(c),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Index of the job's event with the given phase predicate.
@@ -701,5 +713,66 @@ fn write_busy_true_while_queued() {
     assert!(handle.write_busy());
     ok(&rt.block_on(b_done).unwrap());
     assert!(!handle.write_busy());
+    rt.block_on(handle.shutdown());
+}
+
+#[test]
+fn command_events_for_user_job() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let repo = repo_with_commit();
+    let data = tempfile::tempdir().unwrap();
+    let sink = Arc::new(TimedSink::default());
+    let handle = spawn(&ctx(data.path(), &sink), repo.path(), RepoId(1));
+
+    let (job, fut) = handle.run_git(args(&["rev-parse", "HEAD"]), opts());
+    ok(&rt.block_on(fut).unwrap());
+
+    let cmds = sink.commands(job);
+    assert_eq!(cmds.len(), 2, "{cmds:#?}");
+    assert_eq!(cmds[0].phase, CommandPhase::Started);
+    assert_eq!(cmds[0].program, "git");
+    assert_eq!(cmds[0].args, vec!["rev-parse".to_owned(), "HEAD".to_owned()]);
+    assert_eq!(cmds[0].repo_id, RepoId(1));
+    assert_eq!(cmds[1].phase, CommandPhase::Finished { ok: true });
+    rt.block_on(handle.shutdown());
+}
+
+#[test]
+fn command_failed_job_not_ok() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let repo = repo_with_commit();
+    let data = tempfile::tempdir().unwrap();
+    let sink = Arc::new(TimedSink::default());
+    let handle = spawn(&ctx(data.path(), &sink), repo.path(), RepoId(1));
+
+    let (job, fut) = handle.run_git(args(&["rev-parse", "no-such-ref"]), opts());
+    rt.block_on(fut).unwrap();
+
+    let cmds = sink.commands(job);
+    assert_eq!(
+        cmds.last().unwrap().phase,
+        CommandPhase::Finished { ok: false }
+    );
+    rt.block_on(handle.shutdown());
+}
+
+#[test]
+fn no_command_event_for_auto_job() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let repo = repo_with_commit();
+    let data = tempfile::tempdir().unwrap();
+    let sink = Arc::new(TimedSink::default());
+    let handle = spawn(&ctx(data.path(), &sink), repo.path(), RepoId(1));
+
+    let mut o = opts();
+    o.auto = true;
+    let (job, fut) = handle.run_git(args(&["rev-parse", "HEAD"]), o);
+    ok(&rt.block_on(fut).unwrap());
+
+    assert!(!sink.job(job).is_empty(), "GitJob events still sent");
+    assert!(sink.commands(job).is_empty());
     rt.block_on(handle.shutdown());
 }

@@ -29,7 +29,9 @@ use tokio::task::JoinHandle;
 
 use crate::env::ProcEnv;
 use crate::ids::RepoId;
-use crate::runtime::events::{CoreEvent, EventSink, GitJobEvent, JobId, JobKind, JobPhase};
+use crate::runtime::events::{
+    CommandEvent, CommandPhase, CoreEvent, EventSink, GitJobEvent, JobId, JobKind, JobPhase,
+};
 
 /// Options of one `run_git` call.
 #[derive(Clone, Debug)]
@@ -485,8 +487,30 @@ async fn execute(
             }))
         }
     };
+    // User commands only: auto jobs (auto-fetch) stay off the status bar.
+    let emit_command = {
+        let sink = ctx.sink.clone();
+        let repo_id = ctx.repo_id;
+        let args: Vec<String> = args
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        let auto = opts.auto;
+        move |phase: CommandPhase| {
+            if !auto {
+                sink.emit(CoreEvent::Command(CommandEvent {
+                    id,
+                    repo_id,
+                    program: "git".to_owned(),
+                    args: args.clone(),
+                    phase,
+                }))
+            }
+        }
+    };
     spawned.store(true, Ordering::Release);
     emit(JobPhase::Started);
+    emit_command(CommandPhase::Started);
 
     if let (Some(data), Some(mut stdin)) = (opts.stdin, child.stdin.take()) {
         no_sigpipe(&stdin);
@@ -543,6 +567,9 @@ async fn execute(
     emit(JobPhase::Finished {
         exit_code,
         cancelled,
+    });
+    emit_command(CommandPhase::Finished {
+        ok: exit_code == Some(0) && !cancelled && !timed_out,
     });
     let stdout = std::mem::take(&mut *lock(&stdout_buf));
     let stderr = std::mem::take(&mut *lock(&stderr_buf));

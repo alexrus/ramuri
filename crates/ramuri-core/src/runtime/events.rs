@@ -119,6 +119,33 @@ pub enum JobPhase {
     },
 }
 
+/// A git / docker command the user started (spec: Command status bar).
+/// `Started` when the process runs, then one `Finished`. Auto jobs (e.g.
+/// auto-fetch) and reads never emit it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
+pub struct CommandEvent {
+    /// Unique across git and docker commands within a run.
+    pub id: JobId,
+    pub repo_id: RepoId,
+    /// Program name only (`git`, `docker`), never a path.
+    pub program: String,
+    pub args: Vec<String>,
+    pub phase: CommandPhase,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
+pub enum CommandPhase {
+    Started,
+    /// `ok`: exit 0, not cancelled, not timed out.
+    Finished { ok: bool },
+}
+
 /// One commit message generation (spec 3: Generator). `Started` comes
 /// first, then exactly one `Finished` / `Failed`; a precondition failure
 /// (`NotFound`, `AlreadyRunning`) emits only `Failed`.
@@ -180,6 +207,7 @@ pub enum GenFailKind {
 pub enum CoreEvent {
     RepoSnapshot(RepoSnapshot),
     GitJob(GitJobEvent),
+    Command(CommandEvent),
     GeneratorJob(GeneratorJobEvent),
     SettingsChanged(Settings),
     #[serde(rename_all = "camelCase")]
