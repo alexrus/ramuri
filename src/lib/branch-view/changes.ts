@@ -66,6 +66,11 @@ export function stagePaths(f: WorktreeFile, side: Side): string[] {
   return side === "staged" && f.origPath ? [f.path, f.origPath] : [f.path];
 }
 
+/** Paths a group stage / unstage acts on; conflicted files are skipped (`git add` would mark them resolved). */
+export function groupStagePaths(files: WorktreeFile[], side: Side): string[] {
+  return files.filter((f) => !f.conflicted).flatMap((f) => stagePaths(f, side));
+}
+
 /** Files by settings group, in settings order; keys are `${prefix}:${name}`. */
 export function groupFiles<F extends { path: string; group: number }>(
   files: F[],
