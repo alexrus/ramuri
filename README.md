@@ -97,3 +97,5 @@ Plans, specs and mocks live in `docs/superpowers/` (start with `docs/superpowers
 - manual de utilizare
 - pagina de website pe git
 - readme frumos
+- click dreapta sa fie ca de app, nu de browser
+- sa nu se paota selecta textul
