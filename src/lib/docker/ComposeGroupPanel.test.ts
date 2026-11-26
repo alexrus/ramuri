@@ -144,7 +144,7 @@ describe("ComposeGroupPanel", () => {
     await openMenu();
     await fireEvent.click(item(/Rebuild & up/));
     expect(ipc.groupAction).toHaveBeenCalledWith(1, "shop", "rebuildUp", expect.anything());
-    expect(button("Action output")).toBeTruthy();
+    expect(button("Action output").getAttribute("aria-expanded")).toBe("true");
   });
 
   it("row_click_selects_container", async () => {

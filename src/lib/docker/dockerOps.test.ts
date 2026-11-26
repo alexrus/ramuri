@@ -12,6 +12,7 @@ describe("runAction", () => {
     await runAction("group:1:a", "start", log, false, fn);
     expect(fn).toHaveBeenCalledWith(undefined);
     expect(log.shown).toBe(false);
+    expect(log.open).toBe(false);
   });
 
   it("streamed_action_gets_a_channel_and_shows_output", async () => {
@@ -20,12 +21,14 @@ describe("runAction", () => {
     await runAction("group:1:b", "rebuildUp", log, true, fn);
     expect(fn.mock.calls[0][0]).toBe(FakeChannel.made[0]);
     expect(log.shown).toBe(true);
+    expect(log.open).toBe(true);
   });
 
   it("failure_shows_output_with_prefix", async () => {
     const log = new ActionLog();
     await runAction("group:1:c", "stop", log, false, () => Promise.reject("docker failed (exit 1): boom"), "api: ");
     expect(log.shown).toBe(true);
+    expect(log.open).toBe(true);
     expect(log.lines).toEqual(["api: docker failed (exit 1): boom"]);
     expect(dockerOps.error("group:1:c")?.message).toBe("boom");
     dockerOps.dismiss("group:1:c");

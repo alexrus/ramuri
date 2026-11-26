@@ -194,7 +194,8 @@ describe("ContainerPanel", () => {
     await flush();
     expect(screen.getByRole("alert").textContent).toContain("Error response from daemon: boom");
     expect(screen.getByRole("alert").textContent).not.toContain("more detail");
-    await fireEvent.click(button("Action output"));
+    // The strip opens by itself on a failure.
+    expect(button("Action output").getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByText(/more detail/)).toBeTruthy();
   });
 
@@ -203,7 +204,7 @@ describe("ContainerPanel", () => {
     await openMenu();
     await fireEvent.click(screen.getByRole("menuitem", { name: /Recreate/ }));
     expect(ipc.containerAction).toHaveBeenCalledWith(1, key, "recreate", expect.anything());
-    expect(button("Action output")).toBeTruthy();
+    expect(button("Action output").getAttribute("aria-expanded")).toBe("true");
   });
 
   it("open_shell_selects_the_terminal", async () => {

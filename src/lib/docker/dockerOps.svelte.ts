@@ -74,6 +74,8 @@ export class ActionLog {
   lines = $state<string[]>([]);
   /** The panel shows the strip once a streamed action starts or an action fails. */
   shown = $state(false);
+  /** The strip is expanded; opened when a streamed action starts or an action fails. */
+  open = $state(false);
   private done: string[] = [];
   private partial = "";
 
@@ -102,7 +104,7 @@ export class ActionLog {
 
 /**
  * Runs a panel action in `scope`. A streamed action gets a channel into `output`
- * and shows the strip; a failure shows the strip with the full error (after `prefix`).
+ * and shows the strip expanded; a failure shows it expanded with the full error (after `prefix`).
  */
 export async function runAction(
   scope: OpScope,
@@ -112,11 +114,11 @@ export async function runAction(
   fn: (channel?: Channel<ArrayBuffer>) => Promise<void>,
   prefix = "",
 ): Promise<void> {
-  if (stream) output.shown = true;
+  if (stream) output.shown = output.open = true;
   const channel = stream ? output.channel() : undefined;
   const err = await dockerOps.run(scope, action, () => fn(channel));
   if (err) {
-    output.shown = true;
+    output.shown = output.open = true;
     output.append(`${prefix}${err.detail}\n`);
   }
 }

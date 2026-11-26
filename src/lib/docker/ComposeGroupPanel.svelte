@@ -223,7 +223,7 @@
       {/if}
     {/if}
   </header>
-  {#if output.shown}<ActionOutput lines={output.lines} />{/if}
+  {#if output.shown}<ActionOutput lines={output.lines} bind:open={output.open} />{/if}
   <OpToast {scope} />
   {#each group?.containers ?? [] as c (c.id)}<OpToast scope={containerScope(repoId, c.key)} />{/each}
 

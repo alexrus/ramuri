@@ -1,8 +1,9 @@
 <script lang="ts">
-  /** Collapsible "Action output" strip at the top of a docker panel; the panel keeps it until it unmounts. */
-  let { lines }: { lines: string[] } = $props();
-
-  let open = $state(false);
+  /**
+   * Collapsible "Action output" strip at the top of a docker panel; the panel keeps it until it unmounts.
+   * `open` is bound so the panel can expand it when a long action starts or an action fails.
+   */
+  let { lines, open = $bindable(false) }: { lines: string[]; open?: boolean } = $props();
   let pre = $state<HTMLPreElement>();
 
   // Keeps the newest output in view while open.

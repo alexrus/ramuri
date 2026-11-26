@@ -220,7 +220,7 @@
       <div class="crumb">{repo?.name ?? ""} / {key.project} / <b>{key.service}{key.number > 1 ? `-${key.number}` : ""}</b></div>
     {/if}
   </header>
-  {#if output.shown}<ActionOutput lines={output.lines} />{/if}
+  {#if output.shown}<ActionOutput lines={output.lines} bind:open={output.open} />{/if}
   <OpToast {scope} />
   <div class="tabbar" role="tablist">
     <button role="tab" aria-selected={tab === "logs"} class:on={tab === "logs"} onclick={() => (tab = "logs")}>Logs</button>
