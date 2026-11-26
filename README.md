@@ -99,3 +99,4 @@ Plans, specs and mocks live in `docs/superpowers/` (start with `docs/superpowers
 - readme frumos
 - click dreapta sa fie ca de app, nu de browser
 - sa nu se paota selecta textul
+- bottom statusbar in care sa se scrie toate actiunile de git
