@@ -288,6 +288,8 @@ impl GitHubService {
             open_prs: HashMap::new(),
             loop_state: LoopState::default(),
         }));
+        // A linked worktree's GitHub data lives under its parent.
+        let initial = selected.borrow().map(|id| host.poll_owner(id));
         let (tx, rx) = mpsc::unbounded_channel();
         let svc = Service {
             client: GitHubClient::new(cfg.api_url.clone(), cfg.request_timeout),
@@ -306,7 +308,7 @@ impl GitHubService {
             gate: RateGate::default(),
             health,
             repos: HashMap::new(),
-            selected: *selected.borrow(),
+            selected: initial,
             pending: VecDeque::new(),
             jobs: JoinSet::new(),
             running: HashMap::new(),
@@ -866,18 +868,19 @@ impl Service {
     }
 
     fn on_select(&mut self, sel: Option<RepoId>) {
-        self.selected = sel;
-        let Some(id) = sel else {
+        // A linked worktree's GitHub data (and the UI's interest) lives under
+        // its parent, so the selection is the poll owner.
+        self.selected = sel.map(|id| self.host.poll_owner(id));
+        let Some(owner) = self.selected else {
             return;
         };
         let now = self.clock.now();
-        let owner = self.host.poll_owner(id);
         let fetched = self.read().statuses.get(&owner).and_then(|s| s.fetched_at);
         let stale = fetched.is_none_or(|f| now - f > std_to_time(tuning::SELECT_STALE));
         if stale {
             self.repos.entry(owner).or_default().force = true;
         } else {
-            self.queue_interest(id);
+            self.queue_interest(owner);
         }
     }
 
