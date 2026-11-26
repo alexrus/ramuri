@@ -115,5 +115,13 @@ import { initCommandStatus } from "./lib/stores/commandStatus.svelte";
 <style>
   .app-column { display: flex; flex-direction: column; height: 100%; }
   /* Grid: TwoPane's `height: 100%` resolves against a definite grid area. */
-  .app-panes { flex: 1; min-height: 0; display: grid; }
+  /* The track is pinned to the space left above the status bar; an `auto` row would grow with
+     the content and scroll the whole window, sidebar and status bar included. */
+  .app-panes {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
+  }
 </style>
