@@ -78,6 +78,12 @@ import Sidebar from "./Sidebar.svelte";
 
 const repo = (id: number, name: string) => ({ id, root: `/r/${name}`, name, identity: null, parent: null });
 
+/** Rect of the i-th 40px row; like a browser, it follows the drop placeholder's temporary shift. */
+const shifted = (r: HTMLElement, i: number) => {
+  const top = i * 40 + Number(r.dataset.dropShift ?? 0);
+  return { top, height: 40, bottom: top + 40, left: 0, right: 100, width: 100 } as DOMRect;
+};
+
 beforeAll(() => {
   if (!("PointerEvent" in globalThis)) {
     (globalThis as any).PointerEvent = class extends MouseEvent {
@@ -212,8 +218,7 @@ describe("Sidebar", () => {
     const rows = Array.from(document.querySelectorAll<HTMLElement>("[data-repo-id]"));
     expect(rows.map((r) => r.dataset.repoId)).toEqual(["1", "2", "3"]);
     rows.forEach((r, i) => {
-      r.getBoundingClientRect = () =>
-        ({ top: i * 40, height: 40, bottom: (i + 1) * 40, left: 0, right: 100, width: 100 }) as DOMRect;
+      r.getBoundingClientRect = () => shifted(r, i);
     });
     const mk = (t: string, y: number) => new PointerEvent(t, { clientY: y, bubbles: true, button: 0 });
     rows[2].dispatchEvent(mk("pointerdown", 100));
@@ -230,8 +235,7 @@ describe("Sidebar", () => {
     const rows = Array.from(document.querySelectorAll<HTMLElement>(".inactive [data-repo-id]"));
     expect(rows.map((r) => r.dataset.repoId)).toEqual(["3", "4"]);
     rows.forEach((r, i) => {
-      r.getBoundingClientRect = () =>
-        ({ top: i * 40, height: 40, bottom: (i + 1) * 40, left: 0, right: 100, width: 100 }) as DOMRect;
+      r.getBoundingClientRect = () => shifted(r, i);
     });
     const mk = (t: string, y: number) => new PointerEvent(t, { clientY: y, bubbles: true, button: 0 });
     rows[1].querySelector(".lbl")!.dispatchEvent(mk("pointerdown", 60));
@@ -253,7 +257,7 @@ describe("Sidebar file drop position", () => {
     const active = document.querySelector<HTMLElement>(".active")!;
     active.getBoundingClientRect = () => rect(0, 120);
     Array.from(active.querySelectorAll<HTMLElement>("[data-repo-id]")).forEach((r, i) => {
-      r.getBoundingClientRect = () => rect(i * 40, (i + 1) * 40);
+      r.getBoundingClientRect = () => shifted(r, i);
     });
     return active;
   }

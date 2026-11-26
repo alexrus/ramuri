@@ -19,8 +19,11 @@ function setup(onDrop = vi.fn()) {
   for (const id of [1, 2, 3]) {
     const row = document.createElement("div");
     row.dataset.repoId = String(id);
-    row.getBoundingClientRect = () =>
-      ({ top: (id - 1) * 40, height: 40, bottom: id * 40, left: 0, right: 100, width: 100 }) as DOMRect;
+    // like a browser, the rect follows the placeholder's temporary shift
+    row.getBoundingClientRect = () => {
+      const top = (id - 1) * 40 + Number(row.dataset.dropShift ?? 0);
+      return { top, height: 40, bottom: top + 40, left: 0, right: 100, width: 100 } as DOMRect;
+    };
     node.appendChild(row);
   }
   document.body.appendChild(node);
