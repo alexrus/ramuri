@@ -101,7 +101,7 @@
   {#if notice}
     <AddedNotice added={notice.added.length} skipped={notice.skipped} onDismiss={() => (notice = null)} />
   {/if}
-  {#if selection.loaded && selection.repos.length === 0}<EmptyState />{/if}
+  {#if selection.loaded && !selection.repos.some((r) => r.parent === null)}<EmptyState />{/if}
   <div class="active" use:dragReorder={{ ids: () => activeIds, onDrop: dropIn(activeIds) }}>
     {#each sections.active as r (r.id)}
       <RepoCard repo={r} onDeactivate={() => deactivate(r)} />

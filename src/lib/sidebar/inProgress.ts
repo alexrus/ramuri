@@ -28,7 +28,7 @@ export function inProgressRows(
 ): { total: number; rows: InProgressRow[]; hiddenCount: number } {
   const baseName = data.base?.name;
   const branches = data.localBranches
-    .filter((b) => !b.isHead && !b.mergedIntoBase && b.name !== baseName && !opts.branch(b.name)?.merged)
+    .filter((b) => !b.isHead && b.checkedOutIn === null && !b.mergedIntoBase && b.name !== baseName && !opts.branch(b.name)?.merged)
     .sort((a, b) => time(b) - time(a));
 
   // Top-level units in order of their newest member; a folder is one unit.

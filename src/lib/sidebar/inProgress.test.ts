@@ -108,3 +108,10 @@ describe("inProgress", () => {
     expect(allBranchesCount(data([br("a"), br("b"), br("c")], [rb(true), rb(false)]))).toBe(4);
   });
 });
+
+describe("inProgressRows worktrees", () => {
+  it("in_progress_excludes_checked_out_in", () => {
+    const d = data([br("a"), br("b", { checkedOutIn: "/w/b" }), br("c")]);
+    expect(names(inProgressRows(d, opts()))).toEqual(["c", "a"]);
+  });
+});
