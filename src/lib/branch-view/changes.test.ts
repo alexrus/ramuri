@@ -5,6 +5,7 @@ import {
   commitState,
   genErrorText,
   groupFiles,
+  groupStagePaths,
   clampMenu,
   displayLists,
   nextSelected,
@@ -64,6 +65,13 @@ describe("changes logic", () => {
     expect(stagePaths(f("new", { origPath: "old" }), "staged")).toEqual(["new", "old"]);
     expect(stagePaths(f("x"), "changes")).toEqual(["x"]);
     expect(stagePaths(f("x"), "staged")).toEqual(["x"]);
+  });
+
+  it("group_stage_paths_skip_conflicts_keep_renames", () => {
+    const files = [f("a"), f("new", { origPath: "old" }), f("c", { conflicted: true })];
+    expect(groupStagePaths(files, "changes")).toEqual(["a", "new"]);
+    expect(groupStagePaths(files, "staged")).toEqual(["a", "new", "old"]);
+    expect(groupStagePaths([f("c", { conflicted: true })], "changes")).toEqual([]);
   });
 
   it("groups_collapse_over_threshold_keep_toggle", () => {

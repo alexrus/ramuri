@@ -1,28 +1,59 @@
 <script lang="ts">
+  import type { Side } from "./changes";
+
   let {
     name,
     count,
     collapsed,
     onToggle,
+    side = "changes",
+    checkDisabled = false,
+    onCheck,
   }: {
     name: string;
     count: number;
     collapsed: boolean;
     onToggle: () => void;
+    /** With `onCheck`, a stage / unstage checkbox for the whole group sits before the chevron. */
+    side?: Side;
+    checkDisabled?: boolean;
+    onCheck?: () => void;
   } = $props();
+
+  const verb = $derived(side === "changes" ? "Stage" : "Unstage");
 </script>
 
-<button class="gh" aria-expanded={!collapsed} onclick={onToggle}>
-  <span class="chev" class:shut={collapsed}>▾</span>
-  {name} · {count}
-</button>
+<div class="gh-row" class:check={!!onCheck}>
+  {#if onCheck}
+    <input
+      type="checkbox"
+      aria-label="{verb} group {name}"
+      checked={side === "staged"}
+      disabled={checkDisabled}
+      onclick={(e) => {
+        // the files move lists when the next snapshot lands; never flip the box by hand
+        e.preventDefault();
+        e.stopPropagation();
+        onCheck();
+      }}
+    />
+  {/if}
+  <button class="gh" aria-expanded={!collapsed} onclick={onToggle}>
+    <span class="chev" class:shut={collapsed}>▾</span>
+    {name} · {count}
+  </button>
+</div>
 
 <style>
+  .gh-row { display: flex; align-items: center; }
+  .gh-row.check { padding-left: 14px; }
+  input { margin: 0; }
   .gh {
     display: flex;
     align-items: center;
     gap: 4px;
-    width: 100%;
+    flex: 1;
+    min-width: 0;
     border: 0;
     background: transparent;
     color: var(--muted, #888);
@@ -33,6 +64,7 @@
     text-align: left;
     cursor: pointer;
   }
+  .check .gh { padding-left: 6px; }
   .chev { display: inline-block; transition: transform 0.1s; }
   .chev.shut { transform: rotate(-90deg); }
 </style>

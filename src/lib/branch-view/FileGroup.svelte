@@ -10,6 +10,7 @@
     side,
     selected,
     onToggle,
+    onCheckGroup,
     onSelect,
     onCheck,
     onMenu,
@@ -19,6 +20,7 @@
     side: Side;
     selected: Selected | null;
     onToggle: () => void;
+    onCheckGroup: (files: WorktreeFile[]) => void;
     onSelect: (f: WorktreeFile) => void;
     onCheck: (f: WorktreeFile) => void;
     onMenu: (e: MouseEvent, f: WorktreeFile) => void;
@@ -27,7 +29,15 @@
 </script>
 
 <div class="group">
-  <GroupHeader name={group.name} count={group.files.length} collapsed={group.collapsed} {onToggle} />
+  <GroupHeader
+    name={group.name}
+    count={group.files.length}
+    collapsed={group.collapsed}
+    {onToggle}
+    {side}
+    checkDisabled={group.files.every((f) => f.conflicted)}
+    onCheck={() => onCheckGroup(group.files)}
+  />
   {#if !group.collapsed}
     {#each group.files as f (f.path)}
       <FileRow

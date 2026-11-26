@@ -12,6 +12,7 @@
     toggled,
     selected,
     onToggleGroup,
+    onCheckGroup,
     onSelect,
     onCheck,
     onMenu,
@@ -25,6 +26,7 @@
     toggled: Map<string, boolean>;
     selected: Selected | null;
     onToggleGroup: (key: string, collapsedNow: boolean) => void;
+    onCheckGroup: (files: WorktreeFile[]) => void;
     onSelect: (f: WorktreeFile) => void;
     onCheck: (f: WorktreeFile) => void;
     onMenu: (e: MouseEvent, f: WorktreeFile) => void;
@@ -50,6 +52,7 @@
         {side}
         {selected}
         onToggle={() => onToggleGroup(g.key, g.collapsed)}
+        {onCheckGroup}
         {onSelect}
         {onCheck}
         {onMenu}
