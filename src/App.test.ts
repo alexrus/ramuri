@@ -50,6 +50,7 @@ vi.mock("./lib/stores/github.svelte", () => ({ initGitHub: async () => {} }));
 vi.mock("./lib/stores/repoStates.svelte", () => ({ initRepoStates: async () => {} }));
 vi.mock("./lib/stores/jobs.svelte", () => ({ initJobs: async () => {} }));
 vi.mock("./lib/stores/terminals.svelte", () => ({ initTerminals: async () => {} }));
+vi.mock("./lib/stores/containers.svelte", () => ({ initContainers: async () => {} }));
 vi.mock("./lib/stores/selection.svelte", () => ({
   initSelection: async () => {},
   selection: {

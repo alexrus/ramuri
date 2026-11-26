@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { RepoInfo } from "../generated/RepoInfo";
+  import type { ContainerKey } from "../generated/ContainerKey";
   import { features } from "../features";
   import { branchGitHub } from "../stores/github.svelte";
   import { patchRepoState, repoStates } from "../stores/repoStates.svelte";
@@ -9,6 +10,9 @@
   import { openTerminalFor, requestCloseTerminal } from "../terminals/actions";
   import { jobs } from "../stores/jobs.svelte";
   import { terminalsFor } from "../stores/terminals.svelte";
+  import { groupsFor } from "../stores/containers.svelte";
+  import ComposeGroupRow from "../docker/ComposeGroupRow.svelte";
+  import ContainerRow from "../docker/ContainerRow.svelte";
   import { allBranchesCount, inProgressRows } from "./inProgress";
   import { cardRows } from "./cardRows";
   import CardHeader from "./CardHeader.svelte";
@@ -32,7 +36,7 @@
   // "Show N more" is per card and in-memory only.
   let expanded = $state(false);
 
-  const rs = $derived(repoStates.get(repo.id) ?? { cardCollapsed: false, grouping: true, collapsedFolders: [] as string[] });
+  const rs = $derived(repoStates.get(repo.id) ?? { cardCollapsed: false, grouping: true, collapsedFolders: [] as string[], collapsedComposeGroups: [] as string[] });
   const status = $derived(snapshots.get(repo.id)?.status ?? null);
   const data = $derived(snapshots.get(repo.id)?.data ?? null);
   const missing = $derived(status?.kind === "error" && status.errorKind === "folderMissing");
@@ -40,6 +44,7 @@
   const showStates = $derived(status?.kind === "firstLoad" ? !data : status?.kind === "error");
   const rows = $derived(data ? cardRows(data) : null);
   const terminals = $derived(terminalsFor(repo.id));
+  const groups = $derived(features.docker ? groupsFor(repo.id) : []);
   const progress = $derived(
     data
       ? inProgressRows(
@@ -61,6 +66,13 @@
   const quiet = $derived(selRepo !== null && !isSel);
   const selectedBranch = $derived(sel.kind === "branch" && sel.repoId === repo.id ? sel.name : null);
   const selectedTerminal = $derived(sel.kind === "terminal" && sel.repoId === repo.id ? sel.terminalId : null);
+  const selectedGroup = $derived(sel.kind === "composeGroup" && sel.repoId === repo.id ? sel.project : null);
+  const isSelectedContainer = (k: ContainerKey) =>
+    sel.kind === "container" &&
+    sel.repoId === repo.id &&
+    sel.key.project === k.project &&
+    sel.key.service === k.service &&
+    sel.key.number === k.number;
   const counts = (name: string) => {
     const u = data?.localBranches.find((b) => b.name === name)?.upstream;
     return { ahead: u?.ahead ?? 0, behind: u?.behind ?? 0 };
@@ -108,6 +120,14 @@
     const from = newBranch.value?.from ?? null;
     newBranch.close();
     await startCreate(repo.id, name, from, data, ui);
+  };
+
+  // Entries for projects that no longer exist are dropped here (prune on toggle).
+  const toggleGroup = (project: string) => {
+    const live = new Set(groups.map((g) => g.project));
+    const cur = rs.collapsedComposeGroups.filter((p) => live.has(p));
+    const next = cur.includes(project) ? cur.filter((p) => p !== project) : [...cur, project];
+    void patchRepoState(repo.id, { collapsedComposeGroups: next });
   };
 
   const toggleFolder = (prefix: string) => {
@@ -205,6 +225,15 @@
           onSelect={() => void select({ kind: "terminal", repoId: repo.id, terminalId: t.id })}
           onClose={() => requestCloseTerminal(t)}
         />
+      {/each}
+      {#each groups as g (g.project)}
+        {@const closed = rs.collapsedComposeGroups.includes(g.project)}
+        <ComposeGroupRow group={g} collapsed={closed} selected={selectedGroup === g.project} onToggle={() => toggleGroup(g.project)} onSelect={() => void select({ kind: "composeGroup", repoId: repo.id, project: g.project })} />
+        {#if !closed}
+          {#each g.containers as c (c.id)}
+            <ContainerRow container={c} selected={isSelectedContainer(c.key)} onSelect={() => void select({ kind: "container", repoId: repo.id, key: c.key })} />
+          {/each}
+        {/if}
       {/each}
       {#if progress && progress.total > 0}
         <InProgress

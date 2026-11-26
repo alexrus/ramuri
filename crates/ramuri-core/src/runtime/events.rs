@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
+use crate::docker::ContainerList;
 use crate::github::{GitHubAuth, GitHubHealth, GitHubRepoStatus, OpenPrList};
 use crate::ids::RepoId;
 use crate::providers::{ChecksState, TerminalList};
@@ -206,6 +207,8 @@ pub enum CoreEvent {
     GitHubHealth(GitHubHealth),
     /// Every terminal, after each change (`rev` grows by one per event).
     TerminalsChanged(TerminalList),
+    /// Every compose group, after each change (`rev` grows by one per event).
+    ContainersChanged(ContainerList),
     Fatal {
         message: String,
     },
@@ -224,6 +227,7 @@ pub trait EventSink: Send + Sync + 'static {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::docker::{ComposeGroup, GroupTone};
     use crate::ids::TerminalId;
     use crate::providers::TerminalInfo;
     use serde_json::json;
@@ -318,6 +322,19 @@ mod tests {
                     created_at: OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap(),
                     dead: Some(3),
                     cwd: None,
+                }],
+            }),
+            CoreEvent::ContainersChanged(ContainerList {
+                rev: 3,
+                groups: vec![ComposeGroup {
+                    repo_id: RepoId(2),
+                    project: "shop".into(),
+                    working_dir: "/w".into(),
+                    config_files: vec!["/w/compose.yml".into()],
+                    config_files_missing: None,
+                    containers: vec![],
+                    running: 0,
+                    tone: GroupTone::Grey,
                 }],
             }),
             CoreEvent::Fatal {

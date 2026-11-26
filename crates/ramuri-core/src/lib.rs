@@ -5,6 +5,7 @@ pub mod branch_ops;
 pub mod branch_view;
 pub mod details;
 pub mod diff;
+pub mod docker;
 pub mod editor;
 pub mod env;
 pub mod generator;
@@ -47,7 +48,8 @@ pub use github::{
 pub use ids::{RepoId, TerminalId};
 pub use persist::{quarantine, read_json, write_json_atomic, LoadOutcome};
 pub use providers::{
-    ChecksState, ExitMarker, Foreground, NoTerminals, TerminalInfo, TerminalList, TerminalProvider,
+    ChecksState, ContainerChange, ContainerProvider, ExitMarker, Foreground, NoContainers,
+    NoTerminals, TerminalInfo, TerminalList, TerminalProvider,
 };
 pub use queries::{
     check_name, worktree_files, FileStatus, LineCounts, NameCheck, WorktreeFile, WorktreeFiles,
@@ -76,5 +78,6 @@ pub use snapshot::{
 };
 pub use stash::{StashEntry, StashList};
 pub use terminals::{
-    OutputSink, RunningProcess, TerminalBuffer, TerminalError, Terminals, TerminalsConfig,
+    OutputSink, RunningProcess, TerminalBuffer, TerminalCommand, TerminalError, Terminals,
+    TerminalsConfig,
 };

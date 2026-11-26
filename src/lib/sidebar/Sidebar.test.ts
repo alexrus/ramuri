@@ -8,6 +8,7 @@ const h = vi.hoisted(() => ({
   inactive: new Set<number>(),
   running: {} as Record<number, { id: string; foreground: { pid: number; label: string } | null }[]>,
   ui: { repoOrder: [] as number[], inactiveCollapsed: true },
+  containers: {} as Record<number, string[]>,
 }));
 const patchSettings = vi.fn(async (_p: unknown) => {});
 const activateRepo = vi.fn(async (_id: number) => ({}));
@@ -51,6 +52,9 @@ vi.mock("../stores/terminals.svelte", () => ({
   terminalsFor: () => [],
   runningTerminals: (id: number) => h.running[id] ?? [],
 }));
+vi.mock("../stores/containers.svelte", () => ({
+  runningContainerLabels: (id: number) => h.containers[id] ?? [],
+}));
 vi.mock("@tauri-apps/api/webview", () => ({
   getCurrentWebview: () => ({ onDragDropEvent: async () => () => {} }),
 }));
@@ -80,6 +84,7 @@ beforeEach(() => {
   h.repos = [repo(1, "alpha"), repo(2, "beta"), repo(3, "gamma"), repo(4, "delta")];
   h.inactive = new Set();
   h.running = {};
+  h.containers = {};
   h.ui = { repoOrder: [], inactiveCollapsed: true };
   vi.clearAllMocks();
 });
@@ -140,6 +145,32 @@ describe("Sidebar", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Deactivate beta" }));
     await fireEvent.click(screen.getByRole("button", { name: "Deactivate" }));
     expect(deactivateRepo).toHaveBeenCalledWith(2);
+  });
+
+  it("deactivate_lists_running_containers", async () => {
+    h.running[2] = [{ id: "t", foreground: { pid: 9, label: "npm run dev" } }];
+    h.containers[2] = ["api (shop-api)", "db (shop-api)"];
+    render(Sidebar);
+    await fireEvent.click(screen.getByRole("button", { name: "Deactivate beta" }));
+    const dialog = screen.getByRole("dialog");
+    const lines = Array.from(dialog.querySelectorAll("p")).map((p) => p.textContent);
+    expect(lines).toEqual([
+      "npm run dev is running and will be stopped.",
+      "api (shop-api) is running and will be stopped.",
+      "db (shop-api) is running and will be stopped.",
+    ]);
+    expect(deactivateRepo).not.toHaveBeenCalled();
+    await fireEvent.click(screen.getByRole("button", { name: "Deactivate" }));
+    expect(deactivateRepo).toHaveBeenCalledWith(2);
+  });
+
+  it("deactivate_without_running_containers_is_immediate", async () => {
+    h.containers[1] = [];
+    h.containers[2] = ["api (shop-api)"];
+    render(Sidebar);
+    await fireEvent.click(screen.getAllByRole("button", { name: "Deactivate alpha" })[0]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(deactivateRepo).toHaveBeenCalledWith(1);
   });
 
   it("deactivate_dialog_clips_long_labels", async () => {

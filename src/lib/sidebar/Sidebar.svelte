@@ -7,6 +7,7 @@
   import AddedNotice from "./AddedNotice.svelte";
   import { activity } from "../stores/activity.svelte";
   import { runningTerminals } from "../stores/terminals.svelte";
+  import { runningContainerLabels } from "../stores/containers.svelte";
   import { patchSettings, settings } from "../stores/settings.svelte";
   import { select, selection } from "../stores/selection.svelte";
   import { activateRepo, deactivateRepo, on, pickAndAddRepos } from "../ipc";
@@ -26,12 +27,15 @@
   let pending = $state<{ repo: RepoInfo; processes: string[] } | null>(null);
 
   function deactivate(repo: RepoInfo) {
-    const running = runningTerminals(repo.id);
-    if (running.length === 0) {
+    const processes = [
+      ...runningTerminals(repo.id).map((t) => t.foreground?.label ?? t.shellName),
+      ...runningContainerLabels(repo.id),
+    ];
+    if (processes.length === 0) {
       void deactivateRepo(repo.id);
       return;
     }
-    pending = { repo, processes: running.map((t) => t.foreground?.label ?? t.shellName) };
+    pending = { repo, processes };
   }
 
   function confirmDeactivate() {

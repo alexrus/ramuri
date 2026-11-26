@@ -2,12 +2,14 @@ import { listRepos, on, setSelection } from "../ipc";
 import type { RepoId } from "../generated/RepoId";
 import type { RepoInfo } from "../generated/RepoInfo";
 import { snapshots, onSnapshotsChanged } from "./snapshots.svelte";
+import { containerByKey, groupBy, onContainersChanged } from "./containers.svelte";
 import { onTerminalsChanged, terminalById } from "./terminals.svelte";
 import {
   NONE,
   narrowSelection,
   parseSelection,
   resolveSelection,
+  type ContainerLookup,
   sameSelection,
   type Selection,
 } from "./selection-logic";
@@ -37,8 +39,38 @@ export const selection = {
 
 const hasTerminal = (id: string) => terminalById(id) !== undefined;
 
-function reresolve() {
-  const next = resolveSelection(current, repoList, snapshots.map, hasTerminal);
+const containerLookup: ContainerLookup = {
+  hasContainer: (repoId, key) => containerByKey(repoId, key) !== null,
+  hasGroup: (repoId, project) => groupBy(repoId, project) !== null,
+};
+
+/** A recreated container is briefly absent from the list; its selection waits this long before falling back. */
+const RECREATE_GRACE_MS = 2000;
+let graceTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearGrace() {
+  if (graceTimer !== null) clearTimeout(graceTimer);
+  graceTimer = null;
+}
+
+function reresolve(graceExpired = false) {
+  let lookup = containerLookup;
+  if (current.kind === "container") {
+    const { repoId, key } = current;
+    if (containerLookup.hasContainer(repoId, key)) {
+      clearGrace();
+    } else if (!graceExpired) {
+      // Keep the selection while the key is absent; re-resolve only if it stays absent.
+      lookup = { ...containerLookup, hasContainer: () => true };
+      graceTimer ??= setTimeout(() => {
+        graceTimer = null;
+        reresolve(true);
+      }, RECREATE_GRACE_MS);
+    }
+  } else {
+    clearGrace();
+  }
+  const next = resolveSelection(current, repoList, snapshots.map, hasTerminal, lookup);
   if (!sameSelection(next, current)) {
     current = next;
     void setSelection(next).catch((e) => console.error("set_selection failed", e));
@@ -50,7 +82,7 @@ export async function select(sel: Selection): Promise<void> {
   // repo; removal is handled by `reresolve` on repos-changed.
   // A terminal is trusted for the same reason: `terminals-changed` may trail the
   // `open_terminal` reply; `reresolve` drops it once the list says it is gone.
-  const resolved = sel.kind === "terminal" ? sel : narrowSelection(sel, snapshots.map, hasTerminal);
+  const resolved = sel.kind === "terminal" ? sel : narrowSelection(sel, snapshots.map, hasTerminal, containerLookup);
   // Only the modal remembers where it came from; any other target forgets it, so a later
   // direct select (e.g. after a Checkout) leaves no stale restore target.
   if (resolved.kind === "allBranches") {
@@ -58,6 +90,7 @@ export async function select(sel: Selection): Promise<void> {
   } else {
     previous = null;
   }
+  clearGrace();
   current = resolved;
   await setSelection(resolved);
 }
@@ -77,7 +110,7 @@ export function backdropSelection(): Selection {
   if (current.kind !== "allBranches") return current;
   // Same trust rule as `select`: a terminal is kept; a branch deleted meanwhile falls back to the repo.
   if (!previous) return { kind: "repo", repoId: current.repoId };
-  return previous.kind === "terminal" ? previous : narrowSelection(previous, snapshots.map, hasTerminal);
+  return previous.kind === "terminal" ? previous : narrowSelection(previous, snapshots.map, hasTerminal, containerLookup);
 }
 
 /**
@@ -93,13 +126,14 @@ export async function initSelection(lastSelection: unknown): Promise<void> {
     reposLoaded = true;
     reresolve();
   });
-  onSnapshotsChanged(reresolve);
-  onTerminalsChanged(reresolve);
+  onSnapshotsChanged(() => reresolve());
+  onTerminalsChanged(() => reresolve());
+  onContainersChanged(() => reresolve());
   const listed = await listRepos();
   // a repos-changed event that landed meanwhile is newer
   if (!eventSeen) repoList = listed;
   reposLoaded = true;
-  const restored = resolveSelection(parseSelection(lastSelection), repoList, snapshots.map, hasTerminal);
+  const restored = resolveSelection(parseSelection(lastSelection), repoList, snapshots.map, hasTerminal, containerLookup);
   current = restored;
   // Core was started with the raw last repo; tell it the resolved selection.
   if (!sameSelection(restored, parseSelection(lastSelection))) {

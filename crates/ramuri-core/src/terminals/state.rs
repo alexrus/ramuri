@@ -50,8 +50,14 @@ struct Observable {
 /// at OSC 133 command end or when the poll sees the shell in front again.
 /// `running` turns on after the same group is seen on two polls in a row
 /// and turns off at once.
+///
+/// A command terminal ([`TerminalState::command`]) runs one command instead
+/// of an interactive shell: it is `running`, with its label in front, until
+/// the shell exits; polls and marks do not change that.
 pub struct TerminalState {
     shell_name: String,
+    /// A command terminal (see above).
+    command: bool,
     foreground: Option<Foreground>,
     running: bool,
     exit_marker: Option<ExitMarker>,
@@ -75,6 +81,7 @@ impl TerminalState {
     pub fn new(shell_name: impl Into<String>) -> Self {
         TerminalState {
             shell_name: shell_name.into(),
+            command: false,
             foreground: None,
             running: false,
             exit_marker: None,
@@ -88,6 +95,20 @@ impl TerminalState {
         }
     }
 
+    /// A command terminal labelled `label` whose shell has pid `pid`.
+    pub fn command(label: impl Into<String>, pid: u32) -> Self {
+        let label = label.into();
+        TerminalState {
+            command: true,
+            running: true,
+            foreground: Some(Foreground {
+                pid,
+                label: label.clone(),
+            }),
+            ..TerminalState::new(label)
+        }
+    }
+
     /// Applies one input; true when something the UI shows changed.
     pub fn apply(&mut self, input: Input) -> bool {
         let before = self.observable();
@@ -96,18 +117,18 @@ impl TerminalState {
                 if let Some(cwd) = cwd {
                     self.cwd = Some(cwd);
                 }
-                if self.dead.is_none() {
+                if self.dead.is_none() && !self.command {
                     self.poll(fg);
                 }
             }
             Input::Mark(ShellMark::CommandStart) => {
-                if self.dead.is_none() {
+                if self.dead.is_none() && !self.command {
                     self.streak = 0;
                     self.awaiting_code = None;
                 }
             }
             Input::Mark(ShellMark::CommandEnd(code)) => {
-                if self.dead.is_none() {
+                if self.dead.is_none() && !self.command {
                     self.command_end(code);
                 }
             }
@@ -530,5 +551,39 @@ mod tests {
         assert!(s.apply(poll(10, "sleep 5")));
         assert!(s.running());
         assert_eq!(s.foreground().unwrap().label, "sleep 5");
+    }
+
+    #[test]
+    fn command_terminal_runs_until_exit() {
+        let mut s = TerminalState::command("api shell", 42);
+        assert!(s.running());
+        assert_eq!(
+            s.foreground(),
+            Some(&Foreground {
+                pid: 42,
+                label: "api shell".into()
+            })
+        );
+        // Polls never see a group in front (the shell execs the command):
+        // still running.
+        assert!(!s.apply(idle()));
+        assert!(!s.apply(poll(50, "docker exec")));
+        assert!(s.running());
+        assert_eq!(s.foreground().unwrap().label, "api shell");
+
+        s.apply(Input::ShellExited(3));
+        assert!(!s.running());
+        assert!(s.foreground().is_none());
+        assert_eq!(s.dead(), Some(3));
+        assert_eq!(s.exit_marker().cloned(), marker("api shell", 3));
+    }
+
+    #[test]
+    fn command_terminal_exit_zero_is_idle() {
+        let mut s = TerminalState::command("api shell", 42);
+        s.apply(Input::ShellExited(0));
+        assert!(!s.running());
+        assert_eq!(s.dead(), None);
+        assert_eq!(s.exit_marker(), None);
     }
 }

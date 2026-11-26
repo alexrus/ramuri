@@ -7,6 +7,9 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
+use ramuri_core::docker::{
+    ContainerAction, ContainerKey, DockerError, GroupAction, LogRange, LogStreamId, LogTarget,
+};
 use ramuri_core::runtime::{CoreEvent, ErrorKind, JobId, RepoSnapshot, RunError, SnapshotStatus};
 use ramuri_core::{
     load_repo_state, load_settings, repo_dir, resolve_login_env, BaseInfo, BaseSource, Core,
@@ -14,6 +17,7 @@ use ramuri_core::{
     WorktreeCounts,
 };
 use serde_json::json;
+use support::containers::FakeContainers;
 use support::sink::RecordingSink;
 use support::TestRepo;
 use tokio::runtime::Runtime;
@@ -523,4 +527,89 @@ fn selection_and_cancel() {
         Err(RunError::RepoRemoved)
     ));
     rt.block_on(core.shutdown());
+}
+
+#[test]
+fn deactivate_stops_running_containers() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let repo = repo_with_commit();
+    let data = tempfile::tempdir().unwrap();
+    let sink = Arc::new(RecordingSink::new());
+    let containers = Arc::new(FakeContainers::new());
+    let opts = CoreOptions {
+        containers: containers.clone(),
+        ..options()
+    };
+    let core = start_opts(data.path(), &sink, None, opts);
+    let id = add_one(&core, repo.path());
+    containers.set_running(id, true);
+
+    let state = core.deactivate_repo(id).unwrap();
+    assert!(state.manual_deactivated_at.is_some());
+    assert_eq!(containers.stopped(), vec![id]);
+    rt.block_on(core.shutdown());
+    // Quit never stops containers.
+    assert_eq!(containers.stopped(), vec![id]);
+}
+
+#[test]
+fn container_methods_unavailable_without_docker() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let data = tempfile::tempdir().unwrap();
+    let sink = Arc::new(RecordingSink::new());
+    let core = start(data.path(), &sink, None);
+    let repo = RepoId(1);
+    let key = ContainerKey {
+        project: "shop".into(),
+        service: "api".into(),
+        number: 1,
+    };
+    let na = Err(DockerError::NotAvailable);
+
+    assert!(core.list_containers().groups.is_empty());
+    assert!(core.running_containers(repo).is_empty());
+    assert_eq!(
+        rt.block_on(core.container_action(repo, &key, ContainerAction::Stop, None)),
+        na
+    );
+    assert_eq!(
+        rt.block_on(core.group_action(repo, "shop", GroupAction::Stop, None)),
+        na
+    );
+    let target = LogTarget::Container {
+        repo,
+        key: key.clone(),
+    };
+    let sink_out: Arc<dyn ramuri_core::OutputSink> = Arc::new(NullOutput);
+    assert_eq!(
+        core.attach_container_logs(target, LogRange::Tail, false, sink_out)
+            .map(|_| ()),
+        na
+    );
+    assert_eq!(core.detach_container_logs(LogStreamId(1)), na);
+    assert_eq!(
+        rt.block_on(core.container_details(repo, &key)).map(|_| ()),
+        na
+    );
+    assert_eq!(
+        rt.block_on(core.container_stats(repo, &key)).map(|_| ()),
+        na
+    );
+    assert_eq!(
+        core.open_container_shell(repo, &key),
+        Err(DockerError::NotAvailable.to_string())
+    );
+    rt.block_on(core.shutdown());
+}
+
+struct NullOutput;
+
+impl ramuri_core::OutputSink for NullOutput {
+    fn frame(&self, _offset: u64, _bytes: &[u8]) -> bool {
+        true
+    }
+
+    fn resync(&self) {}
 }

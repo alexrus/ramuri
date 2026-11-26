@@ -5,7 +5,8 @@
 //! Inputs reach it through [`ActivityTee`], an [`EventSink`] that wraps the
 //! app's sink: it forwards snapshots, repo state, settings and repo list
 //! changes to the service and passes every event on unchanged. Terminal flag
-//! changes come from [`TerminalProvider::on_running_changed`], wakes from
+//! changes come from [`TerminalProvider::on_running_changed`], container
+//! changes from [`ContainerProvider::on_changed`], wakes from
 //! the core's wake broadcast.
 //!
 //! Plan's calls: before a repo's first snapshot with data, its last activity
@@ -30,7 +31,7 @@ use tokio::task::AbortHandle;
 
 use crate::activity::{compute_activity, ActivityInputs, RepoActivity};
 use crate::ids::RepoId;
-use crate::providers::TerminalProvider;
+use crate::providers::{ContainerChange, ContainerProvider, TerminalProvider};
 use crate::repo_state::RepoState;
 use crate::runtime::actor::lock;
 use crate::runtime::clock::{BoxFuture, Clock};
@@ -56,6 +57,7 @@ enum Msg {
     Window(u32),
     Repos(Vec<RepoId>),
     Terminal(RepoId),
+    Container(RepoId, ContainerChange),
     Sync(oneshot::Sender<()>),
 }
 
@@ -142,6 +144,7 @@ impl ActivityService {
         clock: Arc<dyn Clock>,
         inner_sink: Arc<dyn EventSink>,
         terminals: Arc<dyn TerminalProvider>,
+        containers: Arc<dyn ContainerProvider>,
         initial: Vec<(RepoId, RepoState, Option<RepoSnapshot>)>,
         window_days: u32,
         wake: broadcast::Receiver<()>,
@@ -153,7 +156,7 @@ impl ActivityService {
         let now = clock.now();
         let mut entries = BTreeMap::new();
         for (id, state, snapshot) in initial {
-            let mut entry = RepoEntry::new(&state, terminals.running(id));
+            let mut entry = RepoEntry::new(&state, terminals.running(id), containers.running(id));
             if let Some(s) = &snapshot {
                 entry.frozen = is_error(s);
                 if let Some(data) = &s.data {
@@ -175,10 +178,18 @@ impl ActivityService {
             }
         }));
 
+        let weak = tx.downgrade();
+        containers.on_changed(Box::new(move |id, change| {
+            if let Some(tx) = weak.upgrade() {
+                let _ = tx.send(Msg::Container(id, change));
+            }
+        }));
+
         let service = Service {
             clock,
             sink: inner_sink.clone(),
             terminals,
+            containers,
             entries,
             window_days,
             published: published.clone(),
@@ -211,13 +222,15 @@ struct RepoEntry {
 }
 
 impl RepoEntry {
-    fn new(state: &RepoState, terminal_running: bool) -> RepoEntry {
+    fn new(state: &RepoState, terminal_running: bool, container_running: bool) -> RepoEntry {
         RepoEntry {
             inputs: ActivityInputs {
                 last_activity: state.watcher_activity_at,
                 manual_activated_at: state.manual_activated_at,
                 manual_deactivated_at: state.manual_deactivated_at,
                 terminal_running,
+                container_running,
+                container_started_at: None,
             },
             has_data: false,
             frozen: false,
@@ -231,6 +244,7 @@ struct Service {
     clock: Arc<dyn Clock>,
     sink: Arc<dyn EventSink>,
     terminals: Arc<dyn TerminalProvider>,
+    containers: Arc<dyn ContainerProvider>,
     entries: BTreeMap<RepoId, RepoEntry>,
     window_days: u32,
     published: Arc<Mutex<BTreeMap<RepoId, RepoActivity>>>,
@@ -328,6 +342,17 @@ impl Service {
                     self.recompute(id, false);
                 }
             }
+            Msg::Container(id, change) => {
+                let now = self.clock.now();
+                let running = self.containers.running(id);
+                if let Some(entry) = self.entries.get_mut(&id) {
+                    match change {
+                        ContainerChange::Running => entry.inputs.container_running = running,
+                        ContainerChange::Started => entry.inputs.container_started_at = Some(now),
+                    }
+                    self.recompute(id, false);
+                }
+            }
             Msg::Sync(tx) => {
                 let _ = tx.send(());
             }
@@ -339,9 +364,12 @@ impl Service {
         if self.entries.contains_key(&id) {
             return false;
         }
-        let running = self.terminals.running(id);
-        self.entries
-            .insert(id, RepoEntry::new(&RepoState::default(), running));
+        let terminal_running = self.terminals.running(id);
+        let container_running = self.containers.running(id);
+        self.entries.insert(
+            id,
+            RepoEntry::new(&RepoState::default(), terminal_running, container_running),
+        );
         true
     }
 

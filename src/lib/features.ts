@@ -4,4 +4,5 @@ export const features = {
   github: true,
   terminals: true,
   allBranchesModal: true,
+  docker: true,
 };
