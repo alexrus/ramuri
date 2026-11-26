@@ -46,13 +46,20 @@ export function orderedSections(
  * past the end.
  */
 export function reorder(order: RepoId[], section: RepoId[], moved: RepoId, k: number): RepoId[] {
-  const rest = order.filter((id) => id !== moved);
-  const sec = section.filter((id) => id !== moved);
-  if (sec.length === 0) return [...rest, moved];
-  if (k < sec.length) {
-    const i = rest.indexOf(sec[Math.max(0, k)]);
-    return [...rest.slice(0, i), moved, ...rest.slice(i)];
-  }
-  const i = rest.indexOf(sec[sec.length - 1]) + 1;
-  return [...rest.slice(0, i), moved, ...rest.slice(i)];
+  return insertAt(order, section, [moved], k);
+}
+
+/**
+ * Place `ids` (as a block, in the given order) at position `k` of `section`. Same rule as
+ * `reorder`: before the section's k-th id (section without `ids`) in the global list, after its
+ * last when k is past the end, at the very end when the section is empty. `ids` may or may not
+ * already be in `order`.
+ */
+export function insertAt(order: RepoId[], section: RepoId[], ids: RepoId[], k: number): RepoId[] {
+  const drop = new Set(ids);
+  const rest = order.filter((id) => !drop.has(id));
+  const sec = section.filter((id) => !drop.has(id));
+  if (sec.length === 0) return [...rest, ...ids];
+  const i = k < sec.length ? rest.indexOf(sec[Math.max(0, k)]) : rest.indexOf(sec[sec.length - 1]) + 1;
+  return [...rest.slice(0, i), ...ids, ...rest.slice(i)];
 }
