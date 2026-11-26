@@ -36,7 +36,13 @@ fn app(
         home: Some(home),
         ..TerminalsConfig::default()
     };
-    ramuri_app::setup_core_with(app.handle(), data_dir.to_path_buf(), None, Some(terminals));
+    ramuri_app::setup_core_with(
+        app.handle(),
+        data_dir.to_path_buf(),
+        None,
+        Some(terminals),
+        None,
+    );
     let webview = WebviewWindowBuilder::new(&app, "main", Default::default())
         .build()
         .expect("failed to build mock window");
@@ -609,4 +615,12 @@ fn get_branch_details_roundtrip() {
         json!("init"),
         "{details}"
     );
+}
+
+#[test]
+fn list_containers_without_docker_is_empty() {
+    let dir = TempDir::new().unwrap();
+    let (_app, webview) = app(dir.path());
+    let list = invoke(&webview, "list_containers", json!({}));
+    assert_eq!(list["groups"], json!([]), "{list}");
 }

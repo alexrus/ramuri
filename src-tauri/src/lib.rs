@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use ramuri_core::docker::DockerConfig;
 use ramuri_core::github::service::GitHubConfig;
 use ramuri_core::{load_settings, Core, CoreOptions, RepoId, TerminalsConfig};
 use tauri::ipc::Invoke;
@@ -108,6 +109,7 @@ pub fn setup_core<R: Runtime>(app: &AppHandle<R>, data_dir: PathBuf) {
         data_dir,
         Some(GitHubConfig::default()),
         Some(TerminalsConfig::default()),
+        Some(DockerConfig::default()),
     );
 }
 
@@ -115,11 +117,13 @@ pub fn setup_core<R: Runtime>(app: &AppHandle<R>, data_dir: PathBuf) {
 /// GitHub service (no `gh`, no network): what the Tauri integration tests use.
 /// `terminals: None` starts no terminal service; the integration tests pass a
 /// config with a fixed shell and a temp `HOME`, so no user dotfiles are read.
+/// `docker: None` starts no Docker service (no `docker` binary is run).
 pub fn setup_core_with<R: Runtime>(
     app: &AppHandle<R>,
     data_dir: PathBuf,
     github: Option<GitHubConfig>,
     terminals: Option<TerminalsConfig>,
+    docker: Option<DockerConfig>,
 ) {
     let (tx, rx) = watch::channel(None);
     app.manage(AppState::new(rx));
@@ -131,6 +135,7 @@ pub fn setup_core_with<R: Runtime>(
         let options = CoreOptions {
             github,
             terminals_config: terminals,
+            docker,
             ..CoreOptions::default()
         };
         let ready = match Core::start_with(data_dir, sink, selected, options) {
@@ -196,6 +201,15 @@ pub fn invoke_handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync 
         commands::attach_terminal_output,
         commands::ack_terminal_output,
         commands::running_processes,
+        commands::list_containers,
+        commands::container_action,
+        commands::group_action,
+        commands::attach_container_logs,
+        commands::detach_container_logs,
+        commands::container_details,
+        commands::container_stats,
+        commands::running_containers,
+        commands::open_container_shell,
         commands::open_terminal_link,
         commands::confirm_quit,
         commands::hide_main_window,

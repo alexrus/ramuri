@@ -9,6 +9,10 @@ use ramuri_core::branch_view::commit::CommitInfo;
 use ramuri_core::branch_view::history::BranchHistory;
 use ramuri_core::branch_view::writes::DiscardSide;
 use ramuri_core::diff::{DiffSide, FileDiff, FileDiffResult};
+use ramuri_core::docker::{
+    ContainerAction, ContainerDetails, ContainerKey, ContainerList, ContainerStats, GroupAction,
+    LogRange, LogStreamId, LogTarget,
+};
 use ramuri_core::merge::{ConflictFile, OperationInfo};
 use ramuri_core::{
     AddResult, BranchDetails, ChecksState, Core, CreatePrBlocked, DeleteImpact, DeleteResult,
@@ -19,12 +23,14 @@ use ramuri_core::{
     WorktreeFiles,
 };
 use serde_json::{json, Value};
+use tauri::ipc::JavaScriptChannelId;
 use tauri::ipc::{Channel, Response};
-use tauri::{AppHandle, Runtime, State};
+use tauri::{AppHandle, Runtime, State, Webview};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::terminals::{is_web_link, with_header, ChannelSink};
 use crate::{AppState, Ready};
+use ramuri_core::OutputSink;
 
 /// Runs `f` with the core on the blocking pool.
 async fn with_core<T, F>(state: &AppState, f: F) -> Result<T, String>
@@ -941,6 +947,123 @@ pub async fn ack_terminal_output(
 #[tauri::command]
 pub async fn running_processes(state: State<'_, AppState>) -> Result<Vec<RunningProcess>, String> {
     with_core(&state, |core| Ok(core.running_processes())).await
+}
+
+/// The sink of an optional JS channel. `Option<Channel>` is not a valid
+/// command argument, so the id is resolved on the calling webview here.
+fn output_sink<R: Runtime>(
+    webview: &Webview<R>,
+    id: Option<JavaScriptChannelId>,
+) -> Option<Arc<dyn OutputSink>> {
+    id.map(|id| {
+        let channel: Channel<Response> = id.channel_on(webview.clone());
+        Arc::new(ChannelSink(channel)) as Arc<dyn OutputSink>
+    })
+}
+
+#[tauri::command]
+pub async fn list_containers(state: State<'_, AppState>) -> Result<ContainerList, String> {
+    with_core(&state, |core| Ok(core.list_containers())).await
+}
+
+/// Command output (if any) streams to `channel` in the terminal framing.
+#[tauri::command]
+pub async fn container_action<R: Runtime>(
+    webview: Webview<R>,
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+    key: ContainerKey,
+    action: ContainerAction,
+    channel: Option<JavaScriptChannelId>,
+) -> Result<(), String> {
+    let core: Arc<Core> = state.core().await?;
+    let sink = output_sink(&webview, channel);
+    core.container_action(repo_id, &key, action, sink)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn group_action<R: Runtime>(
+    webview: Webview<R>,
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+    project: String,
+    action: GroupAction,
+    channel: Option<JavaScriptChannelId>,
+) -> Result<(), String> {
+    let core: Arc<Core> = state.core().await?;
+    let sink = output_sink(&webview, channel);
+    core.group_action(repo_id, &project, action, sink)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn attach_container_logs(
+    state: State<'_, AppState>,
+    target: LogTarget,
+    range: LogRange,
+    timestamps: bool,
+    channel: Channel<Response>,
+) -> Result<LogStreamId, String> {
+    with_core(&state, move |core| {
+        core.attach_container_logs(target, range, timestamps, Arc::new(ChannelSink(channel)))
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn detach_container_logs(
+    state: State<'_, AppState>,
+    id: LogStreamId,
+) -> Result<(), String> {
+    with_core(&state, move |core| {
+        core.detach_container_logs(id).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn container_details(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+    key: ContainerKey,
+) -> Result<ContainerDetails, String> {
+    let core: Arc<Core> = state.core().await?;
+    core.container_details(repo_id, &key)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn container_stats(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+    key: ContainerKey,
+) -> Result<ContainerStats, String> {
+    let core: Arc<Core> = state.core().await?;
+    core.container_stats(repo_id, &key)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn running_containers(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+) -> Result<Vec<String>, String> {
+    with_core(&state, move |core| Ok(core.running_containers(repo_id))).await
+}
+
+#[tauri::command]
+pub async fn open_container_shell(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+    key: ContainerKey,
+) -> Result<TerminalId, String> {
+    with_core(&state, move |core| core.open_container_shell(repo_id, &key)).await
 }
 
 /// Opens a link clicked in a terminal; only `http://` and `https://` pass.
