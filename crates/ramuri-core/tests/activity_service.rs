@@ -41,6 +41,7 @@ fn data(last_activity: Option<OffsetDateTime>) -> RepoData {
         remote_branches: vec![],
         worktree: WorktreeCounts::default(),
         stash_count: 0,
+        linked_worktrees: vec![],
         last_activity,
     }
 }

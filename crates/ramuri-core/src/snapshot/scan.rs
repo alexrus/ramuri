@@ -4,11 +4,12 @@
 //! All reads are lock-free (gix reads refs and files directly; no index refresh; CLI reads go
 //! through `ProcEnv::git_read`, which adds `--no-optional-locks`).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use time::{OffsetDateTime, UtcOffset};
 
 use super::branches::{scan_local_branches, scan_remote_branches};
+use super::linked::list_linked_worktrees;
 use super::model::{BaseInfo, BaseSource, Head, Operation, RepoData};
 use super::worktree::{scan_worktree, stash_count};
 use crate::env::ProcEnv;
@@ -44,10 +45,19 @@ pub fn scan_repo(
     let repo = gix::open(root).map_err(|e| ScanError::Unreadable(e.to_string()))?;
 
     let head = read_head(&repo)?;
+    let linked_worktrees = list_linked_worktrees(env, &repo, root)?;
     let base = resolve_base(&repo, base_override);
-    let local_branches = scan_local_branches(env, &repo, root, &head, base.as_ref())?;
+    let local_branches =
+        scan_local_branches(env, &repo, root, &head, base.as_ref(), &linked_worktrees)?;
     let remote_branches = scan_remote_branches(&repo, &local_branches)?;
-    let worktree = scan_worktree(env, &repo, root, &head)?;
+    // Linked worktrees nested inside this checkout would show up as untracked; leave them out.
+    let exclude: Vec<PathBuf> = linked_worktrees
+        .iter()
+        .filter_map(|w| w.root.strip_prefix(root).ok())
+        .filter(|rel| !rel.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .collect();
+    let worktree = scan_worktree(env, &repo, root, &head, &exclude)?;
     let stash_count = stash_count(env, &repo, root)?;
 
     Ok(RepoData {
@@ -58,6 +68,7 @@ pub fn scan_repo(
         remote_branches,
         worktree,
         stash_count,
+        linked_worktrees,
         last_activity: last_activity(&repo),
     })
 }

@@ -8,13 +8,13 @@
 //! index (taking the lock) even with `--no-optional-locks`.
 
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::model::{Head, WorktreeCounts};
 use super::scan::{transient, ScanError};
 use crate::env::ProcEnv;
 
-/// Counts for the work tree of `root`. Lines cover index + work tree vs `HEAD`, from one
+/// Counts for the work tree of `root`, leaving out the `exclude` paths (relative to `root`). Lines cover index + work tree vs `HEAD`, from one
 /// non-cached `git diff-index`; on an unborn branch (no `HEAD` commit) the same command runs
 /// against the empty tree, so nothing is counted twice. Renames are detected (`-M`), so a moved file
 /// counts only its edited lines.
@@ -23,12 +23,22 @@ pub(super) fn scan_worktree(
     repo: &gix::Repository,
     root: &Path,
     head: &Head,
+    exclude: &[PathBuf],
 ) -> Result<WorktreeCounts, ScanError> {
-    let status = run(
-        env,
-        root,
-        &["status", "--porcelain=v2", "-z", "--untracked-files=all"],
-    )?;
+    // `exclude` holds paths relative to `root`, e.g. nested linked worktrees.
+    let mut args: Vec<String> = ["status", "--porcelain=v2", "-z", "--untracked-files=all"]
+        .map(String::from)
+        .into();
+    if !exclude.is_empty() {
+        args.extend(["--".to_string(), ".".to_string()]);
+        args.extend(
+            exclude
+                .iter()
+                .map(|rel| format!(":(exclude,top){}", rel.to_string_lossy())),
+        );
+    }
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let status = run(env, root, &args)?;
     let mut counts = parse_status(&status).map_err(ScanError::Transient)?;
 
     // Unborn: diff against the empty tree, whose id follows the repo's object format (gix

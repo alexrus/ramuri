@@ -34,6 +34,7 @@ const local = (name: string, i = 0, extra: object = {}) => ({
   isHead: false,
   upstream: null,
   mergedIntoBase: false,
+  checkedOutIn: null,
   ...extra,
 });
 const remote = (r: string, name: string, i = 0) => ({
@@ -59,6 +60,7 @@ function setSnap(over: { locals?: object[]; remotes?: object[]; head?: string; o
       remoteBranches: over.remotes ?? [],
       worktree: { changedPaths: over.changed ?? 0 },
       stashCount: 0,
+      linkedWorktrees: [],
     },
   } as never);
 }

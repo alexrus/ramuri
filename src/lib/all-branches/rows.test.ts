@@ -12,6 +12,7 @@ const local = (name: string, tipTime: string, extra: object = {}) => ({
   isHead: false,
   upstream: null,
   mergedIntoBase: false,
+  checkedOutIn: null,
   ...extra,
 });
 const remote = (r: string, name: string, tipTime: string, hasLocal = false) => ({
@@ -40,6 +41,7 @@ function data(): RepoData {
     ],
     worktree: { changedPaths: 0 },
     stashCount: 0,
+    linkedWorktrees: [],
     lastActivity: null,
   } as unknown as RepoData;
 }

@@ -353,6 +353,8 @@ enum ScanPhase {
     Running(JoinHandle<ScanOutcome>),
 }
 
+/// Short-lived, moved once; boxing the scan result would only add an allocation.
+#[allow(clippy::large_enum_variant)]
 enum PhaseEvent {
     Acquired(ScanPermit),
     Finished(Result<ScanOutcome, JoinError>),

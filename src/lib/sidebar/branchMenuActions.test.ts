@@ -21,6 +21,7 @@ const lb = (name: string, isHead = false, upstream: any = null) => ({
   isHead,
   upstream,
   mergedIntoBase: false,
+  checkedOutIn: null,
 });
 const data: any = {
   head: { kind: "branch", name: "feat" },
@@ -34,6 +35,7 @@ const data: any = {
   remoteBranches: [],
   worktree: { staged: 0, unstaged: 0, untracked: 0, conflicted: 0, linesAdded: 0, linesRemoved: 0, changedPaths: 0 },
   stashCount: 0,
+  linkedWorktrees: [],
 };
 
 beforeEach(() => {

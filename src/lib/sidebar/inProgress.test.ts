@@ -13,6 +13,7 @@ const br = (name: string, o: Partial<LocalBranch> = {}): LocalBranch => ({
   isHead: false,
   upstream: null,
   mergedIntoBase: false,
+  checkedOutIn: null,
   ...o,
 });
 const data = (locals: LocalBranch[], remotes: RepoData["remoteBranches"] = []): RepoData => ({
@@ -23,6 +24,7 @@ const data = (locals: LocalBranch[], remotes: RepoData["remoteBranches"] = []): 
   remoteBranches: remotes,
   worktree: { staged: 0, unstaged: 0, untracked: 0, conflicted: 0, linesAdded: 0, linesRemoved: 0, changedPaths: 0 },
   stashCount: 0,
+  linkedWorktrees: [],
   lastActivity: null,
 });
 const noGh = () => null;

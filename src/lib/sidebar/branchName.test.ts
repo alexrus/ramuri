@@ -3,7 +3,7 @@ import type { LocalBranch } from "../generated/LocalBranch";
 import type { RepoData } from "../generated/RepoData";
 import { prefixSuggestions } from "./branchName";
 
-const lb = (name: string): LocalBranch => ({ name, tipSha: "", tipTime: "", isHead: false, upstream: null, mergedIntoBase: false });
+const lb = (name: string): LocalBranch => ({ name, tipSha: "", tipTime: "", isHead: false, upstream: null, mergedIntoBase: false, checkedOutIn: null });
 const d = (names: string[]) => ({ localBranches: names.map(lb) }) as RepoData;
 
 describe("branchName", () => {

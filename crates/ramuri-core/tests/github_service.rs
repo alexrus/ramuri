@@ -68,6 +68,7 @@ fn repo_data() -> RepoData {
         is_head: name == "main",
         upstream: None,
         merged_into_base: false,
+        checked_out_in: None,
     };
     RepoData {
         head: Head::Branch {
@@ -82,6 +83,7 @@ fn repo_data() -> RepoData {
         remote_branches: vec![],
         worktree: WorktreeCounts::default(),
         stash_count: 0,
+        linked_worktrees: vec![],
         last_activity: None,
     }
 }

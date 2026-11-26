@@ -73,8 +73,8 @@ pub use settings::{
     COLLAPSE_THRESHOLD_MAX, COLLAPSE_THRESHOLD_MIN, SOURCE_GROUP,
 };
 pub use snapshot::{
-    scan_repo, BaseInfo, BaseSource, Head, LocalBranch, Operation, RemoteBranch, RepoData,
-    ScanError, Upstream, WorktreeCounts,
+    scan_repo, BaseInfo, BaseSource, Head, LinkedWorktree, LocalBranch, Operation, RemoteBranch,
+    RepoData, ScanError, Upstream, WorktreeCounts,
 };
 pub use stash::{StashEntry, StashList};
 pub use terminals::{

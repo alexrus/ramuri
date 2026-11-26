@@ -1,5 +1,7 @@
 //! Snapshot data model (spec: Snapshot). camelCase on the wire; enums tagged by `kind`.
 
+use std::path::PathBuf;
+
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
@@ -16,6 +18,9 @@ pub struct RepoData {
     pub remote_branches: Vec<RemoteBranch>,
     pub worktree: WorktreeCounts,
     pub stash_count: u32,
+    /// Linked worktrees of this checkout (empty for a linked checkout itself).
+    #[serde(default)]
+    pub linked_worktrees: Vec<LinkedWorktree>,
     /// Time of the newest `HEAD` reflog entry; `None` when there is no reflog.
     #[serde(with = "time::serde::rfc3339::option")]
     #[cfg_attr(feature = "ts", ts(type = "string | null"))]
@@ -80,6 +85,24 @@ pub struct LocalBranch {
     pub is_head: bool,
     pub upstream: Option<Upstream>,
     pub merged_into_base: bool,
+    /// Root of the linked worktree that has this branch checked out, if any.
+    #[serde(default)]
+    pub checked_out_in: Option<PathBuf>,
+}
+
+/// A linked worktree (`git worktree add`) of the main checkout.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
+pub struct LinkedWorktree {
+    /// Canonical root when it exists on disk, else as git printed it.
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
+    pub root: PathBuf,
+    pub head: Head,
+    /// Git considers the entry stale (its folder is gone).
+    pub prunable: bool,
+    pub locked: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -141,6 +164,7 @@ mod tests {
             remote_branches: vec![],
             worktree: WorktreeCounts::default(),
             stash_count: 0,
+            linked_worktrees: vec![],
             last_activity: Some(OffsetDateTime::from_unix_timestamp(0).unwrap()),
         };
         let v = serde_json::to_value(&data).unwrap();

@@ -80,6 +80,7 @@ const lb = (name: string, t = "2026-01-01T00:00:00Z", isHead = false, upstream: 
   isHead,
   upstream,
   mergedIntoBase: false,
+  checkedOutIn: null,
 });
 const repo = { id: 7, root: "/r/core", name: "core", identity: null, parent: null };
 const cardClasses = (c: HTMLElement) => c.querySelector(".card")!.classList;
@@ -104,6 +105,7 @@ beforeEach(() => {
     remoteBranches: [],
     worktree: { staged: 0, unstaged: 0, untracked: 0, conflicted: 0, linesAdded: 0, linesRemoved: 0, changedPaths: 0 },
     stashCount: 0,
+    linkedWorktrees: [],
     lastActivity: null,
   };
   vi.clearAllMocks();
