@@ -179,6 +179,38 @@ fn worktree_removed_drops_child() {
     rt.block_on(core.shutdown());
 }
 
+/// The cached snapshot at startup still lists a worktree removed while the
+/// app was closed; only the first fresh scan reconciles, dropping it.
+#[test]
+fn worktree_removed_while_closed_drops_child_at_startup() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let fx = Fx::new();
+    let wt = fx.sibling("offline");
+    fx.add_worktree(&wt, "offline");
+    let data = tempfile::tempdir().unwrap();
+    let sink = Arc::new(RecordingSink::new());
+    let core = start(data.path(), &sink);
+    let main = add_one(&core, fx.main.path());
+    let child = wait_child(&core, main, &wt);
+    sink.wait_for(|e| is_fresh(e, child.id), WAIT);
+    let dir = repo_dir(data.path(), child.id);
+    wait_until("child cache dir", || dir.exists());
+    rt.block_on(core.shutdown());
+    drop(core);
+
+    fx.main.git(&["worktree", "remove", wt.to_str().unwrap()]);
+    let sink = Arc::new(RecordingSink::new());
+    let core = start(data.path(), &sink);
+    // Persisted children load with the registry.
+    assert_eq!(core.list_repos().len(), 2);
+    wait_until("child removed", || core.list_repos().len() == 1);
+    assert_eq!(core.list_repos()[0].id, main);
+    assert!(core.handle(child.id).is_none());
+    assert!(!dir.exists(), "repos/<id>/ of the child is deleted");
+    rt.block_on(core.shutdown());
+}
+
 #[test]
 fn hand_added_worktree_is_adopted() {
     let rt = runtime();

@@ -51,6 +51,10 @@ impl GitHubHost for CoreGitHubHost {
             .unwrap_or_default()
     }
 
+    fn poll_owner(&self, id: RepoId) -> RepoId {
+        self.0.upgrade().map_or(id, |inner| inner.poll_owner(id))
+    }
+
     fn interval_min(&self) -> u32 {
         self.0
             .upgrade()

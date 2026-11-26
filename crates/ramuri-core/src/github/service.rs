@@ -51,6 +51,11 @@ pub struct PollTarget {
 pub trait GitHubHost: Send + Sync + 'static {
     /// Every registered repo.
     fn targets(&self) -> Vec<PollTarget>;
+    /// The repo whose GitHub data covers `id`: the parent of a child entry
+    /// (a linked worktree, never a target), else `id` itself.
+    fn poll_owner(&self, id: RepoId) -> RepoId {
+        id
+    }
     /// `Settings.auto_fetch_interval_min` (0 = Off).
     fn interval_min(&self) -> u32;
     fn env(&self) -> ProcEnv;
@@ -866,10 +871,11 @@ impl Service {
             return;
         };
         let now = self.clock.now();
-        let fetched = self.read().statuses.get(&id).and_then(|s| s.fetched_at);
+        let owner = self.host.poll_owner(id);
+        let fetched = self.read().statuses.get(&owner).and_then(|s| s.fetched_at);
         let stale = fetched.is_none_or(|f| now - f > std_to_time(tuning::SELECT_STALE));
         if stale {
-            self.repos.entry(id).or_default().force = true;
+            self.repos.entry(owner).or_default().force = true;
         } else {
             self.queue_interest(id);
         }
@@ -884,7 +890,9 @@ impl Service {
             return;
         };
         let now = self.clock.now();
-        let e = self.repos.entry(ev.repo_id).or_default();
+        // A push from a linked worktree refreshes its parent's data.
+        let owner = self.host.poll_owner(ev.repo_id);
+        let e = self.repos.entry(owner).or_default();
         match ev.kind {
             JobKind::Push => {
                 e.force = true;

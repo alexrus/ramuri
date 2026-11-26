@@ -268,6 +268,48 @@ fn push_job_triggers_poll() {
     wait_until("one more branch request", || r.branch_requests() > before);
 }
 
+/// A push from a linked worktree (child entry, never a poll target)
+/// refreshes the parent's GitHub data, which the UI reads for the child.
+#[test]
+fn push_from_worktree_child_polls_parent() {
+    let r = Rig::new(true);
+    let siblings = tempfile::tempdir().unwrap();
+    let wt = siblings.path().canonicalize().unwrap().join("wt");
+    let local = &r.repo.1;
+    local.git(&["worktree", "add", "-q", wt.to_str().unwrap(), "feat"]);
+    let id = r.add();
+    r.wait_status(id);
+    wait_until("child entry", || {
+        r.core().list_repos().iter().any(|c| c.root == wt)
+    });
+    let child = r
+        .core()
+        .list_repos()
+        .into_iter()
+        .find(|c| c.root == wt)
+        .unwrap();
+    assert_eq!(child.parent, Some(id));
+    let before = r.branch_requests();
+
+    std::fs::write(wt.join("g.txt"), "g\n").unwrap();
+    local.git(&["-C", wt.to_str().unwrap(), "add", "-A"]);
+    local.git(&["-C", wt.to_str().unwrap(), "commit", "-q", "-m", "more"]);
+    wait_until("child scan with feat ahead", || {
+        let _ = r.core().rescan_repo(child.id);
+        r.core().handle(child.id).is_some_and(|h| {
+            h.current().data.is_some_and(|d| {
+                d.local_branches
+                    .iter()
+                    .any(|b| b.name == "feat" && b.upstream.as_ref().is_some_and(|u| u.ahead == 1))
+            })
+        })
+    });
+    r.core().push_branch(child.id, "feat").unwrap();
+    wait_until("a parent branch request after the child push", || {
+        r.branch_requests() > before
+    });
+}
+
 #[test]
 fn no_config_no_service() {
     let r = Rig::new(false);

@@ -1407,6 +1407,14 @@ impl Inner {
             .collect()
     }
 
+    /// The parent of a child entry, else `id` (see [`Self::github_targets`]).
+    pub(crate) fn poll_owner(&self, id: RepoId) -> RepoId {
+        lock(&self.repos)
+            .get(&id)
+            .and_then(|e| e.info.parent)
+            .unwrap_or(id)
+    }
+
     pub(crate) fn env(&self) -> &ProcEnv {
         &self.ctx.env
     }
