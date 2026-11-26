@@ -80,7 +80,7 @@ Features of specs not built yet are hidden behind flags in `src/lib/features.ts`
 
 ## Docs
 
-Plans, specs, mocks and the implementation handoff live in `docs/superpowers/` (start with `docs/superpowers/HANDOFF.md`).
+Plans, specs and mocks live in `docs/superpowers/` (start with `docs/superpowers/ROADMAP.md`).
 
 
 ## Bugs
