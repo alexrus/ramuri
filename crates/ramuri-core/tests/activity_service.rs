@@ -13,8 +13,8 @@ use ramuri_core::runtime::activity::{
 use ramuri_core::runtime::clock::{BoxFuture, Clock, FakeClock};
 use ramuri_core::runtime::{CoreEvent, EventSink, RepoSnapshot, SnapshotStatus};
 use ramuri_core::{
-    ActivityReason, Core, CoreOptions, Head, Operation, RepoActivity, RepoData, RepoId, RepoState,
-    Settings, SnapshotErrorKind, Tuning, WorktreeCounts,
+    ActivityReason, Core, CoreOptions, Head, Operation, RepoActivity, RepoData, RepoId, RepoInfo,
+    RepoState, Settings, SnapshotErrorKind, Tuning, WorktreeCounts,
 };
 use support::containers::FakeContainers;
 use support::sink::RecordingSink;
@@ -585,6 +585,70 @@ async fn parent_expiry_closes_child_idle_terminals() {
     s.clock.advance(Duration::minutes(61));
     assert_eq!(s.next().await.activity, RepoActivity::Inactive);
     assert_eq!(terminals.closed(), vec![ID, CHILD]);
+}
+
+fn repo_info(id: RepoId, parent: Option<RepoId>) -> RepoInfo {
+    RepoInfo {
+        id,
+        root: format!("/tmp/ramuri-test-{}", id.0).into(),
+        name: format!("r{}", id.0),
+        identity: None,
+        parent,
+    }
+}
+
+#[tokio::test]
+async fn child_input_before_repos_event_publishes_nothing() {
+    let mut s = service(t0() - Duration::days(10), Arc::new(NoTerminals));
+    // The child's first events beat the ReposChanged that names its parent.
+    s.tee.emit(CoreEvent::RepoStateChanged {
+        repo_id: CHILD,
+        state: RepoState::default(),
+    });
+    s.tee.emit(CoreEvent::RepoSnapshot(RepoSnapshot {
+        repo_id: CHILD,
+        ..snapshot(1, t0())
+    }));
+    s.handle.settled().await;
+    assert_eq!(s.handle.get(CHILD), None);
+    s.tee.emit(CoreEvent::ReposChanged(vec![
+        repo_info(ID, None),
+        repo_info(CHILD, Some(ID)),
+    ]));
+    s.handle.settled().await;
+    assert!(s.activity_events().iter().all(|e| e.repo_id != CHILD));
+    assert_eq!(s.handle.get(CHILD), None);
+    // The child's activity still counts for the parent.
+    assert!(matches!(
+        s.handle.get(ID),
+        Some(RepoActivity::Active { .. })
+    ));
+}
+
+#[tokio::test]
+async fn top_level_repo_announced_once_repos_event_arrives() {
+    let other = RepoId(3);
+    let mut s = service(t0() - Duration::days(10), Arc::new(NoTerminals));
+    s.tee.emit(CoreEvent::RepoStateChanged {
+        repo_id: other,
+        state: RepoState {
+            manual_activated_at: Some(t0()),
+            ..RepoState::default()
+        },
+    });
+    s.handle.settled().await;
+    assert_eq!(s.handle.get(other), None);
+    assert!(s.activity_events().is_empty());
+
+    s.tee.emit(CoreEvent::ReposChanged(vec![
+        repo_info(ID, None),
+        repo_info(other, None),
+    ]));
+    let e = s.next().await;
+    assert_eq!(e.repo_id, other);
+    assert!(matches!(e.activity, RepoActivity::Active { .. }));
+    s.assert_quiet().await;
+    assert_eq!(s.activity_events().len(), 1);
 }
 
 // ---- Core level ----

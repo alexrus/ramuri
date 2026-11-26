@@ -25,7 +25,7 @@
 //! The timer is re-armed when its deadline changes and on every wake (the
 //! monotonic clock does not advance while the machine sleeps).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
@@ -211,6 +211,7 @@ impl ActivityService {
             containers,
             entries,
             parent_of,
+            pending: BTreeSet::new(),
             window_days,
             published: published.clone(),
             events: events.clone(),
@@ -268,6 +269,9 @@ struct Service {
     entries: BTreeMap<RepoId, RepoEntry>,
     /// Linked worktree -> its main repo.
     parent_of: BTreeMap<RepoId, RepoId>,
+    /// Entries created by an input before a `Msg::Repos` named them: not
+    /// yet known as top-level or child, so not computed or published.
+    pending: BTreeSet<RepoId>,
     window_days: u32,
     published: Arc<Mutex<BTreeMap<RepoId, RepoActivity>>>,
     events: broadcast::Sender<RepoActivityEntry>,
@@ -360,10 +364,20 @@ impl Service {
                     .iter()
                     .filter_map(|(id, parent)| parent.map(|p| (*id, p)))
                     .collect();
+                self.pending.retain(|id| self.entries.contains_key(id));
                 // A child (or a removed repo) has no published activity.
                 lock(&self.published).retain(|id, _| {
                     self.entries.contains_key(id) && !self.parent_of.contains_key(id)
                 });
+                // First value of the repos that were waiting to be named;
+                // a child stays silent.
+                let named: Vec<RepoId> = std::mem::take(&mut self.pending)
+                    .into_iter()
+                    .filter(|id| !self.parent_of.contains_key(id))
+                    .collect();
+                for id in named {
+                    self.recompute(id, true);
+                }
                 // Children came or went: their parents' inputs changed.
                 self.recompute_all();
             }
@@ -402,6 +416,7 @@ impl Service {
             id,
             RepoEntry::new(&RepoState::default(), terminal_running, container_running),
         );
+        self.pending.insert(id);
         true
     }
 
@@ -416,6 +431,9 @@ impl Service {
     fn recompute_with(&mut self, id: RepoId, announce: bool, thaw: bool) {
         // A child's change recomputes its parent; the child's own manual
         // times and first value never count.
+        if self.pending.contains(&id) {
+            return;
+        }
         if let Some(parent) = self.parent_of.get(&id) {
             let parent = *parent;
             return self.recompute_with(parent, false, false);
