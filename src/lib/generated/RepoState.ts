@@ -34,6 +34,10 @@ grouping: boolean,
  */
 collapsedFolders: Array<string>, 
 /**
+ * Compose projects the user collapsed in the sidebar.
+ */
+collapsedComposeGroups: Array<string>, 
+/**
  * Whether the auto-fetch timer runs for this repo.
  */
 autoFetchEnabled: boolean, 

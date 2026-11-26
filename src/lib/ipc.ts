@@ -4,6 +4,15 @@ import { open } from "@tauri-apps/plugin-dialog";
 import type { AddResult } from "./generated/AddResult";
 import type { BranchDetails } from "./generated/BranchDetails";
 import type { BranchHistory } from "./generated/BranchHistory";
+import type { ContainerAction } from "./generated/ContainerAction";
+import type { ContainerDetails } from "./generated/ContainerDetails";
+import type { ContainerKey } from "./generated/ContainerKey";
+import type { ContainerList } from "./generated/ContainerList";
+import type { ContainerStats } from "./generated/ContainerStats";
+import type { GroupAction } from "./generated/GroupAction";
+import type { LogRange } from "./generated/LogRange";
+import type { LogStreamId } from "./generated/LogStreamId";
+import type { LogTarget } from "./generated/LogTarget";
 import type { CommitInfo } from "./generated/CommitInfo";
 import type { ConflictFile } from "./generated/ConflictFile";
 import type { DeleteImpact } from "./generated/DeleteImpact";
@@ -57,6 +66,7 @@ export interface EventMap {
   "repos-changed": RepoInfo[];
   "repo-activity": RepoActivityEntry;
   "terminals-changed": TerminalList;
+  "containers-changed": ContainerList;
   "quit-requested": { processes: RunningProcess[] };
   "menu-new-terminal": null;
   "menu-close": null;
@@ -156,6 +166,36 @@ export const attachTerminalOutput = (terminalId: TerminalId, channel: Channel<Ar
   invoke<number>("attach_terminal_output", { terminalId, channel });
 export const ackTerminalOutput = (terminalId: TerminalId, offset: number) =>
   invoke<void>("ack_terminal_output", { terminalId, offset });
+export const listContainers = () => invoke<ContainerList>("list_containers");
+/** Command output (if any) streams to `channel`; omit it when not shown. */
+export const containerAction = (
+  repoId: RepoId,
+  key: ContainerKey,
+  action: ContainerAction,
+  channel?: Channel<ArrayBuffer>,
+) => invoke<void>("container_action", { repoId, key, action, channel });
+export const groupAction = (
+  repoId: RepoId,
+  project: string,
+  action: GroupAction,
+  channel?: Channel<ArrayBuffer>,
+) => invoke<void>("group_action", { repoId, project, action, channel });
+export const attachContainerLogs = (
+  target: LogTarget,
+  range: LogRange,
+  timestamps: boolean,
+  channel: Channel<ArrayBuffer>,
+) => invoke<LogStreamId>("attach_container_logs", { target, range, timestamps, channel });
+export const detachContainerLogs = (id: LogStreamId) =>
+  invoke<void>("detach_container_logs", { id });
+export const containerDetails = (repoId: RepoId, key: ContainerKey) =>
+  invoke<ContainerDetails>("container_details", { repoId, key });
+export const containerStats = (repoId: RepoId, key: ContainerKey) =>
+  invoke<ContainerStats>("container_stats", { repoId, key });
+export const runningContainers = (repoId: RepoId) =>
+  invoke<string[]>("running_containers", { repoId });
+export const openContainerShell = (repoId: RepoId, key: ContainerKey) =>
+  invoke<TerminalId>("open_container_shell", { repoId, key });
 export const runningProcesses = () => invoke<RunningProcess[]>("running_processes");
 export const confirmQuit = () => invoke<void>("confirm_quit");
 export const hideMainWindow = () => invoke<void>("hide_main_window");

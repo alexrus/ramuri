@@ -3,12 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/svelte";
 
 const h = vi.hoisted(() => ({
-  state: { cardCollapsed: false, grouping: false, collapsedFolders: [] as string[] } as {
+  state: { cardCollapsed: false, grouping: false, collapsedFolders: [] as string[], collapsedComposeGroups: [] as string[] } as {
     cardCollapsed: boolean;
     grouping: boolean;
     collapsedFolders: string[];
+    collapsedComposeGroups: string[];
   },
   terminals: [] as any[],
+  groups: [] as any[],
   data: null as any,
   sel: { kind: "none" } as any,
   status: null as any,
@@ -52,6 +54,13 @@ vi.mock("../stores/repoStates.svelte", () => ({
 vi.mock("../stores/terminals.svelte", () => ({
   terminalsFor: () => h.terminals,
 }));
+vi.mock("../stores/containers.svelte", () => ({
+  groupsFor: () => h.groups,
+}));
+vi.mock("../features", async (orig) => {
+  const m = await orig<typeof import("../features")>();
+  return { features: { ...m.features, docker: true } };
+});
 vi.mock("../terminals/actions", () => actions);
 vi.mock("../stores/jobs.svelte", () => ({ jobs: { busy: () => false } }));
 vi.mock("../ipc", () => ipc);
@@ -76,8 +85,9 @@ const repo = { id: 7, root: "/r/core", name: "core", identity: null };
 const cardClasses = (c: HTMLElement) => c.querySelector(".card")!.classList;
 
 beforeEach(() => {
-  h.state = { cardCollapsed: false, grouping: false, collapsedFolders: [] };
+  h.state = { cardCollapsed: false, grouping: false, collapsedFolders: [], collapsedComposeGroups: [] };
   h.terminals = [];
+  h.groups = [];
   h.sel = { kind: "none" };
   h.status = null;
   h.lastFetch = null;
@@ -520,5 +530,87 @@ describe("RepoCard github", () => {
     render(RepoCard, { repo, onDeactivate });
     await fireEvent.contextMenu(screen.getByText("feature/a"));
     expect(screen.queryByRole("menuitem", { name: /PR/ })).toBeNull();
+  });
+});
+
+describe("RepoCard docker", () => {
+  const ci = (service: string, state: string, display = service) => ({
+    key: { project: "shop", service, number: 1 },
+    id: service,
+    name: `shop-${service}-1`,
+    display,
+    state,
+    exitCode: null,
+    health: null,
+    image: "img",
+    startedAt: null,
+    finishedAt: null,
+    firstPort: null,
+  });
+  const group = (project = "shop", tone = "green") => ({
+    repoId: 7,
+    project,
+    workingDir: "/r",
+    configFiles: [],
+    configFilesMissing: null,
+    containers: [ci("api", "running"), ci("db", "stopped")],
+    running: 1,
+    tone,
+  });
+  const term = { id: "t1", repoId: 7, shellName: "zsh", foreground: null, running: false, exitMarker: null, createdAt: "1", dead: null, cwd: null };
+  const before = (a: Node, b: Node) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+  it("renders_groups_after_terminals", () => {
+    h.terminals = [term];
+    h.groups = [group()];
+    render(RepoCard, { repo, onDeactivate });
+    const t = screen.getByText("zsh");
+    const g = screen.getByText("shop");
+    const all = screen.getByText("All branches");
+    expect(before(t, g)).toBe(true);
+    expect(before(g, all)).toBe(true);
+    expect(screen.getByText("api")).toBeTruthy();
+    expect(screen.getByText("db · stopped")).toBeTruthy();
+  });
+
+  it("renders_groups_without_terminals", () => {
+    h.groups = [group()];
+    render(RepoCard, { repo, onDeactivate });
+    expect(before(screen.getByText("feat"), screen.getByText("shop"))).toBe(true);
+    expect(before(screen.getByText("shop"), screen.getByText("All branches"))).toBe(true);
+  });
+
+  it("collapsed_group_hides_rows_but_keeps_tone_class", () => {
+    h.state.collapsedComposeGroups = ["shop"];
+    h.groups = [group("shop", "yellow")];
+    const r = render(RepoCard, { repo, onDeactivate });
+    expect(screen.getByText("shop")).toBeTruthy();
+    expect(screen.queryByText("api")).toBeNull();
+    expect(r.container.querySelector(".gico.yellow")).toBeTruthy();
+  });
+
+  it("toggle_prunes_stale_collapsed_entries", async () => {
+    h.state.collapsedComposeGroups = ["gone"];
+    h.groups = [group()];
+    render(RepoCard, { repo, onDeactivate });
+    await fireEvent.click(screen.getByRole("button", { name: /Collapse shop/ }));
+    expect(patchRepoState).toHaveBeenCalledWith(7, { collapsedComposeGroups: ["shop"] });
+  });
+
+  it("rows_have_no_action_buttons", () => {
+    h.groups = [group()];
+    const r = render(RepoCard, { repo, onDeactivate });
+    const rows = r.container.querySelectorAll(".dk, .grp");
+    expect(rows.length).toBe(3);
+    const buttons = Array.from(rows).flatMap((el) => within(el as HTMLElement).queryAllByRole("button"));
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0].classList.contains("chev")).toBe(true);
+  });
+
+  it("collapsed_card_shows_no_groups", () => {
+    h.state.cardCollapsed = true;
+    h.groups = [group()];
+    render(RepoCard, { repo, onDeactivate });
+    expect(screen.queryByText("shop")).toBeNull();
   });
 });

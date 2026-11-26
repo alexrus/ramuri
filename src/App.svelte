@@ -24,6 +24,7 @@
   import { initRepoStates } from "./lib/stores/repoStates.svelte";
   import { initJobs } from "./lib/stores/jobs.svelte";
   import { initTerminals } from "./lib/stores/terminals.svelte";
+  import { initContainers } from "./lib/stores/containers.svelte";
   import { newBranch } from "./lib/sidebar/newBranchState.svelte";
   import { isNewBranchShortcut, isTypingElsewhere, newBranchShortcutTarget } from "./lib/sidebar/switchFlow";
 
@@ -62,6 +63,7 @@
       // Terminals load before the selection: a restored terminal selection (⌘R) needs the list,
       // or it falls back to the repo. The pool starts as soon as the list is known.
       await initTerminals();
+      await initContainers();
       if (!destroyed) initTerminalPool(realXterm, terminalPoolEl);
       // Activity loads alongside the repo list: sections must not render with unknown activity.
       await Promise.all([initSelection(settings.value?.ui.lastSelection ?? null), initActivity()]);

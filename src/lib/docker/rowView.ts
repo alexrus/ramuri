@@ -1,0 +1,55 @@
+import type { ComposeGroup } from "../generated/ComposeGroup";
+import type { ContainerInfo } from "../generated/ContainerInfo";
+
+export type ContainerIcon = "box" | "boxX" | "warn" | "spin" | "pause";
+export type ContainerTone = "running" | "warn" | "busy" | "muted" | "stopped" | "error";
+
+/** What a sidebar container row shows: icon, tone, label text and the hover title. */
+export function containerRowView(c: ContainerInfo): {
+  icon: ContainerIcon;
+  tone: ContainerTone;
+  text: string;
+  title: string;
+} {
+  let icon: ContainerIcon;
+  let tone: ContainerTone;
+  let text: string;
+  switch (c.state) {
+    case "running":
+      icon = "box";
+      tone = "running";
+      text = c.display;
+      break;
+    case "unhealthy":
+      icon = "warn";
+      tone = "warn";
+      text = `${c.display} · unhealthy`;
+      break;
+    case "starting":
+      icon = "spin";
+      tone = "busy";
+      text = `${c.display} · ${c.health === "starting" ? "starting" : "restarting"}`;
+      break;
+    case "paused":
+      icon = "pause";
+      tone = "muted";
+      text = `${c.display} · paused`;
+      break;
+    case "stopped":
+      icon = "boxX";
+      tone = "stopped";
+      text = `${c.display} · stopped`;
+      break;
+    case "error":
+      icon = "boxX";
+      tone = "error";
+      text = `${c.display} · exited${c.exitCode !== null ? ` ${c.exitCode}` : ""}`;
+      break;
+  }
+  return { icon, tone, text, title: `${c.name} — ${text}` };
+}
+
+/** Group row icon tone and the `running/total` count. */
+export function groupRowView(g: ComposeGroup): { tone: ComposeGroup["tone"]; count: string } {
+  return { tone: g.tone, count: `${g.running}/${g.containers.length}` };
+}
