@@ -33,6 +33,29 @@ export function menuCtxFor(repoId: RepoId, name: string, data: RepoData): MenuCt
   };
 }
 
+/**
+ * The PR item ("Open PR #N on GitHub" or "Create PR") of branch `name`, or null when hidden.
+ * `ghId` and `data` belong to the repo that holds the GitHub data: a worktree's parent.
+ */
+export function prItem(ghId: RepoId, name: string, data: RepoData): MenuItem | null {
+  // A detached HEAD ("HEAD") or an unknown branch has nothing to open.
+  if (!data.localBranches.some((b) => b.name === name)) return null;
+  const items = branchMenuItems(menuCtxFor(ghId, name, data));
+  return items.find((i) => i.id === "openPr" || i.id === "createPr") ?? null;
+}
+
+/** Opens the open PR of `name`, or GitHub's compare page to create one. Errors are ignored on purpose: no noise. */
+export function runPrItem(ghId: RepoId, name: string, id: "openPr" | "createPr"): void {
+  if (id === "openPr") {
+    const url = branchGitHub(ghId, name)?.pr?.url;
+    if (url) void openGithubUrl(url).catch(() => {});
+  } else {
+    void createPrUrl(ghId, name)
+      .then((url) => openGithubUrl(url))
+      .catch(() => {});
+  }
+}
+
 export interface MenuHooks {
   switchTo(name: string): void;
   remove(name: string): void;
@@ -47,14 +70,7 @@ export function runMenuItem(repoId: RepoId, name: string, id: MenuItem["id"], ho
   else if (id === "merge") void remoteOps.merge(repoId, name, hooks.scope);
   else if (id === "pull") void remoteOps.pull(repoId, name, hooks.scope);
   else if (id === "push") void remoteOps.push(repoId, name, hooks.scope);
-  else if (id === "openPr") {
-    const url = branchGitHub(repoId, name)?.pr?.url;
-    if (url) void openGithubUrl(url).catch(() => {});
-  } else if (id === "createPr") {
-    // Errors are ignored on purpose: no noise.
-    void createPrUrl(repoId, name)
-      .then((url) => openGithubUrl(url))
-      .catch(() => {});
-  } else if (id === "delete") hooks.remove(name);
+  else if (id === "openPr" || id === "createPr") runPrItem(repoId, name, id);
+  else if (id === "delete") hooks.remove(name);
   else if (id === "copyName") void navigator.clipboard?.writeText(name);
 }

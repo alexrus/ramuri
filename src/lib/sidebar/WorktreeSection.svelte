@@ -11,6 +11,7 @@
   import { terminalsFor } from "../stores/terminals.svelte";
   import { childrenOf } from "../stores/worktrees";
   import { openTerminalFor, requestCloseTerminal } from "../terminals/actions";
+  import { prItem, runPrItem } from "./branchMenuActions";
   import TerminalRow from "./TerminalRow.svelte";
   import WorktreeMenu from "./WorktreeMenu.svelte";
   import { openWorktreeInEditor, removeBlockedReason, revealWorktree } from "./worktreeActions";
@@ -35,8 +36,10 @@
   const selectedTerminal = (id: RepoId) => (sel.kind === "terminal" && sel.repoId === id ? sel.terminalId : null);
   const newTerminal = (id: RepoId) => void openTerminalFor(id).catch((e) => console.error("open_terminal failed", e));
 
-  function pick(r: WorktreeRow, id: "newTerminal" | "reveal" | "editor" | "remove" | "prune") {
+  function pick(r: WorktreeRow, id: "newTerminal" | "reveal" | "editor" | "openPr" | "createPr" | "remove" | "prune") {
     if (id === "prune") return void pruneWorktrees(parent.id).catch((e) => console.error("prune_worktrees failed", e));
+    // The branch's GitHub data lives under the parent.
+    if (id === "openPr" || id === "createPr") return runPrItem(parent.id, r.selectName, id);
     if (r.repoId === null) return;
     if (id === "newTerminal") newTerminal(r.repoId);
     else if (id === "reveal") revealWorktree(r.repoId);
@@ -79,6 +82,7 @@
     <WorktreeMenu
       folder={m.row.folder}
       missing={m.row.missing}
+      pr={prItem(parent.id, m.row.selectName, data)}
       removeBlocked={m.row.repoId === null
         ? null
         : removeBlockedReason(m.row.repoId, snapshots.get(m.row.repoId)?.data?.worktree.changedPaths ?? 0)}

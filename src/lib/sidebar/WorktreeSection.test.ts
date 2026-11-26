@@ -8,12 +8,15 @@ const h = vi.hoisted(() => ({
   terminals: {} as Record<number, any[]>,
   sel: { kind: "none" } as any,
   gh: {} as Record<string, any>,
+  meta: null as any,
 }));
 const ipc = vi.hoisted(() => ({
   pruneWorktrees: vi.fn(async (_id: number) => {}),
   revealRepo: vi.fn(async (_id: number) => {}),
   openInEditor: vi.fn(async (_id: number, _p: string) => {}),
   openSettings: vi.fn(async (_s?: string) => {}),
+  createPrUrl: vi.fn(async (_id: number, _b: string) => "https://github.com/o/r/compare/main...feat/a?expand=1"),
+  openGithubUrl: vi.fn(async (_u: string) => {}),
 }));
 const actions = vi.hoisted(() => ({
   openTerminalFor: vi.fn(async (_id: number) => {}),
@@ -41,6 +44,8 @@ vi.mock("../stores/terminals.svelte", () => ({
 }));
 vi.mock("../stores/github.svelte", () => ({
   branchGitHub: (_id: number, name: string) => h.gh[name] ?? null,
+  repoGitHubState: (_id: number) => (h.meta ? "ok" : null),
+  githubRepo: (_id: number) => h.meta,
 }));
 vi.mock("../terminals/actions", () => actions);
 vi.mock("../ipc", () => ipc);
@@ -75,9 +80,9 @@ const term = (id: string, repoId: number, label: string) => ({
   cwd: null,
 });
 
-function setup(linked: any[], kids: any[] = []) {
+function setup(linked: any[], kids: any[] = [], localBranches: any[] = []) {
   h.repos = [parent, ...kids];
-  const d = data({ linkedWorktrees: linked });
+  const d = data({ linkedWorktrees: linked, localBranches });
   return render(WorktreeSection, { parent, data: d });
 }
 
@@ -87,6 +92,7 @@ beforeEach(() => {
   h.terminals = {};
   h.sel = { kind: "none" };
   h.gh = {};
+  h.meta = null;
   removeWorktreeRequest.value = null;
   vi.clearAllMocks();
 });
@@ -230,5 +236,58 @@ describe("WorktreeSection", () => {
     expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Prune missing worktrees"]);
     await fireEvent.click(screen.getByRole("menuitem"));
     expect(ipc.pruneWorktrees).toHaveBeenCalledWith(1);
+  });
+  describe("PR item", () => {
+    const branch = (upstream: string | null) => ({
+      name: "feat/a",
+      tipSha: "a1",
+      upstream: upstream ? { refName: upstream, ahead: 0, behind: 0 } : null,
+      checkedOutIn: "/w/a",
+    });
+    const openMenu = () => fireEvent.contextMenu(screen.getByRole("button", { name: /^feat\/a/ }));
+    beforeEach(() => {
+      h.meta = { owner: "o", name: "r", parent: null };
+    });
+
+    it("create_pr_opens_compare_on_parent", async () => {
+      setup([wt("/w/a", "feat/a")], [kid(2, "/w/a")], [branch("refs/remotes/origin/feat/a")]);
+      await openMenu();
+      expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual([
+        "New terminal here",
+        "Reveal in Finder",
+        "Open in editor",
+        "Create PR",
+        "Remove worktree…",
+      ]);
+      await fireEvent.click(screen.getByRole("menuitem", { name: "Create PR" }));
+      expect(ipc.createPrUrl).toHaveBeenCalledWith(1, "feat/a");
+      await vi.waitFor(() =>
+        expect(ipc.openGithubUrl).toHaveBeenCalledWith("https://github.com/o/r/compare/main...feat/a?expand=1"),
+      );
+    });
+
+    it("create_pr_disabled_until_pushed", async () => {
+      setup([wt("/w/a", "feat/a")], [kid(2, "/w/a")], [branch(null)]);
+      await openMenu();
+      const item = screen.getByRole("menuitem", { name: "Create PR" }) as HTMLButtonElement;
+      expect(item.disabled).toBe(true);
+      expect(item.title).toBe("Push the branch first");
+    });
+
+    it("open_pr_when_one_is_open", async () => {
+      h.gh["feat/a"] = { pr: { number: 9, url: "https://github.com/o/r/pull/9", state: { kind: "open" } }, checks: "none" };
+      setup([wt("/w/a", "feat/a")], [kid(2, "/w/a")], [branch("refs/remotes/origin/feat/a")]);
+      await openMenu();
+      expect(screen.queryByRole("menuitem", { name: "Create PR" })).toBeNull();
+      await fireEvent.click(screen.getByRole("menuitem", { name: "Open PR #9 on GitHub" }));
+      expect(ipc.openGithubUrl).toHaveBeenCalledWith("https://github.com/o/r/pull/9");
+    });
+
+    it("hidden_without_github", async () => {
+      h.meta = null;
+      setup([wt("/w/a", "feat/a")], [kid(2, "/w/a")], [branch("refs/remotes/origin/feat/a")]);
+      await openMenu();
+      expect(screen.queryByRole("menuitem", { name: /PR/ })).toBeNull();
+    });
   });
 });

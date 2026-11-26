@@ -20,6 +20,7 @@
   import CommitCheckDot from "./CommitCheckDot.svelte";
   import FetchBanner from "./FetchBanner.svelte";
   import OpErrorLine from "./OpErrorLine.svelte";
+  import PrButton from "./PrButton.svelte";
   import PrSeparator from "./PrSeparator.svelte";
   import RemoteButtons from "./RemoteButtons.svelte";
   import { remoteOps } from "./remoteOps.svelte";
@@ -29,6 +30,8 @@
   const data = $derived(snapshots.get(repoId)?.data ?? null);
   // A worktree's branch lives on the parent's GitHub repo.
   const ghId = $derived(ghRepoId(selection.repos, repoId));
+  // The PR button reads the GitHub repo's snapshot (a worktree's parent shares its branches).
+  const ghData = $derived(ghId === repoId ? data : (snapshots.get(ghId)?.data ?? null));
   const lastFetch = $derived(repoStates.get(repoId)?.lastFetch);
   let remotes = $state<string[]>([]);
   $effect(() => {
@@ -131,6 +134,7 @@
     >
       {#snippet headerActions()}
         {#if data}<RemoteButtons {repoId} branch={name} {data} {remotes} />{/if}
+        {#if ghData}<PrButton {ghId} branch={name} data={ghData} />{/if}
       {/snippet}
       {#snippet changesBanner()}
         {#if info}<ConflictBanner {repoId} {info} active={name} />{/if}

@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
   checks: {} as Record<string, string>,
   repos: [{ id: 1, name: "repo", parent: null }] as any[],
   ghIds: new Set<number>(),
+  meta: null as any,
 }));
 const ipc = vi.hoisted(() => ({
   getWorktreeFiles: vi.fn(),
@@ -20,6 +21,7 @@ const ipc = vi.hoisted(() => ({
   setGithubInterest: vi.fn(async (_id: number, _i: any) => {}),
   clearGithubInterest: vi.fn(async (_id: number) => {}),
   openGithubUrl: vi.fn(async (_u: string) => {}),
+  createPrUrl: vi.fn(async (_id: number, _b: string) => "https://github.com/o/r/compare/main...a?expand=1"),
 }));
 vi.mock("../ipc", () => ipc);
 vi.mock("../stores/snapshots.svelte", () => ({
@@ -42,6 +44,7 @@ vi.mock("../stores/github.svelte", () => ({
   branchGitHub: (id: number) => (h.ghIds.add(id), h.gh),
   repoGitHubState: (id: number) => (h.ghIds.add(id), h.ghState),
   commitChecks: (id: number, sha: string) => (h.ghIds.add(id), h.checks[sha]),
+  githubRepo: (id: number) => (h.ghIds.add(id), h.meta),
 }));
 
 import BranchPanel from "./BranchPanel.svelte";
@@ -86,9 +89,70 @@ beforeEach(() => {
   h.checks = {};
   h.repos = [{ id: 1, name: "repo", parent: null }];
   h.ghIds.clear();
+  h.meta = null;
   ipc.getWorktreeFiles.mockResolvedValue({ version: 1, files: [] });
 });
 afterEach(cleanup);
+
+describe("header PR button", () => {
+  // Branch "a" pushed to origin/a; the base is known, so a compare URL can be built.
+  const pushed = (upstream: string | null = "refs/remotes/origin/a") => ({
+    ...snap,
+    base: { name: "main" },
+    localBranches: [
+      { name: "main", tipSha: "m1", upstream: null },
+      { name: "a", tipSha: "a1", upstream: upstream ? { refName: upstream, ahead: 0, behind: 0 } : null },
+    ],
+  });
+  beforeEach(() => {
+    h.meta = { owner: "o", name: "r", parent: null };
+    h.snap = { repoId: 1, version: 1, data: pushed() };
+  });
+
+  it("create_pr_opens_compare_page", async () => {
+    await mount();
+    await fireEvent.click(screen.getByRole("button", { name: "Create PR" }));
+    expect(ipc.createPrUrl).toHaveBeenCalledWith(1, "a");
+    await waitFor(() => expect(ipc.openGithubUrl).toHaveBeenCalledWith("https://github.com/o/r/compare/main...a?expand=1"));
+  });
+
+  it("create_pr_disabled_until_pushed", async () => {
+    h.snap = { repoId: 1, version: 1, data: pushed(null) };
+    await mount();
+    const b = screen.getByRole("button", { name: "Create PR" }) as HTMLButtonElement;
+    expect(b.disabled).toBe(true);
+    expect(b.title).toBe("Push the branch first");
+  });
+
+  it("open_pr_replaces_create", async () => {
+    h.gh = pr("open");
+    await mount();
+    expect(screen.queryByRole("button", { name: "Create PR" })).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "PR #12" }));
+    expect(ipc.openGithubUrl).toHaveBeenCalledWith("https://github.com/o/r/pull/12");
+  });
+
+  it("hidden_unless_github_ok_or_base_known", async () => {
+    h.ghState = "signedOut";
+    const r = await mount();
+    expect(screen.queryByRole("button", { name: "Create PR" })).toBeNull();
+    r.unmount();
+    h.ghState = "ok";
+    h.snap = { repoId: 1, version: 1, data: { ...pushed(), base: null } };
+    await mount();
+    expect(screen.queryByRole("button", { name: "Create PR" })).toBeNull();
+  });
+
+  it("worktree_creates_pr_on_parent", async () => {
+    h.repos = [{ id: 1, name: "repo", parent: null }, { id: 2, name: "wt", parent: 1 }];
+    h.snap = { repoId: 2, version: 1, data: pushed() };
+    ipc.getBranchHistory.mockResolvedValue({ version: 1, groups, nextCursor: null });
+    openBranch(2, "a");
+    render(BranchPanel, { repoId: 2, name: "a" });
+    await fireEvent.click(await screen.findByRole("button", { name: "Create PR" }));
+    expect(ipc.createPrUrl).toHaveBeenCalledWith(1, "a");
+  });
+});
 
 describe("BranchPanel github", () => {
   it("child_uses_parent_github_data", async () => {
