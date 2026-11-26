@@ -3,8 +3,7 @@
   import type { RepoId } from "../generated/RepoId";
   import type { RepoInfo } from "../generated/RepoInfo";
   import { features } from "../features";
-  import { openInEditor, openSettings, pruneWorktrees, revealRepo } from "../ipc";
-  import { errText } from "../merge/conflict";
+  import { pruneWorktrees } from "../ipc";
   import { branchGitHub } from "../stores/github.svelte";
   import { requestRemoveWorktree } from "../stores/removeWorktree.svelte";
   import { select, selection } from "../stores/selection.svelte";
@@ -14,6 +13,7 @@
   import { openTerminalFor, requestCloseTerminal } from "../terminals/actions";
   import TerminalRow from "./TerminalRow.svelte";
   import WorktreeMenu from "./WorktreeMenu.svelte";
+  import { openWorktreeInEditor, revealWorktree } from "./worktreeActions";
   import WorktreeRowView from "./WorktreeRow.svelte";
   import { worktreeRows, type WorktreeRow } from "./worktreeRows";
 
@@ -34,22 +34,13 @@
     r.repoId !== null && sel.kind === "branch" && sel.repoId === r.repoId && sel.name === r.selectName;
   const selectedTerminal = (id: RepoId) => (sel.kind === "terminal" && sel.repoId === id ? sel.terminalId : null);
   const newTerminal = (id: RepoId) => void openTerminalFor(id).catch((e) => console.error("open_terminal failed", e));
-  const openEditor = async (id: RepoId) => {
-    try {
-      await openInEditor(id, ".");
-    } catch (e) {
-      // Same as the merge view: no editor configured sends the user to Settings.
-      if (errText(e).includes("No external editor set")) void openSettings("tools");
-      else console.error("open_in_editor failed", e);
-    }
-  };
 
   function pick(r: WorktreeRow, id: "newTerminal" | "reveal" | "editor" | "remove" | "prune") {
     if (id === "prune") return void pruneWorktrees(parent.id).catch((e) => console.error("prune_worktrees failed", e));
     if (r.repoId === null) return;
     if (id === "newTerminal") newTerminal(r.repoId);
-    else if (id === "reveal") void revealRepo(r.repoId).catch((e) => console.error("reveal_repo failed", e));
-    else if (id === "editor") void openEditor(r.repoId);
+    else if (id === "reveal") revealWorktree(r.repoId);
+    else if (id === "editor") void openWorktreeInEditor(r.repoId);
     else requestRemoveWorktree(r.repoId);
   }
 </script>

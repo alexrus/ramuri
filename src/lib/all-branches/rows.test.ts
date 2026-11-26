@@ -160,3 +160,14 @@ describe("view", () => {
     expect(view(rows(), opts({ filter: "dev", scope: "local" })).total).toBe(5);
   });
 });
+
+describe("worktree tag", () => {
+  it("all_branches_tags_worktree_branch", () => {
+    const d = data();
+    d.localBranches[1] = local("dev", "2026-01-01T00:00:00Z", { checkedOutIn: "/w/shop.worktrees/dev-tree" }) as any;
+    const rows = buildRows(d, null, {});
+    expect(rows.find((r) => r.name === "dev")?.worktree).toBe("dev-tree");
+    expect(rows.find((r) => r.name === "feat")?.worktree).toBeNull();
+    expect(rows.filter((r) => r.group === "remote").every((r) => r.worktree === null)).toBe(true);
+  });
+});

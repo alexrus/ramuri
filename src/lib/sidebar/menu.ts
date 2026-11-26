@@ -23,15 +23,21 @@ export interface MenuCtx {
   canCreatePr: boolean;
   /** Name of the active branch, for the "Merge into <active>" label. */
   activeName?: string;
+  /** Folder of the linked worktree that has the branch checked out: Switch and Delete are blocked. */
+  worktree?: string;
 }
 
 const BUSY_TIP = "A merge or rebase is in progress";
+
+/** Tooltip of Switch and Delete for a branch that lives in a worktree. */
+export const worktreeTip = (folder: string): string => `Checked out in worktree ${folder}`;
 
 /** Context menu items of a branch row, in mock 06 order. Items of unbuilt specs are omitted. */
 export function branchMenuItems(ctx: MenuCtx, f: Pick<typeof features, "remote" | "github"> = features): MenuItem[] {
   const items: MenuItem[] = [];
   const busy = ctx.operationBusy ? { disabled: true, tooltip: BUSY_TIP } : {};
-  if (!ctx.isActive) items.push({ id: "switch", label: "Switch", ...busy });
+  const locked = ctx.worktree ? { disabled: true, tooltip: worktreeTip(ctx.worktree) } : busy;
+  if (!ctx.isActive) items.push({ id: "switch", label: "Switch", ...locked });
   items.push({
     id: "newBranch",
     label: "New branch from this…",
@@ -52,6 +58,6 @@ export function branchMenuItems(ctx: MenuCtx, f: Pick<typeof features, "remote" 
   }
   if (f.remote && ctx.ahead > 0) items.push({ id: "push", label: "Push" });
   items.push({ id: "copyName", label: "Copy name" });
-  if (f.remote && !ctx.isBase && !ctx.isActive) items.push({ id: "delete", label: "Delete…" });
+  if (f.remote && !ctx.isBase && !ctx.isActive) items.push({ id: "delete", label: "Delete…", ...(ctx.worktree ? locked : {}) });
   return items;
 }

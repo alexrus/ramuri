@@ -105,6 +105,7 @@
               >
               {#if r.isBase}<span class="badge">base</span>{/if}
               {#if r.isHead}<span class="badge">checked out</span>{/if}
+              {#if r.worktree}<span class="wtag" title="Checked out in worktree {r.worktree}">worktree</span>{/if}
             </span>
             <span class="c" title={new Date(r.tipTime).toLocaleString()}>{ago(r.tipTime, now)}</span>
             <span class="c" data-cell="author">
@@ -128,6 +129,7 @@
 </div>
 
 <style>
+  .wtag { font-size: 10.5px; padding: 1px 6px; border-radius: 4px; color: var(--wt); background: var(--wt-bg); border: 1px solid color-mix(in srgb, var(--wt) 35%, transparent); white-space: nowrap; }
   .table { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 0 8px; }
   .body { flex: 1; min-height: 0; }
   .tr { display: grid; grid-template-columns: 18px minmax(0, 1fr) 110px 110px 90px 120px 140px; gap: 10px; align-items: center; padding: 0 8px; border-radius: 6px; height: 32px; box-sizing: border-box; }

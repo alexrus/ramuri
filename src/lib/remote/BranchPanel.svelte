@@ -13,7 +13,9 @@
   import { branchView } from "../stores/branchView.svelte";
   import { branchGitHub, commitChecks, repoGitHubState } from "../stores/github.svelte";
   import { repoStates } from "../stores/repoStates.svelte";
+  import { selection } from "../stores/selection.svelte";
   import { onSnapshotsChanged, snapshots } from "../stores/snapshots.svelte";
+  import { ghRepoId } from "../stores/worktrees";
   import { remoteButtons } from "./availability";
   import CommitCheckDot from "./CommitCheckDot.svelte";
   import FetchBanner from "./FetchBanner.svelte";
@@ -25,6 +27,8 @@
   let { repoId, name }: { repoId: RepoId; name: string } = $props();
 
   const data = $derived(snapshots.get(repoId)?.data ?? null);
+  // A worktree's branch lives on the parent's GitHub repo.
+  const ghId = $derived(ghRepoId(selection.repos, repoId));
   const lastFetch = $derived(repoStates.get(repoId)?.lastFetch);
   let remotes = $state<string[]>([]);
   $effect(() => {
@@ -81,10 +85,10 @@
   const hasOverride = $derived(opKind === "merge" || opKind === "rebase");
   const pull = $derived(data ? remoteButtons(data, name, remotes).pull : null);
   const openPr = $derived.by(() => {
-    const pr = branchGitHub(repoId, name)?.pr;
+    const pr = branchGitHub(ghId, name)?.pr;
     return pr?.state.kind === "open" ? pr : null;
   });
-  const ghOk = $derived(repoGitHubState(repoId) === "ok");
+  const ghOk = $derived(repoGitHubState(ghId) === "ok");
   // Only the loaded remote groups get check dots (Not pushed commits have no remote run).
   const remoteShas = $derived(
     (branchView.history?.groups ?? [])
@@ -97,7 +101,7 @@
   let sentKey = "";
   $effect(() => {
     if (!wantInterest) return;
-    const id = repoId;
+    const id = ghId;
     return () => {
       sentKey = "";
       // Errors are ignored on purpose: no noise.
@@ -107,10 +111,10 @@
   $effect(() => {
     // Wait for the history to load: a null history is a branch switch in flight.
     if (!wantInterest || !branchView.history) return;
-    const key = `${repoId}\n${name}\n${remoteShas.join(",")}`;
+    const key = `${ghId}\n${name}\n${remoteShas.join(",")}`;
     if (key === sentKey) return;
     sentKey = key;
-    void setGithubInterest(repoId, { history: { branch: name, shas: remoteShas }, repoDetails: false }).catch(() => {});
+    void setGithubInterest(ghId, { history: { branch: name, shas: remoteShas }, repoDetails: false }).catch(() => {});
   });
 </script>
 
@@ -152,7 +156,7 @@
 
 {#snippet commitCheck(sha: string)}
   <!-- Grey (no state) unless the repo's GitHub state is ok, e.g. after sign-out. -->
-  <CommitCheckDot state={ghOk ? commitChecks(repoId, sha) : undefined} />
+  <CommitCheckDot state={ghOk ? commitChecks(ghId, sha) : undefined} />
 {/snippet}
 
 {#snippet prSeparator()}

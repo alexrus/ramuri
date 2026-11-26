@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { worktreeTip } from "../sidebar/menu";
   import { OPERATION_TIP } from "../sidebar/switchFlow";
   import { checkoutCommand } from "./checkoutName";
   import type { Row } from "./rows";
@@ -31,10 +32,14 @@
 {:else if row.isHead}
   <button class="act" disabled>Current</button>
 {:else}
-  <button class="act" disabled={operationBusy} title={operationBusy ? OPERATION_TIP : undefined} onclick={onSwitch}
-    >Switch</button
+  {@const wtTip = row.worktree ? worktreeTip(row.worktree) : undefined}
+  <button
+    class="act"
+    disabled={operationBusy || !!row.worktree}
+    title={wtTip ?? (operationBusy ? OPERATION_TIP : undefined)}
+    onclick={onSwitch}>Switch</button
   >
-  {#if !row.isBase}<button class="act danger" onclick={onDelete}>Delete</button>{/if}
+  {#if !row.isBase}<button class="act danger" disabled={!!row.worktree} title={wtTip} onclick={onDelete}>Delete</button>{/if}
 {/if}
 
 <style>

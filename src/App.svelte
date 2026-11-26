@@ -9,6 +9,7 @@
   import { remoteOps } from "./lib/remote/remoteOps.svelte";
   import CloseTerminalDialog from "./lib/terminals/CloseTerminalDialog.svelte";
   import QuitDialog from "./lib/terminals/QuitDialog.svelte";
+  import RemoveWorktreeDialog from "./lib/branch-view/RemoveWorktreeDialog.svelte";
   import { onMenuClose, onMenuNewTerminal } from "./lib/terminals/actions";
   import { quitRequest } from "./lib/terminals/quitRequest.svelte";
   import TerminalPanel from "./lib/terminals/TerminalPanel.svelte";
@@ -93,6 +94,7 @@
   <div bind:this={terminalPoolEl}></div>
   <CloseTerminalDialog />
   <QuitDialog />
+  <RemoveWorktreeDialog />
   {#if remoteOps.stashDialog}
     <StashChangesDialog
       op={remoteOps.stashDialog.op}

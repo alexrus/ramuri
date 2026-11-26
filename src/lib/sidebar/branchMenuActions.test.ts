@@ -93,3 +93,15 @@ describe("branchMenuActions", () => {
     expect(ipc.openGithubUrl).toHaveBeenCalledWith("https://gh/12");
   });
 });
+
+describe("worktree guard", () => {
+  it("menu_blocks_switch_and_delete_for_worktree_branch", () => {
+    const d = { ...data, localBranches: [...data.localBranches.slice(0, 2), { ...lb("topic"), checkedOutIn: "/w/x/topic-tree" }] };
+    const items = branchMenuItems(menuCtxFor(7, "topic", d));
+    const tip = "Checked out in worktree topic-tree";
+    for (const id of ["switch", "delete"]) {
+      expect(items.find((i) => i.id === id)).toMatchObject({ disabled: true, tooltip: tip });
+    }
+    expect(items.find((i) => i.id === "newBranch")?.disabled).toBeUndefined();
+  });
+});

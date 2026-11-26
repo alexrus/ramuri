@@ -9,6 +9,7 @@
   import { isCheckedOut, headerTitle } from "./logic";
   import ChangesTab from "./ChangesTab.svelte";
   import HistoryTab from "./HistoryTab.svelte";
+  import WorktreeHeader from "./WorktreeHeader.svelte";
 
   let {
     repoId,
@@ -42,7 +43,13 @@
   });
 
   const data = $derived(snapshots.get(repoId)?.data ?? null);
-  const repoName = $derived(selection.repos.find((r) => r.id === repoId)?.name ?? "");
+  const repo = $derived(selection.repos.find((r) => r.id === repoId) ?? null);
+  // A linked worktree is titled under its parent repo.
+  const parentName = $derived(
+    repo?.parent == null ? null : (selection.repos.find((r) => r.id === repo.parent)?.name ?? null),
+  );
+  const isWorktree = $derived(repo !== null && repo.parent !== null);
+  const repoName = $derived(parentName ?? repo?.name ?? "");
   const checkedOut = $derived(data ? isCheckedOut(data, name) : false);
   const tab = $derived(checkedOut ? branchView.tab : "history");
   const title = $derived(headerTitle(repoName, data, name));
@@ -50,7 +57,14 @@
 
 <section class="branch-view">
   <header>
-    <h2 title={title}>{title}</h2>
+    {#if repo && isWorktree}
+      <div class="titles">
+        <h2 title={title}>{title}</h2>
+        <WorktreeHeader {repo} changes={data?.worktree.changedPaths ?? 0} part="path" />
+      </div>
+    {:else}
+      <h2 title={title}>{title}</h2>
+    {/if}
     {#if checkedOut}
       <div class="tabs" role="tablist">
         <button role="tab" aria-selected={tab === "changes"} class:on={tab === "changes"} onclick={() => setTab("changes")}>
@@ -62,6 +76,7 @@
       </div>
     {/if}
     <div class="actions">{@render headerActions?.()}</div>
+    {#if repo && isWorktree}<WorktreeHeader {repo} changes={data?.worktree.changedPaths ?? 0} part="menu" />{/if}
   </header>
   {#if tab === "changes" ? branchView.filesError : branchView.historyError}
     <div class="error" role="alert">
@@ -82,6 +97,7 @@
   .branch-view { display: flex; flex-direction: column; height: 100%; min-width: 0; }
   header { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--border, #ddd); }
   h2 { margin: 0; font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .titles { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .tabs { display: inline-flex; border: 1px solid var(--border, #ddd); border-radius: 6px; overflow: hidden; }
   .tabs button { border: 0; background: transparent; padding: 3px 10px; font-size: 12px; cursor: pointer; color: inherit; }
   .tabs button.on { background: var(--selected, rgba(128, 128, 128, 0.2)); font-weight: 600; }

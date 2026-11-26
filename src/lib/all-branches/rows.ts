@@ -18,7 +18,12 @@ export interface Row {
   upstream: { ahead: number; behind: number } | null;
   checks: ChecksState | null;
   pr: PrPill;
+  /** Folder name of the linked worktree that has this branch checked out. */
+  worktree: string | null;
 }
+
+/** Last path component of a worktree root. */
+export const folderName = (root: string): string => root.replace(/\/+$/, "").split("/").pop() ?? root;
 
 function pill(pr: { number: number; url: string; state: { kind: "open" | "merged" }; isDraft: boolean } | null | undefined): PrPill {
   if (!pr) return null;
@@ -48,6 +53,7 @@ export function buildRows(
       upstream: b.upstream ? { ahead: b.upstream.ahead, behind: b.upstream.behind } : null,
       checks: g ? g.checks : null,
       pr: pill(g?.pr),
+      worktree: b.checkedOutIn ? folderName(b.checkedOutIn) : null,
     });
   }
   for (const b of data.remoteBranches) {
@@ -66,6 +72,7 @@ export function buildRows(
       upstream: null,
       checks: null,
       pr: ok ? pill(remotePrs[fullName]) : null,
+      worktree: null,
     });
   }
   return rows;
