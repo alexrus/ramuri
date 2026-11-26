@@ -324,8 +324,8 @@ describe("remotes", () => {
   it("remotes_github_badge_and_push_tooltip", () => {
     h.state.stats = stats({
       remotes: [
-        { name: "origin", fetchUrl: "git@github.com:o/r.git", pushUrl: "git@github.com:me/r.git", host: "github.com", isGithub: true },
-        { name: "lab", fetchUrl: "https://gitlab.com/o/r.git", pushUrl: null, host: "gitlab.com", isGithub: false },
+        { name: "origin", fetchUrl: "git@github.com:o/r.git", pushUrl: "git@github.com:me/r.git", host: "github.com", githubUrl: "https://github.com/o/r" },
+        { name: "lab", fetchUrl: "https://gitlab.com/o/r.git", pushUrl: null, host: "gitlab.com", githubUrl: null },
       ],
     });
     mount();

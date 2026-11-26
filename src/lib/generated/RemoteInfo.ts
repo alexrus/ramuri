@@ -4,4 +4,8 @@ export type RemoteInfo = { name: string, fetchUrl: string | null,
 /**
  * Only when a `pushurl` is set and differs from `fetch_url`.
  */
-pushUrl: string | null, host: string | null, isGithub: boolean, };
+pushUrl: string | null, host: string | null, 
+/**
+ * The repo's github.com page, when the fetch URL is a GitHub remote.
+ */
+githubUrl: string | null, };
