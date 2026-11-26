@@ -36,7 +36,7 @@ export function containerRowView(c: ContainerInfo): {
       text = `${c.display} · paused`;
       break;
     case "stopped":
-      icon = "boxX";
+      icon = "box";
       tone = "stopped";
       text = `${c.display} · stopped`;
       break;

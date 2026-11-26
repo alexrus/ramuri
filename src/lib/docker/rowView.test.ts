@@ -45,7 +45,7 @@ describe("containerRowView", () => {
   });
   it("stopped", () => {
     const v = containerRowView(c({ display: "mysql", state: "stopped" }));
-    expect(v).toMatchObject({ icon: "boxX", tone: "stopped", text: "mysql · stopped" });
+    expect(v).toMatchObject({ icon: "box", tone: "stopped", text: "mysql · stopped" });
   });
   it("error_with_code", () => {
     const v = containerRowView(c({ display: "worker", state: "error", exitCode: 1 }));
