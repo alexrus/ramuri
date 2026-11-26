@@ -5,6 +5,7 @@ pub mod branch_ops;
 pub mod branch_view;
 pub mod details;
 pub mod diff;
+pub mod docker;
 pub mod editor;
 pub mod env;
 pub mod generator;
