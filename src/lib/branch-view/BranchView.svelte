@@ -88,7 +88,7 @@
     {#if tab === "changes"}
       <ChangesTab {repoId} {changesBanner} {commitAreaOverride} {conflictRowActions} {conflictDiff} />
     {:else}
-      <HistoryTab {repoId} {notPulledAction} {commitCheck} {prSeparator} />
+      <HistoryTab {repoId} {name} {notPulledAction} {commitCheck} {prSeparator} />
     {/if}
   </div>
 </section>

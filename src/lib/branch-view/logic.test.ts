@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { accept, defaultTab, headerTitle, historyKey, isCheckedOut } from "./logic";
+import { accept, defaultTab, emptyHistoryNote, headerTitle, historyKey, isCheckedOut } from "./logic";
 
 const mk = (over: any = {}): any => ({
   head: { kind: "branch", name: "feat" },
@@ -48,5 +48,54 @@ describe("branch view logic", () => {
     expect(historyKey(d, "feat")).toBe(a);
     d.localBranches[0].tipSha = "f2";
     expect(historyKey(d, "feat")).not.toBe(a);
+  });
+});
+
+describe("emptyHistoryNote", () => {
+  const empty: any = { groups: [], nextCursor: null };
+  const some: any = {
+    groups: [{ kind: "log", total: 1, commits: [{ sha: "x" }] }],
+    nextCursor: null,
+  };
+  const sameTip = () => mk({ localBranches: [{ name: "feat", tipSha: "m1", upstream: null }, { name: "main", tipSha: "m1", upstream: null }] });
+
+  it("same_commit_as_base", () => {
+    expect(emptyHistoryNote(sameTip(), "feat", empty, false, null)).toEqual({ kind: "sameAsBase", base: "main" });
+  });
+  it("different_commit_means_already_in_base", () => {
+    expect(emptyHistoryNote(mk(), "feat", empty, false, null)).toEqual({ kind: "inBase", base: "main" });
+  });
+  it("falls_back_to_origin_base_tip", () => {
+    const d = mk({
+      localBranches: [{ name: "feat", tipSha: "rm1", upstream: null }],
+    });
+    expect(emptyHistoryNote(d, "feat", empty, false, null)).toEqual({ kind: "sameAsBase", base: "main" });
+  });
+  it("unknown_base_tip_uses_in_base", () => {
+    const d = mk({ localBranches: [{ name: "feat", tipSha: "f1", upstream: null }], remoteBranches: [] });
+    expect(emptyHistoryNote(d, "feat", empty, false, null)).toEqual({ kind: "inBase", base: "main" });
+  });
+  it("none_for_base_branch", () => {
+    expect(emptyHistoryNote(sameTip(), "main", empty, false, null)).toBeNull();
+  });
+  it("none_for_detached", () => {
+    const d = mk({ head: { kind: "detached", sha: "abc" } });
+    expect(emptyHistoryNote(d, "HEAD", empty, false, null)).toBeNull();
+  });
+  it("none_for_unborn", () => {
+    const d = mk({ head: { kind: "unborn", name: "new" } });
+    expect(emptyHistoryNote(d, "new", empty, false, null)).toBeNull();
+  });
+  it("none_when_history_has_commits", () => {
+    expect(emptyHistoryNote(sameTip(), "feat", some, false, null)).toBeNull();
+  });
+  it("none_without_base", () => {
+    expect(emptyHistoryNote(mk({ base: null }), "feat", empty, false, null)).toBeNull();
+  });
+  it("none_while_loading_error_or_no_data", () => {
+    expect(emptyHistoryNote(sameTip(), "feat", empty, true, null)).toBeNull();
+    expect(emptyHistoryNote(sameTip(), "feat", empty, false, "boom")).toBeNull();
+    expect(emptyHistoryNote(sameTip(), "feat", null, false, null)).toBeNull();
+    expect(emptyHistoryNote(null, "feat", empty, false, null)).toBeNull();
   });
 });
