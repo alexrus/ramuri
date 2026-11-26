@@ -54,6 +54,14 @@ describe("menu", () => {
     expect(ids(ctx)).toContain("delete");
   });
 
+  it("create_pr_hidden_on_base", () => {
+    expect(ids({ ...ctx, isBase: true })).not.toContain("createPr");
+    expect(ids({ ...ctx, isBase: true, isActive: true })).not.toContain("createPr");
+    expect(ids({ ...ctx, isBase: true, hasOriginUpstream: false })).not.toContain("createPr");
+    expect(ids({ ...ctx, isBase: true, pr: prOf("open") })).toContain("openPr");
+    expect(ids(ctx)).toContain("createPr");
+  });
+
   it("menu_shows_remote_after_spec_4", () => {
     const r = ids({ ...ctx, ahead: 1 });
     expect(r).toContain("merge");
