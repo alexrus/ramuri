@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use ramuri_core::docker::DockerConfig;
 use ramuri_core::runtime::{CoreEvent, RepoSnapshot, SnapshotStatus};
-use ramuri_core::{repo_dir, Core, CoreOptions, ProcEnv, RepoId, RepoInfo, Tuning};
+use ramuri_core::{repo_dir, Core, CoreOptions, ProcEnv, RepoId, RepoInfo, Tuning, WorktreeError};
 use support::fake_cli::fake_cli_streaming;
 use support::sink::RecordingSink;
 use support::terminals::FakeTerminals;
@@ -394,5 +394,132 @@ fn containers_in_a_nested_worktree_map_to_the_parent() {
         assert_eq!(g.repo_id, main, "group {} maps to the parent", g.project);
     }
     assert!(core.running_containers(child.id).is_empty());
+    rt.block_on(core.shutdown());
+}
+
+/// Core with a child worktree `name`; returns (core, main id, child info).
+fn with_child(
+    fx: &Fx,
+    data: &Path,
+    sink: &Arc<RecordingSink>,
+    terminals: Arc<FakeTerminals>,
+    name: &str,
+) -> (Core, RepoId, RepoInfo) {
+    let wt = fx.sibling(name);
+    fx.add_worktree(&wt, name);
+    let opts = CoreOptions {
+        terminals,
+        ..options()
+    };
+    let core = start_opts(data, sink, opts);
+    let main = add_one(&core, fx.main.path());
+    let child = wait_child(&core, main, &wt);
+    sink.wait_for(|e| is_fresh(e, child.id), WAIT);
+    (core, main, child)
+}
+
+#[test]
+fn remove_clean_worktree_deletes_folder_and_child() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let fx = Fx::new();
+    let data = tempfile::tempdir().unwrap();
+    let sink = Arc::new(RecordingSink::new());
+    let terminals = Arc::new(FakeTerminals::new());
+    let (core, _main, child) = with_child(&fx, data.path(), &sink, terminals.clone(), "gone");
+
+    core.remove_worktree(child.id).unwrap();
+    assert!(!child.root.exists());
+    assert!(terminals.closed().contains(&child.id));
+    wait_until("child entry dropped", || {
+        child_at(&core, &child.root).is_none()
+    });
+    rt.block_on(core.shutdown());
+}
+
+#[test]
+fn remove_refuses_untracked_file() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let fx = Fx::new();
+    let data = tempfile::tempdir().unwrap();
+    let sink = Arc::new(RecordingSink::new());
+    let (core, _main, child) = with_child(
+        &fx,
+        data.path(),
+        &sink,
+        Arc::new(FakeTerminals::new()),
+        "dirty",
+    );
+    std::fs::write(child.root.join("new.txt"), "x").unwrap();
+    wait_until("untracked counted", || {
+        core.handle(child.id)
+            .and_then(|h| h.current().data)
+            .is_some_and(|d| d.worktree.untracked > 0)
+    });
+
+    let err = core.remove_worktree(child.id).unwrap_err();
+    assert!(matches!(err, WorktreeError::HasChanges), "{err:?}");
+    assert!(child.root.exists());
+    rt.block_on(core.shutdown());
+}
+
+#[test]
+fn remove_refuses_running_terminal() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let fx = Fx::new();
+    let data = tempfile::tempdir().unwrap();
+    let sink = Arc::new(RecordingSink::new());
+    let terminals = Arc::new(FakeTerminals::new());
+    let (core, _main, child) = with_child(&fx, data.path(), &sink, terminals.clone(), "busy");
+    terminals.set_running(child.id, true);
+
+    let err = core.remove_worktree(child.id).unwrap_err();
+    assert!(matches!(err, WorktreeError::TerminalRunning), "{err:?}");
+    assert!(child.root.exists());
+    assert!(terminals.closed().is_empty());
+    rt.block_on(core.shutdown());
+}
+
+#[test]
+fn remove_on_main_checkout_is_not_a_worktree() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let fx = Fx::new();
+    let data = tempfile::tempdir().unwrap();
+    let sink = Arc::new(RecordingSink::new());
+    let core = start(data.path(), &sink);
+    let main = add_one(&core, fx.main.path());
+
+    let err = core.remove_worktree(main).unwrap_err();
+    assert!(matches!(err, WorktreeError::NotAWorktree), "{err:?}");
+    let err = core.remove_worktree(RepoId(9999)).unwrap_err();
+    assert!(matches!(err, WorktreeError::UnknownId), "{err:?}");
+    assert!(fx.main.path().exists());
+    rt.block_on(core.shutdown());
+}
+
+#[test]
+fn prune_drops_missing_folder_record() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let fx = Fx::new();
+    let data = tempfile::tempdir().unwrap();
+    let sink = Arc::new(RecordingSink::new());
+    let (core, main, child) = with_child(
+        &fx,
+        data.path(),
+        &sink,
+        Arc::new(FakeTerminals::new()),
+        "lost",
+    );
+    // The folder lives in the fixture's temp dir.
+    std::fs::remove_dir_all(&child.root).unwrap();
+
+    core.prune_worktrees(main).unwrap();
+    wait_until("child entry dropped", || {
+        child_at(&core, &child.root).is_none()
+    });
     rt.block_on(core.shutdown());
 }

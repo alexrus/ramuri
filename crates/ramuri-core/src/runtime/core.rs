@@ -65,11 +65,11 @@ use crate::runtime::activity::{ActivityHandle, ActivityService, RepoActivityEntr
 use crate::runtime::actor::{lock, ActorCtx, RepoHandle, ScanFn, SharedRepoState};
 use crate::runtime::clock::{Clock, SystemClock};
 use crate::runtime::events::{
-    CoreEvent, ErrorKind, EventSink, JobId, RepoSnapshot, SnapshotStatus,
+    CoreEvent, ErrorKind, EventSink, JobId, JobKind, RepoSnapshot, SnapshotStatus,
 };
 use crate::runtime::limiter::ScanLimiter;
 use crate::runtime::query::Versioned;
-use crate::runtime::runner::{RunError, WriteLocks};
+use crate::runtime::runner::{RunError, RunOpts, WriteLocks};
 use crate::runtime::tuning::Tuning;
 use crate::runtime::worktrees::{plan_reconcile, LinkedList, WorktreeTee};
 use crate::settings::{load_settings, update_settings, ExternalEditor, Settings, SettingsError};
@@ -165,6 +165,21 @@ pub enum RepoStateError {
     UnknownId(RepoId),
     #[error(transparent)]
     Update(#[from] SettingsError),
+}
+
+/// Errors from [`Core::remove_worktree`].
+#[derive(Debug, thiserror::Error)]
+pub enum WorktreeError {
+    #[error("unknown repo id")]
+    UnknownId,
+    #[error("this entry is not a linked worktree")]
+    NotAWorktree,
+    #[error("the worktree has uncommitted changes")]
+    HasChanges,
+    #[error("a terminal of the worktree is running a process")]
+    TerminalRunning,
+    #[error(transparent)]
+    Git(#[from] RunError),
 }
 
 /// One running repo.
@@ -858,6 +873,73 @@ impl Core {
         self.inner
             .rt
             .block_on(branch_ops::delete_branch(&h, branch, also_remote))
+    }
+
+    /// Removes linked worktree `child` with `git worktree remove` (no
+    /// `--force`) on its parent's write runner. Refused while a terminal of
+    /// the child runs a process, or while it has staged, unstaged, untracked
+    /// or conflicted files (ignored files do not count). Idle terminals are
+    /// closed first. The child entry goes when the parent rescans.
+    pub fn remove_worktree(&self, child: RepoId) -> Result<(), WorktreeError> {
+        let info = lock(&self.inner.registry)
+            .get(child)
+            .cloned()
+            .ok_or(WorktreeError::UnknownId)?;
+        let parent = info.parent.ok_or(WorktreeError::NotAWorktree)?;
+        let parent_handle = self
+            .handle(parent)
+            .ok_or(WorktreeError::Git(RunError::RepoRemoved))?;
+        if self.inner.terminals.running(child) {
+            return Err(WorktreeError::TerminalRunning);
+        }
+        // Without a snapshot yet, git itself still refuses a dirty tree.
+        let counts = self
+            .handle(child)
+            .and_then(|h| h.current().data)
+            .map(|d| d.worktree);
+        if counts.is_some_and(|c| c.staged + c.unstaged + c.untracked + c.conflicted > 0) {
+            return Err(WorktreeError::HasChanges);
+        }
+        self.inner.terminals.close_idle_terminals(child);
+        let args = vec![
+            "worktree".into(),
+            "remove".into(),
+            info.root.into_os_string(),
+        ];
+        Ok(self.run_parent_write(&parent_handle, args)?)
+    }
+
+    /// Runs `git worktree prune` on `parent`: drops the records of worktrees
+    /// whose folder is gone.
+    pub fn prune_worktrees(&self, parent: RepoId) -> Result<(), RunError> {
+        let h = self.handle(parent).ok_or(RunError::RepoRemoved)?;
+        self.run_parent_write(&h, vec!["worktree".into(), "prune".into()])
+    }
+
+    /// One git write on `h`; a failing exit becomes `RunError::Refused`
+    /// with git's message.
+    fn run_parent_write(
+        &self,
+        h: &RepoHandle,
+        args: Vec<std::ffi::OsString>,
+    ) -> Result<(), RunError> {
+        let (_id, done) = h.run_git(
+            args,
+            RunOpts {
+                kind: JobKind::Other,
+                ..RunOpts::default()
+            },
+        );
+        let out = self.inner.rt.block_on(done)?;
+        if out.exit_code == Some(0) && !out.cancelled && !out.timed_out {
+            return Ok(());
+        }
+        let text = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+        Err(RunError::Refused(if text.is_empty() {
+            format!("git exited with {:?}", out.exit_code)
+        } else {
+            text
+        }))
     }
 
     pub fn list_terminals(&self) -> TerminalList {

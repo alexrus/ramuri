@@ -15,7 +15,9 @@ pub mod tuning;
 pub mod watch;
 pub(crate) mod worktrees;
 
-pub use self::core::{Core, CoreOptions, RepoStateError, StartError, TrashFn, WallClock};
+pub use self::core::{
+    Core, CoreOptions, RepoStateError, StartError, TrashFn, WallClock, WorktreeError,
+};
 pub use activity::{ActivityHandle, ActivityService, ActivityTee, RepoActivityEntry};
 pub use actor::{ActorCtx, RepoHandle, ScanFn, SharedRepoState};
 pub use clock::{BoxFuture, Clock, FakeClock, SystemClock};

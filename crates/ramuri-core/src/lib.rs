@@ -64,7 +64,7 @@ pub use runtime::{
     Core, CoreEvent, CoreOptions, ErrorKind as SnapshotErrorKind, EventSink, GenFailKind, GenPhase,
     GeneratorJobEvent, GitJobEvent, GitOutput, JobId, JobKind, JobPhase, QueryCtx,
     RepoActivityEntry, RepoHandle, RepoSnapshot, RepoStateError, RunError, RunOpts, ScanFn,
-    SnapshotStatus, StartError, Tuning, Versioned,
+    SnapshotStatus, StartError, Tuning, Versioned, WorktreeError,
 };
 pub use settings::{
     default_file_groups, load_settings, update_settings, CommitGenerator, ExternalEditor,
