@@ -150,17 +150,18 @@ async fn replay_and_follow_events() {
         r#"echo '{"Action":"start","Actor":{"ID":"abc","Attributes":{}},"time":5}'; echo junk; echo '{"Action":"exec_start: sh","Actor":{"ID":"abc","Attributes":{}},"time":6}'"#,
     );
     let c = cli(dir.path());
-    let evs = c.replay_events("100").await.unwrap();
+    let evs = c.replay_events("100", 200).await.unwrap();
     assert_eq!(evs.len(), 1);
     assert_eq!(evs[0].action, "start");
     let args = recorded_args(dir.path());
-    assert_eq!(&args[..3], ["events", "--since", "100"]);
-    assert_eq!(args[3], "--until");
+    assert_eq!(&args[..5], ["events", "--since", "100", "--until", "200"]);
     assert!(args.contains(&"type=container".to_string()));
 
-    let (mut child, mut lines) = c.follow_events().unwrap();
+    let (mut child, mut lines) = c.follow_events(200).unwrap();
     let first = lines.next_line().await.unwrap().unwrap();
     assert!(first.contains("start"));
-    assert!(!recorded_args(dir.path()).contains(&"--until".to_string()));
+    let args = recorded_args(dir.path());
+    assert_eq!(&args[..3], ["events", "--since", "200"]);
+    assert!(!args.contains(&"--until".to_string()));
     let _ = child.kill().await;
 }

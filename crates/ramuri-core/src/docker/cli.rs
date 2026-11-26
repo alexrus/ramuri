@@ -126,11 +126,14 @@ impl DockerCli {
         self.command(args)
     }
 
-    /// Relevant events between `since` and now.
-    pub async fn replay_events(&self, since: &str) -> Result<Vec<DockerEvent>, DockerError> {
-        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    /// Relevant events between `since` and `until` (Unix seconds).
+    pub async fn replay_events(
+        &self,
+        since: &str,
+        until: i64,
+    ) -> Result<Vec<DockerEvent>, DockerError> {
         let out = self
-            .events_command(since, Some(now))
+            .events_command(since, Some(until))
             .output()
             .await
             .map_err(spawn_err)?;
@@ -144,11 +147,14 @@ impl DockerCli {
             .collect())
     }
 
-    /// Starts `docker events` without an end; raw lines come from the reader.
-    pub fn follow_events(&self) -> Result<(Child, Lines<BufReader<ChildStdout>>), DockerError> {
-        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    /// Starts `docker events` from `since` (Unix seconds) without an end; raw
+    /// lines come from the reader.
+    pub fn follow_events(
+        &self,
+        since: i64,
+    ) -> Result<(Child, Lines<BufReader<ChildStdout>>), DockerError> {
         let mut child = self
-            .events_command(&now.to_string(), None)
+            .events_command(&since.to_string(), None)
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()

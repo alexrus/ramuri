@@ -275,6 +275,13 @@ fn emits_initial_list() {
     assert!(fx.svc.running(REPO));
     let replay = &fx.calls()[0];
     assert!(replay.starts_with("events --since 24h --until"), "{replay}");
+    // The live stream starts where the replay ended: no event falls between.
+    let until = replay.split(' ').nth(4).unwrap();
+    let follow = fx.calls().into_iter().find(|c| is_follow(c)).unwrap();
+    assert!(
+        follow.starts_with(&format!("events --since {until} --filter")),
+        "{follow} vs {replay}"
+    );
 }
 
 #[test]

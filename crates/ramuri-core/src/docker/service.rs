@@ -249,7 +249,11 @@ impl Containers {
     async fn session(&self, cli: &DockerCli) -> End {
         let file = self.config.context_file.as_deref();
         let context = read_context(file);
-        let Ok(replayed) = cli.replay_events(DOCKER_REPLAY_SINCE).await else {
+        // One instant ends the replay and starts the live stream, so a stop
+        // or kill in between is not lost (an event in that second may come
+        // twice, which the stop memory absorbs).
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        let Ok(replayed) = cli.replay_events(DOCKER_REPLAY_SINCE, now).await else {
             return End::Down;
         };
         let mut stops = StopMemory::default();
@@ -257,7 +261,7 @@ impl Containers {
             stops.observe(e);
         }
         self.lock_state().stops = stops;
-        let Ok((child, mut lines)) = cli.follow_events() else {
+        let Ok((child, mut lines)) = cli.follow_events(now) else {
             return End::Down;
         };
         if !self.keep_events(child) {
