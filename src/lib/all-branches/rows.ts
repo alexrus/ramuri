@@ -78,15 +78,24 @@ export function buildRows(
   return rows;
 }
 
+/**
+ * Display section of a row, not the branch kind: row actions and menus key off `Row.group`.
+ * Local rows split by whether they track an upstream (ahead/behind ignored).
+ */
+export type Section = "synced" | "local" | "remote";
+
+export const sectionOf = (row: Row): Section =>
+  row.group === "remote" ? "remote" : row.upstream ? "synced" : "local";
+
 export interface ViewOpts {
   filter: string;
-  scope: "all" | "local" | "remote";
+  scope: "all" | Section;
   sort: { key: "name" | "lastCommit" | "author"; dir: "asc" | "desc" };
   authors: Record<string, string>;
 }
 
 export interface ViewGroup {
-  group: "local" | "remote";
+  group: Section;
   rows: { row: Row; match: [number, number] | null }[];
 }
 
@@ -113,11 +122,11 @@ export function view(
     }
   };
   const groups: ViewGroup[] = [];
-  for (const group of ["local", "remote"] as const) {
+  for (const group of ["synced", "local", "remote"] as const) {
     if (o.scope !== "all" && o.scope !== group) continue;
     const out: ViewGroup["rows"] = [];
     for (const row of rows) {
-      if (row.group !== group) continue;
+      if (sectionOf(row) !== group) continue;
       if (!needle) {
         out.push({ row, match: null });
         continue;
