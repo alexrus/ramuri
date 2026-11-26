@@ -19,6 +19,7 @@
   import CardStates from "./CardStates.svelte";
   import BranchRow from "./BranchRow.svelte";
   import TerminalRow from "./TerminalRow.svelte";
+  import WorktreeSection from "./WorktreeSection.svelte";
   import InProgress from "./InProgress.svelte";
   import SwitchDialog from "./SwitchDialog.svelte";
   import NewBranchField from "./NewBranchField.svelte";
@@ -235,6 +236,9 @@
           {/each}
         {/if}
       {/each}
+      {#if data}
+        <WorktreeSection parent={repo} {data} />
+      {/if}
       {#if progress && progress.total > 0}
         <InProgress
           repoId={repo.id}

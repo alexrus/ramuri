@@ -39,6 +39,14 @@ describe("worktreeRows", () => {
     expect(worktreeRows(parent, [], none, () => "none")[0].label).toBe("detached @ abcdef0");
   });
 
+  it("select_name_is_head_for_detached", () => {
+    const parent = data({
+      linkedWorktrees: [wt("/w/d", { kind: "detached", sha: "abcdef0123456789" }), wt("/w/b", { kind: "branch", name: "feat/x" })],
+    });
+    const rows = worktreeRows(parent, [], none, () => "none");
+    expect(rows.map((r) => r.selectName)).toEqual(["feat/x", "HEAD"]);
+  });
+
   it("missing_row_for_prunable", () => {
     const parent = data({ linkedWorktrees: [wt("/w/gone", { kind: "branch", name: "g" }, true)] });
     const rows = worktreeRows(parent, [], none, () => "none");

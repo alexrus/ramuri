@@ -13,6 +13,7 @@
   import { activateRepo, deactivateRepo, on, pickAndAddRepos } from "../ipc";
   import type { RepoId } from "../generated/RepoId";
   import type { RepoInfo } from "../generated/RepoInfo";
+  import { childrenOf } from "../stores/worktrees";
   import { normalizeOrder, orderedSections, reorder } from "./order";
   import { dragReorder } from "./dragReorder";
   import RepoCard from "./RepoCard.svelte";
@@ -27,8 +28,9 @@
   let pending = $state<{ repo: RepoInfo; processes: string[] } | null>(null);
 
   function deactivate(repo: RepoInfo) {
+    const ids = [repo.id, ...childrenOf(selection.repos, repo.id).map((c) => c.id)];
     const processes = [
-      ...runningTerminals(repo.id).map((t) => t.foreground?.label ?? t.shellName),
+      ...ids.flatMap((id) => runningTerminals(id)).map((t) => t.foreground?.label ?? t.shellName),
       ...runningContainerLabels(repo.id),
     ];
     if (processes.length === 0) {

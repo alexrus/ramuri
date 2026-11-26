@@ -1,14 +1,18 @@
 <script lang="ts">
   import type { RepoInfo } from "../generated/RepoInfo";
   import { clip } from "../terminals/rowView";
+  import { selection } from "../stores/selection.svelte";
+  import { childrenOf } from "../stores/worktrees";
   import { runningTerminals } from "../stores/terminals.svelte";
   import { removeRepo } from "../ipc";
 
   let { repo, onClose, onError }: { repo: RepoInfo; onClose: () => void; onError: (msg: string) => void } = $props();
 
-  // Labels of the repo's running terminals, captured when the dialog opens.
+  // Labels of the running terminals of the repo and its worktrees, captured when the dialog opens.
   // svelte-ignore state_referenced_locally
-  const processes = runningTerminals(repo.id).map((t) => t.foreground?.label ?? t.shellName);
+  const processes = [repo.id, ...childrenOf(selection.repos, repo.id).map((c) => c.id)]
+    .flatMap((id) => runningTerminals(id))
+    .map((t) => t.foreground?.label ?? t.shellName);
 
   async function remove() {
     onClose();

@@ -1,5 +1,10 @@
-<script lang="ts">
-  import type { MenuItem } from "./menu";
+<script lang="ts" generics="T extends string">
+  interface Item {
+    id: T;
+    label: string;
+    disabled?: boolean;
+    tooltip?: string;
+  }
 
   let {
     title,
@@ -10,10 +15,10 @@
     onClose,
   }: {
     title: string;
-    items: MenuItem[];
+    items: Item[];
     x: number;
     y: number;
-    onPick: (id: MenuItem["id"]) => void;
+    onPick: (id: T) => void;
     onClose: () => void;
   } = $props();
 

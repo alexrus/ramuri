@@ -12,6 +12,8 @@ export interface WorktreeRow {
   root: string;
   /** Branch name, or "detached @ <7 chars>". */
   label: string;
+  /** Branch name the child's branch selection uses ("HEAD" when detached). */
+  selectName: string;
   added: number;
   removed: number;
   ahead: number;
@@ -39,6 +41,7 @@ export function worktreeRows(
       folder: folderOf(w.root),
       root: w.root,
       label,
+      selectName: w.head.kind === "detached" ? "HEAD" : label,
       added: counts.added,
       removed: counts.removed,
       ahead: counts.ahead,

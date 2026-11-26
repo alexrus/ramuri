@@ -1,0 +1,114 @@
+<script lang="ts">
+  import type { RepoData } from "../generated/RepoData";
+  import type { RepoId } from "../generated/RepoId";
+  import type { RepoInfo } from "../generated/RepoInfo";
+  import { features } from "../features";
+  import { openInEditor, openSettings, pruneWorktrees, revealRepo } from "../ipc";
+  import { errText } from "../merge/conflict";
+  import { branchGitHub } from "../stores/github.svelte";
+  import { requestRemoveWorktree } from "../stores/removeWorktree.svelte";
+  import { select, selection } from "../stores/selection.svelte";
+  import { snapshots } from "../stores/snapshots.svelte";
+  import { terminalsFor } from "../stores/terminals.svelte";
+  import { childrenOf } from "../stores/worktrees";
+  import { openTerminalFor, requestCloseTerminal } from "../terminals/actions";
+  import TerminalRow from "./TerminalRow.svelte";
+  import WorktreeMenu from "./WorktreeMenu.svelte";
+  import WorktreeRowView from "./WorktreeRow.svelte";
+  import { worktreeRows, type WorktreeRow } from "./worktreeRows";
+
+  let { parent, data }: { parent: RepoInfo; data: RepoData } = $props();
+
+  const rows = $derived(
+    worktreeRows(
+      data,
+      childrenOf(selection.repos, parent.id),
+      (id) => snapshots.get(id)?.data ?? null,
+      (branch) => branchGitHub(parent.id, branch)?.checks ?? "none",
+    ),
+  );
+  const sel = $derived(selection.value);
+  let menu = $state<{ row: WorktreeRow; x: number; y: number } | null>(null);
+
+  const isSelected = (r: WorktreeRow) =>
+    r.repoId !== null && sel.kind === "branch" && sel.repoId === r.repoId && sel.name === r.selectName;
+  const selectedTerminal = (id: RepoId) => (sel.kind === "terminal" && sel.repoId === id ? sel.terminalId : null);
+  const newTerminal = (id: RepoId) => void openTerminalFor(id).catch((e) => console.error("open_terminal failed", e));
+  const openEditor = async (id: RepoId) => {
+    try {
+      await openInEditor(id, ".");
+    } catch (e) {
+      // Same as the merge view: no editor configured sends the user to Settings.
+      if (errText(e).includes("No external editor set")) void openSettings("tools");
+      else console.error("open_in_editor failed", e);
+    }
+  };
+
+  function pick(r: WorktreeRow, id: "newTerminal" | "reveal" | "editor" | "remove" | "prune") {
+    if (id === "prune") return void pruneWorktrees(parent.id).catch((e) => console.error("prune_worktrees failed", e));
+    if (r.repoId === null) return;
+    if (id === "newTerminal") newTerminal(r.repoId);
+    else if (id === "reveal") void revealRepo(r.repoId).catch((e) => console.error("reveal_repo failed", e));
+    else if (id === "editor") void openEditor(r.repoId);
+    else requestRemoveWorktree(r.repoId);
+  }
+</script>
+
+{#if rows.length > 0}
+  <div class="sub-h"><span>Worktrees &middot; {rows.length}</span></div>
+  {#each rows as r (r.root)}
+    <WorktreeRowView
+      row={r}
+      selected={isSelected(r)}
+      onSelect={() => r.repoId !== null && !r.missing && void select({ kind: "branch", repoId: r.repoId, name: r.selectName })}
+      onNewTerminal={() => r.repoId !== null && newTerminal(r.repoId)}
+      onContextMenu={(e) => {
+        // Rows whose child entry is not created yet have nothing to act on.
+        if (r.repoId === null && !r.missing) return;
+        e.preventDefault();
+        menu = { row: r, x: e.clientX, y: e.clientY };
+      }}
+    />
+    {#if r.repoId !== null && features.terminals}
+      {@const id = r.repoId}
+      <div class="nested">
+        {#each terminalsFor(id) as t (t.id)}
+          <TerminalRow
+            terminal={t}
+            selected={selectedTerminal(id) === t.id}
+            onSelect={() => void select({ kind: "terminal", repoId: id, terminalId: t.id })}
+            onClose={() => requestCloseTerminal(t)}
+          />
+        {/each}
+      </div>
+    {/if}
+  {/each}
+  {#if menu}
+    {@const m = menu}
+    <WorktreeMenu
+      folder={m.row.folder}
+      missing={m.row.missing}
+      x={m.x}
+      y={m.y}
+      onPick={(id) => pick(m.row, id)}
+      onClose={() => (menu = null)}
+    />
+  {/if}
+{/if}
+
+<style>
+  .sub-h {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 8px 2px;
+    font-size: 10.5px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+    font-weight: 600;
+  }
+  .nested :global(.row) {
+    padding-left: 26px;
+  }
+</style>

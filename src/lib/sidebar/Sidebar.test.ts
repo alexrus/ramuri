@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 import { tick } from "svelte";
 
 const h = vi.hoisted(() => ({
-  repos: [] as { id: number; root: string; name: string; identity: string | null }[],
+  repos: [] as { id: number; root: string; name: string; identity: string | null; parent?: number | null }[],
   inactive: new Set<number>(),
   running: {} as Record<number, { id: string; foreground: { pid: number; label: string } | null }[]>,
   ui: { repoOrder: [] as number[], inactiveCollapsed: true },
@@ -162,6 +162,19 @@ describe("Sidebar", () => {
     expect(deactivateRepo).not.toHaveBeenCalled();
     await fireEvent.click(screen.getByRole("button", { name: "Deactivate" }));
     expect(deactivateRepo).toHaveBeenCalledWith(2);
+  });
+
+  it("deactivate_lists_child_running_processes", async () => {
+    h.repos = [repo(1, "alpha"), repo(2, "beta"), { ...repo(5, "wt-a"), parent: 2 }];
+    h.running[2] = [{ id: "t", foreground: { pid: 9, label: "npm run dev" } }];
+    h.running[5] = [{ id: "t5", foreground: { pid: 10, label: "npm test --watch" } }];
+    render(Sidebar);
+    await fireEvent.click(screen.getByRole("button", { name: "Deactivate beta" }));
+    const lines = Array.from(screen.getByRole("dialog").querySelectorAll("p")).map((p) => p.textContent);
+    expect(lines).toEqual([
+      "npm run dev is running and will be stopped.",
+      "npm test --watch is running and will be stopped.",
+    ]);
   });
 
   it("deactivate_without_running_containers_is_immediate", async () => {
