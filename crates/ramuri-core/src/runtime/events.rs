@@ -143,7 +143,9 @@ pub struct CommandEvent {
 pub enum CommandPhase {
     Started,
     /// `ok`: exit 0, not cancelled, not timed out.
-    Finished { ok: bool },
+    Finished {
+        ok: bool,
+    },
 }
 
 /// One commit message generation (spec 3: Generator). `Started` comes

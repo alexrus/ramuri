@@ -471,22 +471,6 @@ async fn execute(
             Ok(())
         });
     }
-    let mut child = cmd.spawn().map_err(RunError::Spawn)?;
-    let pgid = child.id();
-
-    let emit = {
-        let sink = ctx.sink.clone();
-        let (repo_id, kind, auto) = (ctx.repo_id, opts.kind, opts.auto);
-        move |phase: JobPhase| {
-            sink.emit(CoreEvent::GitJob(GitJobEvent {
-                job_id: id,
-                repo_id,
-                kind,
-                auto,
-                phase,
-            }))
-        }
-    };
     // User commands only: auto jobs (auto-fetch) stay off the status bar.
     let emit_command = {
         let sink = ctx.sink.clone();
@@ -506,6 +490,30 @@ async fn execute(
                     phase,
                 }))
             }
+        }
+    };
+    let mut child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(e) => {
+            // The user still sees the command fail on the status bar.
+            emit_command(CommandPhase::Started);
+            emit_command(CommandPhase::Finished { ok: false });
+            return Err(RunError::Spawn(e));
+        }
+    };
+    let pgid = child.id();
+
+    let emit = {
+        let sink = ctx.sink.clone();
+        let (repo_id, kind, auto) = (ctx.repo_id, opts.kind, opts.auto);
+        move |phase: JobPhase| {
+            sink.emit(CoreEvent::GitJob(GitJobEvent {
+                job_id: id,
+                repo_id,
+                kind,
+                auto,
+                phase,
+            }))
         }
     };
     spawned.store(true, Ordering::Release);

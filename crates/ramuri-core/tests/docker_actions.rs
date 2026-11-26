@@ -164,8 +164,11 @@ fn container_action_unknown_key() {
 fn group_action_emits_command_events() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let fx = fx(&rt);
-    rt.block_on(fx.svc.group_action(REPO, "shop-api", GroupAction::Restart, None))
-        .unwrap();
+    rt.block_on(
+        fx.svc
+            .group_action(REPO, "shop-api", GroupAction::Restart, None),
+    )
+    .unwrap();
     let cmds = commands(&fx.sink);
     assert_eq!(cmds.len(), 2, "{cmds:#?}");
     assert_eq!(cmds[0].phase, CommandPhase::Started);
@@ -185,7 +188,10 @@ fn failed_docker_step_finishes_not_ok() {
     for f in ["docker-compose.yml", "docker-compose.override.yml"] {
         std::fs::write(fx._root.path().canonicalize().unwrap().join(f), "").unwrap();
     }
-    let res = rt.block_on(fx.svc.group_action(REPO, "shop-api", GroupAction::PullUp, None));
+    let res = rt.block_on(
+        fx.svc
+            .group_action(REPO, "shop-api", GroupAction::PullUp, None),
+    );
     assert!(res.is_err());
     let cmds = commands(&fx.sink);
     assert_eq!(cmds.len(), 2, "up -d must not start: {cmds:#?}");

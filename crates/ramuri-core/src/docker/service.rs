@@ -438,13 +438,16 @@ impl ContainerProvider for Containers {
         };
         for g in self.groups_of(repo).into_iter().filter(|g| g.running > 0) {
             let cli = cli.clone();
+            let events = self.sink.clone();
             let args: Vec<OsString> = ["compose", "-p", &g.project, "stop"]
                 .map(OsString::from)
                 .into();
             // The result shows up through the events; a failure leaves the
-            // containers running, which the UI shows.
+            // containers running, which the UI shows. The user confirmed this
+            // stop, so it is reported on the status bar.
             rt.spawn(async move {
-                let _ = cli.run(&args, None).await;
+                let _ =
+                    super::actions::run_reported(events.as_ref(), &cli, repo, &args, None).await;
             });
         }
     }

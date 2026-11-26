@@ -23,8 +23,8 @@ pub use actor::{ActorCtx, RepoHandle, ScanFn, SharedRepoState};
 pub use clock::{BoxFuture, Clock, FakeClock, SystemClock};
 pub use debounce::Debouncer;
 pub use events::{
-    CommandEvent, CommandPhase, CoreEvent, ErrorKind, EventSink, GenFailKind, GenPhase, GeneratorJobEvent, GitJobEvent, JobId,
-    JobKind, JobPhase, RepoSnapshot, SnapshotStatus,
+    CommandEvent, CommandPhase, CoreEvent, ErrorKind, EventSink, GenFailKind, GenPhase,
+    GeneratorJobEvent, GitJobEvent, JobId, JobKind, JobPhase, RepoSnapshot, SnapshotStatus,
 };
 pub use limiter::{ScanLimiter, ScanPermit};
 pub use query::{QueryCtx, Versioned};

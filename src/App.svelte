@@ -114,5 +114,6 @@ import { initCommandStatus } from "./lib/stores/commandStatus.svelte";
 
 <style>
   .app-column { display: flex; flex-direction: column; height: 100%; }
-  .app-panes { flex: 1; min-height: 0; }
+  /* Grid: TwoPane's `height: 100%` resolves against a definite grid area. */
+  .app-panes { flex: 1; min-height: 0; display: grid; }
 </style>

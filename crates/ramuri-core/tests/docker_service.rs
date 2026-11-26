@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use ramuri_core::docker::{ContainerList, ContainerState, Containers, DockerConfig};
 use ramuri_core::providers::{ContainerChange, ContainerProvider};
-use ramuri_core::runtime::CoreEvent;
+use ramuri_core::runtime::{CommandPhase, CoreEvent};
 use ramuri_core::{ProcEnv, RepoId};
 use serde_json::Value;
 use support::fake_cli::fake_cli_streaming;
@@ -377,6 +377,25 @@ fn stop_running_runs_compose_stop() {
     wait_until("compose stop jobs", || {
         fx.calls().iter().any(|c| c == "compose -p jobs stop")
     });
+}
+
+#[test]
+fn stop_running_emits_command_events() {
+    let fx = Fx::new(|_| {});
+    fx.set_repo();
+    fx.wait_list(0, |l| !l.groups.is_empty());
+    fx.svc.stop_running(REPO);
+    let finished = |project: &str| {
+        fx.sink.events().iter().any(|e| {
+            matches!(e, CoreEvent::Command(c)
+                if c.repo_id == REPO
+                    && c.program == "docker"
+                    && c.args == ["compose", "-p", project, "stop"]
+                    && c.phase == CommandPhase::Finished { ok: true })
+        })
+    };
+    wait_until("shop-api stop reported", || finished("shop-api"));
+    wait_until("jobs stop reported", || finished("jobs"));
 }
 
 #[test]

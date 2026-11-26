@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 
 use ramuri_core::runtime::actor::{ActorCtx, RepoHandle};
 use ramuri_core::runtime::{
-    CommandEvent, CommandPhase, CoreEvent, EventSink, GitOutput, JobId, JobKind, JobPhase,
-    RunOpts, ScanLimiter,
+    CommandEvent, CommandPhase, CoreEvent, EventSink, GitOutput, JobId, JobKind, JobPhase, RunOpts,
+    ScanLimiter,
 };
 use ramuri_core::{resolve_login_env, RepoId, RepoInfo};
 use support::TestRepo;
@@ -732,7 +732,10 @@ fn command_events_for_user_job() {
     assert_eq!(cmds.len(), 2, "{cmds:#?}");
     assert_eq!(cmds[0].phase, CommandPhase::Started);
     assert_eq!(cmds[0].program, "git");
-    assert_eq!(cmds[0].args, vec!["rev-parse".to_owned(), "HEAD".to_owned()]);
+    assert_eq!(
+        cmds[0].args,
+        vec!["rev-parse".to_owned(), "HEAD".to_owned()]
+    );
     assert_eq!(cmds[0].repo_id, RepoId(1));
     assert_eq!(cmds[1].phase, CommandPhase::Finished { ok: true });
     rt.block_on(handle.shutdown());
@@ -774,5 +777,27 @@ fn no_command_event_for_auto_job() {
 
     assert!(!sink.job(job).is_empty(), "GitJob events still sent");
     assert!(sink.commands(job).is_empty());
+    rt.block_on(handle.shutdown());
+}
+
+#[test]
+fn spawn_error_reports_failed_command() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let repo = repo_with_commit();
+    let data = tempfile::tempdir().unwrap();
+    let sink = Arc::new(TimedSink::default());
+    let mut c = ctx(data.path(), &sink);
+    c.env.git = data.path().join("no-such-git");
+    let handle = spawn(&c, repo.path(), RepoId(1));
+
+    let (job, fut) = handle.run_git(args(&["push"]), opts());
+    assert!(rt.block_on(fut).is_err());
+
+    let cmds = sink.commands(job);
+    assert_eq!(cmds.len(), 2, "{cmds:#?}");
+    assert_eq!(cmds[0].phase, CommandPhase::Started);
+    assert_eq!(cmds[0].args, ["push"]);
+    assert_eq!(cmds[1].phase, CommandPhase::Finished { ok: false });
     rt.block_on(handle.shutdown());
 }

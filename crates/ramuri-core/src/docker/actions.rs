@@ -5,11 +5,12 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use super::cli::DockerCli;
 use super::model::{ComposeGroup, ContainerInfo, ContainerKey};
 use super::service::Containers;
 use super::DockerError;
 use crate::ids::RepoId;
-use crate::runtime::events::{CommandEvent, CommandPhase, CoreEvent};
+use crate::runtime::events::{CommandEvent, CommandPhase, CoreEvent, EventSink};
 use crate::runtime::runner::next_job_id;
 use crate::terminals::OutputSink;
 
@@ -114,11 +115,42 @@ pub fn group_argv(group: &ComposeGroup, a: GroupAction) -> Result<Vec<Vec<OsStri
     }
 }
 
+/// Runs `docker <cmd>` as a user command: a `Command` event pair for the
+/// status bar around it (shown as `docker …`, also when the standalone
+/// `docker-compose` fallback runs).
+pub(super) async fn run_reported(
+    events: &dyn EventSink,
+    cli: &DockerCli,
+    repo: RepoId,
+    cmd: &[OsString],
+    out: Option<Arc<dyn OutputSink>>,
+) -> Result<(), DockerError> {
+    let id = next_job_id();
+    let args: Vec<String> = cmd
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    let emit = |phase| {
+        events.emit(CoreEvent::Command(CommandEvent {
+            id,
+            repo_id: repo,
+            program: "docker".to_owned(),
+            args: args.clone(),
+            phase,
+        }))
+    };
+    emit(CommandPhase::Started);
+    let result = cli.run(cmd, out).await;
+    emit(CommandPhase::Finished { ok: result.is_ok() });
+    result
+}
+
 /// True when the image looks locally built by compose: `<project>-<service>`
 /// (or the older `<project>_<service>`); mirrors the UI's `canRebuild`.
 pub fn can_rebuild(c: &ContainerInfo, project: &str) -> bool {
     let svc = &c.key.service;
-    c.image.starts_with(&format!("{project}-{svc}")) || c.image.starts_with(&format!("{project}_{svc}"))
+    c.image.starts_with(&format!("{project}-{svc}"))
+        || c.image.starts_with(&format!("{project}_{svc}"))
 }
 
 impl Containers {
@@ -149,9 +181,8 @@ impl Containers {
         self.run_all(repo, cmds, sink).await
     }
 
-    /// Runs each command in order; stops at the first error. Each command
-    /// emits a `Command` event pair for the status bar (shown as `docker …`,
-    /// also when the standalone `docker-compose` fallback runs).
+    /// Runs each command in order through [`run_reported`]; stops at the
+    /// first error.
     async fn run_all(
         &self,
         repo: RepoId,
@@ -160,26 +191,7 @@ impl Containers {
     ) -> Result<(), DockerError> {
         let cli = self.cli().ok_or(DockerError::NotAvailable)?;
         for cmd in cmds {
-            let id = next_job_id();
-            let args: Vec<String> = cmd
-                .iter()
-                .map(|a| a.to_string_lossy().into_owned())
-                .collect();
-            let emit = |phase| {
-                self.sink.emit(CoreEvent::Command(CommandEvent {
-                    id,
-                    repo_id: repo,
-                    program: "docker".to_owned(),
-                    args: args.clone(),
-                    phase,
-                }))
-            };
-            emit(CommandPhase::Started);
-            let result = cli.run(&cmd, sink.clone()).await;
-            emit(CommandPhase::Finished {
-                ok: result.is_ok(),
-            });
-            result?;
+            run_reported(self.sink.as_ref(), cli, repo, &cmd, sink.clone()).await?;
         }
         Ok(())
     }
