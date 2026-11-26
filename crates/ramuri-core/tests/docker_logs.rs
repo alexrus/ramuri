@@ -90,7 +90,7 @@ fn fx(logs_sh: &str) -> Fx {
     let root_dir = tempfile::tempdir().unwrap();
     let root = root_dir.path().canonicalize().unwrap();
     std::fs::create_dir_all(root.join("local_docker")).unwrap();
-    write_inspect(d.path(), &root, "a1a1");
+    write_inspect(d.path(), &root, "a1a1", STARTED);
     std::fs::write(d.path().join("events.log"), "").unwrap();
     std::fs::write(d.path().join("logs.sh"), logs_sh).unwrap();
     std::fs::write(
@@ -154,11 +154,16 @@ esac"#,
     }
 }
 
-/// Writes the fixture with the api container's id prefix `a1a1` replaced by `api`.
-fn write_inspect(d: &Path, root: &Path, api: &str) {
+/// `StartedAt` of the fixture containers.
+const STARTED: &str = "2026-11-25T09:14:03.512345678Z";
+
+/// Writes the fixture with the api container's id prefix `a1a1` replaced by
+/// `api` and every `StartedAt` set to `started`.
+fn write_inspect(d: &Path, root: &Path, api: &str, started: &str) {
     let text = FIXTURE
         .replace("__ROOT__", root.to_str().unwrap())
-        .replace("a1a1", api);
+        .replace("a1a1", api)
+        .replace(STARTED, started);
     let tmp = d.join("inspect.json.tmp");
     std::fs::write(&tmp, text).unwrap();
     std::fs::rename(tmp, d.join("inspect.json")).unwrap();
@@ -285,7 +290,7 @@ fn logs_reattach_on_recreate() {
     out.wait_for(&format!("out-{old}"));
     fx.wait_call(&format!("logs -f --tail 1000 {old}"));
 
-    write_inspect(fx.d.path(), &fx.root, "f6f6");
+    write_inspect(fx.d.path(), &fx.root, "f6f6", "2026-11-25T10:00:00.25Z");
     let new = full_id("f6f6");
     fx.push_start_event(&new);
     let text = out.wait_for(&format!("out-{new}"));
@@ -294,7 +299,25 @@ fn logs_reattach_on_recreate() {
         format!("out-{old}\n\r\n── Recreated ──\r\nout-{new}\n")
     );
     out.assert_contiguous();
-    fx.wait_call(&format!("logs -f --tail 0 {new}"));
+    fx.wait_call(&format!("logs -f --since 2026-11-25T10:00:00.25Z {new}"));
+}
+
+#[test]
+fn logs_resume_after_restart_with_same_id() {
+    let fx = fx(r#"echo "out-$last""#);
+    let out = Arc::new(Collect::default());
+    fx.attach("api", false, &out);
+    let id = full_id("a1a1");
+    out.wait_for(&format!("out-{id}"));
+    fx.wait_call(&format!("logs -f --tail 1000 {id}"));
+
+    write_inspect(fx.d.path(), &fx.root, "a1a1", "2026-11-25T10:00:00Z");
+    fx.push_start_event(&id);
+    fx.wait_call(&format!("logs -f --since 2026-11-25T10:00:00Z {id}"));
+    let line = format!("out-{id}\n");
+    let text = out.wait_for(&line.repeat(2));
+    assert_eq!(text, line.repeat(2));
+    out.assert_contiguous();
 }
 
 #[test]

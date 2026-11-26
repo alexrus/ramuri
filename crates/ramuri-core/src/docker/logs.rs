@@ -8,9 +8,11 @@
 //!
 //! A container stream outlives its process: when the process ends, a fresh
 //! inspect decides the closing line (only for an exited or dead container),
-//! then the task waits for a re-list that shows the same key with a new id
-//! (a recreate) and re-attaches with `--tail 0`. A group stream ends with
-//! its process.
+//! then the task waits for a re-list that shows either the same key with a
+//! new id (a recreate: writes `── Recreated ──` first) or the same id running
+//! with a newer `started_at` (a start or restart). Either way it re-attaches
+//! with `--since <StartedAt>`, so nothing printed since that start is lost
+//! and nothing older is repeated. A group stream ends with its process.
 
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -20,11 +22,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 use tokio::sync::watch;
 use tokio::task::AbortHandle;
 
 use super::cli::{pump, DockerCli};
-use super::model::{classify, ContainerKey, ContainerList, ContainerState};
+use super::model::{
+    classify, counts_as_running, ContainerInfo, ContainerKey, ContainerList, ContainerState,
+};
 use super::service::Containers;
 use super::DockerError;
 use crate::ids::RepoId;
@@ -115,16 +120,28 @@ impl LogStreams {
     }
 }
 
-fn range_args(range: LogRange, tail: &'static str) -> Vec<&'static str> {
+fn range_args(range: LogRange, tail: &str) -> Vec<String> {
     match range {
-        LogRange::Tail => vec!["--tail", tail],
-        LogRange::Since10m => vec!["--since", "10m"],
+        LogRange::Tail => vec!["--tail".into(), tail.into()],
+        LogRange::Since10m => vec!["--since".into(), "10m".into()],
         LogRange::All => vec![],
     }
 }
 
+/// `--since <RFC 3339 start>`; nothing when the start is unknown (a container
+/// that never started has no older output to skip).
+fn since_args(started_at: Option<OffsetDateTime>) -> Vec<String> {
+    started_at
+        .and_then(|t| {
+            t.format(&time::format_description::well_known::Rfc3339)
+                .ok()
+        })
+        .map(|t| vec!["--since".into(), t])
+        .unwrap_or_default()
+}
+
 /// `logs -f [--timestamps] <range> <id>`.
-fn container_argv(id: &str, range: &[&str], timestamps: bool) -> Vec<OsString> {
+fn container_argv(id: &str, range: &[String], timestamps: bool) -> Vec<OsString> {
     let mut v: Vec<OsString> = vec!["logs".into(), "-f".into()];
     if timestamps {
         v.push("--timestamps".into());
@@ -134,15 +151,15 @@ fn container_argv(id: &str, range: &[&str], timestamps: bool) -> Vec<OsString> {
     v
 }
 
-/// `compose -p P logs -f [--timestamps] <range> [<service>]`; compose colors
-/// the service prefixes itself.
+/// `compose --ansi always -p P logs -f [--timestamps] <range> [<service>]`;
+/// `--ansi always` keeps compose's colored service prefixes on a pipe.
 fn group_argv(
     project: &str,
     service: Option<&str>,
     range: LogRange,
     timestamps: bool,
 ) -> Vec<OsString> {
-    let mut v: Vec<OsString> = ["compose", "-p", project, "logs", "-f"]
+    let mut v: Vec<OsString> = ["compose", "--ansi", "always", "-p", project, "logs", "-f"]
         .map(OsString::from)
         .into();
     if timestamps {
@@ -167,14 +184,23 @@ fn exit_line(code: i32, error: bool) -> String {
     }
 }
 
-/// Id of `key` in `repo` in `list`.
-fn id_in(list: &ContainerList, repo: RepoId, key: &ContainerKey) -> Option<String> {
+/// The container of `key` in `repo` in `list`.
+fn find_in<'a>(
+    list: &'a ContainerList,
+    repo: RepoId,
+    key: &ContainerKey,
+) -> Option<&'a ContainerInfo> {
     list.groups
         .iter()
         .filter(|g| g.repo_id == repo && g.project == key.project)
         .flat_map(|g| &g.containers)
         .find(|c| &c.key == key)
-        .map(|c| c.id.clone())
+}
+
+/// Whether `c` calls for a re-attach of a stream that followed `id`, last
+/// started at `started_at`: a new id, or the same id running again since.
+fn resumes(c: &ContainerInfo, id: &str, started_at: Option<OffsetDateTime>) -> bool {
+    c.id != id || (counts_as_running(c.state) && c.started_at > started_at)
 }
 
 /// Output of one stream; every write advances the running offset.
@@ -213,6 +239,8 @@ struct ContainerStream {
     repo: RepoId,
     key: ContainerKey,
     id: String,
+    /// Start of the container the stream follows, as last listed.
+    started_at: Option<OffsetDateTime>,
     out: Out,
 }
 
@@ -223,20 +251,25 @@ impl ContainerStream {
             let argv = container_argv(&self.id, &range, timestamps);
             self.out.run(&self.cli, &argv).await;
             self.close_line().await;
-            let (repo, key, old) = (self.repo, &self.key, &self.id);
-            let new = match self
+            let (repo, key, id, started) = (self.repo, &self.key, &self.id, self.started_at);
+            let next = match self
                 .lists
-                .wait_for(|l| id_in(l, repo, key).is_some_and(|id| &id != old))
+                .wait_for(|l| find_in(l, repo, key).is_some_and(|c| resumes(c, id, started)))
                 .await
             {
-                Ok(list) => id_in(&list, repo, key),
+                Ok(list) => find_in(&list, repo, key).map(|c| (c.id.clone(), c.started_at)),
                 // The service is gone.
                 Err(_) => return,
             };
-            let Some(new) = new else { return };
-            self.id = new;
-            self.out.write(RECREATED);
-            range = vec!["--tail", "0"];
+            let Some((next_id, next_started)) = next else {
+                return;
+            };
+            if next_id != self.id {
+                self.out.write(RECREATED);
+            }
+            self.id = next_id;
+            self.started_at = next_started;
+            range = since_args(next_started);
         }
     }
 
@@ -281,6 +314,7 @@ impl Containers {
                     repo,
                     key,
                     id: c.id,
+                    started_at: c.started_at,
                     out,
                 };
                 Box::pin(stream.run(range, timestamps))
@@ -351,12 +385,14 @@ mod tests {
     fn group_argv_per_range_and_service() {
         assert_eq!(
             strs(group_argv("shop", None, LogRange::Tail, false)),
-            ["compose", "-p", "shop", "logs", "-f", "--tail", "200"]
+            ["compose", "--ansi", "always", "-p", "shop", "logs", "-f", "--tail", "200"]
         );
         assert_eq!(
             strs(group_argv("shop", Some("api"), LogRange::Since10m, true)),
             [
                 "compose",
+                "--ansi",
+                "always",
                 "-p",
                 "shop",
                 "logs",
@@ -369,8 +405,22 @@ mod tests {
         );
         assert_eq!(
             strs(group_argv("shop", None, LogRange::All, false)),
-            ["compose", "-p", "shop", "logs", "-f"]
+            ["compose", "--ansi", "always", "-p", "shop", "logs", "-f"]
         );
+    }
+
+    #[test]
+    fn since_args_rfc3339() {
+        let t = OffsetDateTime::parse(
+            "2026-11-25T09:14:03.512345678Z",
+            &time::format_description::well_known::Rfc3339,
+        )
+        .unwrap();
+        assert_eq!(
+            since_args(Some(t)),
+            ["--since", "2026-11-25T09:14:03.512345678Z"]
+        );
+        assert!(since_args(None).is_empty());
     }
 
     #[test]
