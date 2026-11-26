@@ -249,6 +249,7 @@ describe("Sidebar file drop position", () => {
   function setup() {
     h.inactive = new Set([4]);
     render(Sidebar);
+    document.querySelector<HTMLElement>(".sb-wrap")!.getBoundingClientRect = () => rect(-30, 300);
     const active = document.querySelector<HTMLElement>(".active")!;
     active.getBoundingClientRect = () => rect(0, 120);
     Array.from(active.querySelectorAll<HTMLElement>("[data-repo-id]")).forEach((r, i) => {
@@ -256,8 +257,8 @@ describe("Sidebar file drop position", () => {
     });
     return active;
   }
-  const drag = async (type: string, y: number) => {
-    h.dragHandler!({ payload: { type, position: { x: 10, y }, paths: ["/x"] } });
+  const drag = async (type: string, y: number, x = 10) => {
+    h.dragHandler!({ payload: { type, position: { x, y }, paths: ["/x"] } });
     await tick();
   };
   const added = async (ids: number[], skipped: unknown[] = []) => {
@@ -280,7 +281,7 @@ describe("Sidebar file drop position", () => {
   it("over_outside_list_hides_marker", async () => {
     setup();
     await drag("over", 50);
-    await drag("over", 500);
+    await drag("over", 50, 500);
     expect(marker()).toBeNull();
   });
 
@@ -291,9 +292,9 @@ describe("Sidebar file drop position", () => {
     expect(patchSettings).toHaveBeenCalledWith({ ui: { repoOrder: [1, 9, 2, 3, 4] } });
   });
 
-  it("drop_outside_list_appends", async () => {
+  it("drop_outside_sidebar_appends", async () => {
     setup();
-    await drag("drop", 500);
+    await drag("drop", 50, 500);
     await added([9]);
     expect(patchSettings).not.toHaveBeenCalled();
   });
@@ -308,7 +309,7 @@ describe("Sidebar file drop position", () => {
 
   it("picker_add_after_outside_drop_appends", async () => {
     setup();
-    await drag("drop", 500);
+    await drag("drop", 50, 500);
     await added([9]);
     await added([10]);
     expect(patchSettings).not.toHaveBeenCalled();
@@ -323,12 +324,28 @@ describe("Sidebar file drop position", () => {
     expect(patchSettings).not.toHaveBeenCalled();
   });
 
-  it("over_uses_device_pixel_ratio", async () => {
+  it("drop_position_is_css_px_on_macos_retina", async () => {
+    // wry's WKWebView reports drag positions in points (CSS px) even though Tauri types them as
+    // PhysicalPosition, so a Retina devicePixelRatio must not scale them.
     setup();
     (window as any).devicePixelRatio = 2;
     await drag("drop", 100);
     await added([9]);
-    expect(patchSettings).toHaveBeenCalledWith({ ui: { repoOrder: [1, 9, 2, 3, 4] } });
+    expect(patchSettings).toHaveBeenCalledWith({ ui: { repoOrder: [1, 2, 9, 3, 4] } });
+  });
+
+  it("drop_above_list_in_sidebar_goes_first", async () => {
+    setup();
+    await drag("drop", -5);
+    await added([9]);
+    expect(patchSettings).toHaveBeenCalledWith({ ui: { repoOrder: [9, 1, 2, 3, 4] } });
+  });
+
+  it("drop_below_list_in_sidebar_goes_after_last_active", async () => {
+    setup();
+    await drag("drop", 250);
+    await added([9]);
+    expect(patchSettings).toHaveBeenCalledWith({ ui: { repoOrder: [1, 2, 3, 9, 4] } });
   });
 
   it("banner_keeps_cards_visible", async () => {

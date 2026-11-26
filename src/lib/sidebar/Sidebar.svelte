@@ -58,20 +58,31 @@
 
   let dropCount = $state<number | null>(null);
   let notice = $state<AddResult | null>(null);
+  let wrapEl = $state<HTMLElement | null>(null);
   let activeEl = $state<HTMLElement | null>(null);
   // Position in the active section chosen by the last file drop; consumed by the next `repos-added`.
   let pendingK: number | null = null;
 
   const activeRows = () => Array.from(activeEl?.querySelectorAll<HTMLElement>("[data-repo-id]") ?? []);
 
-  /** Insertion index for a Tauri drag position (physical px), or null when outside the active list. */
+  // Tauri types drag positions as PhysicalPosition, but wry's WKWebView (macOS) reports them in
+  // points, i.e. CSS px. Only Windows (WebView2) reports real physical pixels.
+  const dragScale = () => (/Windows/.test(navigator.userAgent) ? window.devicePixelRatio : 1);
+
+  /**
+   * Insertion index in the active list for a Tauri drag position, or null when the cursor is outside
+   * the sidebar or the active list is empty. Anywhere in the sidebar counts: above the list is 0,
+   * below it is after the last active repo.
+   */
   function kAt(pos: { x: number; y: number }): number | null {
-    if (!activeEl) return null;
-    const x = pos.x / window.devicePixelRatio;
-    const y = pos.y / window.devicePixelRatio;
-    const r = activeEl.getBoundingClientRect();
-    if (r.height === 0 || x < r.left || x > r.right || y < r.top || y > r.bottom) return null;
-    return indexAt(activeRows(), y);
+    if (!wrapEl || !activeEl) return null;
+    const rows = activeRows();
+    if (rows.length === 0) return null;
+    const x = pos.x / dragScale();
+    const y = pos.y / dragScale();
+    const r = wrapEl.getBoundingClientRect();
+    if (x < r.left || x > r.right || y < r.top || y > r.bottom) return null;
+    return indexAt(rows, y);
   }
 
   function track(pos: { x: number; y: number }) {
@@ -131,7 +142,7 @@
   const selectRepo = (repoId: RepoId) => void select({ kind: "repo", repoId });
 </script>
 
-<div class="sb-wrap">
+<div class="sb-wrap" bind:this={wrapEl}>
 {#if dropCount !== null}<DropOverlay count={dropCount} />{/if}
 <div class="sidebar">
   <div class="section-h">
