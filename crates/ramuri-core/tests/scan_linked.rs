@@ -10,22 +10,27 @@ fn scan(path: &std::path::Path) -> RepoData {
     scan_repo(&env, path, None).expect("scan")
 }
 
-/// Main checkout with one commit, nested in a temp dir so `../a` stays inside it.
-fn main_repo() -> (TestRepo, PathBuf) {
+/// Main checkout with one commit.
+fn main_repo() -> TestRepo {
     let repo = TestRepo::new();
     repo.write("a.txt", "a\n");
     repo.commit("init");
-    let sibling = repo.path().parent().unwrap().to_path_buf();
-    (repo, sibling)
+    repo
+}
+
+/// Temp dir for linked worktrees outside the repo; removed on drop, even when a test fails.
+fn outside() -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().canonicalize().unwrap();
+    (dir, path)
 }
 
 #[test]
 fn main_checkout_lists_linked_worktrees() {
-    let repo = TestRepo::new();
-    repo.write("a.txt", "a\n");
-    repo.commit("init");
-    let a = repo.path().join("../ramuri-lw-a");
-    let b = repo.path().join("../ramuri-lw-b");
+    let repo = main_repo();
+    let (_guard, out) = outside();
+    let a = out.join("a");
+    let b = out.join("b");
     repo.git(&["worktree", "add", "-q", a.to_str().unwrap(), "-b", "fa"]);
     repo.git(&["worktree", "add", "-q", b.to_str().unwrap(), "--detach"]);
     let data = scan(repo.path());
@@ -41,14 +46,11 @@ fn main_checkout_lists_linked_worktrees() {
         Head::Detached { .. }
     ));
     assert!(!data.linked_worktrees[0].prunable && !data.linked_worktrees[0].locked);
-    for w in &data.linked_worktrees {
-        std::fs::remove_dir_all(&w.root).ok();
-    }
 }
 
 #[test]
 fn linked_checkout_lists_nothing() {
-    let (repo, _) = main_repo();
+    let repo = main_repo();
     let wt = repo.path().join(".agents/x");
     repo.git(&["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "fx"]);
     let data = scan(&wt.canonicalize().unwrap());
@@ -58,25 +60,22 @@ fn linked_checkout_lists_nothing() {
 
 #[test]
 fn branch_checked_out_elsewhere_is_marked() {
-    let repo = TestRepo::new();
-    repo.write("a.txt", "a\n");
-    repo.commit("init");
-    let a = repo.path().join("../ramuri-lw-mark");
+    let repo = main_repo();
+    let (_guard, out) = outside();
+    let a = out.join("a");
     repo.git(&["worktree", "add", "-q", a.to_str().unwrap(), "-b", "fa"]);
     let data = scan(repo.path());
     let by = |n: &str| data.local_branches.iter().find(|b| b.name == n).unwrap();
     assert_eq!(by("fa").checked_out_in, Some(a.canonicalize().unwrap()));
     assert_eq!(by("main").checked_out_in, None);
     assert!(by("main").is_head);
-    std::fs::remove_dir_all(a.canonicalize().unwrap()).ok();
 }
 
 #[test]
 fn prunable_entry_is_kept() {
-    let repo = TestRepo::new();
-    repo.write("a.txt", "a\n");
-    repo.commit("init");
-    let a = repo.path().join("../ramuri-lw-gone");
+    let repo = main_repo();
+    let (_guard, out) = outside();
+    let a = out.join("a");
     repo.git(&["worktree", "add", "-q", a.to_str().unwrap(), "-b", "fa"]);
     std::fs::remove_dir_all(&a).unwrap();
     let data = scan(repo.path());
@@ -89,7 +88,7 @@ fn prunable_entry_is_kept() {
 
 #[test]
 fn nested_worktree_not_in_parent_status() {
-    let (repo, _) = main_repo();
+    let repo = main_repo();
     let wt = repo.path().join(".agents/x");
     repo.git(&["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "fx"]);
     std::fs::write(wt.join("new.txt"), "x\n").unwrap();
@@ -113,8 +112,20 @@ fn nested_worktree_not_in_parent_status() {
 }
 
 #[test]
+fn nested_worktree_with_glob_chars_is_excluded() {
+    let repo = main_repo();
+    let wt = repo.path().join(".agents/s*");
+    repo.git(&["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "fs"]);
+    std::fs::write(wt.join("new.txt"), "x\n").unwrap();
+    // `s*` as a glob would also swallow this real untracked file.
+    repo.write(".agents/spa/real.txt", "r\n");
+    let w = scan(repo.path()).worktree;
+    assert_eq!((w.untracked, w.changed_paths), (1, 1));
+}
+
+#[test]
 fn old_cached_snapshot_loads() {
-    let (repo, _) = main_repo();
+    let repo = main_repo();
     let mut v = serde_json::to_value(scan(repo.path())).unwrap();
     v.as_object_mut().unwrap().remove("linkedWorktrees");
     for b in v["localBranches"].as_array_mut().unwrap() {

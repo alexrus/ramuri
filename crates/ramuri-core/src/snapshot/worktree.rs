@@ -8,6 +8,7 @@
 //! index (taking the lock) even with `--no-optional-locks`.
 
 use std::collections::HashSet;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 use super::model::{Head, WorktreeCounts};
@@ -26,18 +27,18 @@ pub(super) fn scan_worktree(
     exclude: &[PathBuf],
 ) -> Result<WorktreeCounts, ScanError> {
     // `exclude` holds paths relative to `root`, e.g. nested linked worktrees.
-    let mut args: Vec<String> = ["status", "--porcelain=v2", "-z", "--untracked-files=all"]
-        .map(String::from)
+    let mut args: Vec<OsString> = ["status", "--porcelain=v2", "-z", "--untracked-files=all"]
+        .map(OsString::from)
         .into();
     if !exclude.is_empty() {
-        args.extend(["--".to_string(), ".".to_string()]);
-        args.extend(
-            exclude
-                .iter()
-                .map(|rel| format!(":(exclude,top){}", rel.to_string_lossy())),
-        );
+        args.extend(["--", "."].map(OsString::from));
+        // `literal`: a folder name with `*`, `?` or `[` must match itself, not as a glob.
+        args.extend(exclude.iter().map(|rel| {
+            let mut spec = OsString::from(":(exclude,top,literal)");
+            spec.push(rel);
+            spec
+        }));
     }
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let status = run(env, root, &args)?;
     let mut counts = parse_status(&status).map_err(ScanError::Transient)?;
 
@@ -94,12 +95,14 @@ fn stash_count_gix(repo: &gix::Repository) -> Option<u32> {
 }
 
 /// Run a read-only git command; a non-zero exit is a transient scan error.
-fn run(env: &ProcEnv, root: &Path, args: &[&str]) -> Result<Vec<u8>, ScanError> {
+fn run<S: AsRef<OsStr>>(env: &ProcEnv, root: &Path, args: &[S]) -> Result<Vec<u8>, ScanError> {
     let out = env.git_read(root).args(args).output().map_err(transient)?;
     if !out.status.success() {
         return Err(ScanError::Transient(format!(
             "git {} failed: {}",
-            args.first().copied().unwrap_or_default(),
+            args.first()
+                .map(|a| a.as_ref().to_string_lossy())
+                .unwrap_or_default(),
             String::from_utf8_lossy(&out.stderr).trim()
         )));
     }

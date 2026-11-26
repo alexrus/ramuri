@@ -1,5 +1,7 @@
 //! Linked worktrees of a main checkout, from `git worktree list --porcelain -z`.
 
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use super::model::{Head, LinkedWorktree};
@@ -52,19 +54,23 @@ pub(super) fn parse_worktree_list(out: &[u8]) -> Vec<LinkedWorktree> {
 }
 
 fn parse_entry(records: &[&[u8]]) -> Option<LinkedWorktree> {
-    let mut path: Option<String> = None;
+    let mut path: Option<PathBuf> = None;
     let mut sha: Option<String> = None;
     let mut branch: Option<String> = None;
     let mut detached = false;
     let (mut prunable, mut locked) = (false, false);
     for record in records {
+        // Path bytes are kept as-is (macOS and Linux paths need not be UTF-8).
+        if let Some(raw) = record.strip_prefix(b"worktree ") {
+            path = Some(PathBuf::from(OsStr::from_bytes(raw)));
+            continue;
+        }
         let text = String::from_utf8_lossy(record);
         let (key, value) = match text.split_once(' ') {
             Some((k, v)) => (k, Some(v)),
             None => (text.as_ref(), None),
         };
         match (key, value) {
-            ("worktree", Some(v)) => path = Some(v.to_string()),
             ("HEAD", Some(v)) => sha = Some(v.to_string()),
             ("branch", Some(v)) => {
                 branch = Some(v.strip_prefix("refs/heads/").unwrap_or(v).to_string());
@@ -80,7 +86,7 @@ fn parse_entry(records: &[&[u8]]) -> Option<LinkedWorktree> {
         (None, true, Some(sha)) => Head::Detached { sha },
         _ => return None,
     };
-    let printed = PathBuf::from(path?);
+    let printed = path?;
     let root = printed.canonicalize().unwrap_or(printed);
     Some(LinkedWorktree {
         root,
