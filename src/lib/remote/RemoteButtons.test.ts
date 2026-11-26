@@ -38,7 +38,7 @@ describe("RemoteButtons", () => {
   it("renders_push_count_and_calls_ops", async () => {
     ipc.pushBranch.mockResolvedValue(undefined);
     render(RemoteButtons, { repoId: 1, branch: "feat", data, remotes: ["origin"] });
-    await fireEvent.click(screen.getByRole("button", { name: "Push 2" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Push ↑ 2" }));
     expect(ipc.pushBranch).toHaveBeenCalledWith(1, "feat");
   });
 

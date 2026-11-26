@@ -20,7 +20,7 @@
   const pushJob = $derived(jobs.running(repoId, "push"));
   const items = $derived([
     { kind: "fetch" as JobKind, label: "Fetch", job: fetchJob, a: { disabled: false, tooltip: null as string | null }, go: () => remoteOps.fetch(repoId, "panel") },
-    { kind: "pull" as JobKind, label: "Pull", job: pullJob, a: avail.pull, go: () => remoteOps.pull(repoId, branch, "panel") },
+    { kind: "pull" as JobKind, label: avail.pull.label, job: pullJob, a: avail.pull, go: () => remoteOps.pull(repoId, branch, "panel") },
     { kind: "push" as JobKind, label: avail.push.label, job: pushJob, a: avail.push, go: () => remoteOps.push(repoId, branch, "panel") },
   ]);
 </script>
