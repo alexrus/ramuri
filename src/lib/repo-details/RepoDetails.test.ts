@@ -343,6 +343,45 @@ describe("remotes", () => {
   });
 });
 
+describe("view on github", () => {
+  const ghRemote = { name: "origin", fetchUrl: "git@github.com:o/r.git", pushUrl: null, host: "github.com", githubUrl: "https://github.com/o/r" };
+  const labRemote = { name: "lab", fetchUrl: "https://gitlab.com/o/r.git", pushUrl: null, host: "gitlab.com", githubUrl: null };
+
+  it("view_on_github_opens_origin", async () => {
+    h.state.stats = stats({ remotes: [ghRemote] });
+    mount();
+    const btn = screen.getByRole("button", { name: "View on GitHub" });
+    expect(btn.getAttribute("title")).toBe("https://github.com/o/r");
+    expect(screen.getByRole("button", { name: /Reveal in Finder/ }).nextElementSibling).toBe(btn);
+    await fireEvent.click(btn);
+    expect(ipc.openGithubUrl).toHaveBeenCalledWith("https://github.com/o/r");
+  });
+
+  it("view_on_github_hidden_without_github_remote", () => {
+    h.state.stats = stats({ remotes: [labRemote] });
+    mount();
+    expect(screen.queryByRole("button", { name: "View on GitHub" })).toBeNull();
+  });
+
+  it("view_on_github_hidden_while_stats_loading", () => {
+    h.state.stats = null;
+    mount();
+    expect(screen.queryByRole("button", { name: "View on GitHub" })).toBeNull();
+  });
+
+  it("view_on_github_logs_open_failure", async () => {
+    // an unhandled rejection would fail the vitest run
+    h.state.stats = stats({ remotes: [ghRemote] });
+    ipc.openGithubUrl.mockRejectedValueOnce("boom");
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    mount();
+    await fireEvent.click(screen.getByRole("button", { name: "View on GitHub" }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(err).toHaveBeenCalledWith("openGithubUrl failed", "boom");
+    err.mockRestore();
+  });
+});
+
 describe("stashes", () => {
   beforeEach(() => {
     h.state.stashes = { version: 1, stashes: [stash(0), stash(1, { branch: null, fileCount: 1 })] };

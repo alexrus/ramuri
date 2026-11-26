@@ -1,6 +1,14 @@
 import type { LastFetch } from "../generated/LastFetch";
+import type { RemoteInfo } from "../generated/RemoteInfo";
 import type { RepoData } from "../generated/RepoData";
 import { ago } from "../remote/errorText";
+
+/** The GitHub page to open for the repo: `origin`'s when it is a GitHub remote, else the first GitHub remote's. */
+export function githubRemoteUrl(remotes: RemoteInfo[] | null | undefined): string | null {
+  if (!remotes) return null;
+  const origin = remotes.find((r) => r.name === "origin")?.githubUrl;
+  return origin ?? remotes.find((r) => r.githubUrl)?.githubUrl ?? null;
+}
 
 /** Binary units shown as KB / MB / GB: whole KB below 1 MiB, one decimal below 10, then whole. */
 export function formatSize(bytes: number): string {
