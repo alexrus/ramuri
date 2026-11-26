@@ -86,15 +86,11 @@ Plans, specs and mocks live in `docs/superpowers/` (start with `docs/superpowers
 
 
 ## Bugs
-- la all branches sa avem si local only
 
 - manual de utilizare
 - pagina de website pe git
 - readme frumos
 
 - click dreapta sa fie ca de app, nu de browser
-- sa nu se poata selecta textul,  ctrl+a selects text
 
-- pr check github actions
 - settings ca sa iti apara automat docker_conposurile
-- testat manual worktrees
