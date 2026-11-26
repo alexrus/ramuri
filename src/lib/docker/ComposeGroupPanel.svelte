@@ -22,7 +22,7 @@
   let { repoId, project }: { repoId: RepoId; project: string } = $props();
 
   type GroupButton = "start" | "restart" | "stop";
-  type MenuId = "rebuildUp" | "pullUp" | "open" | "down" | "downVolumes";
+  type MenuId = "rebuildUp" | "pullUp" | "open" | "down";
 
   const GROUP_BUTTONS: GroupButton[] = ["start", "restart", "stop"];
   const GROUP_LABEL: Record<GroupButton, string> = { start: "Start all", restart: "Restart all", stop: "Stop all" };
@@ -31,8 +31,7 @@
     rebuildUp: "Rebuild & up",
     pullUp: "Pull & up",
     open: "Open compose file",
-    down: "Down (remove containers)…",
-    downVolumes: "Down + remove volumes…",
+    down: "Remove containers",
   };
   const MENU_HINT: Partial<Record<MenuId, string>> = { rebuildUp: "up -d --build", pullUp: "pull + up -d" };
   /** Actions whose command output is worth showing as it runs. */
@@ -55,7 +54,7 @@
       { id: "pullUp", disabled: missing },
     ];
     if (files[0]?.rel) list.push({ id: "open" });
-    list.push({ id: "down", disabled: missing }, { id: "downVolumes", disabled: missing });
+    list.push({ id: "down", disabled: missing });
     return list;
   });
 
@@ -63,7 +62,7 @@
   const logTarget = $derived<LogTarget>({ kind: "group", repo: repoId, project, service });
 
   let menuOpen = $state(false);
-  let confirm = $state<"down" | "downVolumes" | null>(null);
+  let confirm = $state<"down" | null>(null);
   const output = new ActionLog();
   let now = $state(Date.now());
 
@@ -124,7 +123,6 @@
         if (files[0]?.rel) openFile(files[0].rel);
         break;
       case "down":
-      case "downVolumes":
         confirm = item.id;
         break;
     }
@@ -145,7 +143,7 @@
       >
     </div>
     <div class="titles">
-      <div class="crumb">{repo?.name ?? ""} / <b>{project}</b></div>
+      <div class="crumb"><b>{project}</b></div>
       {#if group}
         <div class="substat">
           <span class="pill {group.tone}">{group.running} of {group.containers.length} running</span>
@@ -203,7 +201,7 @@
             <button
               role="menuitem"
               class="item"
-              class:danger={item.id === "down" || item.id === "downVolumes"}
+              class:danger={item.id === "down"}
               aria-disabled={item.disabled ? "true" : undefined}
               title={item.disabled ?? ""}
               onclick={() => onMenu(item)}
@@ -325,17 +323,9 @@
 
 {#if confirm === "down"}
   <ConfirmDialog
-    title="Down {project}?"
+    title="Remove containers of {project}?"
     body="Removes the containers of {project}. Volumes stay."
-    confirmLabel="Down"
-    onCancel={() => (confirm = null)}
-    onConfirm={onConfirmed}
-  />
-{:else if confirm === "downVolumes"}
-  <ConfirmDialog
-    title="Down {project} and remove volumes?"
-    body="Removes the containers and their volumes. Data in those volumes is lost."
-    confirmLabel="Down and remove volumes"
+    confirmLabel="Remove"
     onCancel={() => (confirm = null)}
     onConfirm={onConfirmed}
   />

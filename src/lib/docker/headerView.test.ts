@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ComposeGroup } from "../generated/ComposeGroup";
 import type { ContainerInfo } from "../generated/ContainerInfo";
-import { headerButtons, menuItems, since } from "./headerView";
+import { headerButtons, menuItems, shellDisabled, since } from "./headerView";
 
 const c = (over: Partial<ContainerInfo> = {}): ContainerInfo => ({
   key: { project: "shop", service: "api", number: 1 },
@@ -47,9 +47,17 @@ describe("headerButtons", () => {
   });
 });
 
+describe("shellDisabled", () => {
+  it("shell_disabled_unless_running", () => {
+    expect(shellDisabled(c())).toBeUndefined();
+    expect(shellDisabled(c({ state: "stopped" }))).toBe("Container is not running");
+    expect(shellDisabled(c({ state: "paused" }))).toBe("Container is not running");
+  });
+});
+
 describe("menuItems", () => {
   it("running_container_has_every_item_but_rebuild_for_a_pulled_image", () => {
-    expect(ids(menuItems(c(), g()))).toEqual(["pause", "recreate", "shell", "copyId", "copyExec", "remove"]);
+    expect(ids(menuItems(c(), g()))).toEqual(["pause", "recreate", "copyId", "copyExec", "remove"]);
     expect(menuItems(c(), g()).every((i) => i.disabled === undefined)).toBe(true);
   });
   it("rebuild_shown_for_a_locally_built_image", () => {
@@ -57,10 +65,10 @@ describe("menuItems", () => {
     expect(ids(menuItems(c({ image: "shop_api:latest" }), g()))).toContain("rebuild");
     expect(ids(menuItems(c({ image: "other-api" }), g()))).not.toContain("rebuild");
   });
-  it("pause_hidden_and_shell_disabled_when_not_running", () => {
+  it("pause_hidden_when_not_running", () => {
     const items = menuItems(c({ state: "stopped" }), g());
     expect(ids(items)).not.toContain("pause");
-    expect(items.find((i) => i.id === "shell")?.disabled).toBe("Container is not running");
+    expect(ids(items)).not.toContain("shell");
   });
   it("menu_disables_compose_actions_when_file_missing", () => {
     const items = menuItems(c({ image: "shop-api" }), g({ configFilesMissing: "/w/shop/compose.yaml" }));

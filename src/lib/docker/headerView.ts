@@ -3,7 +3,7 @@ import type { ContainerInfo } from "../generated/ContainerInfo";
 import { ago } from "../remote/errorText";
 
 export type HeaderButton = "start" | "restart" | "stop" | "unpause";
-export type MenuItemId = "pause" | "recreate" | "rebuild" | "shell" | "copyId" | "copyExec" | "remove";
+export type MenuItemId = "pause" | "recreate" | "rebuild" | "copyId" | "copyExec" | "remove";
 export type MenuItem = { id: MenuItemId; disabled?: string };
 
 /** Running, unhealthy and starting count as running (same rule as the core). */
@@ -26,6 +26,11 @@ export function canRebuild(c: ContainerInfo, project: string): boolean {
   return c.image.startsWith(`${project}-${svc}`) || c.image.startsWith(`${project}_${svc}`);
 }
 
+/** Why Shell is disabled, or `undefined` when the container runs (paused counts as not running). */
+export function shellDisabled(c: ContainerInfo): string | undefined {
+  return isRunning(c) ? undefined : "Container is not running";
+}
+
 /** The ⋯ menu, in display order; `disabled` is the tooltip of a disabled item. */
 export function menuItems(c: ContainerInfo, group: ComposeGroup): MenuItem[] {
   const running = isRunning(c);
@@ -34,7 +39,6 @@ export function menuItems(c: ContainerInfo, group: ComposeGroup): MenuItem[] {
   if (running) items.push({ id: "pause" });
   items.push(missing ? { id: "recreate", disabled: missing } : { id: "recreate" });
   if (canRebuild(c, group.project)) items.push(missing ? { id: "rebuild", disabled: missing } : { id: "rebuild" });
-  items.push(running ? { id: "shell" } : { id: "shell", disabled: "Container is not running" });
   items.push({ id: "copyId" }, { id: "copyExec" }, { id: "remove" });
   return items;
 }

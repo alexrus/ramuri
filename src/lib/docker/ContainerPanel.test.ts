@@ -122,12 +122,13 @@ describe("ContainerPanel", () => {
     expect(screen.getByText("api")).toBeTruthy();
     expect(screen.getByText("shop-api-1")).toBeTruthy();
     expect(screen.getByText("running")).toBeTruthy();
+    expect(document.querySelector(".crumb")?.textContent).toBe("shop / api");
   });
 
   it("remove_asks_confirm", async () => {
     await show();
     await openMenu();
-    await fireEvent.click(screen.getByRole("menuitem", { name: "Remove container…" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Remove container" }));
     expect(screen.getByRole("dialog")).toBeTruthy();
     expect(screen.getByText("Remove api?")).toBeTruthy();
     expect(screen.getByText("The container is deleted. Its image and volumes stay.")).toBeTruthy();
@@ -137,7 +138,7 @@ describe("ContainerPanel", () => {
     expect(ipc.containerAction).not.toHaveBeenCalled();
 
     await openMenu();
-    await fireEvent.click(screen.getByRole("menuitem", { name: "Remove container…" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Remove container" }));
     await fireEvent.click(button("Remove"));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(ipc.containerAction).toHaveBeenCalledWith(1, key, "remove", undefined);
@@ -146,7 +147,7 @@ describe("ContainerPanel", () => {
   it("escape_cancels_remove", async () => {
     await show();
     await openMenu();
-    await fireEvent.click(screen.getByRole("menuitem", { name: "Remove container…" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Remove container" }));
     await fireEvent.keyDown(button("Cancel"), { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(ipc.containerAction).not.toHaveBeenCalled();
@@ -209,11 +210,22 @@ describe("ContainerPanel", () => {
 
   it("open_shell_selects_the_terminal", async () => {
     await show();
-    await openMenu();
-    await fireEvent.click(screen.getByRole("menuitem", { name: "Open shell in new terminal" }));
+    await fireEvent.click(button("Shell"));
     await flush();
     expect(ipc.openContainerShell).toHaveBeenCalledWith(1, key);
     expect(sel.select).toHaveBeenCalledWith({ kind: "terminal", repoId: 1, terminalId: "9" });
+  });
+
+  it("shell_button_disabled_when_stopped", async () => {
+    await show(info({ state: "stopped" }));
+    expect(button("Shell").disabled).toBe(true);
+    expect(button("Shell").title).toBe("Container is not running");
+  });
+
+  it("shell_not_in_menu", async () => {
+    await show();
+    await openMenu();
+    expect(screen.queryByRole("menuitem", { name: /shell/i })).toBeNull();
   });
 
   it("env_masked_until_reveal", async () => {

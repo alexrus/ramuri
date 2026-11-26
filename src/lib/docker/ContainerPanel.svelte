@@ -6,11 +6,11 @@
   import type { RepoId } from "../generated/RepoId";
   import { containerAction, openContainerShell } from "../ipc";
   import { containerByKey, groupBy } from "../stores/containers.svelte";
-  import { select, selection } from "../stores/selection.svelte";
+  import { select } from "../stores/selection.svelte";
   import ActionOutput from "./ActionOutput.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import { ActionLog, attempt, containerScope, dockerOps, runAction } from "./dockerOps.svelte";
-  import { execCommand, headerButtons, menuItems, since, type HeaderButton, type MenuItem } from "./headerView";
+  import { execCommand, headerButtons, menuItems, shellDisabled, since, type HeaderButton, type MenuItem } from "./headerView";
   import InspectView from "./InspectView.svelte";
   import LogView from "./LogView.svelte";
   import OpToast from "./OpToast.svelte";
@@ -25,10 +25,9 @@
     pause: "Pause",
     recreate: "Recreate",
     rebuild: "Rebuild & recreate",
-    shell: "Open shell in new terminal",
     copyId: "Copy container ID",
     copyExec: "Copy docker exec command",
-    remove: "Remove container…",
+    remove: "Remove container",
   };
   const MENU_HINT: Partial<Record<MenuItem["id"], string>> = {
     recreate: "up --force-recreate",
@@ -37,7 +36,6 @@
   /** Actions whose command output is worth showing as it runs. */
   const LONG: ContainerAction[] = ["recreate", "rebuild"];
 
-  const repo = $derived(selection.repos.find((r) => r.id === repoId));
   const c = $derived(containerByKey(repoId, key));
   const group = $derived(groupBy(repoId, key.project));
   const scope = $derived(containerScope(repoId, key));
@@ -93,9 +91,6 @@
       case "rebuild":
         void act(item.id);
         break;
-      case "shell":
-        void openShell();
-        break;
       case "copyId":
         copy(c.id);
         break;
@@ -134,7 +129,7 @@
         </svg>
       </div>
       <div class="titles">
-        <div class="crumb">{repo?.name ?? ""} / {key.project} / <b>{c.display}</b></div>
+        <div class="crumb">{key.project} / <b>{c.display}</b></div>
         <div class="substat">
           <span class="pill {p.tone}">{p.text}</span>
           {#if c.health && c.health !== c.state}<span>{c.health}</span>{/if}
@@ -168,6 +163,15 @@
         {/each}
         <button
           class="btn"
+          disabled={busy !== null || !!shellDisabled(c)}
+          title={shellDisabled(c) ?? ""}
+          onclick={() => void openShell()}
+        >
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m4 17 6-6-6-6" /><path d="M12 19h8" /></svg>
+          Shell
+        </button>
+        <button
+          class="btn"
           title="More"
           aria-label="More actions"
           aria-haspopup="menu"
@@ -190,7 +194,7 @@
         <!-- svelte-ignore a11y_click_events_have_key_events -->
         <div class="menu" role="menu" tabindex="-1" onclick={(e) => e.stopPropagation()}>
           {#each items as item (item.id)}
-            {#if item.id === "shell" || item.id === "remove"}<div class="sep" role="separator"></div>{/if}
+            {#if item.id === "copyId" || item.id === "remove"}<div class="sep" role="separator"></div>{/if}
             <button
               role="menuitem"
               class="item"
@@ -203,8 +207,6 @@
                 <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1" /><rect x="14" y="5" width="4" height="14" rx="1" /></svg>
               {:else if item.id === "recreate" || item.id === "rebuild"}
                 <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5" /></svg>
-              {:else if item.id === "shell"}
-                <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m4 17 6-6-6-6" /><path d="M12 19h8" /></svg>
               {:else if item.id === "remove"}
                 <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>
               {:else}
@@ -217,7 +219,7 @@
         </div>
       {/if}
     {:else}
-      <div class="crumb">{repo?.name ?? ""} / {key.project} / <b>{key.service}{key.number > 1 ? `-${key.number}` : ""}</b></div>
+      <div class="crumb">{key.project} / <b>{key.service}{key.number > 1 ? `-${key.number}` : ""}</b></div>
     {/if}
   </header>
   {#if output.shown}<ActionOutput lines={output.lines} bind:open={output.open} />{/if}

@@ -97,35 +97,31 @@ describe("ComposeGroupPanel", () => {
     expect(screen.getByText("1 of 2 running")).toBeTruthy();
     expect(screen.getByText("docker-compose.yml, docker-compose.override.yml")).toBeTruthy();
     expect(screen.getByText("localhost:8080")).toBeTruthy();
+    expect(document.querySelector(".crumb")?.textContent).toBe("shop");
   });
 
   it("down_asks_confirm", async () => {
     await show();
     await openMenu();
-    await fireEvent.click(item("Down (remove containers)…"));
+    await fireEvent.click(item("Remove containers"));
     expect(screen.getByRole("dialog")).toBeTruthy();
-    expect(screen.getByText("Down shop?")).toBeTruthy();
+    expect(screen.getByText("Remove containers of shop?")).toBeTruthy();
     expect(screen.getByText("Removes the containers of shop. Volumes stay.")).toBeTruthy();
     await fireEvent.click(button("Cancel"));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(ipc.groupAction).not.toHaveBeenCalled();
 
     await openMenu();
-    await fireEvent.click(item("Down (remove containers)…"));
-    await fireEvent.click(button("Down"));
+    await fireEvent.click(item("Remove containers"));
+    await fireEvent.click(button("Remove"));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(ipc.groupAction).toHaveBeenCalledWith(1, "shop", "down", undefined);
   });
 
-  it("down_volumes_copy_mentions_data_loss", async () => {
+  it("no_remove_volumes_item", async () => {
     await show();
     await openMenu();
-    await fireEvent.click(item("Down + remove volumes…"));
-    expect(screen.getByText("Down shop and remove volumes?")).toBeTruthy();
-    expect(screen.getByText("Removes the containers and their volumes. Data in those volumes is lost.")).toBeTruthy();
-    expect(ipc.groupAction).not.toHaveBeenCalled();
-    await fireEvent.click(screen.getByRole("dialog").querySelector(".danger-fill") as HTMLButtonElement);
-    expect(ipc.groupAction).toHaveBeenCalledWith(1, "shop", "downVolumes", undefined);
+    expect(screen.queryByRole("menuitem", { name: /volumes/i })).toBeNull();
   });
 
   it("start_all_no_confirm", async () => {
@@ -170,7 +166,7 @@ describe("ComposeGroupPanel", () => {
     await show({ configFilesMissing: "/w/shop/docker-compose.yml" });
     await openMenu();
     const tip = "Compose file not found: /w/shop/docker-compose.yml";
-    for (const name of [/Rebuild & up/, /Pull & up/, "Down (remove containers)…", "Down + remove volumes…"]) {
+    for (const name of [/Rebuild & up/, /Pull & up/, "Remove containers"]) {
       const it = item(name);
       expect(it.getAttribute("aria-disabled")).toBe("true");
       expect(it.title).toBe(tip);
