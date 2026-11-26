@@ -153,7 +153,10 @@ fn open_url_rejects_non_github() {
 
 #[test]
 fn repo_url_is_the_github_home_page() {
-    let slug = RepoSlug { owner: "o".into(), name: "r".into() };
+    let slug = RepoSlug {
+        owner: "o".into(),
+        name: "r".into(),
+    };
     assert_eq!(repo_url(&slug), "https://github.com/o/r");
     assert!(is_openable_github_url(&repo_url(&slug)));
 }
