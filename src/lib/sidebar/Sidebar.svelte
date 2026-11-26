@@ -14,7 +14,8 @@
   import type { RepoId } from "../generated/RepoId";
   import type { RepoInfo } from "../generated/RepoInfo";
   import { childrenOf } from "../stores/worktrees";
-  import { normalizeOrder, orderedSections, reorder } from "./order";
+  import { insertAt, normalizeOrder, orderedSections, reorder } from "./order";
+  import { hideMarker, indexAt, showMarker } from "./dropMarker";
   import { dragReorder } from "./dragReorder";
   import RepoCard from "./RepoCard.svelte";
   import InactiveCard from "./InactiveCard.svelte";
@@ -57,9 +58,43 @@
 
   let dropCount = $state<number | null>(null);
   let notice = $state<AddResult | null>(null);
+  let activeEl = $state<HTMLElement | null>(null);
+  // Position in the active section chosen by the last file drop; consumed by the next `repos-added`.
+  let pendingK: number | null = null;
+
+  const activeRows = () => Array.from(activeEl?.querySelectorAll<HTMLElement>("[data-repo-id]") ?? []);
+
+  /** Insertion index for a Tauri drag position (physical px), or null when outside the active list. */
+  function kAt(pos: { x: number; y: number }): number | null {
+    if (!activeEl) return null;
+    const x = pos.x / window.devicePixelRatio;
+    const y = pos.y / window.devicePixelRatio;
+    const r = activeEl.getBoundingClientRect();
+    if (r.height === 0 || x < r.left || x > r.right || y < r.top || y > r.bottom) return null;
+    return indexAt(activeRows(), y);
+  }
+
+  function track(pos: { x: number; y: number }) {
+    if (!activeEl) return;
+    const k = kAt(pos);
+    if (k === null) hideMarker(activeEl);
+    else showMarker(activeEl, activeRows(), k);
+  }
+
+  function endDrag() {
+    if (activeEl) hideMarker(activeEl);
+    dropCount = null;
+  }
 
   // The single owner of "select the first added repo" (the drop itself is handled in windows.rs).
   function onAdded(r: AddResult) {
+    const k = pendingK;
+    pendingK = null;
+    if (k !== null && r.added.length > 0) {
+      const ids = r.added.map((a) => a.id);
+      const full = normalizeOrder(order, selection.repos);
+      void patchSettings({ ui: { repoOrder: insertAt(full, activeIds, ids, k) } });
+    }
     if (r.added.length > 0) void select({ kind: "repo", repoId: r.added[0].id });
     notice = r.skipped.length > 0 ? r : null;
   }
@@ -73,8 +108,18 @@
     keep(
       getCurrentWebview().onDragDropEvent((e) => {
         const p = e.payload;
-        if (p.type === "enter") dropCount = p.paths.length;
-        else if (p.type === "leave" || p.type === "drop") dropCount = null;
+        if (p.type === "enter") {
+          dropCount = p.paths.length;
+          pendingK = null;
+          track(p.position);
+        } else if (p.type === "over") track(p.position);
+        else if (p.type === "drop") {
+          pendingK = kAt(p.position);
+          endDrag();
+        } else {
+          pendingK = null;
+          endDrag();
+        }
       }),
     );
     return () => {
@@ -104,7 +149,7 @@
     <AddedNotice added={notice.added.length} skipped={notice.skipped} onDismiss={() => (notice = null)} />
   {/if}
   {#if selection.loaded && !selection.repos.some((r) => r.parent === null)}<EmptyState />{/if}
-  <div class="active" use:dragReorder={{ ids: () => activeIds, onDrop: dropIn(activeIds) }}>
+  <div class="active" bind:this={activeEl} use:dragReorder={{ ids: () => activeIds, onDrop: dropIn(activeIds) }}>
     {#each sections.active as r (r.id)}
       <RepoCard repo={r} onDeactivate={() => deactivate(r)} />
     {/each}
