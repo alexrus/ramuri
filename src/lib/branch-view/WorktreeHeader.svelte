@@ -47,6 +47,6 @@
   .wt-path { display: flex; gap: 6px; align-items: center; font-size: 11.5px; color: var(--muted); font-family: ui-monospace, Menlo, monospace; min-width: 0; }
   .path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .wtag { font-size: 10.5px; padding: 1px 6px; border-radius: 4px; color: var(--wt); background: var(--wt-bg); border: 1px solid color-mix(in srgb, var(--wt) 35%, transparent); flex: none; font-family: inherit; }
-  .more { font: inherit; font-size: 14px; line-height: 1; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--border-strong); background: var(--card); color: var(--text); cursor: pointer; }
+  .more { flex: none; white-space: nowrap; font: inherit; font-size: 14px; line-height: 1; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--border-strong); background: var(--card); color: var(--text); cursor: pointer; }
   .more:hover { background: var(--card-hover); }
 </style>

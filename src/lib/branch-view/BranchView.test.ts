@@ -86,6 +86,13 @@ describe("BranchView worktree header", () => {
     expect(screen.getByText("/w/shop.worktrees/login")).toBeTruthy();
   });
 
+  it("worktree_menu_lives_in_actions_group", () => {
+    asChild();
+    render(BranchView, { repoId: 2, name: "feat" });
+    const more = screen.getByRole("button", { name: "Worktree actions" });
+    expect(more.closest(".actions")).not.toBeNull();
+  });
+
   it("top_level_has_no_worktree_header", () => {
     setSnap(data());
     render(BranchView, { repoId: 1, name: "feat" });

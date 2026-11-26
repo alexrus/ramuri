@@ -75,8 +75,10 @@
         </button>
       </div>
     {/if}
-    <div class="actions">{@render headerActions?.()}</div>
-    {#if repo && isWorktree}<WorktreeHeader {repo} changes={data?.worktree.changedPaths ?? 0} part="menu" />{/if}
+    <div class="actions">
+      {@render headerActions?.()}
+      {#if repo && isWorktree}<WorktreeHeader {repo} changes={data?.worktree.changedPaths ?? 0} part="menu" />{/if}
+    </div>
   </header>
   {#if tab === "changes" ? branchView.filesError : branchView.historyError}
     <div class="error" role="alert">
@@ -95,13 +97,14 @@
 
 <style>
   .branch-view { display: flex; flex-direction: column; height: 100%; min-width: 0; }
-  header { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--border, #ddd); }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; row-gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--border, #ddd); }
   h2 { margin: 0; font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .titles { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-  .tabs { display: inline-flex; border: 1px solid var(--border, #ddd); border-radius: 6px; overflow: hidden; }
-  .tabs button { border: 0; background: transparent; padding: 3px 10px; font-size: 12px; cursor: pointer; color: inherit; }
+  header > h2, .titles { flex: 1 1 auto; min-width: 180px; }
+  .titles { display: flex; flex-direction: column; gap: 2px; }
+  .tabs { display: inline-flex; flex: none; border: 1px solid var(--border, #ddd); border-radius: 6px; overflow: hidden; }
+  .tabs button { flex: none; white-space: nowrap; border: 0; background: transparent; padding: 3px 10px; font-size: 12px; cursor: pointer; color: inherit; }
   .tabs button.on { background: var(--selected, rgba(128, 128, 128, 0.2)); font-weight: 600; }
-  .actions { margin-left: auto; display: flex; gap: 6px; }
+  .actions { margin-left: auto; flex: none; display: flex; align-items: center; gap: 6px; }
   .error { display: flex; gap: 8px; align-items: center; padding: 6px 12px; font-size: 12px; color: var(--danger, #c0392b); }
   .body { flex: 1; min-height: 0; overflow: auto; }
 </style>
