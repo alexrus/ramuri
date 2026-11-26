@@ -5,6 +5,7 @@ pub mod events;
 pub mod inspect;
 pub mod mapping;
 pub mod model;
+pub mod service;
 
 pub use cli::{ContainerStats, DockerCli};
 pub use events::{is_relevant, parse_event, DockerEvent, StopMemory};
@@ -14,6 +15,7 @@ pub use model::{
     classify, counts_as_running, group_tone, ComposeGroup, ContainerInfo, ContainerKey,
     ContainerList, ContainerState, GroupTone, RawState,
 };
+pub use service::{Containers, DockerConfig};
 
 use std::path::PathBuf;
 

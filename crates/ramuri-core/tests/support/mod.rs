@@ -7,6 +7,7 @@ use std::process::Command;
 
 use tempfile::TempDir;
 
+pub mod containers;
 pub mod fake_cli;
 pub mod fake_github;
 pub mod sink;

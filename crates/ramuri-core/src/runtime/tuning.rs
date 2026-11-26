@@ -38,6 +38,15 @@ pub const TERMINAL_CLOSE_GRACE: Duration = Duration::from_secs(3);
 /// Terminals: initial size (columns, rows).
 pub const TERMINAL_DEFAULT_SIZE: (u16, u16) = (80, 24);
 
+/// Docker: re-list after this much quiet following a container event.
+pub const DOCKER_RELIST_DEBOUNCE: Duration = Duration::from_millis(300);
+/// Docker: retry period while the daemon is unreachable.
+pub const DOCKER_RETRY: Duration = Duration::from_secs(10);
+/// Docker: how far back the `stop` / `kill` memory is rebuilt from history.
+pub const DOCKER_REPLAY_SINCE: &str = "24h";
+/// Docker: period of the `currentContext` check in `~/.docker/config.json`.
+pub const DOCKER_CONTEXT_POLL: Duration = Duration::from_secs(5);
+
 /// Run-time copy of the constants above.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Tuning {

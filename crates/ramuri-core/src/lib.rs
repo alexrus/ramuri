@@ -48,7 +48,8 @@ pub use github::{
 pub use ids::{RepoId, TerminalId};
 pub use persist::{quarantine, read_json, write_json_atomic, LoadOutcome};
 pub use providers::{
-    ChecksState, ExitMarker, Foreground, NoTerminals, TerminalInfo, TerminalList, TerminalProvider,
+    ChecksState, ContainerChange, ContainerProvider, ExitMarker, Foreground, NoContainers,
+    NoTerminals, TerminalInfo, TerminalList, TerminalProvider,
 };
 pub use queries::{
     check_name, worktree_files, FileStatus, LineCounts, NameCheck, WorktreeFile, WorktreeFiles,

@@ -37,6 +37,7 @@ impl<R: Runtime> EventSink for TauriSink<R> {
             }
             CoreEvent::GitHubHealth(h) => app.emit("github-health", h),
             CoreEvent::TerminalsChanged(list) => app.emit("terminals-changed", list),
+            CoreEvent::ContainersChanged(list) => app.emit("containers-changed", list),
             CoreEvent::Fatal { message } => app.emit("fatal-error", json!({ "message": message })),
         };
         if let Err(err) = result {

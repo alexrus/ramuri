@@ -1,0 +1,407 @@
+//! The `Containers` service against a fake `docker` script: initial list,
+//! debounced re-lists from events, stop memory, daemon loss, callbacks and
+//! context switches.
+
+mod support;
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use ramuri_core::docker::{ContainerList, ContainerState, Containers, DockerConfig};
+use ramuri_core::providers::{ContainerChange, ContainerProvider};
+use ramuri_core::runtime::CoreEvent;
+use ramuri_core::{ProcEnv, RepoId};
+use serde_json::Value;
+use support::fake_cli::fake_cli_streaming;
+use support::sink::RecordingSink;
+use tempfile::TempDir;
+use tokio::runtime::Runtime;
+
+const WAIT: Duration = Duration::from_secs(10);
+const FIXTURE: &str = include_str!("fixtures/docker/inspect.json");
+const API: &str = "a1a1";
+const MIGRATE: &str = "b2b2";
+const REPO: RepoId = RepoId(1);
+
+/// Fake `docker`. Every call appends its argv to `calls.txt`. `ps` and
+/// `events` fail while `down` exists. `inspect` prints `inspect.json`. The
+/// replay (`--until`) prints `replay.log`; the follow streams new lines of
+/// `events.log` and exits once `down` appears.
+fn fake_docker(d: &Path) {
+    let script = format!(
+        r#"d='{d}'
+echo "$*" >> "$d/calls.txt"
+case "$1" in
+  ps) [ -f "$d/down" ] && exit 1; printf 'a1\nb2\n';;
+  inspect) cat "$d/inspect.json";;
+  events)
+    [ -f "$d/down" ] && exit 1
+    case "$*" in
+      *--until*) cat "$d/replay.log" 2>/dev/null;;
+      *) n=0
+         while [ ! -f "$d/down" ]; do
+           t=$(($(wc -l < "$d/events.log")))
+           if [ "$t" -gt "$n" ]; then sed -n "$((n+1)),${{t}}p" "$d/events.log"; n=$t; fi
+           sleep 0.02
+         done;;
+    esac;;
+esac"#,
+        d = d.display()
+    );
+    std::fs::write(d.join("events.log"), "").unwrap();
+    fake_cli_streaming(d, "docker", &script);
+}
+
+fn env_with_path(dir: &Path) -> ProcEnv {
+    ProcEnv {
+        path: format!("{}:/usr/bin:/bin", dir.display()).into(),
+        shell: "/bin/sh".into(),
+        git: "/usr/bin/git".into(),
+    }
+}
+
+fn runtime() -> Runtime {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap()
+}
+
+struct Fx {
+    svc: Arc<Containers>,
+    sink: Arc<RecordingSink>,
+    /// Fake docker state.
+    d: TempDir,
+    /// Repo root (canonical).
+    root: PathBuf,
+    _root_dir: TempDir,
+    rt: Runtime,
+}
+
+impl Drop for Fx {
+    fn drop(&mut self) {
+        self.svc.shutdown();
+    }
+}
+
+impl Fx {
+    /// Fake docker with the fixture (optionally edited by `edit`), service
+    /// started; repos are not set yet.
+    fn new(edit: impl FnOnce(&mut Value)) -> Fx {
+        Fx::start(edit, "")
+    }
+
+    /// Like [`Fx::new`], with `replay` as the output of the `--since` replay.
+    fn start(edit: impl FnOnce(&mut Value), replay: &str) -> Fx {
+        let d = tempfile::tempdir().unwrap();
+        let root_dir = tempfile::tempdir().unwrap();
+        let root = root_dir.path().canonicalize().unwrap();
+        std::fs::create_dir_all(root.join("local_docker")).unwrap();
+        fake_docker(d.path());
+        std::fs::write(d.path().join("replay.log"), replay).unwrap();
+        std::fs::write(
+            d.path().join("config.json"),
+            r#"{"currentContext":"default"}"#,
+        )
+        .unwrap();
+        let fx_root = root.clone();
+        write_inspect(d.path(), &root, edit);
+        let rt = runtime();
+        let sink = Arc::new(RecordingSink::new());
+        let svc = {
+            let _g = rt.enter();
+            Containers::new(config(d.path()), env_with_path(d.path()), sink.clone())
+        };
+        Fx {
+            svc,
+            sink,
+            d,
+            root: fx_root,
+            _root_dir: root_dir,
+            rt,
+        }
+    }
+
+    fn dir(&self) -> &Path {
+        self.d.path()
+    }
+
+    fn set_repo(&self) {
+        let _g = self.rt.enter();
+        self.svc.set_repos(vec![(REPO, self.root.clone())]);
+    }
+
+    fn rewrite_inspect(&self, edit: impl FnOnce(&mut Value)) {
+        write_inspect(self.dir(), &self.root, edit);
+    }
+
+    /// Appends event lines in one write.
+    fn push_events(&self, events: &[(&str, &str)]) {
+        use std::io::Write;
+        let mut text = String::new();
+        for (action, id) in events {
+            text.push_str(&event_line(action, &full_id(id)));
+            text.push('\n');
+        }
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(self.dir().join("events.log"))
+            .unwrap();
+        f.write_all(text.as_bytes()).unwrap();
+    }
+
+    fn calls(&self) -> Vec<String> {
+        std::fs::read_to_string(self.dir().join("calls.txt"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    fn count_calls(&self, pred: impl Fn(&str) -> bool) -> usize {
+        self.calls().iter().filter(|c| pred(c)).count()
+    }
+
+    fn lists(&self) -> Vec<ContainerList> {
+        self.sink
+            .events()
+            .into_iter()
+            .filter_map(|e| match e {
+                CoreEvent::ContainersChanged(l) => Some(l),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Waits for a `ContainersChanged` at index >= `start` whose list matches `pred`.
+    fn wait_list(&self, start: usize, pred: impl Fn(&ContainerList) -> bool) -> ContainerList {
+        match self.sink.wait_for_after(
+            start,
+            |e| matches!(e, CoreEvent::ContainersChanged(l) if pred(l)),
+            WAIT,
+        ) {
+            CoreEvent::ContainersChanged(l) => l,
+            _ => unreachable!(),
+        }
+    }
+
+    fn state_of(list: &ContainerList, prefix: &str) -> ContainerState {
+        list.groups
+            .iter()
+            .flat_map(|g| &g.containers)
+            .find(|c| c.id.starts_with(prefix))
+            .unwrap_or_else(|| panic!("no container {prefix} in {list:?}"))
+            .state
+    }
+}
+
+fn config(d: &Path) -> DockerConfig {
+    DockerConfig {
+        relist_debounce: Duration::from_millis(100),
+        retry: Duration::from_millis(50),
+        context_poll: Duration::from_millis(50),
+        context_file: Some(d.join("config.json")),
+    }
+}
+
+fn full_id(prefix: &str) -> String {
+    prefix.repeat(64 / prefix.len())
+}
+
+fn event_line(action: &str, id: &str) -> String {
+    format!(
+        r#"{{"Type":"container","Action":"{action}","Actor":{{"ID":"{id}","Attributes":{{"com.docker.compose.project":"shop-api"}}}},"time":1}}"#
+    )
+}
+
+fn write_inspect(d: &Path, root: &Path, edit: impl FnOnce(&mut Value)) {
+    let text = FIXTURE.replace("__ROOT__", root.to_str().unwrap());
+    let mut v: Value = serde_json::from_str(&text).unwrap();
+    edit(&mut v);
+    // Write then rename: the service never reads a half-written file.
+    let tmp = d.join("inspect.json.tmp");
+    std::fs::write(&tmp, serde_json::to_vec(&v).unwrap()).unwrap();
+    std::fs::rename(tmp, d.join("inspect.json")).unwrap();
+}
+
+/// Sets status and exit code of the container whose id starts with `prefix`.
+fn set_state(v: &mut Value, prefix: &str, status: &str, code: i64) {
+    let c = v
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|c| c["Id"].as_str().unwrap().starts_with(prefix))
+        .unwrap();
+    c["State"]["Status"] = status.into();
+    c["State"]["Running"] = (status == "running").into();
+    c["State"]["ExitCode"] = code.into();
+    if status != "running" {
+        c["State"].as_object_mut().unwrap().remove("Health");
+    }
+}
+
+/// Stops every container of the fixture.
+fn all_exited(v: &mut Value) {
+    for prefix in ["a1a1", "c3c3", "d4d4"] {
+        set_state(v, prefix, "exited", 0);
+    }
+}
+
+fn wait_until(what: &str, f: impl Fn() -> bool) {
+    let deadline = Instant::now() + WAIT;
+    while !f() {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn is_follow(call: &str) -> bool {
+    call.starts_with("events") && !call.contains("--until")
+}
+
+#[test]
+fn emits_initial_list() {
+    let fx = Fx::new(|_| {});
+    fx.set_repo();
+    let list = fx.wait_list(0, |l| !l.groups.is_empty());
+    let projects: Vec<&str> = list.groups.iter().map(|g| g.project.as_str()).collect();
+    assert_eq!(projects, ["jobs", "shop-api"]);
+    assert!(list.groups.iter().all(|g| g.repo_id == REPO));
+    assert_eq!(fx.lists().len(), 1, "{:?}", fx.lists());
+    assert_eq!(fx.svc.list(), list);
+    assert!(fx.svc.running(REPO));
+    let replay = &fx.calls()[0];
+    assert!(replay.starts_with("events --since 24h --until"), "{replay}");
+}
+
+#[test]
+fn event_triggers_debounced_relist() {
+    let fx = Fx::new(|_| {});
+    fx.set_repo();
+    let first = fx.wait_list(0, |l| !l.groups.is_empty());
+    let inspects = || fx.count_calls(|c| c.starts_with("inspect"));
+    assert_eq!(inspects(), 1);
+    fx.rewrite_inspect(|v| set_state(v, API, "exited", 0));
+    fx.push_events(&[("stop", API), ("die", API), ("destroy", MIGRATE)]);
+    let next = fx.wait_list(0, |l| l.rev > first.rev);
+    assert_eq!(Fx::state_of(&next, API), ContainerState::Stopped);
+    // Three debounce periods of quiet: no further re-list.
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(inspects(), 2, "{:?}", fx.calls());
+}
+
+#[test]
+fn stop_event_then_die_137_is_stopped() {
+    let fx = Fx::new(|_| {});
+    fx.set_repo();
+    let first = fx.wait_list(0, |l| !l.groups.is_empty());
+    assert_eq!(Fx::state_of(&first, MIGRATE), ContainerState::Error);
+    fx.rewrite_inspect(|v| set_state(v, API, "exited", 137));
+    // `migrate` already exited 1; a kill seen for it turns it into a stop too.
+    fx.push_events(&[("kill", API), ("die", API), ("kill", MIGRATE)]);
+    let next = fx.wait_list(0, |l| l.rev > first.rev);
+    assert_eq!(Fx::state_of(&next, API), ContainerState::Stopped);
+    assert_eq!(Fx::state_of(&next, MIGRATE), ContainerState::Stopped);
+}
+
+#[test]
+fn replayed_stop_survives_restart() {
+    // `migrate` exited 1 (an error without the replay); the 24 h replay saw it stopped.
+    let replay = format!("{}\n", event_line("stop", &full_id(MIGRATE)));
+    let fx = Fx::start(|_| {}, &replay);
+    fx.set_repo();
+    let list = fx.wait_list(0, |l| !l.groups.is_empty());
+    assert_eq!(Fx::state_of(&list, MIGRATE), ContainerState::Stopped);
+}
+
+#[test]
+fn daemon_down_clears_and_recovers() {
+    let fx = Fx::new(|_| {});
+    fx.set_repo();
+    fx.wait_list(0, |l| !l.groups.is_empty());
+    let start = fx.sink.len();
+    std::fs::write(fx.dir().join("down"), "").unwrap();
+    fx.wait_list(start, |l| l.groups.is_empty());
+    assert!(!fx.svc.running(REPO));
+    assert!(fx.svc.list().groups.is_empty());
+    let start = fx.sink.len();
+    std::fs::remove_file(fx.dir().join("down")).unwrap();
+    fx.wait_list(start, |l| !l.groups.is_empty());
+    assert!(fx.svc.running(REPO));
+}
+
+#[test]
+fn running_flag_callback() {
+    let fx = Fx::new(all_exited);
+    let seen: Arc<Mutex<Vec<(RepoId, ContainerChange)>>> = Arc::default();
+    let s = seen.clone();
+    fx.svc
+        .on_changed(Box::new(move |r, c| s.lock().unwrap().push((r, c))));
+    fx.set_repo();
+    let first = fx.wait_list(0, |l| !l.groups.is_empty());
+    assert!(!fx.svc.running(REPO));
+    assert!(seen.lock().unwrap().is_empty());
+
+    fx.rewrite_inspect(|v| {
+        all_exited(v);
+        set_state(v, API, "running", 0);
+    });
+    fx.push_events(&[("start", API)]);
+    fx.wait_list(0, |l| l.rev > first.rev);
+    wait_until("both callbacks", || seen.lock().unwrap().len() >= 2);
+    let got = seen.lock().unwrap().clone();
+    assert!(got.contains(&(REPO, ContainerChange::Running)), "{got:?}");
+    assert!(got.contains(&(REPO, ContainerChange::Started)), "{got:?}");
+    assert_eq!(fx.svc.running_labels(REPO), ["api (shop-api)"]);
+}
+
+#[test]
+fn stop_running_runs_compose_stop() {
+    let fx = Fx::new(|_| {});
+    fx.set_repo();
+    fx.wait_list(0, |l| !l.groups.is_empty());
+    fx.svc.stop_running(REPO);
+    wait_until("compose stop", || {
+        fx.calls().iter().any(|c| c == "compose -p shop-api stop")
+    });
+    wait_until("compose stop jobs", || {
+        fx.calls().iter().any(|c| c == "compose -p jobs stop")
+    });
+}
+
+#[test]
+fn no_docker_is_inert() {
+    let empty = tempfile::tempdir().unwrap();
+    let rt = runtime();
+    let sink = Arc::new(RecordingSink::new());
+    let _g = rt.enter();
+    let svc = Containers::new(
+        config(empty.path()),
+        env_with_path(empty.path()),
+        sink.clone(),
+    );
+    assert!(svc.cli().is_none());
+    svc.set_repos(vec![(REPO, empty.path().to_path_buf())]);
+    thread::sleep(Duration::from_millis(100));
+    assert!(svc.list().groups.is_empty());
+    assert!(!svc.running(REPO));
+    assert!(sink.events().is_empty());
+    svc.shutdown();
+}
+
+#[test]
+fn context_change_restarts_events() {
+    let fx = Fx::new(|_| {});
+    fx.set_repo();
+    fx.wait_list(0, |l| !l.groups.is_empty());
+    assert_eq!(fx.count_calls(is_follow), 1);
+    std::fs::write(
+        fx.dir().join("config.json"),
+        r#"{"currentContext":"colima"}"#,
+    )
+    .unwrap();
+    wait_until("second events process", || fx.count_calls(is_follow) == 2);
+}

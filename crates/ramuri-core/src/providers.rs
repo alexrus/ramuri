@@ -1,12 +1,15 @@
 //! Provider interfaces (spec 2: Specs not built yet): terminals (Spec 6,
 //! implemented by `terminals::Terminals`; [`NoTerminals`] is the empty
-//! default). `ChecksState` is shared with Spec 5's GitHub model.
+//! default) and containers (implemented by `docker::Containers`;
+//! [`NoContainers`] is the empty default). `ChecksState` is shared with
+//! Spec 5's GitHub model.
 
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
+use crate::docker::ContainerList;
 use crate::ids::{RepoId, TerminalId};
 
 /// Foreground process of a terminal.
@@ -112,6 +115,52 @@ impl TerminalProvider for NoTerminals {
     fn close_terminals(&self, _repo: RepoId) {}
 
     fn on_running_changed(&self, _f: Box<dyn Fn(RepoId) + Send + Sync>) {}
+}
+
+/// What [`ContainerProvider::on_changed`] reports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContainerChange {
+    /// The repo's running flag may have changed.
+    Running,
+    /// A container of the repo got a `start` event.
+    Started,
+}
+
+/// Docker Compose containers of every repo.
+///
+/// Methods are called from sync core methods and from the activity task:
+/// they must return quickly and must not call back into the core.
+pub trait ContainerProvider: Send + Sync + 'static {
+    fn list(&self) -> ContainerList;
+    /// A container of `repo` counts as running (running, unhealthy, starting).
+    fn running(&self, repo: RepoId) -> bool;
+    /// Running containers of `repo` as "<display> (<project>)", for confirms.
+    fn running_labels(&self, repo: RepoId) -> Vec<String>;
+    /// `docker compose -p <project> stop` for each group of `repo` with running containers; returns at once.
+    fn stop_running(&self, repo: RepoId);
+    /// Called with the repo whose running flag may have changed, and on every `start` event of its containers.
+    fn on_changed(&self, f: Box<dyn Fn(RepoId, ContainerChange) + Send + Sync>);
+}
+
+/// No containers: the default provider (for tests and without Docker).
+pub struct NoContainers;
+
+impl ContainerProvider for NoContainers {
+    fn list(&self) -> ContainerList {
+        ContainerList::default()
+    }
+
+    fn running(&self, _repo: RepoId) -> bool {
+        false
+    }
+
+    fn running_labels(&self, _repo: RepoId) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn stop_running(&self, _repo: RepoId) {}
+
+    fn on_changed(&self, _f: Box<dyn Fn(RepoId, ContainerChange) + Send + Sync>) {}
 }
 
 #[cfg(test)]
