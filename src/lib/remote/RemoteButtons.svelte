@@ -42,8 +42,9 @@
 {/each}
 
 <style>
-  .grp { display: inline-flex; align-items: center; gap: 2px; }
+  .grp { display: inline-flex; align-items: center; gap: 2px; flex: none; white-space: nowrap; }
   .btn {
+    flex: none; white-space: nowrap;
     font: inherit; font-size: 12px; padding: 3px 10px; border-radius: 6px;
     border: 1px solid var(--border-strong); background: var(--card); color: var(--text);
     cursor: pointer; display: inline-flex; align-items: center; gap: 5px;
