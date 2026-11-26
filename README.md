@@ -86,6 +86,7 @@ Plans, specs and mocks live in `docs/superpowers/` (start with `docs/superpowers
 ## Bugs
 - cand faci drag & drop la un repo, trebuie sa poti selecta pozitia
 - repo details sus sa aiba buton de github
+- fix button layout
 - la all branches sa avem si local only
 - manual de utilizare
 - pagina de website pe git
