@@ -20,7 +20,7 @@ export interface MenuCtx {
   github: "hidden" | "ok";
   /** Whether the branch has an upstream on origin (Create PR needs a pushed branch). */
   hasOriginUpstream: boolean;
-  /** False when no compare URL can be built (not a fork and no known base): Create PR is hidden. */
+  /** False when no compare URL can be built (not a fork and no known base): Create PR is hidden (it is also hidden on the base branch). */
   canCreatePr: boolean;
   /** Name of the active branch, for the "Merge into <active>" label. */
   activeName?: string;
@@ -50,7 +50,7 @@ export function branchMenuItems(ctx: MenuCtx, f: Pick<typeof features, "remote" 
   if (f.github && ctx.github === "ok") {
     const open = ctx.pr?.pr?.state.kind === "open" ? ctx.pr.pr : null;
     if (open) items.push({ id: "openPr", label: `Open PR #${open.number} on GitHub` });
-    else if (ctx.canCreatePr)
+    else if (ctx.canCreatePr && !ctx.isBase)
       items.push({
         id: "createPr",
         label: "Create PR",
