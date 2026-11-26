@@ -56,7 +56,7 @@ fn add_subfolder_is_not_git() {
 
 #[test]
 fn add_plain_folder_inside_repo_is_not_git() {
-    // Untracked folder with no files of its own (the repos/75-edge-not-a-repo case).
+    // Untracked folder with no files of its own, nested inside a git checkout.
     let repo = TestRepo::new();
     repo.commit("init");
     let plain = repo.path().join("plain");
