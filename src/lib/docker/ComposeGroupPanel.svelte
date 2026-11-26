@@ -11,11 +11,12 @@
   import { openLinkIfHttp } from "../terminals/xtermPool";
   import ActionOutput from "./ActionOutput.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
-  import { ActionLog, containerScope, dockerOps, groupScope } from "./dockerOps.svelte";
+  import { ActionLog, attempt, containerScope, dockerOps, groupScope, runAction } from "./dockerOps.svelte";
   import { headerButtons, since, type HeaderButton } from "./headerView";
   import LogView from "./LogView.svelte";
   import OpToast from "./OpToast.svelte";
-  import { containerRowView } from "./rowView";
+  import { closeOnOutside } from "./panelMenu";
+  import { containerRowView, statePill } from "./rowView";
 
   /** One panel per compose project: the parent re-creates it when the project changes. */
   let { repoId, project }: { repoId: RepoId; project: string } = $props();
@@ -63,20 +64,15 @@
 
   let menuOpen = $state(false);
   let confirm = $state<"down" | "downVolumes" | null>(null);
-  let showOutput = $state(false);
   const output = new ActionLog();
   let now = $state(Date.now());
 
   onMount(() => {
     const tick = setInterval(() => (now = Date.now()), 30_000);
-    const closeMenu = () => (menuOpen = false);
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && closeMenu();
-    window.addEventListener("click", closeMenu);
-    window.addEventListener("keydown", onKey);
+    const stopClosing = closeOnOutside(() => (menuOpen = false));
     return () => {
       clearInterval(tick);
-      window.removeEventListener("click", closeMenu);
-      window.removeEventListener("keydown", onKey);
+      stopClosing();
       dockerOps.dismiss(scope);
       group?.containers.forEach((c) => dockerOps.dismiss(containerScope(repoId, c.key)));
     };
@@ -89,21 +85,6 @@
     return rel.split("/").includes("..") ? null : rel;
   }
 
-  function pill(ci: ContainerInfo): { text: string; tone: string } {
-    switch (ci.state) {
-      case "running":
-        return { text: "running", tone: "green" };
-      case "unhealthy":
-      case "starting":
-        return { text: ci.state, tone: "yellow" };
-      case "paused":
-      case "stopped":
-        return { text: ci.state, tone: "grey" };
-      case "error":
-        return { text: ci.exitCode !== null ? `exited ${ci.exitCode}` : "exited", tone: "red" };
-    }
-  }
-
   function sub(c: ContainerInfo): string {
     const health = c.health && c.health !== c.state ? c.health : "";
     return [c.image, since(c, now), health].filter((s) => s !== "").join(" · ");
@@ -111,31 +92,24 @@
 
   async function act(action: GroupAction) {
     menuOpen = false;
-    const long = LONG.includes(action);
-    if (long) showOutput = true;
-    const channel = long ? output.channel() : undefined;
-    const err = await dockerOps.run(scope, action, () => groupAction(repoId, project, action, channel));
-    if (err) {
-      showOutput = true;
-      output.append(`${err.detail}\n`);
-    }
+    await runAction(scope, action, output, LONG.includes(action), (channel) =>
+      groupAction(repoId, project, action, channel),
+    );
   }
 
-  async function actRow(c: ContainerInfo, action: ContainerAction) {
-    const err = await dockerOps.run(containerScope(repoId, c.key), action, () =>
-      containerAction(repoId, c.key, action, undefined),
+  function actRow(c: ContainerInfo, action: ContainerAction) {
+    return runAction(
+      containerScope(repoId, c.key),
+      action,
+      output,
+      false,
+      (channel) => containerAction(repoId, c.key, action, channel),
+      `${c.display}: `,
     );
-    if (err) {
-      showOutput = true;
-      output.append(`${c.display}: ${err.detail}\n`);
-    }
   }
 
   function openFile(rel: string) {
-    void openInEditor(repoId, rel).catch((e) => {
-      console.error("open_in_editor failed", e);
-      dockerOps.fail(scope, e);
-    });
+    void attempt(scope, "open_in_editor", () => openInEditor(repoId, rel));
   }
 
   function onMenu(item: { id: MenuId; disabled?: string }) {
@@ -249,7 +223,7 @@
       {/if}
     {/if}
   </header>
-  {#if showOutput}<ActionOutput lines={output.lines} />{/if}
+  {#if output.shown}<ActionOutput lines={output.lines} />{/if}
   <OpToast {scope} />
   {#each group?.containers ?? [] as c (c.id)}<OpToast scope={containerScope(repoId, c.key)} />{/each}
 
@@ -259,7 +233,7 @@
         <div class="box-h">Services</div>
         {#each group.containers as c (c.id)}
           {@const view = containerRowView(c)}
-          {@const p = pill(c)}
+          {@const p = statePill(c)}
           {@const rowScope = containerScope(repoId, c.key)}
           {@const rowBusy = dockerOps.running(rowScope)}
           <div

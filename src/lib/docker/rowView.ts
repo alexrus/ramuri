@@ -49,6 +49,22 @@ export function containerRowView(c: ContainerInfo): {
   return { icon, tone, text, title: `${c.name} — ${text}` };
 }
 
+/** State pill of a container in the docker panels: text and color. */
+export function statePill(c: ContainerInfo): { text: string; tone: "green" | "yellow" | "grey" | "red" } {
+  switch (c.state) {
+    case "running":
+      return { text: "running", tone: "green" };
+    case "unhealthy":
+    case "starting":
+      return { text: c.state, tone: "yellow" };
+    case "paused":
+    case "stopped":
+      return { text: c.state, tone: "grey" };
+    case "error":
+      return { text: c.exitCode !== null ? `exited ${c.exitCode}` : "exited", tone: "red" };
+  }
+}
+
 /** Group row icon tone and the `running/total` count. */
 export function groupRowView(g: ComposeGroup): { tone: ComposeGroup["tone"]; count: string } {
   return { tone: g.tone, count: `${g.running}/${g.containers.length}` };

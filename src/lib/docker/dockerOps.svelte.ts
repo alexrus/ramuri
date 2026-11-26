@@ -72,6 +72,8 @@ const ANSI = /\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07/g;
 export class ActionLog {
   /** Complete lines, then the line still being written (if any). */
   lines = $state<string[]>([]);
+  /** The panel shows the strip once a streamed action starts or an action fails. */
+  shown = $state(false);
   private done: string[] = [];
   private partial = "";
 
@@ -95,5 +97,36 @@ export class ActionLog {
     this.partial = parts.pop() ?? "";
     this.done.push(...parts);
     this.lines = this.partial === "" ? [...this.done] : [...this.done, this.partial];
+  }
+}
+
+/**
+ * Runs a panel action in `scope`. A streamed action gets a channel into `output`
+ * and shows the strip; a failure shows the strip with the full error (after `prefix`).
+ */
+export async function runAction(
+  scope: OpScope,
+  action: OpAction,
+  output: ActionLog,
+  stream: boolean,
+  fn: (channel?: Channel<ArrayBuffer>) => Promise<void>,
+  prefix = "",
+): Promise<void> {
+  if (stream) output.shown = true;
+  const channel = stream ? output.channel() : undefined;
+  const err = await dockerOps.run(scope, action, () => fn(channel));
+  if (err) {
+    output.shown = true;
+    output.append(`${prefix}${err.detail}\n`);
+  }
+}
+
+/** Runs something that is not an action (e.g. Open shell); a failure is logged as `what` and toasted in `scope`. */
+export async function attempt(scope: OpScope, what: string, fn: () => Promise<void>): Promise<void> {
+  try {
+    await fn();
+  } catch (e) {
+    console.error(`${what} failed`, e);
+    dockerOps.fail(scope, e);
   }
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ComposeGroup } from "../generated/ComposeGroup";
 import type { ContainerInfo } from "../generated/ContainerInfo";
-import { containerRowView, groupRowView } from "./rowView";
+import { containerRowView, groupRowView, statePill } from "./rowView";
 
 const c = (over: Partial<ContainerInfo> = {}): ContainerInfo => ({
   key: { project: "shop", service: "api", number: 1 },
@@ -73,5 +73,23 @@ describe("groupRowView", () => {
     expect(groupRowView(g("yellow", 2, 4)).tone).toBe("yellow");
     expect(groupRowView(g("green", 4, 4))).toEqual({ tone: "green", count: "4/4" });
     expect(groupRowView(g("grey", 0, 2))).toEqual({ tone: "grey", count: "0/2" });
+  });
+});
+
+describe("statePill", () => {
+  it("running_is_green", () => {
+    expect(statePill(c())).toEqual({ text: "running", tone: "green" });
+  });
+  it("unhealthy_and_starting_are_yellow", () => {
+    expect(statePill(c({ state: "unhealthy" }))).toEqual({ text: "unhealthy", tone: "yellow" });
+    expect(statePill(c({ state: "starting" }))).toEqual({ text: "starting", tone: "yellow" });
+  });
+  it("paused_and_stopped_are_grey", () => {
+    expect(statePill(c({ state: "paused" }))).toEqual({ text: "paused", tone: "grey" });
+    expect(statePill(c({ state: "stopped" }))).toEqual({ text: "stopped", tone: "grey" });
+  });
+  it("error_shows_exit_code_when_known", () => {
+    expect(statePill(c({ state: "error", exitCode: 1 }))).toEqual({ text: "exited 1", tone: "red" });
+    expect(statePill(c({ state: "error" }))).toEqual({ text: "exited", tone: "red" });
   });
 });

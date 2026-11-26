@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import type { ContainerAction } from "../generated/ContainerAction";
-  import type { ContainerInfo } from "../generated/ContainerInfo";
   import type { ContainerKey } from "../generated/ContainerKey";
   import type { LogTarget } from "../generated/LogTarget";
   import type { RepoId } from "../generated/RepoId";
@@ -10,12 +9,13 @@
   import { select, selection } from "../stores/selection.svelte";
   import ActionOutput from "./ActionOutput.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
-  import { ActionLog, containerScope, dockerOps } from "./dockerOps.svelte";
+  import { ActionLog, attempt, containerScope, dockerOps, runAction } from "./dockerOps.svelte";
   import { execCommand, headerButtons, menuItems, since, type HeaderButton, type MenuItem } from "./headerView";
   import InspectView from "./InspectView.svelte";
   import LogView from "./LogView.svelte";
   import OpToast from "./OpToast.svelte";
-  import { containerRowView } from "./rowView";
+  import { closeOnOutside } from "./panelMenu";
+  import { containerRowView, statePill } from "./rowView";
 
   /** One panel per container: the parent re-creates it when the key changes. */
   let { repoId, key }: { repoId: RepoId; key: ContainerKey } = $props();
@@ -53,59 +53,31 @@
   let menuOpen = $state(false);
   let confirmRemove = $state(false);
   let revealed = $state(false);
-  let showOutput = $state(false);
   const output = new ActionLog();
   let now = $state(Date.now());
 
   onMount(() => {
     const tick = setInterval(() => (now = Date.now()), 30_000);
-    const closeMenu = () => (menuOpen = false);
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && closeMenu();
-    window.addEventListener("click", closeMenu);
-    window.addEventListener("keydown", onKey);
+    const stopClosing = closeOnOutside(() => (menuOpen = false));
     return () => {
       clearInterval(tick);
-      window.removeEventListener("click", closeMenu);
-      window.removeEventListener("keydown", onKey);
+      stopClosing();
       dockerOps.dismiss(scope);
     };
   });
 
-  function pill(ci: ContainerInfo): { text: string; tone: string } {
-    switch (ci.state) {
-      case "running":
-        return { text: "running", tone: "green" };
-      case "unhealthy":
-      case "starting":
-        return { text: ci.state, tone: "yellow" };
-      case "paused":
-      case "stopped":
-        return { text: ci.state, tone: "grey" };
-      case "error":
-        return { text: ci.exitCode !== null ? `exited ${ci.exitCode}` : "exited", tone: "red" };
-    }
-  }
-
   async function act(action: ContainerAction) {
     menuOpen = false;
-    const long = LONG.includes(action);
-    if (long) showOutput = true;
-    const channel = long ? output.channel() : undefined;
-    const err = await dockerOps.run(scope, action, () => containerAction(repoId, key, action, channel));
-    if (err) {
-      showOutput = true;
-      output.append(`${err.detail}\n`);
-    }
+    await runAction(scope, action, output, LONG.includes(action), (channel) =>
+      containerAction(repoId, key, action, channel),
+    );
   }
 
-  async function openShell() {
-    try {
+  function openShell() {
+    return attempt(scope, "open_container_shell", async () => {
       const terminalId = await openContainerShell(repoId, key);
       await select({ kind: "terminal", repoId, terminalId });
-    } catch (e) {
-      console.error("open_container_shell failed", e);
-      dockerOps.fail(scope, e);
-    }
+    });
   }
 
   function copy(text: string) {
@@ -145,7 +117,7 @@
 <div class="panel">
   <header>
     {#if c && view}
-      {@const p = pill(c)}
+      {@const p = statePill(c)}
       <div class="hico {view.tone}">
         <svg class="i" class:spin={view.icon === "spin"} viewBox="0 0 24 24" aria-hidden="true">
           {#if view.icon === "box"}
@@ -248,7 +220,7 @@
       <div class="crumb">{repo?.name ?? ""} / {key.project} / <b>{key.service}{key.number > 1 ? `-${key.number}` : ""}</b></div>
     {/if}
   </header>
-  {#if showOutput}<ActionOutput lines={output.lines} />{/if}
+  {#if output.shown}<ActionOutput lines={output.lines} />{/if}
   <OpToast {scope} />
   <div class="tabbar" role="tablist">
     <button role="tab" aria-selected={tab === "logs"} class:on={tab === "logs"} onclick={() => (tab = "logs")}>Logs</button>
