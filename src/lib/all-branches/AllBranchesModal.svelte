@@ -180,8 +180,10 @@
         <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>
       </button>
     </div>
-    {#if shown.empty}
+    {#if shown.empty && filter}
       <p class="none">No branches match <code>{filter}</code></p>
+    {:else if shown.empty}
+      <p class="none">No branches in this view</p>
     {:else if rows.length === 0}
       <p class="none">No branches</p>
     {:else}

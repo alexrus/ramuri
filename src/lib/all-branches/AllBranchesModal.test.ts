@@ -165,6 +165,14 @@ describe("AllBranchesModal", () => {
     expect(keys()).toEqual(["l:b"]);
   });
 
+  it("empty_section_without_filter_says_so", async () => {
+    setSnap([local("b", 1)]);
+    render(AllBranchesModal, { repoId: 1 });
+    await fireEvent.click(screen.getByRole("button", { name: "Synced" }));
+    expect(screen.getByText("No branches in this view")).toBeTruthy();
+    expect(screen.queryByText(/No branches match/)).toBeNull();
+  });
+
   it("synced_row_keeps_local_actions", async () => {
     setSnap([local("a", 0, { upstream: { refName: "refs/remotes/origin/a", ahead: 0, behind: 0 } })]);
     render(AllBranchesModal, { repoId: 1 });
