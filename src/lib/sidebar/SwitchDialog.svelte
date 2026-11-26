@@ -40,7 +40,7 @@
     </ul>
     <label class="opt" class:on={mode === "stash"}>
       <input type="radio" name="sw" checked={mode === "stash"} onchange={() => (mode = "stash")} />
-      <span><b>Stash changes</b><span class="d">Saved as “BranchKite: {req.current} before switch”.</span></span>
+      <span><b>Stash changes</b><span class="d">Saved as “Ramuri: {req.current} before switch”.</span></span>
     </label>
     <label class="opt" class:on={mode === "bringAlong"}>
       <input type="radio" name="sw" checked={mode === "bringAlong"} onchange={() => (mode = "bringAlong")} />

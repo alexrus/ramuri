@@ -1,6 +1,6 @@
 //! Terminal output over a Tauri channel.
 
-use branchkite_core::OutputSink;
+use ramuri_core::OutputSink;
 use tauri::ipc::{Channel, Response};
 
 /// Header of a resync message: no real offset is `u64::MAX`.

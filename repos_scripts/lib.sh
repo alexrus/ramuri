@@ -9,7 +9,7 @@ export BK_ROOT REPOS_DIR REMOTES_DIR
 
 # --- Deterministic, isolated git environment -------------------------------
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0
-export GIT_AUTHOR_NAME="BranchKite Test" GIT_AUTHOR_EMAIL="test@branchkite.invalid"
+export GIT_AUTHOR_NAME="Ramuri Test" GIT_AUTHOR_EMAIL="test@ramuri.invalid"
 export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
 
 BK_CFGN=0

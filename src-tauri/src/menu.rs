@@ -1,6 +1,6 @@
 //! The macOS app menu: the standard app / Edit / View / Window submenus, plus
 //! "Settings…" in the app submenu (no keyboard shortcut, by user decision),
-//! a custom "Quit BranchKite" (⌘Q, confirms while terminals run) and a File
+//! a custom "Quit Ramuri" (⌘Q, confirms while terminals run) and a File
 //! submenu with "New Terminal" (⌘T) and "Close" (⌘W).
 
 use tauri::menu::{
@@ -12,7 +12,7 @@ use crate::{quit, windows};
 
 /// Menu id of the "Settings…" item.
 pub const SETTINGS_ID: &str = "settings";
-/// Menu id of "Quit BranchKite" (⌘Q), which confirms while terminals run.
+/// Menu id of "Quit Ramuri" (⌘Q), which confirms while terminals run.
 pub const QUIT_ID: &str = "quit";
 /// Menu id of File → "New Terminal" (⌘T).
 pub const NEW_TERMINAL_ID: &str = "new-terminal";
@@ -138,7 +138,7 @@ pub fn on_menu_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
     match event.id().as_ref() {
         SETTINGS_ID => {
             if let Err(err) = windows::open_settings(app) {
-                eprintln!("BranchKite: could not open Settings: {err}");
+                eprintln!("Ramuri: could not open Settings: {err}");
             }
         }
         QUIT_ID => quit::request_quit(app),
@@ -157,7 +157,7 @@ pub fn on_menu_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
                 CloseTarget::Settings => {
                     if let Some(settings) = app.get_webview_window(windows::SETTINGS) {
                         if let Err(err) = settings.close() {
-                            eprintln!("BranchKite: could not close Settings: {err}");
+                            eprintln!("Ramuri: could not close Settings: {err}");
                         }
                     }
                 }
@@ -195,7 +195,7 @@ pub fn close_target(settings_focused: bool, main_visible: bool, main_focused: bo
 /// Sends a payload-less menu event to the main window's UI.
 fn emit_to_main<R: Runtime>(app: &AppHandle<R>, event: &str) {
     if let Err(err) = app.emit_to(windows::MAIN, event, ()) {
-        eprintln!("BranchKite: could not send {event}: {err}");
+        eprintln!("Ramuri: could not send {event}: {err}");
     }
 }
 
@@ -232,7 +232,7 @@ mod tests {
 
     #[test]
     fn menu_has_custom_quit_and_file_items() {
-        let menu = layout("BranchKite");
+        let menu = layout("Ramuri");
         let all: Vec<&Entry> = menu.iter().flat_map(|(_, e)| e).collect();
 
         let ids: Vec<&str> = all.iter().filter_map(|e| entry_id(e)).collect();
@@ -248,8 +248,8 @@ mod tests {
         assert_eq!(window, &[Entry::Minimize, Entry::Maximize]);
 
         let titles: Vec<&str> = menu.iter().map(|(t, _)| t.as_str()).collect();
-        assert_eq!(titles, ["BranchKite", "File", "Edit", "View", "Window"]);
-        assert!(all.contains(&&custom(QUIT_ID, "Quit BranchKite", Some("CmdOrCtrl+Q"))));
+        assert_eq!(titles, ["Ramuri", "File", "Edit", "View", "Window"]);
+        assert!(all.contains(&&custom(QUIT_ID, "Quit Ramuri", Some("CmdOrCtrl+Q"))));
         assert!(all.contains(&&custom(
             NEW_TERMINAL_ID,
             "New Terminal",

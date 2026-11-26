@@ -1,6 +1,6 @@
 //! Forwards core events to every window.
 
-use branchkite_core::{CoreEvent, EventSink};
+use ramuri_core::{CoreEvent, EventSink};
 use serde_json::json;
 use tauri::{AppHandle, Emitter, Runtime};
 
@@ -40,7 +40,7 @@ impl<R: Runtime> EventSink for TauriSink<R> {
             CoreEvent::Fatal { message } => app.emit("fatal-error", json!({ "message": message })),
         };
         if let Err(err) = result {
-            eprintln!("BranchKite: failed to emit core event: {err}");
+            eprintln!("Ramuri: failed to emit core event: {err}");
         }
     }
 }
@@ -48,7 +48,7 @@ impl<R: Runtime> EventSink for TauriSink<R> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use branchkite_core::{
+    use ramuri_core::{
         ChecksState, GitHubAuth, GitHubHealth, GitHubRepoStatus, OpenPrList, RepoGitHubState,
         RepoId,
     };

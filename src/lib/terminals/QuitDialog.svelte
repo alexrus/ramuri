@@ -24,8 +24,8 @@
 {#if groups}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="scrim" data-no-drag onkeydown={(e) => e.key === "Escape" && quitRequest.clear()}>
-    <div class="dialog" role="dialog" aria-modal="true" aria-label="Quit BranchKite">
-      <h3>Quit BranchKite?</h3>
+    <div class="dialog" role="dialog" aria-modal="true" aria-label="Quit Ramuri">
+      <h3>Quit Ramuri?</h3>
       <p>These will be stopped:</p>
       {#each groups as g (g.repoId)}
         <div class="group" role="group" aria-label={g.name}>

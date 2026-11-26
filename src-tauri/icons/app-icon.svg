@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <!-- BranchKite app icon master (concept C1). Regenerate the set with: npm run gen:icon -->
+  <!-- Ramuri app icon master (concept C1). Regenerate the set with: npm run gen:icon -->
   <!-- 100-unit artwork scaled into the macOS grid: 824x824 squircle, 100px transparent margin. -->
   <g transform="translate(100 100) scale(8.24)">
     <rect width="100" height="100" rx="22.5" fill="#0a64d8"/>

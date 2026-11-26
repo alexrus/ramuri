@@ -108,4 +108,4 @@ Build: `bash repos_scripts/generate.sh` (all) or `bash repos_scripts/generate.sh
 
 ## Not covered yet
 
-- A repo nested inside another repo's working tree (inner `.git` inside the outer worktree, untracked or ignored in the outer one). Note: `repos/` itself sits inside the BranchKite checkout, so `75-edge-not-a-repo` already resolves to the outer repo in git.
+- A repo nested inside another repo's working tree (inner `.git` inside the outer worktree, untracked or ignored in the outer one). Note: `repos/` itself sits inside the Ramuri checkout, so `75-edge-not-a-repo` already resolves to the outer repo in git.

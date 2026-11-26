@@ -64,7 +64,7 @@ describe("QuitDialog", () => {
     quitRequest.open([proc(1, "1", "npm run dev"), proc(1, "2", "tail -f log"), proc(2, "3", "cargo watch")]);
 
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText("Quit BranchKite?")).toBeTruthy();
+    expect(within(dialog).getByText("Quit Ramuri?")).toBeTruthy();
     expect(within(dialog).getByText("These will be stopped:")).toBeTruthy();
     const groups = within(dialog).getAllByRole("group");
     expect(groups).toHaveLength(2);

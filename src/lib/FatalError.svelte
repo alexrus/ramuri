@@ -5,7 +5,7 @@
 <main class="fatal" role="alert">
   <p class="message">{message}</p>
   <p class="hint">
-    BranchKite needs Git. Install the Xcode Command Line Tools (<code>xcode-select --install</code>) and restart.
+    Ramuri needs Git. Install the Xcode Command Line Tools (<code>xcode-select --install</code>) and restart.
   </p>
 </main>
 

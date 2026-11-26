@@ -4,13 +4,13 @@
 //! [`request_quit`]. Dock → Quit (and any other `-[NSApp terminate:]`) goes
 //! through `applicationShouldTerminate:`, which tao's app delegate does not
 //! implement: [`install_should_terminate`] adds it at startup. Both paths ask
-//! the main window to show "Quit BranchKite?" when a terminal runs; the
+//! the main window to show "Quit Ramuri?" when a terminal runs; the
 //! dialog's Quit calls `confirm_quit`, which sets
 //! [`AppState::quit_confirmed`](crate::AppState) and exits.
 
 use std::sync::atomic::Ordering;
 
-use branchkite_core::RunningProcess;
+use ramuri_core::RunningProcess;
 use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
@@ -70,7 +70,7 @@ fn ask<R: Runtime>(app: &AppHandle<R>, processes: Vec<RunningProcess>) {
         "quit-requested",
         json!({ "processes": processes }),
     ) {
-        eprintln!("BranchKite: could not ask to confirm Quit: {err}");
+        eprintln!("Ramuri: could not ask to confirm Quit: {err}");
     }
 }
 
@@ -196,18 +196,18 @@ mod macos {
             }
         });
         if HANDLER.set(handler).is_err() {
-            eprintln!("BranchKite: applicationShouldTerminate: already installed");
+            eprintln!("Ramuri: applicationShouldTerminate: already installed");
             return;
         }
 
         let Some(class) = AnyClass::get(DELEGATE_CLASS) else {
-            eprintln!("BranchKite: {DELEGATE_CLASS:?} not found; Dock Quit will not confirm");
+            eprintln!("Ramuri: {DELEGATE_CLASS:?} not found; Dock Quit will not confirm");
             return;
         };
         let selector = sel!(applicationShouldTerminate:);
         if class.instance_method(selector).is_some() {
             eprintln!(
-                "BranchKite: app delegate already answers applicationShouldTerminate:; \
+                "Ramuri: app delegate already answers applicationShouldTerminate:; \
                  Dock Quit will not confirm"
             );
             return;
@@ -237,7 +237,7 @@ mod macos {
         };
         if !added.as_bool() {
             eprintln!(
-                "BranchKite: could not add applicationShouldTerminate:; Dock Quit will not confirm"
+                "Ramuri: could not add applicationShouldTerminate:; Dock Quit will not confirm"
             );
         }
     }
@@ -258,7 +258,7 @@ mod macos {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use branchkite_core::{RepoId, TerminalId};
+    use ramuri_core::{RepoId, TerminalId};
 
     fn running() -> Vec<RunningProcess> {
         vec![RunningProcess {

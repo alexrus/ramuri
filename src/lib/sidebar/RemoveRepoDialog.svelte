@@ -23,7 +23,7 @@
 <div class="scrim">
   <div class="dialog" role="dialog" aria-modal="true" aria-label="Remove {repo.name}">
     <h3>Remove {repo.name}?</h3>
-    <p>It is removed from BranchKite only. Files on disk are untouched.</p>
+    <p>It is removed from Ramuri only. Files on disk are untouched.</p>
     {#each processes as p, i (i)}
       <p><code title={p}>{clip(p)}</code> is running and will be stopped.</p>
     {/each}

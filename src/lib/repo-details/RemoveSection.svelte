@@ -13,7 +13,7 @@
 <div class="box">
   <div class="box-h">Remove</div>
   <div class="box-b">
-    <p>Removes the repository from BranchKite only. Files on disk are untouched.</p>
+    <p>Removes the repository from Ramuri only. Files on disk are untouched.</p>
     <button class="btn danger" disabled={!repo} onclick={() => ((failure = null), (confirming = true))}>Remove repository…</button>
     {#if failure}<p class="fail" role="alert">{failure}</p>{/if}
   </div>

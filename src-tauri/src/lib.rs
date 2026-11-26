@@ -1,4 +1,4 @@
-//! BranchKite app glue: holds the [`Core`] in managed state, binds one Tauri
+//! Ramuri app glue: holds the [`Core`] in managed state, binds one Tauri
 //! command per `Core` method and forwards core events to every window.
 
 pub mod commands;
@@ -12,8 +12,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use branchkite_core::github::service::GitHubConfig;
-use branchkite_core::{load_settings, Core, CoreOptions, RepoId, TerminalsConfig};
+use ramuri_core::github::service::GitHubConfig;
+use ramuri_core::{load_settings, Core, CoreOptions, RepoId, TerminalsConfig};
 use tauri::ipc::Invoke;
 use tauri::{AppHandle, Manager, Runtime};
 use tokio::sync::watch;
@@ -82,7 +82,7 @@ impl AppState {
         let ready = match rx.wait_for(Option::is_some).await {
             Ok(ready) => ready.clone().expect("checked by wait_for"),
             // The startup thread panicked before publishing.
-            Err(_) => Ready::Fatal(FatalState("BranchKite failed to start its core".into())),
+            Err(_) => Ready::Fatal(FatalState("Ramuri failed to start its core".into())),
         };
         ready
     }
@@ -146,7 +146,7 @@ fn last_selected_repo(data_dir: &std::path::Path) -> Option<RepoId> {
     serde_json::from_value(selection.get("repoId")?.clone()).ok()
 }
 
-/// The invoke handler with every BranchKite command.
+/// The invoke handler with every Ramuri command.
 pub fn invoke_handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         commands::list_repos,

@@ -5,7 +5,7 @@ use std::process::Command;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use branchkite_core::TerminalsConfig;
+use ramuri_core::TerminalsConfig;
 use serde_json::{json, Value};
 use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets, INVOKE_KEY};
 use tauri::{App, Listener, WebviewWindow, WebviewWindowBuilder};
@@ -14,7 +14,7 @@ use tempfile::TempDir;
 /// Generous: `Core::start` resolves the login env (up to a few seconds).
 const TIMEOUT: Duration = Duration::from_secs(30);
 
-/// A mock app with the BranchKite commands and Core started on `data_dir`,
+/// A mock app with the Ramuri commands and Core started on `data_dir`,
 /// without the GitHub service: no test runs the real `gh` or reaches GitHub.
 /// Terminals run `/bin/sh` without shell integration and with `HOME` set to
 /// `data_dir/home`, so the user's shell and dotfiles are never used.
@@ -25,7 +25,7 @@ fn app(
     WebviewWindow<tauri::test::MockRuntime>,
 ) {
     let app = mock_builder()
-        .invoke_handler(branchkite_app::invoke_handler())
+        .invoke_handler(ramuri_app::invoke_handler())
         .build(mock_context(noop_assets()))
         .expect("failed to build mock app");
     let home = data_dir.join("home");
@@ -36,7 +36,7 @@ fn app(
         home: Some(home),
         ..TerminalsConfig::default()
     };
-    branchkite_app::setup_core_with(app.handle(), data_dir.to_path_buf(), None, Some(terminals));
+    ramuri_app::setup_core_with(app.handle(), data_dir.to_path_buf(), None, Some(terminals));
     let webview = WebviewWindowBuilder::new(&app, "main", Default::default())
         .build()
         .expect("failed to build mock window");

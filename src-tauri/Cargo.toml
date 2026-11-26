@@ -1,5 +1,5 @@
 [package]
-name = "branchkite-app"
+name = "ramuri-app"
 version = "0.1.0"
 edition = "2021"
 publish = false
@@ -8,7 +8,7 @@ publish = false
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-branchkite-core = { path = "../crates/branchkite-core" }
+ramuri-core = { path = "../crates/ramuri-core" }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"

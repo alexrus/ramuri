@@ -5,12 +5,12 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use branchkite_core::branch_view::commit::CommitInfo;
-use branchkite_core::branch_view::history::BranchHistory;
-use branchkite_core::branch_view::writes::DiscardSide;
-use branchkite_core::diff::{DiffSide, FileDiff, FileDiffResult};
-use branchkite_core::merge::{ConflictFile, OperationInfo};
-use branchkite_core::{
+use ramuri_core::branch_view::commit::CommitInfo;
+use ramuri_core::branch_view::history::BranchHistory;
+use ramuri_core::branch_view::writes::DiscardSide;
+use ramuri_core::diff::{DiffSide, FileDiff, FileDiffResult};
+use ramuri_core::merge::{ConflictFile, OperationInfo};
+use ramuri_core::{
     AddResult, BranchDetails, ChecksState, Core, CreatePrBlocked, DeleteImpact, DeleteResult,
     GeneratorAvailability, GitHubAuth, GitHubError, GitHubHealth, GitHubInterest, GitHubRepoStatus,
     GitOutput, JobId, KnownEditor, NameCheck, OpError, OpenPrList, RemotePr, RemoteRef,
@@ -450,7 +450,7 @@ where
 
 fn fatal_github() -> GitHubError {
     GitHubError::Request {
-        message: "BranchKite core is not running".into(),
+        message: "Ramuri core is not running".into(),
     }
 }
 
@@ -548,7 +548,7 @@ pub async fn create_pr_url(
 /// Opens `url` in the default browser; only `https://github.com/` URLs pass.
 #[tauri::command]
 pub fn open_github_url<R: Runtime>(app: AppHandle<R>, url: String) -> Result<(), String> {
-    if !branchkite_core::github::links::is_openable_github_url(&url) {
+    if !ramuri_core::github::links::is_openable_github_url(&url) {
         return Err("Not a GitHub URL".into());
     }
     app.opener()
@@ -954,7 +954,7 @@ pub fn open_terminal_link<R: Runtime>(app: AppHandle<R>, url: String) -> Result<
         .map_err(|err| err.to_string())
 }
 
-/// The user confirmed "Quit BranchKite?": quits; the exit path closes every
+/// The user confirmed "Quit Ramuri?": quits; the exit path closes every
 /// terminal through `Core::shutdown`.
 #[tauri::command]
 pub fn confirm_quit<R: Runtime>(app: AppHandle<R>) {
