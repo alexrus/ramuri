@@ -1,5 +1,6 @@
 //! Docker Compose containers per repo: model and state classification.
 
+pub mod actions;
 pub mod cli;
 pub mod events;
 pub mod inspect;
@@ -7,6 +8,7 @@ pub mod mapping;
 pub mod model;
 pub mod service;
 
+pub use actions::{can_rebuild, container_argv, group_argv, ContainerAction, GroupAction};
 pub use cli::{ContainerStats, DockerCli};
 pub use events::{is_relevant, parse_event, DockerEvent, StopMemory};
 pub use inspect::{parse_inspect, PortBinding, RawContainer};
