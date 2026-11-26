@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({ gh: {} as Record<string, any>, ghState: "ok", ghRepo: null as any }));
 const ipc = vi.hoisted(() => ({ createPrUrl: vi.fn(), openGithubUrl: vi.fn(async () => {}) }));
-const remote = vi.hoisted(() => ({ merge: vi.fn(), push: vi.fn() }));
+const remote = vi.hoisted(() => ({ merge: vi.fn(), push: vi.fn(), pull: vi.fn() }));
 vi.mock("../ipc", () => ipc);
 vi.mock("../stores/github.svelte", () => ({
   branchGitHub: (_id: number, name: string) => h.gh[name] ?? null,
@@ -52,6 +52,7 @@ describe("branchMenuActions", () => {
       isActive: false,
       isBase: false,
       ahead: 2,
+      behind: 0,
       operationBusy: false,
       pr: h.gh.topic,
       github: "ok",
@@ -84,12 +85,14 @@ describe("branchMenuActions", () => {
     runMenuItem(7, "topic", "newBranch", hooks);
     runMenuItem(7, "topic", "push", hooks);
     runMenuItem(7, "topic", "merge", hooks);
+    runMenuItem(7, "topic", "pull", hooks);
     runMenuItem(7, "topic", "openPr", hooks);
     expect(hooks.switchTo).toHaveBeenCalledWith("topic");
     expect(hooks.remove).toHaveBeenCalledWith("topic");
     expect(hooks.newBranch).toHaveBeenCalledWith("topic");
     expect(remote.push).toHaveBeenCalledWith(7, "topic", "card:7");
     expect(remote.merge).toHaveBeenCalledWith(7, "topic", "card:7");
+    expect(remote.pull).toHaveBeenCalledWith(7, "topic", "card:7");
     expect(ipc.openGithubUrl).toHaveBeenCalledWith("https://gh/12");
   });
 });

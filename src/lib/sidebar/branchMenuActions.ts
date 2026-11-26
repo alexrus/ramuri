@@ -22,6 +22,7 @@ export function menuCtxFor(repoId: RepoId, name: string, data: RepoData): MenuCt
     isActive: name === activeName,
     isBase: name === rows.base?.name,
     ahead: upstream?.ahead ?? 0,
+    behind: upstream?.behind ?? 0,
     operationBusy: data.operation.kind !== "none",
     pr: branchGitHub(repoId, name),
     github: repoGitHubState(repoId) === "ok" ? "ok" : "hidden",
@@ -44,6 +45,7 @@ export function runMenuItem(repoId: RepoId, name: string, id: MenuItem["id"], ho
   if (id === "switch") hooks.switchTo(name);
   else if (id === "newBranch") hooks.newBranch(name);
   else if (id === "merge") void remoteOps.merge(repoId, name, hooks.scope);
+  else if (id === "pull") void remoteOps.pull(repoId, name, hooks.scope);
   else if (id === "push") void remoteOps.push(repoId, name, hooks.scope);
   else if (id === "openPr") {
     const url = branchGitHub(repoId, name)?.pr?.url;

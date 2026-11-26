@@ -6,6 +6,7 @@ const ctx = {
   isActive: false,
   isBase: false,
   ahead: 0,
+  behind: 0,
   operationBusy: false,
   pr: null,
   github: "ok" as "hidden" | "ok",
@@ -126,6 +127,23 @@ describe("menu", () => {
   it("menu_push_only_when_ahead", () => {
     expect(ids(ctx)).not.toContain("push");
     expect(ids({ ...ctx, ahead: 2 })).toContain("push");
+  });
+
+  it("menu_pull_only_when_behind", () => {
+    expect(ids(ctx)).not.toContain("pull");
+    expect(ids({ ...ctx, behind: 3 })).toContain("pull");
+    expect(ids({ ...ctx, behind: 3 }, none)).not.toContain("pull");
+  });
+
+  it("menu_pull_before_push", () => {
+    const l = ids({ ...ctx, ahead: 1, behind: 1 });
+    expect(l.indexOf("pull")).toBe(l.indexOf("push") - 1);
+    expect(branchMenuItems({ ...ctx, behind: 1 }, all).find((i) => i.id === "pull")!.label).toBe("Pull");
+  });
+
+  it("menu_pull_disabled_during_operation", () => {
+    const p = branchMenuItems({ ...ctx, behind: 1, operationBusy: true }, all).find((i) => i.id === "pull")!;
+    expect(p).toMatchObject({ disabled: true, tooltip: "A merge or rebase is in progress" });
   });
 
   it("menu_switch_disabled_during_operation", () => {
