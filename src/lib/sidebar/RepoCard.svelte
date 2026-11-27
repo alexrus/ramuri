@@ -13,6 +13,7 @@
   import { groupsFor } from "../stores/containers.svelte";
   import ComposeGroupRow from "../docker/ComposeGroupRow.svelte";
   import ContainerRow from "../docker/ContainerRow.svelte";
+  import { composeFileRel } from "../docker/composeFile";
   import DeclaredServiceRow from "../docker/DeclaredServiceRow.svelte";
   import type { ComposeGroup } from "../generated/ComposeGroup";
   import type { ContainerInfo } from "../generated/ContainerInfo";
@@ -136,11 +137,8 @@
       return;
     }
     // Same call as the panel's "Open compose file": path relative to the repo root.
-    const file = g.configFiles[0];
-    const base = repo.root.endsWith("/") ? repo.root : `${repo.root}/`;
-    if (!file?.startsWith(base)) return;
-    const rel = file.slice(base.length);
-    if (rel.split("/").includes("..")) return;
+    const rel = g.configFiles[0] ? composeFileRel(repo.root, g.configFiles[0]) : null;
+    if (!rel) return;
     await attempt(scope, "open_in_editor", () => openInEditor(repo.id, rel));
   }
   const activeName = $derived(rows?.active.selectName ?? null);
@@ -179,16 +177,16 @@
   // Entries for projects that no longer exist are dropped here (prune on toggle).
   const toggleGroup = (project: string) => {
     const live = new Set(groups.map((g) => g.project));
+    // Prune both lists so a group that flips between real and not created leaves no stale entry.
+    const collapsed = rs.collapsedComposeGroups.filter((p) => live.has(p));
+    const expanded = rs.expandedComposeGroups.filter((p) => live.has(p));
+    const flip = (list: string[]) => (list.includes(project) ? list.filter((p) => p !== project) : [...list, project]);
     // Not-created groups start collapsed: their toggle edits the expanded list instead.
     if (groups.find((g) => g.project === project)?.notCreated) {
-      const cur = rs.expandedComposeGroups.filter((p) => live.has(p));
-      const next = cur.includes(project) ? cur.filter((p) => p !== project) : [...cur, project];
-      void patchRepoState(repo.id, { expandedComposeGroups: next });
-      return;
+      void patchRepoState(repo.id, { collapsedComposeGroups: collapsed, expandedComposeGroups: flip(expanded) });
+    } else {
+      void patchRepoState(repo.id, { collapsedComposeGroups: flip(collapsed), expandedComposeGroups: expanded });
     }
-    const cur = rs.collapsedComposeGroups.filter((p) => live.has(p));
-    const next = cur.includes(project) ? cur.filter((p) => p !== project) : [...cur, project];
-    void patchRepoState(repo.id, { collapsedComposeGroups: next });
   };
 
   const toggleFolder = (prefix: string) => {
