@@ -29,8 +29,9 @@ const REPO: RepoId = RepoId(1);
 /// `events` fail while `down` exists. `inspect` prints `inspect.json`. The
 /// replay (`--until`) prints `replay.log`; the follow streams new lines of
 /// `events.log` and exits once `down` appears. `compose config` appends its
-/// working dir to `config_calls.txt`, sleeps 0.3 s when `slow` is in that
-/// dir, fails with `yaml: bad` when `fail` is, else prints `config.json`.
+/// working dir to `config_calls.txt` (after reading `config.json`), sleeps
+/// 0.3 s when `slow` is in that dir, fails with `yaml: bad` when `fail` is,
+/// else prints what it read.
 fn fake_docker(d: &Path) {
     let script = format!(
         r#"d='{d}'
@@ -52,10 +53,11 @@ case "$1" in
   compose)
     case "$*" in
       *config*)
+        out=$(cat "$(pwd)/config.json" 2>/dev/null)
         echo "$(pwd)" >> "$d/config_calls.txt"
         [ -f "$(pwd)/slow" ] && sleep 0.3
         if [ -f "$(pwd)/fail" ]; then echo 'yaml: bad' >&2; exit 1; fi
-        cat "$(pwd)/config.json";;
+        printf '%s' "$out";;
     esac;;
 esac"#,
         d = d.display()
@@ -665,4 +667,77 @@ fn late_config_from_older_generation_is_dropped() {
     thread::sleep(Duration::from_millis(500));
     assert!(!fx.lists().iter().any(any_not_created), "{:?}", fx.lists());
     assert!(!any_not_created(&fx.svc.list()));
+}
+
+fn services_of(list: &ContainerList, project: &str) -> Option<Vec<String>> {
+    not_created(list, project).map(|g| g.declared_services.clone())
+}
+
+#[test]
+fn gone_folder_prunes_without_walk() {
+    let fx = Fx::new(|_| {});
+    fx.compose_project("tools", "tools", &["api"]);
+    fx.set_repo();
+    fx.enable_discovery();
+    fx.wait_list(0, |l| not_created(l, "tools").is_some());
+    let walks = fx.svc.discovery_walks();
+    // A walk would find `late` and run `config` for it.
+    fx.compose_project("late", "late", &["api"]);
+    std::fs::remove_dir_all(fx.root.join("tools")).unwrap();
+    let start = fx.sink.len();
+    fx.svc.prune_discovered(REPO);
+    let list = fx.wait_list(start, |l| not_created(l, "tools").is_none());
+    assert!(list.groups.iter().any(|g| g.project == "shop-api"));
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(fx.svc.discovery_walks(), walks);
+    assert_eq!(fx.config_calls(), 1);
+    assert!(not_created(&fx.svc.list(), "late").is_none());
+}
+
+#[test]
+fn rediscover_during_run_reruns_once() {
+    let fx = Fx::new(|_| {});
+    fx.compose_project("tools", "tools", &["api"]);
+    std::fs::write(fx.root.join("tools/slow"), "").unwrap();
+    fx.set_repo();
+    fx.wait_list(0, |l| !l.groups.is_empty());
+    fx.enable_discovery();
+    wait_until("config started", || fx.config_calls() == 1);
+    assert_eq!(fx.svc.discovery_walks(), 1);
+    // The running `config` already read its output; the rerun sees the change.
+    fx.compose_project("tools", "tools", &["api", "db"]);
+    let f = std::fs::File::options()
+        .write(true)
+        .open(fx.root.join("tools/compose.yaml"))
+        .unwrap();
+    f.set_modified(std::time::SystemTime::now() + Duration::from_secs(60))
+        .unwrap();
+    fx.svc.rediscover(REPO);
+    fx.svc.rediscover(REPO);
+    fx.svc.rediscover(REPO);
+    // The in-flight run is not aborted: its result shows first.
+    fx.wait_list(0, |l| services_of(l, "tools") == Some(vec!["api".into()]));
+    fx.wait_list(0, |l| {
+        services_of(l, "tools") == Some(vec!["api".into(), "db".into()])
+    });
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!(fx.svc.discovery_walks(), 2);
+    assert_eq!(fx.config_calls(), 2);
+}
+
+#[test]
+fn rediscover_during_delay_restarts_it() {
+    let fx = Fx::new(|_| {});
+    fx.compose_project("tools", "tools", &["api"]);
+    fx.set_repo();
+    fx.enable_discovery();
+    fx.wait_list(0, |l| not_created(l, "tools").is_some());
+    let walks = fx.svc.discovery_walks();
+    for _ in 0..5 {
+        fx.svc.rediscover(REPO);
+        thread::sleep(Duration::from_millis(20));
+    }
+    wait_until("one walk", || fx.svc.discovery_walks() == walks + 1);
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(fx.svc.discovery_walks(), walks + 1);
 }

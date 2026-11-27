@@ -15,13 +15,17 @@
 //!   scan, so a `.gitignore` change takes effect with the scan it triggers)
 //!   are dropped.
 //! - Any other work-tree path is relevant and counts as activity.
+//!
+//! Compose (spec "When to re-discover"): a compose file, or a folder that
+//! appeared holding a base compose file, sets `COMPOSE` (re-discover); a
+//! folder that may be gone sets `COMPOSE_GONE` (prune, no walk).
 
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use crate::docker::discover::is_compose_related;
+use crate::docker::discover::{is_compose_related, BASE_NAMES};
 use notify::event::{CreateKind, EventKind, ModifyKind};
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use tokio::sync::mpsc;
@@ -43,8 +47,12 @@ impl FsBatch {
     pub const ROOT_REMOVED: u8 = 1 << 2;
     /// The watcher reported an error or lost events: reconcile the repo.
     pub const RESCAN: u8 = 1 << 3;
-    /// A work-tree path that may add, remove or change a compose project.
+    /// A work-tree path that may add or change a compose project: a compose
+    /// file, or a folder that appeared holding one. Re-discovers the repo.
     pub const COMPOSE: u8 = 1 << 4;
+    /// A work-tree folder may be gone: drops discovered projects whose
+    /// folder or base file no longer exists, without a walk.
+    pub const COMPOSE_GONE: u8 = 1 << 5;
 
     pub fn from_bits(bits: u8) -> FsBatch {
         FsBatch(bits)
@@ -77,6 +85,19 @@ impl FsBatch {
     pub fn compose(self) -> bool {
         self.0 & Self::COMPOSE != 0
     }
+
+    pub fn compose_gone(self) -> bool {
+        self.0 & Self::COMPOSE_GONE != 0
+    }
+}
+
+/// What the actor's compose hook is told.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ComposeFs {
+    /// `FsBatch::COMPOSE`: discover the repo again.
+    Changed,
+    /// `FsBatch::COMPOSE_GONE`: drop projects whose folder or file is gone.
+    Gone,
 }
 
 /// State shared between a repo actor, its scans and its watcher callback.
@@ -275,10 +296,7 @@ fn classify_event(dirs: &RepoDirs, shared: &WatchShared, event: &Event) -> FsBat
         event.kind,
         EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
     );
-    // A removed or renamed path cannot be probed with `is_dir()`, and a new
-    // folder may carry compose files already: judge by the event kind.
-    let structural = removal || matches!(event.kind, EventKind::Create(CreateKind::Folder));
-    for path in &event.paths {
+    for (i, path) in event.paths.iter().enumerate() {
         if path == &dirs.root {
             if removal {
                 // Missing roots are caught by the caller's exists() check;
@@ -290,11 +308,60 @@ fn classify_event(dirs: &RepoDirs, shared: &WatchShared, event: &Event) -> FsBat
         let class = classify_path(dirs, shared, path);
         bits |= class.bits();
         // ACTIVITY means a non-ignored, non-excluded work-tree path.
-        if class.activity() && (structural || path.file_name().is_some_and(is_compose_related)) {
-            bits |= FsBatch::COMPOSE;
+        if class.activity() {
+            bits |= compose_bits(event, i, path);
         }
     }
     FsBatch(bits)
+}
+
+/// `COMPOSE` / `COMPOSE_GONE` for the `i`th path of `event` (a non-ignored
+/// work-tree path). A compose file re-discovers; a folder that appeared
+/// re-discovers only when it holds a base compose file; a folder that may
+/// be gone only prunes. Plain files never walk the repo.
+fn compose_bits(event: &Event, i: usize, path: &Path) -> u8 {
+    use notify::event::{RemoveKind, RenameMode};
+    if path.file_name().is_some_and(is_compose_related) {
+        return FsBatch::COMPOSE;
+    }
+    let holds_compose = || {
+        path.is_dir()
+            && BASE_NAMES
+                .iter()
+                .any(|n| path.join(n).symlink_metadata().is_ok())
+    };
+    // A removed or renamed-away path cannot be probed: judge by the event
+    // kind, and by the extension when the kind does not say (folders
+    // rarely have one).
+    let maybe_dir = || path.extension().is_none();
+    let gone = |yes: bool| if yes { FsBatch::COMPOSE_GONE } else { 0 };
+    match event.kind {
+        EventKind::Create(CreateKind::Folder | CreateKind::Any | CreateKind::Other) => {
+            if holds_compose() {
+                FsBatch::COMPOSE
+            } else {
+                0
+            }
+        }
+        EventKind::Remove(RemoveKind::File) => 0,
+        EventKind::Remove(RemoveKind::Folder) => gone(!path.exists()),
+        EventKind::Remove(_) => gone(!path.exists() && maybe_dir()),
+        EventKind::Modify(ModifyKind::Name(mode)) => {
+            if path.exists() {
+                if holds_compose() {
+                    FsBatch::COMPOSE
+                } else {
+                    0
+                }
+            } else if mode == RenameMode::Both && i == 0 {
+                // Paired rename: the destination tells what moved.
+                gone(event.paths.get(1).is_none_or(|to| to.is_dir()))
+            } else {
+                gone(maybe_dir())
+            }
+        }
+        _ => 0,
+    }
 }
 
 /// Flags for one changed path.
@@ -388,22 +455,110 @@ mod tests {
         assert!(b.activity());
     }
 
+    fn rename(path: &str) -> Event {
+        event(
+            EventKind::Modify(ModifyKind::Name(notify::event::RenameMode::Any)),
+            path,
+        )
+    }
+
+    fn remove(kind: notify::event::RemoveKind, path: &str) -> Event {
+        event(EventKind::Remove(kind), path)
+    }
+
+    /// Dirs rooted at a temp folder holding `infra/compose.yaml`, `empty/`
+    /// and `src/a.rs`.
+    fn tmp_dirs() -> (tempfile::TempDir, RepoDirs) {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        std::fs::create_dir_all(root.join("infra")).unwrap();
+        std::fs::write(root.join("infra/compose.yaml"), "").unwrap();
+        std::fs::create_dir_all(root.join("empty")).unwrap();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/a.rs"), "").unwrap();
+        let d = RepoDirs {
+            root: root.clone(),
+            git_dir: root.join(".git"),
+            common_dir: root.join(".git"),
+        };
+        (tmp, d)
+    }
+
+    fn at(d: &RepoDirs, rel: &str) -> String {
+        d.root.join(rel).to_str().unwrap().to_owned()
+    }
+
     #[test]
-    fn classify_marks_folder_removal() {
+    fn classify_marks_gone_folder() {
         let shared = WatchShared::new();
         let b = classify_event(
             &dirs(),
             &shared,
-            &event(
-                EventKind::Remove(notify::event::RemoveKind::Folder),
-                "/r/infra",
-            ),
+            &remove(notify::event::RemoveKind::Folder, "/r/infra"),
         );
-        assert!(b.compose());
+        assert!(b.compose_gone());
+        assert!(!b.compose());
+        // A folder created and gone again, or one without compose files: nothing.
         let b = classify_event(
             &dirs(),
             &shared,
             &event(EventKind::Create(CreateKind::Folder), "/r/new"),
+        );
+        assert!(!b.compose() && !b.compose_gone());
+    }
+
+    #[test]
+    fn classify_marks_new_folder_with_compose() {
+        let shared = WatchShared::new();
+        let (_tmp, d) = tmp_dirs();
+        for e in [
+            rename(&at(&d, "infra")),
+            event(EventKind::Create(CreateKind::Folder), &at(&d, "infra")),
+        ] {
+            let b = classify_event(&d, &shared, &e);
+            assert!(b.compose(), "{e:?}");
+            assert!(!b.compose_gone(), "{e:?}");
+        }
+        for e in [
+            rename(&at(&d, "empty")),
+            event(EventKind::Create(CreateKind::Folder), &at(&d, "empty")),
+        ] {
+            let b = classify_event(&d, &shared, &e);
+            assert!(!b.compose() && !b.compose_gone(), "{e:?}");
+            assert!(b.activity());
+        }
+    }
+
+    #[test]
+    fn classify_plain_file_delete_or_rename_is_not_compose() {
+        let shared = WatchShared::new();
+        let (_tmp, d) = tmp_dirs();
+        let gone = at(&d, "src/b.rs");
+        let both = Event::new(EventKind::Modify(ModifyKind::Name(
+            notify::event::RenameMode::Both,
+        )))
+        .add_path(PathBuf::from(&gone))
+        .add_path(d.root.join("src/a.rs"));
+        for e in [
+            remove(notify::event::RemoveKind::File, &gone),
+            remove(notify::event::RemoveKind::Any, &gone),
+            rename(&gone),
+            rename(&at(&d, "src/a.rs")),
+            both,
+        ] {
+            let b = classify_event(&d, &shared, &e);
+            assert!(!b.compose() && !b.compose_gone(), "{e:?}: {b:?}");
+            assert!(b.activity(), "{e:?}");
+        }
+    }
+
+    #[test]
+    fn classify_removed_compose_file_rediscovers() {
+        let shared = WatchShared::new();
+        let b = classify_event(
+            &dirs(),
+            &shared,
+            &remove(notify::event::RemoveKind::File, "/r/infra/compose.yaml"),
         );
         assert!(b.compose());
     }
@@ -438,17 +593,11 @@ mod tests {
     }
 
     #[test]
-    fn classify_marks_rename() {
+    fn classify_marks_gone_rename() {
         let shared = WatchShared::new();
-        let b = classify_event(
-            &dirs(),
-            &shared,
-            &event(
-                EventKind::Modify(ModifyKind::Name(notify::event::RenameMode::Any)),
-                "/r/infra",
-            ),
-        );
-        assert!(b.compose());
+        let b = classify_event(&dirs(), &shared, &rename("/r/infra"));
+        assert!(b.compose_gone());
+        assert!(!b.compose());
     }
 
     #[test]

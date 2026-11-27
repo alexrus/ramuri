@@ -386,7 +386,10 @@ fn merge_error_uses_folder_name() {
     let out = merge_discovered(vec![], &[d]);
     assert_eq!(out[0].project, "infra");
     // The full stderr, trimmed: the panel shows all of it.
-    assert_eq!(out[0].config_error.as_deref(), Some("yaml: line 3: bad\nmore"));
+    assert_eq!(
+        out[0].config_error.as_deref(),
+        Some("yaml: line 3: bad\nmore")
+    );
     assert!(out[0].declared_services.is_empty());
     assert!(out[0].not_created);
 }

@@ -62,7 +62,7 @@ use crate::remote::autofetch::{self, AutoFetch, AutoFetchHandle, AutoFetchInput,
 use crate::remote::{self, OpError};
 use crate::repo_state::{load_repo_state, update_repo_state, FetchFailure, LastFetch, RepoState};
 use crate::runtime::activity::{ActivityHandle, ActivityService, RepoActivityEntry};
-use crate::runtime::actor::{lock, ActorCtx, RepoHandle, ScanFn, SharedRepoState};
+use crate::runtime::actor::{lock, ActorCtx, ComposeHook, RepoHandle, ScanFn, SharedRepoState};
 use crate::runtime::clock::{Clock, SystemClock};
 use crate::runtime::events::{
     CoreEvent, ErrorKind, EventSink, JobId, JobKind, RepoSnapshot, SnapshotStatus,
@@ -71,6 +71,7 @@ use crate::runtime::limiter::ScanLimiter;
 use crate::runtime::query::Versioned;
 use crate::runtime::runner::{RunError, RunOpts, WriteLocks};
 use crate::runtime::tuning::Tuning;
+use crate::runtime::watch::ComposeFs;
 use crate::runtime::worktrees::{plan_reconcile, LinkedList, WorktreeTee};
 use crate::settings::{load_settings, update_settings, ExternalEditor, Settings, SettingsError};
 use crate::snapshot::{scan_repo, LinkedWorktree};
@@ -323,15 +324,17 @@ impl Core {
             service
         });
         // Weak: actors must not keep the service alive.
-        let compose_hook: Option<Arc<dyn Fn(RepoId) + Send + Sync>> =
-            container_service.as_ref().map(|service| {
-                let weak = Arc::downgrade(service);
-                Arc::new(move |repo: RepoId| {
-                    if let Some(service) = weak.upgrade() {
-                        service.rediscover(repo);
+        let compose_hook: Option<ComposeHook> = container_service.as_ref().map(|service| {
+            let weak = Arc::downgrade(service);
+            Arc::new(move |repo: RepoId, change: ComposeFs| {
+                if let Some(service) = weak.upgrade() {
+                    match change {
+                        ComposeFs::Changed => service.rediscover(repo),
+                        ComposeFs::Gone => service.prune_discovered(repo),
                     }
-                }) as Arc<dyn Fn(RepoId) + Send + Sync>
-            });
+                }
+            }) as ComposeHook
+        });
         let containers: Arc<dyn ContainerProvider> = match &container_service {
             Some(c) => c.clone(),
             None => options.containers.clone(),

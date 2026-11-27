@@ -48,6 +48,10 @@ pub const DOCKER_REPLAY_SINCE: &str = "24h";
 pub const DOCKER_CONTEXT_POLL: Duration = Duration::from_secs(5);
 /// Docker: most `compose config` runs of project discovery at once, across all repos.
 pub const DOCKER_DISCOVER_CONCURRENCY: usize = 4;
+/// Docker: most work-tree walks of project discovery at once, across all repos.
+pub const DOCKER_DISCOVER_WALKS: usize = 2;
+/// Docker: a `compose config` run of project discovery is killed after this long.
+pub const DOCKER_CONFIG_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Run-time copy of the constants above.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

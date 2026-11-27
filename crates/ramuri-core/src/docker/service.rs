@@ -16,18 +16,25 @@
 //! fires the `on_changed` callbacks outside every lock.
 //!
 //! Discovery (spec "Finding compose projects"), off until `set_discovery`:
-//! one task per repo walks the work tree on `spawn_blocking`, runs
+//! one task per repo walks the work tree on `spawn_blocking` (at most
+//! `DOCKER_DISCOVER_WALKS` walks at once, across repos), runs
 //! `compose config` for each project folder whose files changed since the
 //! cached run (at most `DOCKER_DISCOVER_CONCURRENCY` at once, across repos)
-//! and stores the result. A newer task for the same repo aborts the older
-//! one; a result is applied only while its task is still the repo's latest
-//! and its discovery generation is current, so a late result after
-//! `set_discovery(false)` or a repo removal is dropped. Not-created groups
-//! are merged into the emitted list only once the session has listed.
+//! and stores the result. A failed run is cached only when `config` itself
+//! failed, not when it could not start or timed out. While a task waits out
+//! its delay, a newer request for the same repo aborts it and waits again;
+//! once it runs, a newer request only marks the repo dirty, and exactly one
+//! more task starts when it ends. A result is applied only while its task
+//! is still the repo's latest and its discovery generation is current, so a
+//! late result after `set_discovery(false)` or a repo removal is dropped.
+//! `prune_discovered` drops projects whose folder or base file is gone,
+//! without a walk. Not-created groups are merged into the emitted list only
+//! once the session has listed.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
@@ -37,7 +44,7 @@ use tokio::sync::{watch, Semaphore};
 use tokio::task::{AbortHandle, JoinSet};
 use tokio::time::Instant;
 
-use super::cli::{ComposeConfig, ContainerStats, DockerCli};
+use super::cli::{ComposeConfig, ContainerStats, DockerCli, CONFIG_TIMED_OUT};
 use super::discover::{find_project_dirs, fingerprint, Discovered, Fingerprint};
 use super::events::{is_relevant, parse_event, StopMemory};
 use super::inspect::{container_details, ContainerDetails, RawContainer};
@@ -50,8 +57,8 @@ use crate::ids::RepoId;
 use crate::providers::{ContainerChange, ContainerProvider};
 use crate::runtime::events::{CoreEvent, EventSink};
 use crate::runtime::tuning::{
-    DOCKER_CONTEXT_POLL, DOCKER_DISCOVER_CONCURRENCY, DOCKER_RELIST_DEBOUNCE, DOCKER_REPLAY_SINCE,
-    DOCKER_RETRY,
+    DOCKER_CONTEXT_POLL, DOCKER_DISCOVER_CONCURRENCY, DOCKER_DISCOVER_WALKS,
+    DOCKER_RELIST_DEBOUNCE, DOCKER_REPLAY_SINCE, DOCKER_RETRY,
 };
 
 /// Timings and files of the service; `Default` uses the tuning constants.
@@ -101,6 +108,10 @@ pub struct Containers {
     logs: Mutex<LogStreams>,
     /// Shared by every `compose config` run of discovery.
     config_permits: Arc<Semaphore>,
+    /// Shared by every work-tree walk of discovery.
+    walk_permits: Arc<Semaphore>,
+    /// Discovery runs started (each walks its repo once), for tests.
+    walks: AtomicU64,
 }
 
 #[derive(Default)]
@@ -120,11 +131,21 @@ struct State {
     discover_gen: u64,
     /// Last issued discovery task number.
     discover_seq: u64,
-    /// The latest discovery task of each repo (number, handle).
-    discover_tasks: HashMap<RepoId, (u64, AbortHandle)>,
+    /// The latest discovery task of each repo, until it ends.
+    discover_tasks: HashMap<RepoId, DiscoverTask>,
     discovered: BTreeMap<RepoId, Vec<Discovered>>,
     /// `compose config` result per project folder, with the fingerprint it was run at.
     config_cache: HashMap<PathBuf, (Fingerprint, Result<ComposeConfig, String>)>,
+}
+
+/// A repo's pending or running discovery task.
+struct DiscoverTask {
+    seq: u64,
+    handle: AbortHandle,
+    /// Past its delay: a newer request marks it `dirty` instead of aborting it.
+    running: bool,
+    /// Run once more when this task ends.
+    dirty: bool,
 }
 
 /// One discovery run of a repo.
@@ -169,6 +190,8 @@ impl Containers {
             lists: watch::Sender::new(ContainerList::default()),
             logs: Mutex::new(LogStreams::default()),
             config_permits: Arc::new(Semaphore::new(DOCKER_DISCOVER_CONCURRENCY)),
+            walk_permits: Arc::new(Semaphore::new(DOCKER_DISCOVER_WALKS)),
+            walks: AtomicU64::new(0),
         });
         if let (Some(cli), Some(rt)) = (svc.cli.clone(), svc.rt.as_ref()) {
             let task = rt.spawn(svc.clone().run(cli)).abort_handle();
@@ -190,9 +213,9 @@ impl Containers {
                 .collect();
             let kept = |id: &RepoId| repos.iter().any(|(r, _)| r == id);
             st.discovered.retain(|id, _| kept(id));
-            st.discover_tasks.retain(|id, (_, task)| {
+            st.discover_tasks.retain(|id, task| {
                 if !kept(id) {
-                    task.abort();
+                    task.handle.abort();
                 }
                 kept(id)
             });
@@ -217,8 +240,8 @@ impl Containers {
             }
             st.discover_enabled = enabled;
             st.discover_gen += 1;
-            for (_, (_, task)) in st.discover_tasks.drain() {
-                task.abort();
+            for (_, task) in st.discover_tasks.drain() {
+                task.handle.abort();
             }
             st.discovered.clear();
             st.config_cache.clear();
@@ -232,9 +255,53 @@ impl Containers {
     }
 
     /// Discovers `repo` again after `relist_debounce` of quiet (a newer call
-    /// restarts the wait). No-op without `docker` or while discovery is off.
+    /// restarts the wait; once the run started, it runs once more after it).
+    /// No-op without `docker` or while discovery is off.
     pub fn rediscover(&self, repo: RepoId) {
         self.start_discover(repo, self.config.relist_debounce);
+    }
+
+    /// Drops the discovered projects of `repo` whose folder or base compose
+    /// file no longer exists and re-emits; no walk. A running discovery of
+    /// the repo runs once more, as it may have seen them.
+    pub fn prune_discovered(&self, repo: RepoId) {
+        let known: Vec<(PathBuf, Option<PathBuf>)> = {
+            let st = self.lock_state();
+            if !st.discover_enabled {
+                return;
+            }
+            st.discovered
+                .get(&repo)
+                .into_iter()
+                .flatten()
+                .map(|d| (d.dir.clone(), d.files.first().cloned()))
+                .collect()
+        };
+        let gone: Vec<PathBuf> = known
+            .into_iter()
+            .filter(|(dir, base)| !dir.is_dir() || !base.as_deref().is_some_and(Path::is_file))
+            .map(|(dir, _)| dir)
+            .collect();
+        if gone.is_empty() {
+            return;
+        }
+        self.update(false, |st| {
+            if let Some(found) = st.discovered.get_mut(&repo) {
+                found.retain(|d| !gone.contains(&d.dir));
+            }
+            for dir in &gone {
+                st.config_cache.remove(dir);
+            }
+            if let Some(task) = st.discover_tasks.get_mut(&repo) {
+                task.dirty |= task.running;
+            }
+        });
+    }
+
+    /// Discovery runs started so far (each walks its repo once).
+    #[doc(hidden)]
+    pub fn discovery_walks(&self) -> u64 {
+        self.walks.load(Ordering::Relaxed)
     }
 
     pub fn find(&self, repo: RepoId, key: &ContainerKey) -> Option<ContainerInfo> {
@@ -294,8 +361,8 @@ impl Containers {
         if let Some(task) = self.task.lock().unwrap().take() {
             task.abort();
         }
-        for (_, (_, task)) in self.lock_state().discover_tasks.drain() {
-            task.abort();
+        for (_, task) in self.lock_state().discover_tasks.drain() {
+            task.handle.abort();
         }
         let mut slot = self.events.lock().unwrap();
         slot.shut = true;
@@ -416,8 +483,9 @@ impl Containers {
     }
 
     /// Starts a discovery task for `repo` after `delay`, replacing (aborting)
-    /// the repo's previous one. No-op without `docker`, while discovery is
-    /// off, or for an unknown repo.
+    /// the repo's previous one while that one still waits; a running one is
+    /// marked dirty instead. No-op without `docker`, while discovery is off,
+    /// or for an unknown repo.
     fn start_discover(&self, repo: RepoId, delay: Duration) {
         let (Some(cli), Some(rt)) = (&self.cli, &self.rt) else {
             return;
@@ -425,6 +493,12 @@ impl Containers {
         let mut st = self.lock_state();
         if !st.discover_enabled {
             return;
+        }
+        if let Some(task) = st.discover_tasks.get_mut(&repo) {
+            if task.running {
+                task.dirty = true;
+                return;
+            }
         }
         let Some(root) = st
             .repos
@@ -444,46 +518,49 @@ impl Containers {
         let seq = job.seq;
         // Spawned under the state lock so the task cannot apply before its
         // number is recorded.
-        let fut = discover(
-            self.me.clone(),
-            cli.clone(),
-            self.config_permits.clone(),
-            job,
-            delay,
-        );
-        let task = rt.spawn(fut).abort_handle();
-        if let Some((_, old)) = st.discover_tasks.insert(repo, (seq, task)) {
-            old.abort();
+        let fut = discover(self.me.clone(), cli.clone(), job, delay);
+        let handle = rt.spawn(fut).abort_handle();
+        let task = DiscoverTask {
+            seq,
+            handle,
+            running: false,
+            dirty: false,
+        };
+        if let Some(old) = st.discover_tasks.insert(repo, task) {
+            old.handle.abort();
         }
     }
 
-    /// Stores a discovery result when its task is still current; see the module docs.
-    fn apply_discovered(
-        &self,
-        job: &DiscoverJob,
-        found: Vec<Discovered>,
-        ran: Vec<(PathBuf, Fingerprint)>,
-    ) {
+    /// The task of `job` is past its delay; `false` when it is no longer
+    /// the repo's latest (it then stops).
+    fn discover_started(&self, job: &DiscoverJob) -> bool {
+        let mut st = self.lock_state();
+        match st.discover_tasks.get_mut(&job.repo) {
+            Some(task) if task.seq == job.seq => {
+                task.running = true;
+                self.walks.fetch_add(1, Ordering::Relaxed);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Ends the task of `job`: applies `outcome` when the task is still
+    /// current, then runs once more when the repo was marked dirty.
+    fn finish_discover(&self, job: &DiscoverJob, outcome: Option<Outcome>) {
+        let mut rerun = false;
         self.update(false, |st| {
-            let current = st.discover_enabled
-                && st.discover_gen == job.gen
-                && st.discover_tasks.get(&job.repo).map(|(s, _)| *s) == Some(job.seq);
-            if !current {
+            if st.discover_tasks.get(&job.repo).map(|t| t.seq) != Some(job.seq) {
                 return;
             }
-            st.discover_tasks.remove(&job.repo);
-            for (dir, fp) in ran {
-                if let Some(d) = found.iter().find(|d| d.dir == dir) {
-                    st.config_cache.insert(dir, (fp, d.result.clone()));
-                }
+            rerun = st.discover_tasks.remove(&job.repo).is_some_and(|t| t.dirty);
+            if let Some(outcome) = outcome {
+                apply_discovered(st, job, outcome);
             }
-            if let Some(old) = st.discovered.get(&job.repo) {
-                for gone in old.iter().filter(|o| !found.iter().any(|d| d.dir == o.dir)) {
-                    st.config_cache.remove(&gone.dir);
-                }
-            }
-            st.discovered.insert(job.repo, found);
         });
+        if rerun {
+            self.start_discover(job.repo, Duration::ZERO);
+        }
     }
 
     /// Keeps `child` for `shutdown`; kills it and returns `false` after shutdown.
@@ -630,18 +707,62 @@ impl ContainerProvider for Containers {
     }
 }
 
-/// One discovery run (see the module docs): waits `delay`, walks the repo,
-/// runs `compose config` where the cache is stale, then applies.
-async fn discover(
-    me: Weak<Containers>,
-    cli: DockerCli,
-    permits: Arc<Semaphore>,
-    job: DiscoverJob,
-    delay: Duration,
-) {
+/// What a discovery run found, and the folders whose `config` result may be
+/// cached, with the fingerprint it ran at.
+struct Outcome {
+    found: Vec<Discovered>,
+    ran: Vec<(PathBuf, Fingerprint)>,
+}
+
+/// Stores `outcome` when the discovery generation of `job` is current.
+fn apply_discovered(st: &mut State, job: &DiscoverJob, outcome: Outcome) {
+    if !st.discover_enabled || st.discover_gen != job.gen {
+        return;
+    }
+    let Outcome { found, ran } = outcome;
+    for (dir, fp) in ran {
+        if let Some(d) = found.iter().find(|d| d.dir == dir) {
+            st.config_cache.insert(dir, (fp, d.result.clone()));
+        }
+    }
+    if let Some(old) = st.discovered.get(&job.repo) {
+        for gone in old.iter().filter(|o| !found.iter().any(|d| d.dir == o.dir)) {
+            st.config_cache.remove(&gone.dir);
+        }
+    }
+    st.discovered.insert(job.repo, found);
+}
+
+/// One discovery task (see the module docs): waits `delay`, then runs and
+/// ends through [`Containers::finish_discover`].
+async fn discover(me: Weak<Containers>, cli: DockerCli, job: DiscoverJob, delay: Duration) {
     tokio::time::sleep(delay).await;
+    let Some((config_permits, walk_permits)) = me.upgrade().and_then(|svc| {
+        svc.discover_started(&job)
+            .then(|| (svc.config_permits.clone(), svc.walk_permits.clone()))
+    }) else {
+        return;
+    };
+    let outcome = run_discover(&me, &cli, config_permits, walk_permits, &job).await;
+    if let Some(svc) = me.upgrade() {
+        svc.finish_discover(&job, outcome);
+    }
+}
+
+/// Walks the repo, then runs `compose config` where the cache is stale.
+/// `None` when the walk failed or the service is gone.
+async fn run_discover(
+    me: &Weak<Containers>,
+    cli: &DockerCli,
+    config_permits: Arc<Semaphore>,
+    walk_permits: Arc<Semaphore>,
+    job: &DiscoverJob,
+) -> Option<Outcome> {
     let root = job.root.clone();
-    let Ok(dirs) = tokio::task::spawn_blocking(move || {
+    // Held by the blocking walk itself, which an abort does not stop.
+    let walk_permit = walk_permits.acquire_owned().await.ok();
+    let dirs = tokio::task::spawn_blocking(move || {
+        let _permit = walk_permit;
         find_project_dirs(&root)
             .into_iter()
             .map(|p| {
@@ -651,13 +772,9 @@ async fn discover(
             .collect::<Vec<_>>()
     })
     .await
-    else {
-        return;
-    };
-    let Some(svc) = me.upgrade() else {
-        return;
-    };
-    let cached: Vec<Option<Result<ComposeConfig, String>>> = {
+    .ok()?;
+    let mut results: Vec<Option<Result<ComposeConfig, String>>> = {
+        let svc = me.upgrade()?;
         let st = svc.lock_state();
         dirs.iter()
             .map(|(p, fp)| {
@@ -668,24 +785,24 @@ async fn discover(
             })
             .collect()
     };
-    drop(svc);
-    let mut results = cached;
     let mut runs = JoinSet::new();
     for (i, (p, _)) in dirs.iter().enumerate() {
         if results[i].is_some() {
             continue;
         }
-        let (cli, permits, dir) = (cli.clone(), permits.clone(), p.dir.clone());
+        let (cli, permits, dir) = (cli.clone(), config_permits.clone(), p.dir.clone());
         runs.spawn(async move {
             let _permit = permits.acquire_owned().await;
-            (i, cli.compose_config(&dir).await.map_err(config_error))
+            (i, cli.compose_config(&dir).await)
         });
     }
     let mut ran = Vec::new();
     while let Some(done) = runs.join_next().await {
         if let Ok((i, r)) = done {
-            ran.push((dirs[i].0.dir.clone(), dirs[i].1.clone()));
-            results[i] = Some(r);
+            if cacheable(&r) {
+                ran.push((dirs[i].0.dir.clone(), dirs[i].1.clone()));
+            }
+            results[i] = Some(r.map_err(config_error));
         }
     }
     let found: Vec<Discovered> = dirs
@@ -700,8 +817,17 @@ async fn discover(
             })
         })
         .collect();
-    if let Some(svc) = me.upgrade() {
-        svc.apply_discovered(&job, found, ran);
+    Some(Outcome { found, ran })
+}
+
+/// A `compose config` result worth caching: a success or a failure of
+/// `config` itself, not one that could not start or timed out.
+fn cacheable(r: &Result<ComposeConfig, DockerError>) -> bool {
+    match r {
+        Ok(_) => true,
+        Err(DockerError::Command { code: None, stderr }) => stderr != CONFIG_TIMED_OUT,
+        Err(DockerError::Command { .. }) => true,
+        Err(_) => false,
     }
 }
 
@@ -727,4 +853,32 @@ fn read_context(file: Option<&Path>) -> Option<String> {
     let bytes = std::fs::read(file?).ok()?;
     let v: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
     v.get("currentContext")?.as_str().map(str::to_owned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_config_failures_are_cached() {
+        let ok = Ok(ComposeConfig {
+            name: "x".into(),
+            services: vec![],
+        });
+        assert!(cacheable(&ok));
+        assert!(cacheable(&Err(DockerError::Command {
+            code: Some(1),
+            stderr: "yaml: bad".into(),
+        })));
+        // Unparsable output: `config` itself said so.
+        assert!(cacheable(&Err(DockerError::Command {
+            code: None,
+            stderr: "expected value".into(),
+        })));
+        assert!(!cacheable(&Err(DockerError::Spawn("no such file".into()))));
+        assert!(!cacheable(&Err(DockerError::Command {
+            code: None,
+            stderr: CONFIG_TIMED_OUT.into(),
+        })));
+    }
 }

@@ -333,3 +333,23 @@ async fn compose_config_failure_returns_stderr() {
         }
     );
 }
+
+#[tokio::test]
+async fn compose_config_times_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let proj = tempfile::tempdir().unwrap();
+    fake_cli(dir.path(), "docker", "sleep 5");
+    let started = std::time::Instant::now();
+    let err = cli(dir.path())
+        .compose_config_within(proj.path(), std::time::Duration::from_millis(200))
+        .await
+        .unwrap_err();
+    assert!(started.elapsed() < std::time::Duration::from_secs(3));
+    assert_eq!(
+        err,
+        DockerError::Command {
+            code: None,
+            stderr: "docker compose config timed out".into()
+        }
+    );
+}
