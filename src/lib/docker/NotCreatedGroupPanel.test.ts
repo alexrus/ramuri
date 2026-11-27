@@ -1,0 +1,149 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
+import type { ComposeGroup } from "../generated/ComposeGroup";
+import { flush } from "../terminals/testFakes";
+import { resetFakes } from "./testFakes";
+
+const h = vi.hoisted(() => ({
+  group: null as ComposeGroup | null,
+  pending: [] as { resolve: () => void; reject: (e: unknown) => void }[],
+}));
+const ipc = vi.hoisted(() => ({
+  groupAction: vi.fn(
+    (..._args: unknown[]) =>
+      new Promise<void>((resolve, reject) => {
+        h.pending.push({ resolve, reject });
+      }),
+  ),
+  containerAction: vi.fn(async (..._args: unknown[]) => {}),
+  attachContainerLogs: vi.fn(async (..._args: unknown[]) => "1"),
+  detachContainerLogs: vi.fn(async () => {}),
+  openInEditor: vi.fn(async (..._args: unknown[]) => {}),
+  openTerminalLink: vi.fn(async () => {}),
+}));
+vi.mock("../ipc", () => ipc);
+vi.mock("../stores/containers.svelte", () => ({
+  groupBy: () => h.group,
+  onContainersChanged: () => () => {},
+}));
+vi.mock("../stores/selection.svelte", () => ({
+  select: vi.fn(async () => {}),
+  selection: {
+    get repos() {
+      return [{ id: 1, root: "/w/shop", name: "shop", identity: null, parent: null }];
+    },
+  },
+}));
+vi.mock("@tauri-apps/api/core", async () => ({ Channel: (await import("./testFakes")).FakeChannel }));
+vi.mock("@xterm/xterm", async () => (await import("./testFakes")).xtermModule);
+vi.mock("@xterm/addon-fit", async () => (await import("./testFakes")).fitModule);
+vi.mock("@xterm/addon-search", async () => (await import("./testFakes")).searchModule);
+
+import ComposeGroupPanel from "./ComposeGroupPanel.svelte";
+import NotCreatedGroupPanel from "./NotCreatedGroupPanel.svelte";
+
+function setGroup(over: Partial<ComposeGroup> = {}) {
+  h.group = {
+    repoId: 1,
+    project: "shop",
+    workingDir: "/w/shop",
+    configFiles: ["/w/shop/compose.yml"],
+    configFilesMissing: null,
+    declaredServices: ["api", "worker"],
+    notCreated: true,
+    configError: null,
+    containers: [],
+    running: 0,
+    tone: "grey",
+    ...over,
+  };
+}
+
+const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  resetFakes();
+  h.pending = [];
+});
+afterEach(async () => {
+  h.pending.forEach((p) => p.resolve());
+  await flush();
+  cleanup();
+});
+
+describe("NotCreatedGroupPanel", () => {
+  it("shows_services_and_up", async () => {
+    setGroup();
+    render(NotCreatedGroupPanel, { repoId: 1, project: "shop" });
+    await flush();
+    expect(screen.getByText("Not created")).toBeTruthy();
+    expect(screen.getByText("api")).toBeTruthy();
+    expect(screen.getByText("worker")).toBeTruthy();
+    expect(screen.getByText("compose.yml")).toBeTruthy();
+    expect(screen.getByText("Not started yet. Up creates and starts the containers.")).toBeTruthy();
+    expect(button("Up")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Start all" })).toBeNull();
+  });
+
+  it("up_calls_group_action_up", async () => {
+    setGroup();
+    render(NotCreatedGroupPanel, { repoId: 1, project: "shop" });
+    await flush();
+    await fireEvent.click(button("Up"));
+    expect(ipc.groupAction).toHaveBeenCalledWith(1, "shop", "up", expect.anything());
+  });
+
+  it("open_compose_file_in_menu", async () => {
+    setGroup();
+    render(NotCreatedGroupPanel, { repoId: 1, project: "shop" });
+    await flush();
+    await fireEvent.click(button("More actions"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Open compose file" }));
+    expect(ipc.openInEditor).toHaveBeenCalledWith(1, "compose.yml");
+  });
+
+  it("invalid_shows_error", async () => {
+    setGroup({ configError: "services.api.image must be a string" });
+    render(NotCreatedGroupPanel, { repoId: 1, project: "shop" });
+    await flush();
+    expect(screen.getByText("Invalid compose")).toBeTruthy();
+    expect(screen.queryByText("Not created")).toBeNull();
+    expect(screen.getByText("services.api.image must be a string")).toBeTruthy();
+    expect(screen.queryByText("Not started yet. Up creates and starts the containers.")).toBeNull();
+    expect(button("Up").disabled).toBe(false);
+  });
+
+  it("switches_to_group_panel_when_created", async () => {
+    setGroup();
+    const view = render(NotCreatedGroupPanel, { repoId: 1, project: "shop" });
+    await flush();
+    expect(screen.queryByRole("button", { name: "Start all" })).toBeNull();
+    view.unmount();
+    setGroup({
+      notCreated: false,
+      declaredServices: [],
+      running: 1,
+      tone: "green",
+      containers: [
+        {
+          key: { project: "shop", service: "api", number: 1 },
+          id: "id-api",
+          name: "shop-api-1",
+          display: "api",
+          state: "running",
+          exitCode: null,
+          health: null,
+          image: "api:latest",
+          startedAt: null,
+          finishedAt: null,
+          firstPort: null,
+        },
+      ],
+    });
+    render(ComposeGroupPanel, { repoId: 1, project: "shop" });
+    await flush();
+    expect(button("Start all")).toBeTruthy();
+  });
+});
