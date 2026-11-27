@@ -609,18 +609,21 @@ impl Core {
 
     /// Applies an RFC 7386 merge patch, persists it and emits `SettingsChanged`.
     pub fn update_settings(&self, patch: serde_json::Value) -> Result<Settings, SettingsError> {
-        let (next, discovery_changed) = {
+        let next = {
             let mut current = lock(&self.inner.settings);
             let next = update_settings(&self.inner.data_dir, &current, patch)?;
-            let changed = next.docker_show_compose_files != current.docker_show_compose_files;
+            let discovery_changed =
+                next.docker_show_compose_files != current.docker_show_compose_files;
             *current = next.clone();
-            (next, changed)
-        };
-        if discovery_changed {
-            if let Some(service) = &self.inner.container_service {
-                service.set_discovery(next.docker_show_compose_files);
+            // Under the settings lock, so concurrent toggles reach the
+            // service in the order they were stored (it never takes this lock).
+            if discovery_changed {
+                if let Some(service) = &self.inner.container_service {
+                    service.set_discovery(next.docker_show_compose_files);
+                }
             }
-        }
+            next
+        };
         self.inner.emit(CoreEvent::SettingsChanged(next.clone()));
         self.autofetch.poke();
         if let Some(gh) = self.github() {
