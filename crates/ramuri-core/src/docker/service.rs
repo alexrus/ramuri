@@ -14,8 +14,18 @@
 //! listed containers to the repos, emits `CoreEvent::ContainersChanged`
 //! when the list changed (`emit_lock` keeps emissions in `rev` order), then
 //! fires the `on_changed` callbacks outside every lock.
+//!
+//! Discovery (spec "Finding compose projects"), off until `set_discovery`:
+//! one task per repo walks the work tree on `spawn_blocking`, runs
+//! `compose config` for each project folder whose files changed since the
+//! cached run (at most `DOCKER_DISCOVER_CONCURRENCY` at once, across repos)
+//! and stores the result. A newer task for the same repo aborts the older
+//! one; a result is applied only while its task is still the repo's latest
+//! and its discovery generation is current, so a late result after
+//! `set_discovery(false)` or a repo removal is dropped. Not-created groups
+//! are merged into the emitted list only once the session has listed.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
@@ -23,15 +33,16 @@ use std::time::Duration;
 
 use tokio::process::Child;
 use tokio::runtime::Handle;
-use tokio::sync::watch;
-use tokio::task::AbortHandle;
+use tokio::sync::{watch, Semaphore};
+use tokio::task::{AbortHandle, JoinSet};
 use tokio::time::Instant;
 
-use super::cli::{ContainerStats, DockerCli};
+use super::cli::{ComposeConfig, ContainerStats, DockerCli};
+use super::discover::{find_project_dirs, fingerprint, Discovered, Fingerprint};
 use super::events::{is_relevant, parse_event, StopMemory};
 use super::inspect::{container_details, ContainerDetails, RawContainer};
 use super::logs::LogStreams;
-use super::mapping::assign_groups;
+use super::mapping::{assign_groups, merge_discovered};
 use super::model::{counts_as_running, ComposeGroup, ContainerInfo, ContainerKey, ContainerList};
 use super::DockerError;
 use crate::env::ProcEnv;
@@ -39,7 +50,8 @@ use crate::ids::RepoId;
 use crate::providers::{ContainerChange, ContainerProvider};
 use crate::runtime::events::{CoreEvent, EventSink};
 use crate::runtime::tuning::{
-    DOCKER_CONTEXT_POLL, DOCKER_RELIST_DEBOUNCE, DOCKER_REPLAY_SINCE, DOCKER_RETRY,
+    DOCKER_CONTEXT_POLL, DOCKER_DISCOVER_CONCURRENCY, DOCKER_RELIST_DEBOUNCE, DOCKER_REPLAY_SINCE,
+    DOCKER_RETRY,
 };
 
 /// Timings and files of the service; `Default` uses the tuning constants.
@@ -87,6 +99,8 @@ pub struct Containers {
     task: Mutex<Option<AbortHandle>>,
     lists: watch::Sender<ContainerList>,
     logs: Mutex<LogStreams>,
+    /// Shared by every `compose config` run of discovery.
+    config_permits: Arc<Semaphore>,
 }
 
 #[derive(Default)]
@@ -99,6 +113,26 @@ struct State {
     started: Vec<String>,
     /// The last emitted list.
     list: ContainerList,
+    /// Set by a successful list, cleared when the daemon is lost.
+    listed: bool,
+    discover_enabled: bool,
+    /// Bumped by every change of `discover_enabled`.
+    discover_gen: u64,
+    /// Last issued discovery task number.
+    discover_seq: u64,
+    /// The latest discovery task of each repo (number, handle).
+    discover_tasks: HashMap<RepoId, (u64, AbortHandle)>,
+    discovered: BTreeMap<RepoId, Vec<Discovered>>,
+    /// `compose config` result per project folder, with the fingerprint it was run at.
+    config_cache: HashMap<PathBuf, (Fingerprint, Result<ComposeConfig, String>)>,
+}
+
+/// One discovery run of a repo.
+struct DiscoverJob {
+    repo: RepoId,
+    root: PathBuf,
+    gen: u64,
+    seq: u64,
 }
 
 /// The live `docker events` process, killed by `shutdown`.
@@ -134,6 +168,7 @@ impl Containers {
             task: Mutex::new(None),
             lists: watch::Sender::new(ContainerList::default()),
             logs: Mutex::new(LogStreams::default()),
+            config_permits: Arc::new(Semaphore::new(DOCKER_DISCOVER_CONCURRENCY)),
         });
         if let (Some(cli), Some(rt)) = (svc.cli.clone(), svc.rt.as_ref()) {
             let task = rt.spawn(svc.clone().run(cli)).abort_handle();
@@ -142,9 +177,64 @@ impl Containers {
         svc
     }
 
-    /// Sets the registered repos (canonical roots); emits when the list changed.
+    /// Sets the registered repos (canonical roots); emits when the list
+    /// changed. While discovery is on, new repos are discovered and removed
+    /// ones lose their discovered projects.
     pub fn set_repos(&self, repos: Vec<(RepoId, PathBuf)>) {
-        self.update(false, |st| st.repos = repos);
+        let mut added = Vec::new();
+        self.update(false, |st| {
+            added = repos
+                .iter()
+                .filter(|r| !st.repos.contains(r))
+                .map(|(id, _)| *id)
+                .collect();
+            let kept = |id: &RepoId| repos.iter().any(|(r, _)| r == id);
+            st.discovered.retain(|id, _| kept(id));
+            st.discover_tasks.retain(|id, (_, task)| {
+                if !kept(id) {
+                    task.abort();
+                }
+                kept(id)
+            });
+            st.repos = repos;
+        });
+        for repo in added {
+            self.start_discover(repo, Duration::ZERO);
+        }
+    }
+
+    /// Turns project discovery on (discovers every repo) or off (drops
+    /// everything discovered and re-emits). No-op without `docker` or when
+    /// unchanged.
+    pub fn set_discovery(&self, enabled: bool) {
+        if self.cli.is_none() {
+            return;
+        }
+        let mut repos = Vec::new();
+        self.update(false, |st| {
+            if st.discover_enabled == enabled {
+                return;
+            }
+            st.discover_enabled = enabled;
+            st.discover_gen += 1;
+            for (_, (_, task)) in st.discover_tasks.drain() {
+                task.abort();
+            }
+            st.discovered.clear();
+            st.config_cache.clear();
+            if enabled {
+                repos = st.repos.iter().map(|(id, _)| *id).collect();
+            }
+        });
+        for repo in repos {
+            self.start_discover(repo, Duration::ZERO);
+        }
+    }
+
+    /// Discovers `repo` again after `relist_debounce` of quiet (a newer call
+    /// restarts the wait). No-op without `docker` or while discovery is off.
+    pub fn rediscover(&self, repo: RepoId) {
+        self.start_discover(repo, self.config.relist_debounce);
     }
 
     pub fn find(&self, repo: RepoId, key: &ContainerKey) -> Option<ContainerInfo> {
@@ -204,6 +294,9 @@ impl Containers {
         if let Some(task) = self.task.lock().unwrap().take() {
             task.abort();
         }
+        for (_, (_, task)) in self.lock_state().discover_tasks.drain() {
+            task.abort();
+        }
         let mut slot = self.events.lock().unwrap();
         slot.shut = true;
         if let Some(mut child) = slot.child.take() {
@@ -240,6 +333,7 @@ impl Containers {
                 self.update(false, |st| {
                     st.raw.clear();
                     st.started.clear();
+                    st.listed = false;
                 });
                 tokio::time::sleep(self.config.retry).await;
             }
@@ -311,11 +405,85 @@ impl Containers {
     async fn relist(&self, cli: &DockerCli) -> bool {
         match cli.list().await {
             Ok(raw) => {
-                self.update(true, |st| st.raw = raw);
+                self.update(true, |st| {
+                    st.raw = raw;
+                    st.listed = true;
+                });
                 true
             }
             Err(_) => false,
         }
+    }
+
+    /// Starts a discovery task for `repo` after `delay`, replacing (aborting)
+    /// the repo's previous one. No-op without `docker`, while discovery is
+    /// off, or for an unknown repo.
+    fn start_discover(&self, repo: RepoId, delay: Duration) {
+        let (Some(cli), Some(rt)) = (&self.cli, &self.rt) else {
+            return;
+        };
+        let mut st = self.lock_state();
+        if !st.discover_enabled {
+            return;
+        }
+        let Some(root) = st
+            .repos
+            .iter()
+            .find(|(id, _)| *id == repo)
+            .map(|(_, root)| root.clone())
+        else {
+            return;
+        };
+        st.discover_seq += 1;
+        let job = DiscoverJob {
+            repo,
+            root,
+            gen: st.discover_gen,
+            seq: st.discover_seq,
+        };
+        let seq = job.seq;
+        // Spawned under the state lock so the task cannot apply before its
+        // number is recorded.
+        let fut = discover(
+            self.me.clone(),
+            cli.clone(),
+            self.config_permits.clone(),
+            job,
+            delay,
+        );
+        let task = rt.spawn(fut).abort_handle();
+        if let Some((_, old)) = st.discover_tasks.insert(repo, (seq, task)) {
+            old.abort();
+        }
+    }
+
+    /// Stores a discovery result when its task is still current; see the module docs.
+    fn apply_discovered(
+        &self,
+        job: &DiscoverJob,
+        found: Vec<Discovered>,
+        ran: Vec<(PathBuf, Fingerprint)>,
+    ) {
+        self.update(false, |st| {
+            let current = st.discover_enabled
+                && st.discover_gen == job.gen
+                && st.discover_tasks.get(&job.repo).map(|(s, _)| *s) == Some(job.seq);
+            if !current {
+                return;
+            }
+            st.discover_tasks.remove(&job.repo);
+            for (dir, fp) in ran {
+                if let Some(d) = found.iter().find(|d| d.dir == dir) {
+                    st.config_cache.insert(dir, (fp, d.result.clone()));
+                }
+            }
+            if let Some(old) = st.discovered.get(&job.repo) {
+                for gone in old.iter().filter(|o| !found.iter().any(|d| d.dir == o.dir)) {
+                    st.config_cache.remove(&gone.dir);
+                }
+            }
+            st.discovered.insert(job.repo, found);
+        });
     }
 
     /// Keeps `child` for `shutdown`; kills it and returns `false` after shutdown.
@@ -347,11 +515,16 @@ impl Containers {
                 f(&mut st);
                 let st = &mut *st;
                 let stops = &st.stops;
-                let groups: Vec<ComposeGroup> =
+                let mut groups: Vec<ComposeGroup> =
                     assign_groups(&st.raw, &st.repos, &|id| stops.saw_stop(id))
                         .into_values()
                         .flatten()
                         .collect();
+                if st.discover_enabled && st.listed {
+                    let found: Vec<Discovered> =
+                        st.discovered.values().flatten().cloned().collect();
+                    groups = merge_discovered(groups, &found);
+                }
                 let after = running_repos(&groups);
                 let mut started = BTreeSet::new();
                 if relisted {
@@ -454,6 +627,89 @@ impl ContainerProvider for Containers {
 
     fn on_changed(&self, f: Box<dyn Fn(RepoId, ContainerChange) + Send + Sync>) {
         self.callbacks.lock().unwrap().push(f);
+    }
+}
+
+/// One discovery run (see the module docs): waits `delay`, walks the repo,
+/// runs `compose config` where the cache is stale, then applies.
+async fn discover(
+    me: Weak<Containers>,
+    cli: DockerCli,
+    permits: Arc<Semaphore>,
+    job: DiscoverJob,
+    delay: Duration,
+) {
+    tokio::time::sleep(delay).await;
+    let root = job.root.clone();
+    let Ok(dirs) = tokio::task::spawn_blocking(move || {
+        find_project_dirs(&root)
+            .into_iter()
+            .map(|p| {
+                let fp = fingerprint(&p);
+                (p, fp)
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    else {
+        return;
+    };
+    let Some(svc) = me.upgrade() else {
+        return;
+    };
+    let cached: Vec<Option<Result<ComposeConfig, String>>> = {
+        let st = svc.lock_state();
+        dirs.iter()
+            .map(|(p, fp)| {
+                st.config_cache
+                    .get(&p.dir)
+                    .filter(|(cached_fp, _)| cached_fp == fp)
+                    .map(|(_, r)| r.clone())
+            })
+            .collect()
+    };
+    drop(svc);
+    let mut results = cached;
+    let mut runs = JoinSet::new();
+    for (i, (p, _)) in dirs.iter().enumerate() {
+        if results[i].is_some() {
+            continue;
+        }
+        let (cli, permits, dir) = (cli.clone(), permits.clone(), p.dir.clone());
+        runs.spawn(async move {
+            let _permit = permits.acquire_owned().await;
+            (i, cli.compose_config(&dir).await.map_err(config_error))
+        });
+    }
+    let mut ran = Vec::new();
+    while let Some(done) = runs.join_next().await {
+        if let Ok((i, r)) = done {
+            ran.push((dirs[i].0.dir.clone(), dirs[i].1.clone()));
+            results[i] = Some(r);
+        }
+    }
+    let found: Vec<Discovered> = dirs
+        .into_iter()
+        .zip(results)
+        .filter_map(|((p, _), r)| {
+            Some(Discovered {
+                repo_id: job.repo,
+                dir: p.dir,
+                files: p.files,
+                result: r?,
+            })
+        })
+        .collect();
+    if let Some(svc) = me.upgrade() {
+        svc.apply_discovered(&job, found, ran);
+    }
+}
+
+/// The text kept for a failed `compose config`: its stderr (first line shown).
+fn config_error(e: DockerError) -> String {
+    match e {
+        DockerError::Command { stderr, .. } if !stderr.is_empty() => stderr,
+        e => e.to_string(),
     }
 }
 
