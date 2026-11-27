@@ -227,9 +227,6 @@
   .btn:hover:not(:disabled) {
     background: var(--card-hover);
   }
-  .btn.primary {
-    color: var(--green);
-  }
   .btn:disabled {
     opacity: 0.45;
     cursor: default;
