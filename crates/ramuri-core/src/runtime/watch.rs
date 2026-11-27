@@ -21,7 +21,8 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use notify::event::{EventKind, ModifyKind};
+use crate::docker::discover::is_compose_related;
+use notify::event::{CreateKind, EventKind, ModifyKind};
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use tokio::sync::mpsc;
 
@@ -42,6 +43,8 @@ impl FsBatch {
     pub const ROOT_REMOVED: u8 = 1 << 2;
     /// The watcher reported an error or lost events: reconcile the repo.
     pub const RESCAN: u8 = 1 << 3;
+    /// A work-tree path that may add, remove or change a compose project.
+    pub const COMPOSE: u8 = 1 << 4;
 
     pub fn from_bits(bits: u8) -> FsBatch {
         FsBatch(bits)
@@ -69,6 +72,10 @@ impl FsBatch {
 
     pub fn rescan(self) -> bool {
         self.0 & Self::RESCAN != 0
+    }
+
+    pub fn compose(self) -> bool {
+        self.0 & Self::COMPOSE != 0
     }
 }
 
@@ -268,6 +275,9 @@ fn classify_event(dirs: &RepoDirs, shared: &WatchShared, event: &Event) -> FsBat
         event.kind,
         EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
     );
+    // A removed or renamed path cannot be probed with `is_dir()`, and a new
+    // folder may carry compose files already: judge by the event kind.
+    let structural = removal || matches!(event.kind, EventKind::Create(CreateKind::Folder));
     for path in &event.paths {
         if path == &dirs.root {
             if removal {
@@ -277,7 +287,12 @@ fn classify_event(dirs: &RepoDirs, shared: &WatchShared, event: &Event) -> FsBat
             }
             continue;
         }
-        bits |= classify_path(dirs, shared, path).bits();
+        let class = classify_path(dirs, shared, path);
+        bits |= class.bits();
+        // ACTIVITY means a non-ignored, non-excluded work-tree path.
+        if class.activity() && (structural || path.file_name().is_some_and(is_compose_related)) {
+            bits |= FsBatch::COMPOSE;
+        }
     }
     FsBatch(bits)
 }
@@ -350,6 +365,55 @@ mod tests {
             git_dir: PathBuf::from("/r/.git"),
             common_dir: PathBuf::from("/r/.git"),
         }
+    }
+
+    fn event(kind: EventKind, path: &str) -> Event {
+        Event::new(kind).add_path(PathBuf::from(path))
+    }
+
+    fn modify(path: &str) -> Event {
+        event(EventKind::Modify(ModifyKind::Any), path)
+    }
+
+    #[test]
+    fn classify_marks_compose_files() {
+        let shared = WatchShared::new();
+        let d = dirs();
+        for p in ["/r/infra/compose.yaml", "/r/.env"] {
+            let b = classify_event(&d, &shared, &modify(p));
+            assert!(b.compose(), "{p}");
+        }
+        let b = classify_event(&d, &shared, &modify("/r/src/main.rs"));
+        assert!(!b.compose());
+        assert!(b.activity());
+    }
+
+    #[test]
+    fn classify_marks_folder_removal() {
+        let shared = WatchShared::new();
+        let b = classify_event(
+            &dirs(),
+            &shared,
+            &event(
+                EventKind::Remove(notify::event::RemoveKind::Folder),
+                "/r/infra",
+            ),
+        );
+        assert!(b.compose());
+        let b = classify_event(
+            &dirs(),
+            &shared,
+            &event(EventKind::Create(CreateKind::Folder), "/r/new"),
+        );
+        assert!(b.compose());
+    }
+
+    #[test]
+    fn classify_excluded_compose_not_marked() {
+        let shared = WatchShared::new();
+        shared.set_excluded(vec![PathBuf::from("wt/a")]);
+        let b = classify_event(&dirs(), &shared, &modify("/r/wt/a/compose.yaml"));
+        assert_eq!(b, FsBatch::default());
     }
 
     #[test]

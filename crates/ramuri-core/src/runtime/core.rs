@@ -318,8 +318,20 @@ impl Core {
         // Container events also go straight to the app sink.
         let container_service = options.docker.clone().map(|cfg| {
             let _context = rt.enter();
-            Containers::new(cfg, env.clone(), sink.clone())
+            let service = Containers::new(cfg, env.clone(), sink.clone());
+            service.set_discovery(settings.docker_show_compose_files);
+            service
         });
+        // Weak: actors must not keep the service alive.
+        let compose_hook: Option<Arc<dyn Fn(RepoId) + Send + Sync>> =
+            container_service.as_ref().map(|service| {
+                let weak = Arc::downgrade(service);
+                Arc::new(move |repo: RepoId| {
+                    if let Some(service) = weak.upgrade() {
+                        service.rediscover(repo);
+                    }
+                }) as Arc<dyn Fn(RepoId) + Send + Sync>
+            });
         let containers: Arc<dyn ContainerProvider> = match &container_service {
             Some(c) => c.clone(),
             None => options.containers.clone(),
@@ -366,6 +378,7 @@ impl Core {
             tuning: options.tuning,
             scan_fn: options.scan_fn,
             write_locks: Arc::new(WriteLocks::default()),
+            compose_hook,
         };
         let inner = Arc::new(Inner {
             rt: rt.clone(),
@@ -593,12 +606,18 @@ impl Core {
 
     /// Applies an RFC 7386 merge patch, persists it and emits `SettingsChanged`.
     pub fn update_settings(&self, patch: serde_json::Value) -> Result<Settings, SettingsError> {
-        let next = {
+        let (next, discovery_changed) = {
             let mut current = lock(&self.inner.settings);
             let next = update_settings(&self.inner.data_dir, &current, patch)?;
+            let changed = next.docker_show_compose_files != current.docker_show_compose_files;
             *current = next.clone();
-            next
+            (next, changed)
         };
+        if discovery_changed {
+            if let Some(service) = &self.inner.container_service {
+                service.set_discovery(next.docker_show_compose_files);
+            }
+        }
         self.inner.emit(CoreEvent::SettingsChanged(next.clone()));
         self.autofetch.poke();
         if let Some(gh) = self.github() {
