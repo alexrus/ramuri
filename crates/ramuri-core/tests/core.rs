@@ -614,3 +614,85 @@ impl ramuri_core::OutputSink for NullOutput {
 
     fn resync(&self) {}
 }
+
+/// Fake `docker` for discovery: no containers, events block, and
+/// `compose config` prints the project `tools` with service `api`.
+fn discovery_docker(d: &Path) {
+    std::fs::write(d.join("config.json"), r#"{"currentContext":"default"}"#).unwrap();
+    let script = r#"case "$1" in
+  ps) ;;
+  events) case "$*" in *--until*) ;; *) exec sleep 60;; esac;;
+  compose) printf '%s' '{"name":"tools","services":{"api":{}}}';;
+esac"#;
+    support::fake_cli::fake_cli_streaming(d, "docker", script);
+}
+
+#[test]
+fn discovery_toggles_apply_in_settings_order() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let repo = repo_with_commit();
+    repo.write("tools/compose.yaml", "services: {}\n");
+    let d = tempfile::tempdir().unwrap();
+    discovery_docker(d.path());
+    let base = support::query_env();
+    let env = ProcEnv {
+        path: format!("{}:{}", d.path().display(), base.path.to_string_lossy()).into(),
+        ..base
+    };
+    let data = tempfile::tempdir().unwrap();
+    let sink = Arc::new(RecordingSink::new());
+    let opts = CoreOptions {
+        env: Some(env),
+        docker: Some(ramuri_core::docker::DockerConfig {
+            relist_debounce: Duration::from_millis(20),
+            retry: Duration::from_millis(50),
+            context_poll: Duration::from_millis(50),
+            context_file: Some(d.path().join("config.json")),
+        }),
+        ..options()
+    };
+    let core = Arc::new(start_opts(data.path(), &sink, None, opts));
+    add_one(&core, repo.path());
+    let shown = |core: &Core| {
+        core.list_containers()
+            .groups
+            .iter()
+            .any(|g| g.project == "tools" && g.not_created)
+    };
+    wait_until_core("discovered", || shown(&core));
+    for round in 0..8 {
+        let threads: Vec<_> = (0..4)
+            .map(|t| {
+                let core = core.clone();
+                std::thread::spawn(move || {
+                    for i in 0..25 {
+                        let on = (i + t) % 2 == 0;
+                        core.update_settings(json!({ "dockerShowComposeFiles": on }))
+                            .unwrap();
+                    }
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        // The service ends in the state the settings were last written with.
+        if core.get_settings().docker_show_compose_files {
+            wait_until_core("discovered again", || shown(&core));
+        } else {
+            std::thread::sleep(Duration::from_millis(200));
+            assert!(!shown(&core), "round {round}: setting off, group shown");
+        }
+    }
+    let core = Arc::into_inner(core).unwrap();
+    rt.block_on(core.shutdown());
+}
+
+fn wait_until_core(what: &str, f: impl Fn() -> bool) {
+    let deadline = std::time::Instant::now() + WAIT;
+    while !f() {
+        assert!(std::time::Instant::now() < deadline, "timed out: {what}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}

@@ -12,7 +12,8 @@
   import { openLinkIfHttp } from "../terminals/xtermPool";
   import ActionOutput from "./ActionOutput.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
-  import { ActionLog, attempt, containerScope, dockerOps, groupScope, runAction } from "./dockerOps.svelte";
+  import { actionLog, attempt, containerScope, dockerOps, groupScope, runAction } from "./dockerOps.svelte";
+  import { composeFileRel } from "./composeFile";
   import { headerButtons, since, type HeaderButton } from "./headerView";
   import LogView from "./LogView.svelte";
   import OpToast from "./OpToast.svelte";
@@ -45,7 +46,7 @@
   const menuBusy = $derived(busy !== null && !GROUP_BUTTONS.includes(busy as GroupButton));
   /** Config files relative to the repo root; `null` for one outside it. */
   const files = $derived(
-    (group?.configFiles ?? []).map((path) => ({ path, rel: repo ? relativeTo(repo.root, path) : null })),
+    (group?.configFiles ?? []).map((path) => ({ path, rel: repo ? composeFileRel(repo.root, path) : null })),
   );
   const services = $derived([...new Set((group?.containers ?? []).map((c) => c.key.service))]);
   const items = $derived.by(() => {
@@ -64,7 +65,7 @@
 
   let menuOpen = $state(false);
   let confirm = $state<"down" | null>(null);
-  const output = new ActionLog();
+  const output = $derived(actionLog(scope));
   let now = $state(Date.now());
 
   onMount(() => {
@@ -77,13 +78,6 @@
       group?.containers.forEach((c) => dockerOps.dismiss(containerScope(repoId, c.key)));
     };
   });
-
-  function relativeTo(root: string, path: string): string | null {
-    const base = root.endsWith("/") ? root : `${root}/`;
-    if (!path.startsWith(base)) return null;
-    const rel = path.slice(base.length);
-    return rel.split("/").includes("..") ? null : rel;
-  }
 
   function sub(c: ContainerInfo): string {
     const health = c.health && c.health !== c.state ? c.health : "";

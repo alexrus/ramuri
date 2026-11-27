@@ -51,4 +51,8 @@ pullMode: PullMode,
 /**
  * External editor; `None` means never set.
  */
-externalEditor: ExternalEditor | null, };
+externalEditor: ExternalEditor | null, 
+/**
+ * Whether the Docker view lists compose files before they are run.
+ */
+dockerShowComposeFiles: boolean, };

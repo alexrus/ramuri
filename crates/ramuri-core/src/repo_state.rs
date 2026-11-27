@@ -77,6 +77,8 @@ pub struct RepoState {
     pub collapsed_folders: Vec<String>,
     /// Compose projects the user collapsed in the sidebar.
     pub collapsed_compose_groups: Vec<String>,
+    /// Not-created compose projects the user expanded (they start collapsed).
+    pub expanded_compose_groups: Vec<String>,
     /// Whether the auto-fetch timer runs for this repo.
     pub auto_fetch_enabled: bool,
     /// Outcome of the most recent fetch, if any.
@@ -94,6 +96,7 @@ impl Default for RepoState {
             grouping: true,
             collapsed_folders: Vec::new(),
             collapsed_compose_groups: Vec::new(),
+            expanded_compose_groups: Vec::new(),
             auto_fetch_enabled: true,
             last_fetch: None,
         }

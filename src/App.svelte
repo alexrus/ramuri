@@ -28,7 +28,7 @@ import { initCommandStatus } from "./lib/stores/commandStatus.svelte";
   import { initJobs } from "./lib/stores/jobs.svelte";
   import { initTerminals } from "./lib/stores/terminals.svelte";
   import ContainerPanel from "./lib/docker/ContainerPanel.svelte";
-  import ComposeGroupPanel from "./lib/docker/ComposeGroupPanel.svelte";
+  import ComposeGroupDetail from "./lib/docker/ComposeGroupDetail.svelte";
   import { initContainers } from "./lib/stores/containers.svelte";
   import { newBranch } from "./lib/sidebar/newBranchState.svelte";
   import { isNewBranchShortcut, isTypingElsewhere, newBranchShortcutTarget } from "./lib/sidebar/switchFlow";
@@ -90,7 +90,7 @@ import { initCommandStatus } from "./lib/stores/commandStatus.svelte";
     <div class="app-panes">
   <TwoPane>
     {#snippet sidebar()}<Sidebar />{/snippet}
-    {#snippet detail()}{#if selection.loaded && selection.repos.length === 0}<EmptyDetail />{:else}{@const view = backdropSelection()}{#if view.kind === "repo"}{#key view.repoId}<RepoDetails repoId={view.repoId} />{/key}{:else if view.kind === "branch"}<BranchPanel repoId={view.repoId} name={view.name} />{:else if view.kind === "terminal"}{#key view.terminalId}<TerminalPanel repoId={view.repoId} terminalId={view.terminalId} />{/key}{:else if view.kind === "container"}{#key `${view.key.project}/${view.key.service}/${view.key.number}`}<ContainerPanel repoId={view.repoId} key={view.key} />{/key}{:else if view.kind === "composeGroup"}{#key view.project}<ComposeGroupPanel repoId={view.repoId} project={view.project} />{/key}{/if}{/if}{/snippet}
+    {#snippet detail()}{#if selection.loaded && selection.repos.length === 0}<EmptyDetail />{:else}{@const view = backdropSelection()}{#if view.kind === "repo"}{#key view.repoId}<RepoDetails repoId={view.repoId} />{/key}{:else if view.kind === "branch"}<BranchPanel repoId={view.repoId} name={view.name} />{:else if view.kind === "terminal"}{#key view.terminalId}<TerminalPanel repoId={view.repoId} terminalId={view.terminalId} />{/key}{:else if view.kind === "container"}{#key `${view.key.project}/${view.key.service}/${view.key.number}`}<ContainerPanel repoId={view.repoId} key={view.key} />{/key}{:else if view.kind === "composeGroup"}{#key view.project}<ComposeGroupDetail repoId={view.repoId} project={view.project} />{/key}{/if}{/if}{/snippet}
   </TwoPane>
     </div>
     <StatusBar />

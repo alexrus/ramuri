@@ -42,6 +42,7 @@ vi.mock("@xterm/addon-fit", async () => (await import("./testFakes")).fitModule)
 vi.mock("@xterm/addon-search", async () => (await import("./testFakes")).searchModule);
 
 import ComposeGroupPanel from "./ComposeGroupPanel.svelte";
+import { dropActionLog, groupScope } from "./dockerOps.svelte";
 
 const info = (service: string, over: Partial<ContainerInfo> = {}): ContainerInfo => ({
   key: { project: "shop", service, number: 1 },
@@ -66,6 +67,9 @@ async function show(over: Partial<ComposeGroup> = {}) {
     workingDir: "/w/shop",
     configFiles: ["/w/shop/docker-compose.yml", "/w/shop/docker-compose.override.yml"],
     configFilesMissing: null,
+    declaredServices: [],
+    notCreated: false,
+    configError: null,
     containers,
     running: containers.filter((c) => c.state === "running").length,
     tone: "yellow",
@@ -89,6 +93,8 @@ afterEach(async () => {
   h.pending.forEach((p) => p.resolve());
   await flush();
   cleanup();
+  // The output strip is module state too; `ComposeGroupDetail` drops it, a bare panel does not.
+  dropActionLog(groupScope(1, "shop"));
 });
 
 describe("ComposeGroupPanel", () => {

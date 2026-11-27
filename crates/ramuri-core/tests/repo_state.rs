@@ -127,3 +127,19 @@ fn sidebar_defaults() {
     assert!(raw.contains("2026-11-19T10:00:00Z"));
     assert_eq!(load_repo_state(dir.path(), id), next);
 }
+
+#[test]
+fn expanded_compose_groups_defaults_empty_for_old_json() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = RepoId(11);
+    let rdir = dir.path().join("repos/11");
+    std::fs::create_dir_all(&rdir).unwrap();
+    std::fs::write(
+        rdir.join("state.json"),
+        r#"{"schema":1,"data":{"collapsedComposeGroups":["a"]}}"#,
+    )
+    .unwrap();
+    let s = load_repo_state(dir.path(), id);
+    assert_eq!(s.collapsed_compose_groups, vec!["a".to_string()]);
+    assert!(s.expanded_compose_groups.is_empty());
+}

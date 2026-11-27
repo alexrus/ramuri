@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader, Lines};
@@ -15,6 +16,7 @@ use super::events::{is_relevant, parse_event, DockerEvent};
 use super::inspect::{parse_inspect, RawContainer};
 use super::DockerError;
 use crate::env::ProcEnv;
+use crate::runtime::tuning::DOCKER_CONFIG_TIMEOUT;
 use crate::terminals::OutputSink;
 
 /// Largest stderr kept for an error message.
@@ -62,6 +64,32 @@ struct Compose {
     /// `docker compose version` fails, `None` for the plugin.
     resolved: OnceCell<Option<PathBuf>>,
 }
+
+/// A compose project as `docker compose config` resolves it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ComposeConfig {
+    pub name: String,
+    /// Service names, sorted.
+    pub services: Vec<String>,
+}
+
+/// Reads the project name and service names from `compose config --format json`.
+pub fn parse_compose_config(json: &[u8]) -> Result<ComposeConfig, serde_json::Error> {
+    #[derive(Deserialize)]
+    struct Raw {
+        name: String,
+        #[serde(default)]
+        services: std::collections::BTreeMap<String, serde::de::IgnoredAny>,
+    }
+    let raw: Raw = serde_json::from_slice(json)?;
+    Ok(ComposeConfig {
+        name: raw.name,
+        services: raw.services.into_keys().collect(),
+    })
+}
+
+/// Stderr of the error for a `compose config` that ran out of time.
+pub const CONFIG_TIMED_OUT: &str = "docker compose config timed out";
 
 fn spawn_err(e: std::io::Error) -> DockerError {
     DockerError::Spawn(e.to_string())
@@ -138,6 +166,46 @@ impl DockerCli {
             })
             .await
             .as_deref()
+    }
+
+    /// The resolved compose project in `dir` (`docker compose config`),
+    /// killed after [`DOCKER_CONFIG_TIMEOUT`].
+    pub async fn compose_config(&self, dir: &Path) -> Result<ComposeConfig, DockerError> {
+        self.compose_config_within(dir, DOCKER_CONFIG_TIMEOUT).await
+    }
+
+    /// [`DockerCli::compose_config`] with its own time limit; on timeout the
+    /// process is killed and the error's stderr is [`CONFIG_TIMED_OUT`].
+    pub async fn compose_config_within(
+        &self,
+        dir: &Path,
+        limit: Duration,
+    ) -> Result<ComposeConfig, DockerError> {
+        let args: Vec<OsString> = ["compose", "config", "--format", "json"]
+            .map(OsString::from)
+            .into();
+        let run = async {
+            // `kill_on_drop`: a timeout kills the process.
+            self.docker_command(&args)
+                .await
+                .current_dir(dir)
+                .output()
+                .await
+        };
+        let out = tokio::time::timeout(limit, run)
+            .await
+            .map_err(|_| DockerError::Command {
+                code: None,
+                stderr: CONFIG_TIMED_OUT.into(),
+            })?
+            .map_err(spawn_err)?;
+        if !out.status.success() {
+            return Err(failure(out.status.code(), &out.stderr));
+        }
+        parse_compose_config(&out.stdout).map_err(|e| DockerError::Command {
+            code: None,
+            stderr: e.to_string(),
+        })
     }
 
     /// Lists every compose container (running or not).
@@ -330,4 +398,21 @@ pub(super) async fn pump<R: AsyncRead + Unpin>(
         }
     }
     kept
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_compose_config_reads_name_and_sorted_services() {
+        let json = br#"{"name":"shop","services":{"web":{},"db":{}}}"#;
+        assert_eq!(
+            parse_compose_config(json).unwrap(),
+            ComposeConfig {
+                name: "shop".into(),
+                services: vec!["db".into(), "web".into()],
+            }
+        );
+    }
 }

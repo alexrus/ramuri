@@ -235,6 +235,8 @@ pub struct Settings {
     pub pull_mode: PullMode,
     /// External editor; `None` means never set.
     pub external_editor: Option<ExternalEditor>,
+    /// Whether the Docker view lists compose files before they are run.
+    pub docker_show_compose_files: bool,
 }
 
 impl Default for Settings {
@@ -251,6 +253,7 @@ impl Default for Settings {
             auto_fetch_interval_min: AUTO_FETCH_INTERVAL_DEFAULT,
             pull_mode: PullMode::default(),
             external_editor: None,
+            docker_show_compose_files: true,
         }
     }
 }
