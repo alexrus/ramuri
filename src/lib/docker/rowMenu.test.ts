@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ContainerInfo } from "../generated/ContainerInfo";
-import { containerMenuItems, groupMenuItems } from "./rowMenu";
+import { containerMenuItems, groupMenuItems, notCreatedGroupMenuItems } from "./rowMenu";
 
 const c = (over: Partial<ContainerInfo> = {}): ContainerInfo => ({
   key: { project: "shop", service: "api", number: 1 },
@@ -52,5 +52,14 @@ describe("groupMenuItems", () => {
   it("group_items", () => {
     expect(groupMenuItems().map((i) => i.label)).toEqual(["Start all", "Stop all", "Restart all"]);
     expect(ids(groupMenuItems())).toEqual(["start", "stop", "restart"]);
+  });
+});
+
+describe("notCreatedGroupMenuItems", () => {
+  it("up_and_open_only", () => {
+    expect(notCreatedGroupMenuItems()).toEqual([
+      { id: "up", label: "Up" },
+      { id: "open", label: "Open compose file" },
+    ]);
   });
 });

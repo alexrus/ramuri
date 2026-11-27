@@ -53,7 +53,7 @@ use crate::runtime::runner::{
 };
 use crate::runtime::tuning::Tuning;
 use crate::runtime::watch::{
-    self as fs_watch, FsBatch, Prepared, RepoDirs, WatchShared, FS_CHANNEL_CAPACITY,
+    self as fs_watch, ComposeFs, FsBatch, Prepared, RepoDirs, WatchShared, FS_CHANNEL_CAPACITY,
 };
 use crate::snapshot::{scan_repo, RepoData, ScanError};
 
@@ -65,6 +65,9 @@ pub type ScanFn = fn(&ProcEnv, &Path, Option<&str>) -> Result<RepoData, ScanErro
 /// write the file inside it, so neither overwrites the other's field with a
 /// stale copy. Never held across an `.await`.
 pub type SharedRepoState = Arc<Mutex<RepoState>>;
+
+/// See [`ActorCtx::compose_hook`].
+pub type ComposeHook = Arc<dyn Fn(RepoId, ComposeFs) + Send + Sync>;
 
 /// Shared context handed to every repo actor.
 #[derive(Clone)]
@@ -78,6 +81,9 @@ pub struct ActorCtx {
     pub scan_fn: ScanFn,
     /// Write locks shared by every actor (keyed by canonical common dir).
     pub write_locks: Arc<WriteLocks>,
+    /// Called with the actor's repo id when a compose-related path changed
+    /// or a folder may be gone. Must be cheap and non-blocking.
+    pub compose_hook: Option<ComposeHook>,
 }
 
 impl ActorCtx {
@@ -96,6 +102,7 @@ impl ActorCtx {
             tuning: Tuning::default(),
             scan_fn: scan_repo,
             write_locks: Arc::new(WriteLocks::default()),
+            compose_hook: None,
         }
     }
 }
@@ -548,6 +555,14 @@ impl Actor {
         }
         if batch.activity() {
             self.note_activity();
+        }
+        if let Some(hook) = &self.ctx.compose_hook {
+            if batch.compose_gone() {
+                hook(self.info.id, ComposeFs::Gone);
+            }
+            if batch.compose() {
+                hook(self.info.id, ComposeFs::Changed);
+            }
         }
         if batch.rescan() {
             // Events may have been lost: reconcile now.

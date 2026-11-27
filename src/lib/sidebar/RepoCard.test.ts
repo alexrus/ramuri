@@ -4,11 +4,12 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/sve
 import { flush } from "../terminals/testFakes";
 
 const h = vi.hoisted(() => ({
-  state: { cardCollapsed: false, grouping: false, collapsedFolders: [] as string[], collapsedComposeGroups: [] as string[] } as {
+  state: { cardCollapsed: false, grouping: false, collapsedFolders: [] as string[], collapsedComposeGroups: [] as string[], expandedComposeGroups: [] as string[] } as {
     cardCollapsed: boolean;
     grouping: boolean;
     collapsedFolders: string[];
     collapsedComposeGroups: string[];
+    expandedComposeGroups: string[];
   },
   terminals: [] as any[],
   groups: [] as any[],
@@ -87,8 +88,11 @@ vi.mock("../stores/github.svelte", () => ({
   githubRepo: () => h.ghRepo,
 }));
 
+vi.mock("@tauri-apps/api/core", async () => ({ Channel: (await import("../docker/testFakes")).FakeChannel }));
+
 import RepoCard from "./RepoCard.svelte";
 import { remoteOps } from "../remote/remoteOps.svelte";
+import { actionLog, groupScope } from "../docker/dockerOps.svelte";
 
 const lb = (name: string, t = "2026-01-01T00:00:00Z", isHead = false, upstream: any = null) => ({
   name,
@@ -103,7 +107,7 @@ const repo = { id: 7, root: "/r/core", name: "core", identity: null, parent: nul
 const cardClasses = (c: HTMLElement) => c.querySelector(".card")!.classList;
 
 beforeEach(() => {
-  h.state = { cardCollapsed: false, grouping: false, collapsedFolders: [], collapsedComposeGroups: [] };
+  h.state = { cardCollapsed: false, grouping: false, collapsedFolders: [], collapsedComposeGroups: [], expandedComposeGroups: [] };
   h.terminals = [];
   h.groups = [];
   h.repos = [];
@@ -598,6 +602,9 @@ describe("RepoCard docker", () => {
     workingDir: "/r",
     configFiles: [],
     configFilesMissing: null,
+    declaredServices: [],
+    notCreated: false,
+    configError: null,
     containers: [ci("api", "running"), ci("db", "stopped")],
     running: 1,
     tone,
@@ -639,7 +646,68 @@ describe("RepoCard docker", () => {
     h.groups = [group()];
     render(RepoCard, { repo, onDeactivate });
     await fireEvent.click(screen.getByRole("button", { name: /Collapse shop/ }));
-    expect(patchRepoState).toHaveBeenCalledWith(7, { collapsedComposeGroups: ["shop"] });
+    expect(patchRepoState).toHaveBeenCalledWith(7, { collapsedComposeGroups: ["shop"], expandedComposeGroups: [] });
+  });
+
+  const notCreated = (project = "tools") => ({
+    ...group(project, "grey"),
+    configFiles: ["/r/core/tools/compose.yml"],
+    declaredServices: ["pg", "redis"],
+    notCreated: true,
+    containers: [],
+    running: 0,
+  });
+
+  it("not_created_group_starts_collapsed", () => {
+    h.groups = [notCreated()];
+    render(RepoCard, { repo, onDeactivate });
+    expect(screen.getByText("not created")).toBeTruthy();
+    expect(screen.queryByText("pg")).toBeNull();
+  });
+
+  it("not_created_expanded_shows_services", () => {
+    h.state.expandedComposeGroups = ["tools"];
+    h.groups = [notCreated()];
+    render(RepoCard, { repo, onDeactivate });
+    expect(screen.getByText("pg")).toBeTruthy();
+    expect(screen.getByText("redis")).toBeTruthy();
+  });
+
+  it("not_created_toggle_writes_expanded_and_prunes_both", async () => {
+    h.state.collapsedComposeGroups = ["tools", "gone"];
+    h.state.expandedComposeGroups = ["gone2"];
+    h.groups = [notCreated()];
+    render(RepoCard, { repo, onDeactivate });
+    await fireEvent.click(screen.getByRole("button", { name: /Expand tools/ }));
+    expect(patchRepoState).toHaveBeenCalledWith(7, { collapsedComposeGroups: ["tools"], expandedComposeGroups: ["tools"] });
+  });
+
+  it("not_created_context_menu_has_only_up_and_open", async () => {
+    h.groups = [notCreated()];
+    render(RepoCard, { repo, onDeactivate });
+    await fireEvent.contextMenu(screen.getByText("tools"));
+    expect(screen.getAllByRole("menuitem").map((m) => m.textContent?.trim())).toEqual(["Up", "Open compose file"]);
+  });
+
+  it("not_created_up_runs_group_action", async () => {
+    h.groups = [notCreated()];
+    render(RepoCard, { repo, onDeactivate });
+    await fireEvent.contextMenu(screen.getByText("tools"));
+    await fireEvent.click(menuitem("Up"));
+    await flush();
+    // The panel with the busy Up button and its output strip is shown.
+    expect(select).toHaveBeenCalledWith({ kind: "composeGroup", repoId: 7, project: "tools" });
+    expect(ipc.groupAction).toHaveBeenCalledWith(7, "tools", "up", expect.anything());
+    expect(actionLog(groupScope(7, "tools")).shown).toBe(true);
+  });
+
+  it("not_created_open_uses_repo_relative_path", async () => {
+    h.groups = [notCreated()];
+    render(RepoCard, { repo, onDeactivate });
+    await fireEvent.contextMenu(screen.getByText("tools"));
+    await fireEvent.click(menuitem("Open compose file"));
+    await flush();
+    expect(ipc.openInEditor).toHaveBeenCalledWith(7, "tools/compose.yml");
   });
 
   it("rows_have_no_action_buttons", () => {

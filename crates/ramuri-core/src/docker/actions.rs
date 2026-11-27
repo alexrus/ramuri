@@ -39,6 +39,7 @@ pub enum GroupAction {
     Start,
     Stop,
     Restart,
+    Up,
     RebuildUp,
     PullUp,
     Down,
@@ -103,6 +104,7 @@ pub fn group_argv(group: &ComposeGroup, a: GroupAction) -> Result<Vec<Vec<OsStri
         GroupAction::Start => verb("start"),
         GroupAction::Stop => verb("stop"),
         GroupAction::Restart => verb("restart"),
+        GroupAction::Up => Ok(vec![with(compose_base(group)?, &["up", "-d"])]),
         GroupAction::RebuildUp => Ok(vec![with(compose_base(group)?, &["up", "-d", "--build"])]),
         GroupAction::PullUp => {
             let base = compose_base(group)?;
@@ -234,6 +236,9 @@ mod tests {
             containers: vec![container("shop-api")],
             running: 1,
             tone: GroupTone::Green,
+            declared_services: vec![],
+            not_created: false,
+            config_error: None,
         }
     }
 
@@ -326,6 +331,35 @@ mod tests {
         assert_eq!(&up[up.len() - 3..], ["up", "-d", "--build"]);
         let down = &run(GroupAction::Down)[0];
         assert_eq!(down.last().unwrap(), "down");
+    }
+
+    #[test]
+    fn up_uses_compose_base() {
+        let (d, f) = files();
+        let g = group(f.clone(), d.path());
+        let w = d.path().to_string_lossy().into_owned();
+        let (a, b) = (f[0].to_string_lossy(), f[1].to_string_lossy());
+        assert_eq!(
+            strs(group_argv(&g, GroupAction::Up).unwrap()),
+            [[
+                "compose",
+                "-p",
+                "shop",
+                "--project-directory",
+                &w,
+                "-f",
+                &a,
+                "-f",
+                &b,
+                "up",
+                "-d"
+            ]]
+        );
+        std::fs::remove_file(&f[1]).unwrap();
+        assert_eq!(
+            group_argv(&g, GroupAction::Up).unwrap_err(),
+            DockerError::ComposeFileMissing(f[1].clone())
+        );
     }
 
     #[test]

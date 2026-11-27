@@ -102,6 +102,27 @@ export class ActionLog {
   }
 }
 
+const logs = new Map<OpScope, ActionLog>();
+
+/**
+ * The action output of a group panel's `scope`. Module state, so the strip survives the switch
+ * between the not-created and the real group panel; `ComposeGroupDetail` drops it when the panel
+ * for that scope is left.
+ */
+export function actionLog(scope: OpScope): ActionLog {
+  let log = logs.get(scope);
+  if (!log) {
+    log = new ActionLog();
+    logs.set(scope, log);
+  }
+  return log;
+}
+
+/** Forgets the output of `scope`; the next `actionLog(scope)` starts empty. */
+export function dropActionLog(scope: OpScope): void {
+  logs.delete(scope);
+}
+
 /**
  * Runs a panel action in `scope`. A streamed action gets a channel into `output`
  * and shows the strip expanded; a failure shows it expanded with the full error (after `prefix`).

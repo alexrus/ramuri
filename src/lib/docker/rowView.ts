@@ -65,7 +65,21 @@ export function statePill(c: ContainerInfo): { text: string; tone: "green" | "ye
   }
 }
 
-/** Group row icon tone and the `running/total` count. */
-export function groupRowView(g: ComposeGroup): { tone: ComposeGroup["tone"]; count: string } {
+/** Group row icon tone and the count label: `running/total`, `not created` or `invalid compose`. */
+export function groupRowView(g: ComposeGroup): { tone: ComposeGroup["tone"] | "notCreated" | "invalid"; count: string } {
+  if (g.configError !== null) return { tone: "invalid", count: "invalid compose" };
+  if (g.notCreated) return { tone: "notCreated", count: "not created" };
   return { tone: g.tone, count: `${g.running}/${g.containers.length}` };
+}
+
+/**
+ * Short label of a failed `compose config`: its first non-empty line that is not a warning
+ * (`WARN…` or `level=warning`), else its first non-empty line.
+ */
+export function configErrorSummary(err: string): string {
+  const lines = err
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l !== "");
+  return lines.find((l) => !l.startsWith("WARN") && !l.includes("level=warning")) ?? lines[0] ?? "";
 }

@@ -62,7 +62,7 @@ use crate::remote::autofetch::{self, AutoFetch, AutoFetchHandle, AutoFetchInput,
 use crate::remote::{self, OpError};
 use crate::repo_state::{load_repo_state, update_repo_state, FetchFailure, LastFetch, RepoState};
 use crate::runtime::activity::{ActivityHandle, ActivityService, RepoActivityEntry};
-use crate::runtime::actor::{lock, ActorCtx, RepoHandle, ScanFn, SharedRepoState};
+use crate::runtime::actor::{lock, ActorCtx, ComposeHook, RepoHandle, ScanFn, SharedRepoState};
 use crate::runtime::clock::{Clock, SystemClock};
 use crate::runtime::events::{
     CoreEvent, ErrorKind, EventSink, JobId, JobKind, RepoSnapshot, SnapshotStatus,
@@ -71,6 +71,7 @@ use crate::runtime::limiter::ScanLimiter;
 use crate::runtime::query::Versioned;
 use crate::runtime::runner::{RunError, RunOpts, WriteLocks};
 use crate::runtime::tuning::Tuning;
+use crate::runtime::watch::ComposeFs;
 use crate::runtime::worktrees::{plan_reconcile, LinkedList, WorktreeTee};
 use crate::settings::{load_settings, update_settings, ExternalEditor, Settings, SettingsError};
 use crate::snapshot::{scan_repo, LinkedWorktree};
@@ -318,7 +319,21 @@ impl Core {
         // Container events also go straight to the app sink.
         let container_service = options.docker.clone().map(|cfg| {
             let _context = rt.enter();
-            Containers::new(cfg, env.clone(), sink.clone())
+            let service = Containers::new(cfg, env.clone(), sink.clone());
+            service.set_discovery(settings.docker_show_compose_files);
+            service
+        });
+        // Weak: actors must not keep the service alive.
+        let compose_hook: Option<ComposeHook> = container_service.as_ref().map(|service| {
+            let weak = Arc::downgrade(service);
+            Arc::new(move |repo: RepoId, change: ComposeFs| {
+                if let Some(service) = weak.upgrade() {
+                    match change {
+                        ComposeFs::Changed => service.rediscover(repo),
+                        ComposeFs::Gone => service.prune_discovered(repo),
+                    }
+                }
+            }) as ComposeHook
         });
         let containers: Arc<dyn ContainerProvider> = match &container_service {
             Some(c) => c.clone(),
@@ -366,6 +381,7 @@ impl Core {
             tuning: options.tuning,
             scan_fn: options.scan_fn,
             write_locks: Arc::new(WriteLocks::default()),
+            compose_hook,
         };
         let inner = Arc::new(Inner {
             rt: rt.clone(),
@@ -596,7 +612,16 @@ impl Core {
         let next = {
             let mut current = lock(&self.inner.settings);
             let next = update_settings(&self.inner.data_dir, &current, patch)?;
+            let discovery_changed =
+                next.docker_show_compose_files != current.docker_show_compose_files;
             *current = next.clone();
+            // Under the settings lock, so concurrent toggles reach the
+            // service in the order they were stored (it never takes this lock).
+            if discovery_changed {
+                if let Some(service) = &self.inner.container_service {
+                    service.set_discovery(next.docker_show_compose_files);
+                }
+            }
             next
         };
         self.inner.emit(CoreEvent::SettingsChanged(next.clone()));

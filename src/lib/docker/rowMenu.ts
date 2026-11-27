@@ -4,6 +4,7 @@ import { isRunning, shellDisabled } from "./headerView";
 /** Right-click menu of the sidebar Docker rows: reversible actions only (no remove / recreate / rebuild). */
 export type ContainerMenuId = "start" | "stop" | "restart" | "pause" | "unpause" | "shell";
 export type GroupMenuId = "start" | "stop" | "restart";
+export type NotCreatedMenuId = "up" | "open";
 /** Same shape as `BranchMenu`'s items. */
 export type RowMenuItem<T> = { id: T; label: string; disabled?: boolean; tooltip?: string; separatorBefore?: boolean };
 
@@ -23,5 +24,13 @@ export function groupMenuItems(): RowMenuItem<GroupMenuId>[] {
     { id: "start", label: "Start all" },
     { id: "stop", label: "Stop all" },
     { id: "restart", label: "Restart all" },
+  ];
+}
+
+/** Not-created groups: Up creates, nothing else applies. */
+export function notCreatedGroupMenuItems(): RowMenuItem<NotCreatedMenuId>[] {
+  return [
+    { id: "up", label: "Up" },
+    { id: "open", label: "Open compose file" },
   ];
 }

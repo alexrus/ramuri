@@ -218,3 +218,23 @@ mod branch_view {
         assert_eq!(s.generator, CommitGenerator::None);
     }
 }
+
+#[test]
+fn docker_show_compose_files_defaults_on() {
+    assert!(Settings::default().docker_show_compose_files);
+    let old: Settings = serde_json::from_value(json!({ "schema": 1 })).unwrap();
+    assert!(old.docker_show_compose_files);
+}
+
+#[test]
+fn docker_show_compose_files_patch_persists() {
+    let dir = tempfile::tempdir().unwrap();
+    let next = update_settings(
+        dir.path(),
+        &Settings::default(),
+        json!({ "dockerShowComposeFiles": false }),
+    )
+    .unwrap();
+    assert!(!next.docker_show_compose_files);
+    assert!(!load_settings(dir.path()).docker_show_compose_files);
+}

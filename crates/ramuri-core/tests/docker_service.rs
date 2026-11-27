@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ramuri_core::docker::{ContainerList, ContainerState, Containers, DockerConfig};
+use ramuri_core::docker::{ComposeGroup, ContainerList, ContainerState, Containers, DockerConfig};
 use ramuri_core::providers::{ContainerChange, ContainerProvider};
 use ramuri_core::runtime::{CommandPhase, CoreEvent};
 use ramuri_core::{ProcEnv, RepoId};
@@ -28,7 +28,10 @@ const REPO: RepoId = RepoId(1);
 /// Fake `docker`. Every call appends its argv to `calls.txt`. `ps` and
 /// `events` fail while `down` exists. `inspect` prints `inspect.json`. The
 /// replay (`--until`) prints `replay.log`; the follow streams new lines of
-/// `events.log` and exits once `down` appears.
+/// `events.log` and exits once `down` appears. `compose config` appends its
+/// working dir to `config_calls.txt` (after reading `config.json`), sleeps
+/// 0.3 s when `slow` is in that dir, fails with `yaml: bad` when `fail` is,
+/// else prints what it read.
 fn fake_docker(d: &Path) {
     let script = format!(
         r#"d='{d}'
@@ -46,6 +49,15 @@ case "$1" in
            if [ "$t" -gt "$n" ]; then sed -n "$((n+1)),${{t}}p" "$d/events.log"; n=$t; fi
            sleep 0.02
          done;;
+    esac;;
+  compose)
+    case "$*" in
+      *config*)
+        out=$(cat "$(pwd)/config.json" 2>/dev/null)
+        echo "$(pwd)" >> "$d/config_calls.txt"
+        [ -f "$(pwd)/slow" ] && sleep 0.3
+        if [ -f "$(pwd)/fail" ]; then echo 'yaml: bad' >&2; exit 1; fi
+        printf '%s' "$out";;
     esac;;
 esac"#,
         d = d.display()
@@ -132,6 +144,32 @@ impl Fx {
     fn set_repo(&self) {
         let _g = self.rt.enter();
         self.svc.set_repos(vec![(REPO, self.root.clone())]);
+    }
+
+    /// Writes `compose.yaml` and the fake `config` output (`config.json`)
+    /// of a project `name` in `rel` under the repo root.
+    fn compose_project(&self, rel: &str, name: &str, services: &[&str]) {
+        let dir = self.root.join(rel);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("compose.yaml"), "services: {}\n").unwrap();
+        let services: serde_json::Map<String, Value> = services
+            .iter()
+            .map(|s| (s.to_string(), serde_json::json!({})))
+            .collect();
+        let json = serde_json::json!({ "name": name, "services": services });
+        std::fs::write(dir.join("config.json"), json.to_string()).unwrap();
+    }
+
+    fn enable_discovery(&self) {
+        let _g = self.rt.enter();
+        self.svc.set_discovery(true);
+    }
+
+    fn config_calls(&self) -> usize {
+        std::fs::read_to_string(self.dir().join("config_calls.txt"))
+            .unwrap_or_default()
+            .lines()
+            .count()
     }
 
     fn rewrite_inspect(&self, edit: impl FnOnce(&mut Value)) {
@@ -256,6 +294,17 @@ fn wait_until(what: &str, f: impl Fn() -> bool) {
         assert!(Instant::now() < deadline, "timed out waiting for {what}");
         thread::sleep(Duration::from_millis(10));
     }
+}
+
+/// The not-created group named `project`, if the list has one.
+fn not_created<'a>(list: &'a ContainerList, project: &str) -> Option<&'a ComposeGroup> {
+    list.groups
+        .iter()
+        .find(|g| g.not_created && g.project == project)
+}
+
+fn any_not_created(list: &ContainerList) -> bool {
+    list.groups.iter().any(|g| g.not_created)
 }
 
 fn is_follow(call: &str) -> bool {
@@ -430,4 +479,265 @@ fn context_change_restarts_events() {
     )
     .unwrap();
     wait_until("second events process", || fx.count_calls(is_follow) == 2);
+}
+
+#[test]
+fn discovered_group_appears_after_list() {
+    let fx = Fx::new(|_| {});
+    fx.compose_project("tools", "tools", &["db", "api"]);
+    fx.set_repo();
+    fx.enable_discovery();
+    let list = fx.wait_list(0, |l| not_created(l, "tools").is_some());
+    let g = not_created(&list, "tools").unwrap();
+    assert_eq!(g.repo_id, REPO);
+    assert_eq!(g.declared_services, ["api", "db"]);
+    assert_eq!(g.working_dir, fx.root.join("tools"));
+    assert_eq!(g.config_error, None);
+    // The real groups are still there.
+    assert!(list
+        .groups
+        .iter()
+        .any(|g| g.project == "shop-api" && !g.not_created));
+}
+
+#[test]
+fn real_group_hides_discovered() {
+    let fx = Fx::new(|_| {});
+    fx.compose_project("other", "shop-api", &["api"]);
+    fx.compose_project("tools", "tools", &["api"]);
+    fx.set_repo();
+    fx.enable_discovery();
+    let list = fx.wait_list(0, |l| not_created(l, "tools").is_some());
+    let shop: Vec<&ComposeGroup> = list
+        .groups
+        .iter()
+        .filter(|g| g.project == "shop-api")
+        .collect();
+    assert_eq!(shop.len(), 1, "{list:?}");
+    assert!(!shop[0].not_created);
+}
+
+#[test]
+fn discovered_hidden_while_daemon_down() {
+    let fx = Fx::new(|_| {});
+    std::fs::write(fx.dir().join("down"), "").unwrap();
+    fx.compose_project("tools", "tools", &["api"]);
+    fx.set_repo();
+    fx.enable_discovery();
+    wait_until("config run", || fx.config_calls() == 1);
+    thread::sleep(Duration::from_millis(300));
+    assert!(!fx.lists().iter().any(any_not_created), "{:?}", fx.lists());
+    assert!(!any_not_created(&fx.svc.list()));
+    std::fs::remove_file(fx.dir().join("down")).unwrap();
+    let list = fx.wait_list(0, |l| !l.groups.is_empty());
+    assert!(not_created(&list, "tools").is_some(), "{list:?}");
+    // Down again: the not-created group goes with the real ones.
+    let start = fx.sink.len();
+    std::fs::write(fx.dir().join("down"), "").unwrap();
+    fx.wait_list(start, |l| l.groups.is_empty());
+}
+
+#[test]
+fn disable_drops_discovered() {
+    let fx = Fx::new(|_| {});
+    fx.compose_project("tools", "tools", &["api"]);
+    fx.set_repo();
+    fx.enable_discovery();
+    fx.wait_list(0, |l| not_created(l, "tools").is_some());
+    let start = fx.sink.len();
+    fx.svc.set_discovery(false);
+    let list = fx.wait_list(start, |l| !any_not_created(l));
+    assert!(list.groups.iter().any(|g| g.project == "shop-api"));
+}
+
+#[test]
+fn late_config_after_disable_is_dropped() {
+    let fx = Fx::new(|_| {});
+    fx.compose_project("tools", "tools", &["api"]);
+    std::fs::write(fx.root.join("tools/slow"), "").unwrap();
+    fx.set_repo();
+    fx.wait_list(0, |l| !l.groups.is_empty());
+    fx.enable_discovery();
+    wait_until("config started", || fx.config_calls() == 1);
+    fx.svc.set_discovery(false);
+    thread::sleep(Duration::from_millis(500));
+    assert!(!fx.lists().iter().any(any_not_created), "{:?}", fx.lists());
+    assert!(!any_not_created(&fx.svc.list()));
+}
+
+#[test]
+fn removed_compose_file_drops_group() {
+    let fx = Fx::new(|_| {});
+    fx.compose_project("tools", "tools", &["api"]);
+    fx.set_repo();
+    fx.enable_discovery();
+    fx.wait_list(0, |l| not_created(l, "tools").is_some());
+    let start = fx.sink.len();
+    std::fs::remove_file(fx.root.join("tools/compose.yaml")).unwrap();
+    fx.svc.rediscover(REPO);
+    fx.wait_list(start, |l| !any_not_created(l));
+}
+
+#[test]
+fn config_cached_until_files_change() {
+    let fx = Fx::new(|_| {});
+    fx.compose_project("tools", "tools", &["api"]);
+    fx.set_repo();
+    fx.enable_discovery();
+    fx.wait_list(0, |l| not_created(l, "tools").is_some());
+    assert_eq!(fx.config_calls(), 1);
+    fx.svc.rediscover(REPO);
+    fx.svc.rediscover(REPO);
+    // Debounce (100 ms) plus the walk: no new `config` run.
+    thread::sleep(Duration::from_millis(400));
+    assert_eq!(fx.config_calls(), 1);
+    let f = std::fs::File::options()
+        .write(true)
+        .open(fx.root.join("tools/compose.yaml"))
+        .unwrap();
+    f.set_modified(std::time::SystemTime::now() + Duration::from_secs(60))
+        .unwrap();
+    fx.svc.rediscover(REPO);
+    wait_until("second config run", || fx.config_calls() == 2);
+}
+
+#[test]
+fn config_error_shows_group() {
+    let fx = Fx::new(|_| {});
+    fx.compose_project("broken", "ignored", &["api"]);
+    std::fs::write(fx.root.join("broken/fail"), "").unwrap();
+    fx.set_repo();
+    fx.enable_discovery();
+    let list = fx.wait_list(0, |l| not_created(l, "broken").is_some());
+    let g = not_created(&list, "broken").unwrap();
+    assert_eq!(g.config_error.as_deref(), Some("yaml: bad"));
+    assert!(g.declared_services.is_empty());
+}
+
+#[test]
+fn set_repos_discovers_new_and_drops_removed() {
+    let fx = Fx::new(|_| {});
+    fx.compose_project("tools", "tools", &["api"]);
+    // Enabled before the repo is known: adding it discovers it.
+    fx.enable_discovery();
+    fx.set_repo();
+    fx.wait_list(0, |l| not_created(l, "tools").is_some());
+    let start = fx.sink.len();
+    let _g = fx.rt.enter();
+    fx.svc.set_repos(vec![]);
+    let list = fx.wait_list(start, |l| l.groups.is_empty());
+    assert!(list.groups.is_empty());
+}
+
+#[test]
+fn discovery_without_docker_is_inert() {
+    let empty = tempfile::tempdir().unwrap();
+    let rt = runtime();
+    let sink = Arc::new(RecordingSink::new());
+    let _g = rt.enter();
+    let svc = Containers::new(
+        config(empty.path()),
+        env_with_path(empty.path()),
+        sink.clone(),
+    );
+    std::fs::write(empty.path().join("compose.yaml"), "services: {}\n").unwrap();
+    svc.set_repos(vec![(REPO, empty.path().canonicalize().unwrap())]);
+    svc.set_discovery(true);
+    svc.rediscover(REPO);
+    thread::sleep(Duration::from_millis(100));
+    assert!(svc.list().groups.is_empty());
+    assert!(sink.events().is_empty());
+    svc.shutdown();
+}
+
+#[test]
+fn late_config_from_older_generation_is_dropped() {
+    let fx = Fx::new(|_| {});
+    fx.compose_project("tools", "tools", &["api"]);
+    std::fs::write(fx.root.join("tools/slow"), "").unwrap();
+    fx.set_repo();
+    fx.wait_list(0, |l| !l.groups.is_empty());
+    fx.enable_discovery();
+    wait_until("config started", || fx.config_calls() == 1);
+    fx.svc.set_discovery(false);
+    // The new generation finds no project; the slow run of the old one
+    // must not bring `tools` back.
+    std::fs::remove_file(fx.root.join("tools/compose.yaml")).unwrap();
+    fx.svc.set_discovery(true);
+    thread::sleep(Duration::from_millis(500));
+    assert!(!fx.lists().iter().any(any_not_created), "{:?}", fx.lists());
+    assert!(!any_not_created(&fx.svc.list()));
+}
+
+fn services_of(list: &ContainerList, project: &str) -> Option<Vec<String>> {
+    not_created(list, project).map(|g| g.declared_services.clone())
+}
+
+#[test]
+fn gone_folder_prunes_without_walk() {
+    let fx = Fx::new(|_| {});
+    fx.compose_project("tools", "tools", &["api"]);
+    fx.set_repo();
+    fx.enable_discovery();
+    fx.wait_list(0, |l| not_created(l, "tools").is_some());
+    let walks = fx.svc.discovery_walks();
+    // A walk would find `late` and run `config` for it.
+    fx.compose_project("late", "late", &["api"]);
+    std::fs::remove_dir_all(fx.root.join("tools")).unwrap();
+    let start = fx.sink.len();
+    fx.svc.prune_discovered(REPO);
+    let list = fx.wait_list(start, |l| not_created(l, "tools").is_none());
+    assert!(list.groups.iter().any(|g| g.project == "shop-api"));
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(fx.svc.discovery_walks(), walks);
+    assert_eq!(fx.config_calls(), 1);
+    assert!(not_created(&fx.svc.list(), "late").is_none());
+}
+
+#[test]
+fn rediscover_during_run_reruns_once() {
+    let fx = Fx::new(|_| {});
+    fx.compose_project("tools", "tools", &["api"]);
+    std::fs::write(fx.root.join("tools/slow"), "").unwrap();
+    fx.set_repo();
+    fx.wait_list(0, |l| !l.groups.is_empty());
+    fx.enable_discovery();
+    wait_until("config started", || fx.config_calls() == 1);
+    assert_eq!(fx.svc.discovery_walks(), 1);
+    // The running `config` already read its output; the rerun sees the change.
+    fx.compose_project("tools", "tools", &["api", "db"]);
+    let f = std::fs::File::options()
+        .write(true)
+        .open(fx.root.join("tools/compose.yaml"))
+        .unwrap();
+    f.set_modified(std::time::SystemTime::now() + Duration::from_secs(60))
+        .unwrap();
+    fx.svc.rediscover(REPO);
+    fx.svc.rediscover(REPO);
+    fx.svc.rediscover(REPO);
+    // The in-flight run is not aborted: its result shows first.
+    fx.wait_list(0, |l| services_of(l, "tools") == Some(vec!["api".into()]));
+    fx.wait_list(0, |l| {
+        services_of(l, "tools") == Some(vec!["api".into(), "db".into()])
+    });
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!(fx.svc.discovery_walks(), 2);
+    assert_eq!(fx.config_calls(), 2);
+}
+
+#[test]
+fn rediscover_during_delay_restarts_it() {
+    let fx = Fx::new(|_| {});
+    fx.compose_project("tools", "tools", &["api"]);
+    fx.set_repo();
+    fx.enable_discovery();
+    fx.wait_list(0, |l| not_created(l, "tools").is_some());
+    let walks = fx.svc.discovery_walks();
+    for _ in 0..5 {
+        fx.svc.rediscover(REPO);
+        thread::sleep(Duration::from_millis(20));
+    }
+    wait_until("one walk", || fx.svc.discovery_walks() == walks + 1);
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(fx.svc.discovery_walks(), walks + 1);
 }

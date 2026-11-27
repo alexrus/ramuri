@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import theme from "./theme.css?raw";
 
 const sources = import.meta.glob("/src/**/*.svelte", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
-const FILLED = /\.(danger-fill|primary)\b[^{}]*\{[^}]*background|\.btn\.danger\s*\{[^}]*background/;
+const FILLED = /\.(danger-fill|primary)\b[^{}]*\{[^}]*(background|color)|\.btn\.danger\s*\{[^}]*background/;
 const styleOf = (src: string) => [...src.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map((m) => m[1]).join("\n");
 
 describe("button styles", () => {
