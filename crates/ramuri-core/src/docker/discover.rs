@@ -68,7 +68,7 @@ pub fn find_project_dirs(root: &Path) -> Vec<ProjectDir> {
         .hidden(false)
         .require_git(false)
         .git_ignore(true)
-        .git_global(false)
+        .git_global(true)
         .git_exclude(true)
         .filter_entry(move |e| {
             if !e.file_type().is_some_and(|t| t.is_dir()) {
