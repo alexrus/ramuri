@@ -87,7 +87,7 @@ pub struct ComposeGroup {
     pub declared_services: Vec<String>,
     /// Found on disk but never ran: no containers exist yet.
     pub not_created: bool,
-    /// First line of the error from reading the compose config, if any.
+    /// Full (trimmed) stderr of a failed `compose config`, if any.
     pub config_error: Option<String>,
 }
 

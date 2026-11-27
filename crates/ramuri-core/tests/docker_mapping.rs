@@ -382,12 +382,41 @@ fn merge_same_name_keeps_first_folder() {
 #[test]
 fn merge_error_uses_folder_name() {
     let mut d = disc(1, "/r/infra", "x", &[]);
-    d.result = Err("yaml: line 3: bad\nmore".into());
+    d.result = Err("yaml: line 3: bad\nmore\n".into());
     let out = merge_discovered(vec![], &[d]);
     assert_eq!(out[0].project, "infra");
-    assert_eq!(out[0].config_error.as_deref(), Some("yaml: line 3: bad"));
+    // The full stderr, trimmed: the panel shows all of it.
+    assert_eq!(out[0].config_error.as_deref(), Some("yaml: line 3: bad\nmore"));
     assert!(out[0].declared_services.is_empty());
     assert!(out[0].not_created);
+}
+
+#[test]
+fn merge_error_keeps_warning_lines() {
+    let mut d = disc(1, "/r/infra", "x", &[]);
+    let stderr = "WARN[0000] /r/infra/compose.yaml: the attribute `version` is obsolete\n\
+                  services.api.image must be a string\n";
+    d.result = Err(stderr.into());
+    let out = merge_discovered(vec![], &[d]);
+    assert_eq!(
+        out[0].config_error.as_deref(),
+        Some(stderr.trim_end()),
+        "{:?}",
+        out[0].config_error
+    );
+}
+
+#[test]
+fn merge_error_normalizes_folder_name() {
+    let mut a = disc(1, "/r/My App!", "x", &[]);
+    a.result = Err("bad".into());
+    let mut b = disc(1, "/r/Backend", "x", &[]);
+    b.result = Err("bad".into());
+    let mut c = disc(1, "/r/__", "x", &[]);
+    c.result = Err("bad".into());
+    let out = merge_discovered(vec![], &[a, b, c]);
+    let names: Vec<&str> = out.iter().map(|g| g.project.as_str()).collect();
+    assert_eq!(names, ["backend", "default", "myapp"]);
 }
 
 #[test]

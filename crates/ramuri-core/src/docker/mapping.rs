@@ -129,8 +129,25 @@ pub fn assign_groups(
     out
 }
 
+/// Compose's default project name for a folder: lowercase, only
+/// `[a-z0-9_-]`, starting with `[a-z0-9]`; `default` when nothing is left.
+fn default_project_name(folder: &str) -> String {
+    let name: String = folder
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '_' || *c == '-')
+        .collect();
+    let name = name.trim_start_matches(|c: char| !c.is_ascii_alphanumeric());
+    if name.is_empty() {
+        "default".to_string()
+    } else {
+        name.to_string()
+    }
+}
+
 /// Adds a not-created group for every discovered project that no real group
-/// covers (same project name, or sharing a compose file). Sorted by
+/// covers (same project name, or sharing a compose file). A failed `config`
+/// keeps its full trimmed stderr and is named after its folder. Sorted by
 /// `(repo_id, project)`.
 pub fn merge_discovered(real: Vec<ComposeGroup>, discovered: &[Discovered]) -> Vec<ComposeGroup> {
     let canon = |p: &PathBuf| std::fs::canonicalize(p).unwrap_or_else(|_| p.clone());
@@ -139,11 +156,12 @@ pub fn merge_discovered(real: Vec<ComposeGroup>, discovered: &[Discovered]) -> V
     for d in discovered {
         let name = match &d.result {
             Ok(c) => c.name.clone(),
-            Err(_) => d
-                .dir
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default(),
+            Err(_) => default_project_name(
+                &d.dir
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+            ),
         };
         match by_name.entry((d.repo_id, name)) {
             Entry::Vacant(e) => {
@@ -176,7 +194,7 @@ pub fn merge_discovered(real: Vec<ComposeGroup>, discovered: &[Discovered]) -> V
         }
         let (declared_services, config_error) = match &d.result {
             Ok(c) => (c.services.clone(), None),
-            Err(e) => (vec![], Some(e.lines().next().unwrap_or("").to_string())),
+            Err(e) => (vec![], Some(e.trim().to_string())),
         };
         extra.push(ComposeGroup {
             repo_id,
@@ -195,4 +213,18 @@ pub fn merge_discovered(real: Vec<ComposeGroup>, discovered: &[Discovered]) -> V
     out.extend(extra);
     out.sort_by(|a, b| (a.repo_id, &a.project).cmp(&(b.repo_id, &b.project)));
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::default_project_name;
+
+    #[test]
+    fn default_project_name_like_compose() {
+        assert_eq!(default_project_name("My App!"), "myapp");
+        assert_eq!(default_project_name("Backend"), "backend");
+        assert_eq!(default_project_name("_x-1"), "x-1");
+        assert_eq!(default_project_name("--"), "default");
+        assert_eq!(default_project_name(""), "default");
+    }
 }

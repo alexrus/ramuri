@@ -24,6 +24,6 @@ declaredServices: Array<string>,
  */
 notCreated: boolean, 
 /**
- * First line of the error from reading the compose config, if any.
+ * Full (trimmed) stderr of a failed `compose config`, if any.
  */
 configError: string | null, };

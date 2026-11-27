@@ -705,7 +705,7 @@ async fn discover(
     }
 }
 
-/// The text kept for a failed `compose config`: its stderr (first line shown).
+/// The text kept for a failed `compose config`: its full stderr.
 fn config_error(e: DockerError) -> String {
     match e {
         DockerError::Command { stderr, .. } if !stderr.is_empty() => stderr,
