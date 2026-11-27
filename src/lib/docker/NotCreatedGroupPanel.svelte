@@ -32,8 +32,7 @@
     const stopClosing = closeOnOutside(() => (menuOpen = false));
     return () => {
       stopClosing();
-      // The group flips to a real one while Up runs: a late failure must still reach the next panel's toast.
-      if (dockerOps.running(scope) === null) dockerOps.dismiss(scope);
+      dockerOps.dismiss(scope);
     };
   });
 
@@ -104,7 +103,7 @@
 
   <div class="body">
     {#if group?.configError}
-      <ActionOutput lines={group.configError.split(/\r?\n/)} bind:open={errorOpen} />
+      <ActionOutput lines={group.configError.replace(/\s+$/, "").split(/\r?\n/)} bind:open={errorOpen} />
     {:else}
       <div class="box">
         <div class="box-h">Services</div>

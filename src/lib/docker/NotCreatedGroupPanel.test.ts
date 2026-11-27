@@ -111,12 +111,13 @@ describe("NotCreatedGroupPanel", () => {
   });
 
   it("invalid_shows_error", async () => {
-    setGroup({ configError: "services.api.image must be a string" });
+    setGroup({ configError: "services.api.image must be a string\n" });
     render(NotCreatedGroupPanel, { repoId: 1, project: "shop" });
     await flush();
     expect(screen.getByText("Invalid compose")).toBeTruthy();
     expect(screen.queryByText("Not created")).toBeNull();
     expect(screen.getByText("services.api.image must be a string")).toBeTruthy();
+    expect(document.querySelector("pre")?.textContent).toBe("services.api.image must be a string");
     expect(screen.queryByText("Not started yet. Up creates and starts the containers.")).toBeNull();
     expect(button("Up").disabled).toBe(false);
   });
