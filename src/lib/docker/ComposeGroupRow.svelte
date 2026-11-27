@@ -54,7 +54,7 @@
   <svg class="i gico docker {view.tone}" data-icon="docker" viewBox="0 0 24 24" aria-hidden="true"><path d={DOCKER_PATH} /></svg
   >
   <span class="lbl">{group.project}</span>
-  <span class="cnt" title={group.configError !== null ? configErrorSummary(group.configError) : undefined}>{view.count}</span>
+  <span class="cnt" title={group.configError ? configErrorSummary(group.configError) : undefined}>{view.count}</span>
 </div>
 
 <style>
