@@ -2,6 +2,7 @@
 
 pub mod actions;
 pub mod cli;
+pub mod discover;
 pub mod events;
 pub mod inspect;
 pub mod logs;
