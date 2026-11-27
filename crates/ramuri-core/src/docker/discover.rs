@@ -7,6 +7,9 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use super::cli::ComposeConfig;
+use crate::ids::RepoId;
+
 /// Base compose file names, in Compose's lookup order.
 pub const BASE_NAMES: [&str; 4] = [
     "compose.yaml",
@@ -34,6 +37,17 @@ pub struct ProjectDir {
     pub files: Vec<PathBuf>,
     /// `.env` next to the compose file, when present.
     pub env_file: Option<PathBuf>,
+}
+
+/// A discovered project with its resolved config (or the error that stopped it).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Discovered {
+    pub repo_id: RepoId,
+    /// Canonical project folder.
+    pub dir: PathBuf,
+    /// Canonical compose files of the project.
+    pub files: Vec<PathBuf>,
+    pub result: Result<ComposeConfig, String>,
 }
 
 /// Modification times of a project's files, then its env file (`None` if missing).

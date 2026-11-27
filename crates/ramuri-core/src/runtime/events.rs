@@ -365,6 +365,9 @@ mod tests {
                     containers: vec![],
                     running: 0,
                     tone: GroupTone::Grey,
+                    declared_services: vec![],
+                    not_created: false,
+                    config_error: None,
                 }],
             }),
             CoreEvent::Fatal {

@@ -14,4 +14,16 @@ configFilesMissing: string | null, containers: Array<ContainerInfo>,
 /**
  * Containers that count as running (running, unhealthy, starting).
  */
-running: number, tone: GroupTone, };
+running: number, tone: GroupTone, 
+/**
+ * Services declared in the compose config; only set for not-created groups.
+ */
+declaredServices: Array<string>, 
+/**
+ * Found on disk but never ran: no containers exist yet.
+ */
+notCreated: boolean, 
+/**
+ * First line of the error from reading the compose config, if any.
+ */
+configError: string | null, };

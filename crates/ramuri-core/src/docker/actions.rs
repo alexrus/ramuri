@@ -234,6 +234,9 @@ mod tests {
             containers: vec![container("shop-api")],
             running: 1,
             tone: GroupTone::Green,
+            declared_services: vec![],
+            not_created: false,
+            config_error: None,
         }
     }
 

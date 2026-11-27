@@ -2,7 +2,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use ramuri_core::docker::{
-    assign_groups, parse_inspect, ComposeGroup, ContainerState, GroupTone, RawContainer,
+    assign_groups, merge_discovered, parse_inspect, ComposeConfig, ComposeGroup, ContainerState,
+    Discovered, GroupTone, RawContainer,
 };
 use ramuri_core::ids::RepoId;
 
@@ -277,4 +278,124 @@ fn recreate_prefers_newest_when_both_or_neither_run() {
     let map = assign_groups(&raw, &repos, &no_stop);
     assert_eq!(api_rows(&map), [("newer", "api")]);
     assert_eq!(group(&map, 1, "shop-api").running, 1);
+}
+
+fn disc(repo: u64, dir: &str, name: &str, services: &[&str]) -> Discovered {
+    Discovered {
+        repo_id: RepoId(repo),
+        dir: PathBuf::from(dir),
+        files: vec![PathBuf::from(dir).join("compose.yml")],
+        result: Ok(ComposeConfig {
+            name: name.into(),
+            services: services.iter().map(|s| s.to_string()).collect(),
+        }),
+    }
+}
+
+fn real(repo: u64, project: &str, files: &[&str]) -> ComposeGroup {
+    ComposeGroup {
+        repo_id: RepoId(repo),
+        project: project.into(),
+        working_dir: "/w".into(),
+        config_files: files.iter().map(PathBuf::from).collect(),
+        config_files_missing: None,
+        containers: vec![],
+        running: 0,
+        tone: GroupTone::Green,
+        declared_services: vec![],
+        not_created: false,
+        config_error: None,
+    }
+}
+
+#[test]
+fn merge_adds_not_created_group() {
+    let out = merge_discovered(vec![], &[disc(1, "/r/shop", "shop", &["api", "db"])]);
+    assert_eq!(out.len(), 1);
+    let g = &out[0];
+    assert_eq!(g.repo_id, RepoId(1));
+    assert_eq!(g.project, "shop");
+    assert_eq!(g.working_dir, PathBuf::from("/r/shop"));
+    assert_eq!(g.config_files, vec![PathBuf::from("/r/shop/compose.yml")]);
+    assert_eq!(g.declared_services, vec!["api", "db"]);
+    assert!(g.not_created);
+    assert_eq!(g.config_error, None);
+    assert_eq!(g.config_files_missing, None);
+    assert!(g.containers.is_empty());
+    assert_eq!(g.running, 0);
+    assert_eq!(g.tone, GroupTone::Grey);
+}
+
+#[test]
+fn merge_drops_on_same_name() {
+    let out = merge_discovered(
+        vec![real(1, "shop", &["/elsewhere/c.yml"])],
+        &[disc(1, "/r/shop", "shop", &["api"])],
+    );
+    assert_eq!(out.len(), 1);
+    assert!(!out[0].not_created);
+    // Same name in another repo is kept.
+    let out = merge_discovered(
+        vec![real(2, "shop", &[])],
+        &[disc(1, "/r/shop", "shop", &["api"])],
+    );
+    assert_eq!(out.len(), 2);
+}
+
+#[test]
+fn merge_drops_on_shared_config_file() {
+    let (_tmp, root) = canonical_tmp();
+    let dir = root.join("app");
+    std::fs::create_dir(&dir).unwrap();
+    let file = dir.join("compose.yml");
+    std::fs::write(&file, "services: {}").unwrap();
+    // Real side reaches the file through a non-canonical path.
+    let raw = dir.join("..").join("app").join("compose.yml");
+    let d = Discovered {
+        repo_id: RepoId(1),
+        dir: dir.clone(),
+        files: vec![file],
+        result: Ok(ComposeConfig {
+            name: "other".into(),
+            services: vec![],
+        }),
+    };
+    let out = merge_discovered(vec![real(1, "shop", &[raw.to_str().unwrap()])], &[d]);
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].project, "shop");
+}
+
+#[test]
+fn merge_same_name_keeps_first_folder() {
+    let out = merge_discovered(
+        vec![],
+        &[
+            disc(1, "/r/b", "shop", &["b"]),
+            disc(1, "/r/a", "shop", &["a"]),
+        ],
+    );
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].working_dir, PathBuf::from("/r/a"));
+    assert_eq!(out[0].declared_services, vec!["a"]);
+}
+
+#[test]
+fn merge_error_uses_folder_name() {
+    let mut d = disc(1, "/r/infra", "x", &[]);
+    d.result = Err("yaml: line 3: bad\nmore".into());
+    let out = merge_discovered(vec![], &[d]);
+    assert_eq!(out[0].project, "infra");
+    assert_eq!(out[0].config_error.as_deref(), Some("yaml: line 3: bad"));
+    assert!(out[0].declared_services.is_empty());
+    assert!(out[0].not_created);
+}
+
+#[test]
+fn merge_keeps_order() {
+    let out = merge_discovered(
+        vec![real(1, "b", &[])],
+        &[disc(1, "/r/c", "c", &[]), disc(1, "/r/a", "a", &[])],
+    );
+    let names: Vec<&str> = out.iter().map(|g| g.project.as_str()).collect();
+    assert_eq!(names, ["a", "b", "c"]);
 }

@@ -6,9 +6,10 @@ use std::path::{Path, PathBuf};
 
 use time::OffsetDateTime;
 
+use super::discover::Discovered;
 use super::inspect::RawContainer;
 use super::model::{
-    classify, counts_as_running, group_tone, ComposeGroup, ContainerInfo, ContainerState,
+    classify, counts_as_running, group_tone, ComposeGroup, ContainerInfo, ContainerState, GroupTone,
 };
 use crate::ids::RepoId;
 
@@ -120,7 +121,78 @@ pub fn assign_groups(
             running: states.iter().filter(|s| counts_as_running(**s)).count() as u32,
             tone: group_tone(states),
             containers,
+            declared_services: vec![],
+            not_created: false,
+            config_error: None,
         });
     }
+    out
+}
+
+/// Adds a not-created group for every discovered project that no real group
+/// covers (same project name, or sharing a compose file). Sorted by
+/// `(repo_id, project)`.
+pub fn merge_discovered(real: Vec<ComposeGroup>, discovered: &[Discovered]) -> Vec<ComposeGroup> {
+    let canon = |p: &PathBuf| std::fs::canonicalize(p).unwrap_or_else(|_| p.clone());
+    let mut out = real;
+    let mut by_name: BTreeMap<(RepoId, String), &Discovered> = BTreeMap::new();
+    for d in discovered {
+        let name = match &d.result {
+            Ok(c) => c.name.clone(),
+            Err(_) => d
+                .dir
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+        };
+        match by_name.entry((d.repo_id, name)) {
+            Entry::Vacant(e) => {
+                e.insert(d);
+            }
+            Entry::Occupied(mut e) => {
+                if d.dir < e.get().dir {
+                    e.insert(d);
+                }
+            }
+        }
+    }
+    let covered: Vec<(RepoId, &str, Vec<PathBuf>)> = out
+        .iter()
+        .map(|g| {
+            (
+                g.repo_id,
+                g.project.as_str(),
+                g.config_files.iter().map(canon).collect(),
+            )
+        })
+        .collect();
+    let mut extra = Vec::new();
+    for ((repo_id, project), d) in by_name {
+        let dropped = covered.iter().any(|(rid, name, files)| {
+            *rid == repo_id && (*name == project || d.files.iter().any(|f| files.contains(f)))
+        });
+        if dropped {
+            continue;
+        }
+        let (declared_services, config_error) = match &d.result {
+            Ok(c) => (c.services.clone(), None),
+            Err(e) => (vec![], Some(e.lines().next().unwrap_or("").to_string())),
+        };
+        extra.push(ComposeGroup {
+            repo_id,
+            project,
+            working_dir: d.dir.clone(),
+            config_files: d.files.clone(),
+            config_files_missing: None,
+            containers: vec![],
+            running: 0,
+            tone: GroupTone::Grey,
+            declared_services,
+            not_created: true,
+            config_error,
+        });
+    }
+    out.extend(extra);
+    out.sort_by(|a, b| (a.repo_id, &a.project).cmp(&(b.repo_id, &b.project)));
     out
 }

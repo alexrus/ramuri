@@ -83,6 +83,12 @@ pub struct ComposeGroup {
     /// Containers that count as running (running, unhealthy, starting).
     pub running: u32,
     pub tone: GroupTone,
+    /// Services declared in the compose config; only set for not-created groups.
+    pub declared_services: Vec<String>,
+    /// Found on disk but never ran: no containers exist yet.
+    pub not_created: bool,
+    /// First line of the error from reading the compose config, if any.
+    pub config_error: Option<String>,
 }
 
 /// All compose groups with a revision that grows on every change.

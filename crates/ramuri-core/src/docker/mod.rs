@@ -12,13 +12,14 @@ pub mod service;
 
 pub use actions::{can_rebuild, container_argv, group_argv, ContainerAction, GroupAction};
 pub use cli::{parse_compose_config, ComposeConfig, ContainerStats, DockerCli};
+pub use discover::Discovered;
 pub use events::{is_relevant, parse_event, DockerEvent, StopMemory};
 pub use inspect::{
     container_details, parse_inspect, ContainerDetails, HealthInfo, MountInfo, NetworkInfo,
     PortBinding, RawContainer,
 };
 pub use logs::{LogRange, LogStreamId, LogTarget};
-pub use mapping::assign_groups;
+pub use mapping::{assign_groups, merge_discovered};
 pub use model::{
     classify, counts_as_running, group_tone, ComposeGroup, ContainerInfo, ContainerKey,
     ContainerList, ContainerState, GroupTone, RawState,
