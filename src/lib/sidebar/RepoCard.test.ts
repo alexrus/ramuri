@@ -4,11 +4,12 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/sve
 import { flush } from "../terminals/testFakes";
 
 const h = vi.hoisted(() => ({
-  state: { cardCollapsed: false, grouping: false, collapsedFolders: [] as string[], collapsedComposeGroups: [] as string[] } as {
+  state: { cardCollapsed: false, grouping: false, collapsedFolders: [] as string[], collapsedComposeGroups: [] as string[], expandedComposeGroups: [] as string[] } as {
     cardCollapsed: boolean;
     grouping: boolean;
     collapsedFolders: string[];
     collapsedComposeGroups: string[];
+    expandedComposeGroups: string[];
   },
   terminals: [] as any[],
   groups: [] as any[],
@@ -103,7 +104,7 @@ const repo = { id: 7, root: "/r/core", name: "core", identity: null, parent: nul
 const cardClasses = (c: HTMLElement) => c.querySelector(".card")!.classList;
 
 beforeEach(() => {
-  h.state = { cardCollapsed: false, grouping: false, collapsedFolders: [], collapsedComposeGroups: [] };
+  h.state = { cardCollapsed: false, grouping: false, collapsedFolders: [], collapsedComposeGroups: [], expandedComposeGroups: [] };
   h.terminals = [];
   h.groups = [];
   h.repos = [];

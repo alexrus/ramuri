@@ -77,6 +77,18 @@ describe("groupRowView", () => {
     expect(groupRowView(g("green", 4, 4))).toEqual({ tone: "green", count: "4/4" });
     expect(groupRowView(g("grey", 0, 2))).toEqual({ tone: "grey", count: "0/2" });
   });
+  it("not_created", () => {
+    expect(groupRowView({ ...g("grey", 0, 0), notCreated: true, declaredServices: ["a"] })).toEqual({
+      tone: "notCreated",
+      count: "not created",
+    });
+  });
+  it("invalid_compose", () => {
+    expect(groupRowView({ ...g("grey", 0, 0), notCreated: true, configError: "boom" })).toEqual({
+      tone: "invalid",
+      count: "invalid compose",
+    });
+  });
 });
 
 describe("statePill", () => {

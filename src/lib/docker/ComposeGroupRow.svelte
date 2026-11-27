@@ -121,6 +121,13 @@
   .gico.grey {
     color: var(--faint);
   }
+  .gico.notCreated {
+    color: var(--faint);
+    opacity: 0.55;
+  }
+  .gico.invalid {
+    color: var(--yellow);
+  }
   .i {
     flex: none;
     width: 14px;

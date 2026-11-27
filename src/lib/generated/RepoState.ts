@@ -38,6 +38,10 @@ collapsedFolders: Array<string>,
  */
 collapsedComposeGroups: Array<string>, 
 /**
+ * Not-created compose projects the user expanded (they start collapsed).
+ */
+expandedComposeGroups: Array<string>, 
+/**
  * Whether the auto-fetch timer runs for this repo.
  */
 autoFetchEnabled: boolean, 

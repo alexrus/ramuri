@@ -13,10 +13,12 @@
   import { groupsFor } from "../stores/containers.svelte";
   import ComposeGroupRow from "../docker/ComposeGroupRow.svelte";
   import ContainerRow from "../docker/ContainerRow.svelte";
+  import DeclaredServiceRow from "../docker/DeclaredServiceRow.svelte";
+  import type { ComposeGroup } from "../generated/ComposeGroup";
   import type { ContainerInfo } from "../generated/ContainerInfo";
-  import { containerAction, groupAction, openContainerShell } from "../ipc";
+  import { containerAction, groupAction, openContainerShell, openInEditor } from "../ipc";
   import { attempt, containerScope, dockerOps, groupScope } from "../docker/dockerOps.svelte";
-  import { containerMenuItems, groupMenuItems, type ContainerMenuId, type GroupMenuId } from "../docker/rowMenu";
+  import { containerMenuItems, groupMenuItems, notCreatedGroupMenuItems, type ContainerMenuId, type GroupMenuId, type NotCreatedMenuId } from "../docker/rowMenu";
   import { allBranchesCount, inProgressRows } from "./inProgress";
   import { cardRows } from "./cardRows";
   import CardHeader from "./CardHeader.svelte";
@@ -41,7 +43,7 @@
   // "Show N more" is per card and in-memory only.
   let expanded = $state(false);
 
-  const rs = $derived(repoStates.get(repo.id) ?? { cardCollapsed: false, grouping: true, collapsedFolders: [] as string[], collapsedComposeGroups: [] as string[] });
+  const rs = $derived(repoStates.get(repo.id) ?? { cardCollapsed: false, grouping: true, collapsedFolders: [] as string[], collapsedComposeGroups: [] as string[], expandedComposeGroups: [] as string[] });
   const status = $derived(snapshots.get(repo.id)?.status ?? null);
   const data = $derived(snapshots.get(repo.id)?.data ?? null);
   const missing = $derived(status?.kind === "error" && status.errorKind === "folderMissing");
@@ -95,7 +97,7 @@
   let menu = $state<{ name: string; x: number; y: number } | null>(null);
   /** Right-click menu of a Docker row; actions run without opening the panel. */
   let dockerMenu = $state<
-    ({ kind: "container"; c: ContainerInfo } | { kind: "group"; project: string }) & { x: number; y: number } | null
+    ({ kind: "container"; c: ContainerInfo } | { kind: "group"; project: string } | { kind: "notCreated"; group: ComposeGroup }) & { x: number; y: number } | null
   >(null);
 
   async function pickContainer(c: ContainerInfo, id: ContainerMenuId) {
@@ -124,6 +126,22 @@
     dockerMenu = null;
     const err = await dockerOps.run(groupScope(repo.id, project), id, () => groupAction(repo.id, project, id));
     if (err && selectedGroup !== project) void select({ kind: "composeGroup", repoId: repo.id, project });
+  }
+  async function pickNotCreated(g: ComposeGroup, id: NotCreatedMenuId) {
+    dockerMenu = null;
+    const scope = groupScope(repo.id, g.project);
+    if (id === "up") {
+      const err = await dockerOps.run(scope, "up", () => groupAction(repo.id, g.project, "up"));
+      if (err && selectedGroup !== g.project) void select({ kind: "composeGroup", repoId: repo.id, project: g.project });
+      return;
+    }
+    // Same call as the panel's "Open compose file": path relative to the repo root.
+    const file = g.configFiles[0];
+    const base = repo.root.endsWith("/") ? repo.root : `${repo.root}/`;
+    if (!file?.startsWith(base)) return;
+    const rel = file.slice(base.length);
+    if (rel.split("/").includes("..")) return;
+    await attempt(scope, "open_in_editor", () => openInEditor(repo.id, rel));
   }
   const activeName = $derived(rows?.active.selectName ?? null);
   const fieldOpen = $derived(newBranch.value?.repoId === repo.id);
@@ -161,6 +179,13 @@
   // Entries for projects that no longer exist are dropped here (prune on toggle).
   const toggleGroup = (project: string) => {
     const live = new Set(groups.map((g) => g.project));
+    // Not-created groups start collapsed: their toggle edits the expanded list instead.
+    if (groups.find((g) => g.project === project)?.notCreated) {
+      const cur = rs.expandedComposeGroups.filter((p) => live.has(p));
+      const next = cur.includes(project) ? cur.filter((p) => p !== project) : [...cur, project];
+      void patchRepoState(repo.id, { expandedComposeGroups: next });
+      return;
+    }
     const cur = rs.collapsedComposeGroups.filter((p) => live.has(p));
     const next = cur.includes(project) ? cur.filter((p) => p !== project) : [...cur, project];
     void patchRepoState(repo.id, { collapsedComposeGroups: next });
@@ -257,9 +282,13 @@
         />
       {/each}
       {#each groups as g (g.project)}
-        {@const closed = rs.collapsedComposeGroups.includes(g.project)}
-        <ComposeGroupRow group={g} collapsed={closed} selected={selectedGroup === g.project} onToggle={() => toggleGroup(g.project)} onSelect={() => void select({ kind: "composeGroup", repoId: repo.id, project: g.project })} onContextMenu={(e) => (dockerMenu = { kind: "group", project: g.project, x: e.clientX, y: e.clientY })} />
-        {#if !closed}
+        {@const closed = g.notCreated ? !rs.expandedComposeGroups.includes(g.project) : rs.collapsedComposeGroups.includes(g.project)}
+        <ComposeGroupRow group={g} collapsed={closed} selected={selectedGroup === g.project} onToggle={() => toggleGroup(g.project)} onSelect={() => void select({ kind: "composeGroup", repoId: repo.id, project: g.project })} onContextMenu={(e) => (dockerMenu = g.notCreated ? { kind: "notCreated", group: g, x: e.clientX, y: e.clientY } : { kind: "group", project: g.project, x: e.clientX, y: e.clientY })} />
+        {#if !closed && g.notCreated}
+          {#each g.declaredServices as name (name)}
+            <DeclaredServiceRow {name} onSelect={() => void select({ kind: "composeGroup", repoId: repo.id, project: g.project })} />
+          {/each}
+        {:else if !closed}
           {#each g.containers as c (c.id)}
             <ContainerRow container={c} selected={isSelectedContainer(c.key)} onSelect={() => void select({ kind: "container", repoId: repo.id, key: c.key })} onContextMenu={(e) => (dockerMenu = { kind: "container", c, x: e.clientX, y: e.clientY })} />
           {/each}
@@ -323,6 +352,8 @@
     {@const dm = dockerMenu}
     {#if dm.kind === "container"}
       <BranchMenu title={dm.c.display} items={containerMenuItems(dm.c)} x={dm.x} y={dm.y} onPick={(id) => void pickContainer(dm.c, id)} onClose={() => (dockerMenu = null)} />
+    {:else if dm.kind === "notCreated"}
+      <BranchMenu title={dm.group.project} items={notCreatedGroupMenuItems()} x={dm.x} y={dm.y} onPick={(id) => void pickNotCreated(dm.group, id)} onClose={() => (dockerMenu = null)} />
     {:else}
       <BranchMenu title={dm.project} items={groupMenuItems()} x={dm.x} y={dm.y} onPick={(id) => void pickGroup(dm.project, id)} onClose={() => (dockerMenu = null)} />
     {/if}
