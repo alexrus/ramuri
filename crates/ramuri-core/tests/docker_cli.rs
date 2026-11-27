@@ -284,3 +284,52 @@ async fn compose_without_plugin_or_standalone_fails_as_command() {
         }
     );
 }
+
+const COMPOSE_JSON: &str = r#"{"name":"shop","services":{"web":{},"db":{}}}"#;
+
+#[tokio::test]
+async fn compose_config_runs_in_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let proj = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out.txt");
+    fake_cli(
+        dir.path(),
+        "docker",
+        &format!(
+            "{{ pwd; echo \"$*\"; }} > '{}'\nprintf '%s' '{COMPOSE_JSON}'",
+            out.display()
+        ),
+    );
+    let config = cli(dir.path()).compose_config(proj.path()).await.unwrap();
+    assert_eq!(config.name, "shop");
+    assert_eq!(config.services, vec!["db".to_string(), "web".to_string()]);
+    let text = std::fs::read_to_string(out).unwrap();
+    let mut lines = text.lines();
+    assert_eq!(
+        Path::new(lines.next().unwrap()).canonicalize().unwrap(),
+        proj.path().canonicalize().unwrap()
+    );
+    assert_eq!(lines.next().unwrap(), "compose config --format json");
+}
+
+#[tokio::test]
+async fn compose_config_failure_returns_stderr() {
+    let dir = tempfile::tempdir().unwrap();
+    let proj = tempfile::tempdir().unwrap();
+    fake_cli(
+        dir.path(),
+        "docker",
+        "echo 'yaml: line 3: bad' >&2\nexit 15",
+    );
+    let err = cli(dir.path())
+        .compose_config(proj.path())
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err,
+        DockerError::Command {
+            code: Some(15),
+            stderr: "yaml: line 3: bad".into()
+        }
+    );
+}

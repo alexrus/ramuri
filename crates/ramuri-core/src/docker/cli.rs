@@ -63,6 +63,29 @@ struct Compose {
     resolved: OnceCell<Option<PathBuf>>,
 }
 
+/// A compose project as `docker compose config` resolves it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ComposeConfig {
+    pub name: String,
+    /// Service names, sorted.
+    pub services: Vec<String>,
+}
+
+/// Reads the project name and service names from `compose config --format json`.
+pub fn parse_compose_config(json: &[u8]) -> Result<ComposeConfig, serde_json::Error> {
+    #[derive(Deserialize)]
+    struct Raw {
+        name: String,
+        #[serde(default)]
+        services: std::collections::BTreeMap<String, serde::de::IgnoredAny>,
+    }
+    let raw: Raw = serde_json::from_slice(json)?;
+    Ok(ComposeConfig {
+        name: raw.name,
+        services: raw.services.into_keys().collect(),
+    })
+}
+
 fn spawn_err(e: std::io::Error) -> DockerError {
     DockerError::Spawn(e.to_string())
 }
@@ -138,6 +161,27 @@ impl DockerCli {
             })
             .await
             .as_deref()
+    }
+
+    /// The resolved compose project in `dir` (`docker compose config`).
+    pub async fn compose_config(&self, dir: &Path) -> Result<ComposeConfig, DockerError> {
+        let args: Vec<OsString> = ["compose", "config", "--format", "json"]
+            .map(OsString::from)
+            .into();
+        let out = self
+            .docker_command(&args)
+            .await
+            .current_dir(dir)
+            .output()
+            .await
+            .map_err(spawn_err)?;
+        if !out.status.success() {
+            return Err(failure(out.status.code(), &out.stderr));
+        }
+        parse_compose_config(&out.stdout).map_err(|e| DockerError::Command {
+            code: None,
+            stderr: e.to_string(),
+        })
     }
 
     /// Lists every compose container (running or not).
@@ -330,4 +374,21 @@ pub(super) async fn pump<R: AsyncRead + Unpin>(
         }
     }
     kept
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_compose_config_reads_name_and_sorted_services() {
+        let json = br#"{"name":"shop","services":{"web":{},"db":{}}}"#;
+        assert_eq!(
+            parse_compose_config(json).unwrap(),
+            ComposeConfig {
+                name: "shop".into(),
+                services: vec!["db".into(), "web".into()],
+            }
+        );
+    }
 }
