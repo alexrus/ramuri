@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SvelteMap } from "svelte/reactivity";
 import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 import type { ComposeGroup } from "../generated/ComposeGroup";
 import { flush } from "../terminals/testFakes";
@@ -7,6 +8,7 @@ import { resetFakes } from "./testFakes";
 
 const h = vi.hoisted(() => ({
   group: null as ComposeGroup | null,
+  live: null as unknown as SvelteMap<string, ComposeGroup>,
   pending: [] as { resolve: () => void; reject: (e: unknown) => void }[],
 }));
 const ipc = vi.hoisted(() => ({
@@ -24,7 +26,7 @@ const ipc = vi.hoisted(() => ({
 }));
 vi.mock("../ipc", () => ipc);
 vi.mock("../stores/containers.svelte", () => ({
-  groupBy: () => h.group,
+  groupBy: () => h.live.get("g") ?? h.group,
   onContainersChanged: () => () => {},
 }));
 vi.mock("../stores/selection.svelte", () => ({
@@ -40,8 +42,11 @@ vi.mock("@xterm/xterm", async () => (await import("./testFakes")).xtermModule);
 vi.mock("@xterm/addon-fit", async () => (await import("./testFakes")).fitModule);
 vi.mock("@xterm/addon-search", async () => (await import("./testFakes")).searchModule);
 
-import ComposeGroupPanel from "./ComposeGroupPanel.svelte";
+import ComposeGroupDetail from "./ComposeGroupDetail.svelte";
+import { dockerOps, groupScope } from "./dockerOps.svelte";
 import NotCreatedGroupPanel from "./NotCreatedGroupPanel.svelte";
+
+h.live = new SvelteMap();
 
 function setGroup(over: Partial<ComposeGroup> = {}) {
   h.group = {
@@ -66,6 +71,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   resetFakes();
   h.pending = [];
+  h.live.clear();
 });
 afterEach(async () => {
   h.pending.forEach((p) => p.resolve());
@@ -117,10 +123,11 @@ describe("NotCreatedGroupPanel", () => {
 
   it("switches_to_group_panel_when_created", async () => {
     setGroup();
-    const view = render(NotCreatedGroupPanel, { repoId: 1, project: "shop" });
+    h.live.set("g", h.group!);
+    render(ComposeGroupDetail, { repoId: 1, project: "shop" });
     await flush();
+    expect(screen.getByText("Not created")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Start all" })).toBeNull();
-    view.unmount();
     setGroup({
       notCreated: false,
       declaredServices: [],
@@ -142,8 +149,26 @@ describe("NotCreatedGroupPanel", () => {
         },
       ],
     });
-    render(ComposeGroupPanel, { repoId: 1, project: "shop" });
+    h.live.set("g", h.group!);
     await flush();
     expect(button("Start all")).toBeTruthy();
+    expect(screen.queryByText("Not created")).toBeNull();
+  });
+
+  it("failed_up_after_switch_keeps_error", async () => {
+    setGroup();
+    h.live.set("g", h.group!);
+    render(ComposeGroupDetail, { repoId: 1, project: "shop" });
+    await flush();
+    await fireEvent.click(button("Up"));
+    expect(dockerOps.running(groupScope(1, "shop"))).toBe("up");
+    h.live.set("g", { ...h.group!, notCreated: false, declaredServices: [], containers: [] });
+    await flush();
+    expect(screen.queryByText("Not created")).toBeNull();
+    expect(dockerOps.running(groupScope(1, "shop"))).toBe("up");
+    h.pending[0].reject(new Error("docker failed (exit 1): pull access denied"));
+    await flush();
+    expect(dockerOps.running(groupScope(1, "shop"))).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain("pull access denied");
   });
 });

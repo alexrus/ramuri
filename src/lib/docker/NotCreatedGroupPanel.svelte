@@ -26,12 +26,14 @@
 
   let menuOpen = $state(false);
   const output = new ActionLog();
+  let errorOpen = $state(true);
 
   onMount(() => {
     const stopClosing = closeOnOutside(() => (menuOpen = false));
     return () => {
       stopClosing();
-      dockerOps.dismiss(scope);
+      // The group flips to a real one while Up runs: a late failure must still reach the next panel's toast.
+      if (dockerOps.running(scope) === null) dockerOps.dismiss(scope);
     };
   });
 
@@ -102,7 +104,7 @@
 
   <div class="body">
     {#if group?.configError}
-      <pre class="err selectable">{group.configError}</pre>
+      <ActionOutput lines={group.configError.split(/\r?\n/)} bind:open={errorOpen} />
     {:else}
       <div class="box">
         <div class="box-h">Services</div>
@@ -295,14 +297,6 @@
   .muted {
     color: var(--muted);
     font-size: 12px;
-  }
-  .err {
-    margin: 0;
-    padding: 6px 0;
-    font-family: "SF Mono", ui-monospace, Menlo, monospace;
-    font-size: 11.5px;
-    white-space: pre-wrap;
-    color: var(--text);
   }
   .i {
     width: 14px;
