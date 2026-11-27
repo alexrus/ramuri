@@ -91,6 +91,21 @@ Plans, specs and mocks live in `docs/superpowers/` (start with `docs/superpowers
 - pagina de website pe git
 - readme frumos
 
-- click dreapta sa fie ca de app, nu de browser
+```
+/superpowers:brainstorming vreau sa facem un update foarte mare si significant la readme. ma pregatesc sa invit in repo niste persoane si vreau sa am un readme foarte bine pus la punct, care sa contina descrierea proiectului, ce face si ce features sunt. fiecare feature sa vina si cu screenshot-uri, care le vei face direct tu, dar pentru asta trebuie sa creezi tu datele necesare.
 
-- settings ca sa iti apara automat docker_conposurile
+Vreau sa prezentam aplicatia si faptul ca poti face manage la mai multe repos in acelasi timp, ca ai tot timpul repo-urile active at a glance, si ca cele vechi se dezactiveaza automat.
+
+vreau sa acoperim foarte bine functionalitatea de git: faptul ca putem vedea PRs, ca avem grupuri configurabile de fisiere in changes, etc
+
+vreau sa acoperim partea de terminale
+
+vreau sa acoperim partea de worktrees
+
+vreau sa acoperim partea de docker
+
+
+Pentru toate cele de mai sus vreau screenshots, cu date facute de tine.
+
+Ai ceva propuneri, adaugiri, etc?
+```
