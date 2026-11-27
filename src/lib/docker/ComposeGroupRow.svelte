@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { ComposeGroup } from "../generated/ComposeGroup";
   import { DOCKER_PATH } from "./dockerIcon";
-  import { groupRowView } from "./rowView";
+  import { configErrorSummary, groupRowView } from "./rowView";
 
   let {
     group,
@@ -54,7 +54,7 @@
   <svg class="i gico docker {view.tone}" data-icon="docker" viewBox="0 0 24 24" aria-hidden="true"><path d={DOCKER_PATH} /></svg
   >
   <span class="lbl">{group.project}</span>
-  <span class="cnt">{view.count}</span>
+  <span class="cnt" title={group.configError !== null ? configErrorSummary(group.configError) : undefined}>{view.count}</span>
 </div>
 
 <style>

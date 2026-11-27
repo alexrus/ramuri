@@ -10,6 +10,7 @@
   import { DOCKER_PATH } from "./dockerIcon";
   import OpToast from "./OpToast.svelte";
   import { closeOnOutside } from "./panelMenu";
+  import { configErrorSummary } from "./rowView";
 
   /** Panel for a compose project found on disk that never ran; the parent re-creates it when the project changes. */
   let { repoId, project }: { repoId: RepoId; project: string } = $props();
@@ -54,7 +55,11 @@
     <div class="titles">
       <div class="crumb"><b>{project}</b></div>
       <div class="substat">
-        <span class="pill" class:red={group?.configError}>{group?.configError ? "Invalid compose" : "Not created"}</span>
+        {#if group?.configError}
+          <span class="pill yellow" title={configErrorSummary(group.configError)}>Invalid compose</span>
+        {:else}
+          <span class="pill">Not created</span>
+        {/if}
         {#if files.length > 0}<span class="mono">{files.map((f) => f.rel ?? f.path).join(", ")}</span>{/if}
       </div>
     </div>
@@ -195,9 +200,9 @@
     background: var(--badge);
     color: var(--muted);
   }
-  .pill.red {
-    background: color-mix(in srgb, var(--red) 15%, transparent);
-    color: var(--red);
+  .pill.yellow {
+    background: color-mix(in srgb, var(--yellow) 15%, transparent);
+    color: var(--yellow);
   }
   .acts {
     margin-left: auto;

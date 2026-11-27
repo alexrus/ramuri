@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ComposeGroup } from "../generated/ComposeGroup";
 import type { ContainerInfo } from "../generated/ContainerInfo";
-import { containerRowView, groupRowView, statePill } from "./rowView";
+import { configErrorSummary, containerRowView, groupRowView, statePill } from "./rowView";
 
 const c = (over: Partial<ContainerInfo> = {}): ContainerInfo => ({
   key: { project: "shop", service: "api", number: 1 },
@@ -88,6 +88,18 @@ describe("groupRowView", () => {
       tone: "invalid",
       count: "invalid compose",
     });
+  });
+});
+
+describe("configErrorSummary", () => {
+  it("skips_warning_lines", () => {
+    const err = "WARN[0000] /r/compose.yaml: the attribute `version` is obsolete\nservices.api.image must be a string";
+    expect(configErrorSummary(err)).toBe("services.api.image must be a string");
+    expect(configErrorSummary('time="x" level=warning msg="old"\n\nyaml: bad')).toBe("yaml: bad");
+  });
+  it("falls_back_to_first_line", () => {
+    expect(configErrorSummary("WARN[0000] only a warning\nWARN again")).toBe("WARN[0000] only a warning");
+    expect(configErrorSummary("boom")).toBe("boom");
   });
 });
 

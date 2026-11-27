@@ -71,3 +71,15 @@ export function groupRowView(g: ComposeGroup): { tone: ComposeGroup["tone"] | "n
   if (g.notCreated) return { tone: "notCreated", count: "not created" };
   return { tone: g.tone, count: `${g.running}/${g.containers.length}` };
 }
+
+/**
+ * Short label of a failed `compose config`: its first non-empty line that is not a warning
+ * (`WARN…` or `level=warning`), else its first non-empty line.
+ */
+export function configErrorSummary(err: string): string {
+  const lines = err
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l !== "");
+  return lines.find((l) => !l.startsWith("WARN") && !l.includes("level=warning")) ?? lines[0] ?? "";
+}

@@ -122,6 +122,19 @@ describe("NotCreatedGroupPanel", () => {
     expect(button("Up").disabled).toBe(false);
   });
 
+  it("invalid_pill_is_warning_and_keeps_full_stderr", async () => {
+    setGroup({ configError: "WARN[0000] the attribute `version` is obsolete\nservices.api.image must be a string" });
+    render(NotCreatedGroupPanel, { repoId: 1, project: "shop" });
+    await flush();
+    const pill = screen.getByText("Invalid compose");
+    expect(pill.classList.contains("yellow")).toBe(true);
+    expect(pill.classList.contains("red")).toBe(false);
+    expect(pill.getAttribute("title")).toBe("services.api.image must be a string");
+    expect(document.querySelector("pre")?.textContent).toBe(
+      "WARN[0000] the attribute `version` is obsolete\nservices.api.image must be a string",
+    );
+  });
+
   it("switches_to_group_panel_when_created", async () => {
     setGroup();
     h.live.set("g", h.group!);
