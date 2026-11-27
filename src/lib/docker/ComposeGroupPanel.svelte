@@ -12,7 +12,7 @@
   import { openLinkIfHttp } from "../terminals/xtermPool";
   import ActionOutput from "./ActionOutput.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
-  import { ActionLog, attempt, containerScope, dockerOps, groupScope, runAction } from "./dockerOps.svelte";
+  import { actionLog, attempt, containerScope, dockerOps, groupScope, runAction } from "./dockerOps.svelte";
   import { composeFileRel } from "./composeFile";
   import { headerButtons, since, type HeaderButton } from "./headerView";
   import LogView from "./LogView.svelte";
@@ -65,7 +65,7 @@
 
   let menuOpen = $state(false);
   let confirm = $state<"down" | null>(null);
-  const output = new ActionLog();
+  const output = $derived(actionLog(scope));
   let now = $state(Date.now());
 
   onMount(() => {

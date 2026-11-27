@@ -3,8 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SvelteMap } from "svelte/reactivity";
 import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 import type { ComposeGroup } from "../generated/ComposeGroup";
-import { flush } from "../terminals/testFakes";
-import { resetFakes } from "./testFakes";
+import { flush, frame } from "../terminals/testFakes";
+import { FakeChannel, resetFakes } from "./testFakes";
 
 const h = vi.hoisted(() => ({
   group: null as ComposeGroup | null,
@@ -43,7 +43,7 @@ vi.mock("@xterm/addon-fit", async () => (await import("./testFakes")).fitModule)
 vi.mock("@xterm/addon-search", async () => (await import("./testFakes")).searchModule);
 
 import ComposeGroupDetail from "./ComposeGroupDetail.svelte";
-import { dockerOps, groupScope } from "./dockerOps.svelte";
+import { actionLog, dockerOps, dropActionLog, groupScope } from "./dockerOps.svelte";
 import NotCreatedGroupPanel from "./NotCreatedGroupPanel.svelte";
 
 h.live = new SvelteMap();
@@ -77,6 +77,8 @@ afterEach(async () => {
   h.pending.forEach((p) => p.resolve());
   await flush();
   cleanup();
+  // The output strip is module state too; `ComposeGroupDetail` drops it, a bare panel does not.
+  dropActionLog(groupScope(1, "shop"));
 });
 
 describe("NotCreatedGroupPanel", () => {
@@ -167,6 +169,67 @@ describe("NotCreatedGroupPanel", () => {
     await flush();
     expect(button("Start all")).toBeTruthy();
     expect(screen.queryByText("Not created")).toBeNull();
+  });
+
+  const created = (): ComposeGroup => ({
+    ...h.group!,
+    notCreated: false,
+    declaredServices: [],
+    running: 1,
+    tone: "green",
+    containers: [
+      {
+        key: { project: "shop", service: "api", number: 1 },
+        id: "id-api",
+        name: "shop-api-1",
+        display: "api",
+        state: "running",
+        exitCode: null,
+        health: null,
+        image: "api:latest",
+        startedAt: null,
+        finishedAt: null,
+        firstPort: null,
+      },
+    ],
+  });
+  const strip = () => document.querySelector("pre")?.textContent ?? "";
+
+  it("up_output_continues_in_group_panel", async () => {
+    setGroup();
+    h.live.set("g", h.group!);
+    render(ComposeGroupDetail, { repoId: 1, project: "shop" });
+    await flush();
+    await fireEvent.click(button("Up"));
+    FakeChannel.made[0].onmessage(frame(0, "Pulling api\nContainer shop-api-1 Created\n"));
+    await flush();
+    expect(strip()).toContain("Container shop-api-1 Created");
+    // `up -d` created the containers: the re-list flips the group mid-run.
+    h.live.set("g", created());
+    await flush();
+    expect(button("Start all")).toBeTruthy();
+    expect(strip()).toContain("Pulling api");
+    expect(strip()).toContain("Container shop-api-1 Created");
+    FakeChannel.made[0].onmessage(frame(36, "Container shop-api-1 Starting\n"));
+    h.pending[0].reject(new Error("docker failed (exit 1): port is already allocated"));
+    await flush();
+    expect(strip()).toContain("Container shop-api-1 Starting");
+    expect(strip()).toContain("port is already allocated");
+  });
+
+  it("leaving_the_panel_drops_its_output", async () => {
+    setGroup();
+    h.live.set("g", h.group!);
+    const r = render(ComposeGroupDetail, { repoId: 1, project: "shop" });
+    await flush();
+    await fireEvent.click(button("Up"));
+    FakeChannel.made[0].onmessage(frame(0, "Pulling api\n"));
+    await flush();
+    expect(actionLog(groupScope(1, "shop")).shown).toBe(true);
+    r.unmount();
+    await flush();
+    expect(actionLog(groupScope(1, "shop")).shown).toBe(false);
+    expect(actionLog(groupScope(1, "shop")).lines).toEqual([]);
   });
 
   it("failed_up_after_switch_keeps_error", async () => {

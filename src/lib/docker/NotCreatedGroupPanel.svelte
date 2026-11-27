@@ -6,7 +6,7 @@
   import { selection } from "../stores/selection.svelte";
   import ActionOutput from "./ActionOutput.svelte";
   import { composeFileRel } from "./composeFile";
-  import { ActionLog, attempt, dockerOps, groupScope, runAction } from "./dockerOps.svelte";
+  import { actionLog, attempt, dockerOps, groupScope, runAction } from "./dockerOps.svelte";
   import { DOCKER_PATH } from "./dockerIcon";
   import OpToast from "./OpToast.svelte";
   import { closeOnOutside } from "./panelMenu";
@@ -26,7 +26,7 @@
   const firstRel = $derived(files[0]?.rel ?? null);
 
   let menuOpen = $state(false);
-  const output = new ActionLog();
+  const output = $derived(actionLog(scope));
   let errorOpen = $state(true);
 
   onMount(() => {
