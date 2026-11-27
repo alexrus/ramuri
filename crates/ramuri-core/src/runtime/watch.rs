@@ -417,6 +417,41 @@ mod tests {
     }
 
     #[test]
+    fn classify_ignored_compose_not_marked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let repo = gix::init(&root).unwrap();
+        std::fs::write(root.join(".gitignore"), "node_modules\n").unwrap();
+        let shared = WatchShared::new();
+        shared.set_matcher(IgnoreMatcher::build(&repo).expect("matcher"));
+        let d = RepoDirs {
+            root: root.clone(),
+            git_dir: root.join(".git"),
+            common_dir: root.join(".git"),
+        };
+        let ignored = root.join("node_modules/x/compose.yaml");
+        let b = classify_event(&d, &shared, &modify(ignored.to_str().unwrap()));
+        assert_eq!(b, FsBatch::default());
+        let kept = root.join("infra/compose.yaml");
+        let b = classify_event(&d, &shared, &modify(kept.to_str().unwrap()));
+        assert!(b.compose());
+    }
+
+    #[test]
+    fn classify_marks_rename() {
+        let shared = WatchShared::new();
+        let b = classify_event(
+            &dirs(),
+            &shared,
+            &event(
+                EventKind::Modify(ModifyKind::Name(notify::event::RenameMode::Any)),
+                "/r/infra",
+            ),
+        );
+        assert!(b.compose());
+    }
+
+    #[test]
     fn git_dir_filter() {
         assert!(git_path_relevant(Path::new("HEAD")));
         assert!(git_path_relevant(Path::new("index")));
