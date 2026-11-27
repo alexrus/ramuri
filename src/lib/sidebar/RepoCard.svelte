@@ -18,7 +18,7 @@
   import type { ComposeGroup } from "../generated/ComposeGroup";
   import type { ContainerInfo } from "../generated/ContainerInfo";
   import { containerAction, groupAction, openContainerShell, openInEditor } from "../ipc";
-  import { attempt, containerScope, dockerOps, groupScope } from "../docker/dockerOps.svelte";
+  import { actionLog, attempt, containerScope, dockerOps, groupScope, runAction } from "../docker/dockerOps.svelte";
   import { containerMenuItems, groupMenuItems, notCreatedGroupMenuItems, type ContainerMenuId, type GroupMenuId, type NotCreatedMenuId } from "../docker/rowMenu";
   import { allBranchesCount, inProgressRows } from "./inProgress";
   import { cardRows } from "./cardRows";
@@ -132,8 +132,9 @@
     dockerMenu = null;
     const scope = groupScope(repo.id, g.project);
     if (id === "up") {
-      const err = await dockerOps.run(scope, "up", () => groupAction(repo.id, g.project, "up"));
-      if (err && selectedGroup !== g.project) void select({ kind: "composeGroup", repoId: repo.id, project: g.project });
+      // Show the panel: its Up button is busy and the output streams into its strip.
+      if (selectedGroup !== g.project) void select({ kind: "composeGroup", repoId: repo.id, project: g.project });
+      await runAction(scope, "up", actionLog(scope), true, (channel) => groupAction(repo.id, g.project, "up", channel));
       return;
     }
     // Same call as the panel's "Open compose file": path relative to the repo root.

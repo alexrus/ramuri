@@ -88,8 +88,11 @@ vi.mock("../stores/github.svelte", () => ({
   githubRepo: () => h.ghRepo,
 }));
 
+vi.mock("@tauri-apps/api/core", async () => ({ Channel: (await import("../docker/testFakes")).FakeChannel }));
+
 import RepoCard from "./RepoCard.svelte";
 import { remoteOps } from "../remote/remoteOps.svelte";
+import { actionLog, groupScope } from "../docker/dockerOps.svelte";
 
 const lb = (name: string, t = "2026-01-01T00:00:00Z", isHead = false, upstream: any = null) => ({
   name,
@@ -692,7 +695,10 @@ describe("RepoCard docker", () => {
     await fireEvent.contextMenu(screen.getByText("tools"));
     await fireEvent.click(menuitem("Up"));
     await flush();
-    expect(ipc.groupAction).toHaveBeenCalledWith(7, "tools", "up");
+    // The panel with the busy Up button and its output strip is shown.
+    expect(select).toHaveBeenCalledWith({ kind: "composeGroup", repoId: 7, project: "tools" });
+    expect(ipc.groupAction).toHaveBeenCalledWith(7, "tools", "up", expect.anything());
+    expect(actionLog(groupScope(7, "tools")).shown).toBe(true);
   });
 
   it("not_created_open_uses_repo_relative_path", async () => {
