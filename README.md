@@ -90,6 +90,7 @@ Plans, specs and mocks live in `docs/superpowers/` (start with `docs/superpowers
 - manual de utilizare
 - pagina de website pe git
 - readme frumos
+- un branch nu nu poate fi facut push, pt ca nu are remote, trebuie sa fie publish
 
 ```
 /superpowers:brainstorming vreau sa facem un update foarte mare si significant la readme. ma pregatesc sa invit in repo niste persoane si vreau sa am un readme foarte bine pus la punct, care sa contina descrierea proiectului, ce face si ce features sunt. fiecare feature sa vina si cu screenshot-uri, care le vei face direct tu, dar pentru asta trebuie sa creezi tu datele necesare.
