@@ -45,12 +45,13 @@
     snap?.data ? buildRows(snap.data, githubStatuses[repoId] ?? null, data.remotePrs) : [],
   );
   const shown = $derived(view(rows, { filter, scope, sort, authors: data.authors }));
-  const items = $derived<Item[]>(
-    shown.groups.flatMap((g) => [
+  const items = $derived<Item[]>([
+    ...(shown.base ? [{ kind: "row" as const, row: shown.base.row, match: shown.base.match }] : []),
+    ...shown.groups.flatMap((g) => [
       { kind: "group" as const, group: g.group, count: g.rows.length },
       ...g.rows.map((r) => ({ kind: "row" as const, row: r.row, match: r.match })),
     ]),
-  );
+  ]);
 
   const repoData = $derived(snap?.data ?? null);
   const operationBusy = $derived((repoData?.operation.kind ?? "none") !== "none");
@@ -180,13 +181,11 @@
         <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>
       </button>
     </div>
-    {#if shown.empty && filter}
-      <p class="none">No branches match <code>{filter}</code></p>
-    {:else if shown.empty}
-      <p class="none">No branches in this view</p>
-    {:else if rows.length === 0}
+    {#if rows.length === 0}
       <p class="none">No branches</p>
-    {:else}
+    {/if}
+    <!-- The pinned base row keeps the table visible even when no group survives scope/filter. -->
+    {#if rows.length > 0 && (!shown.empty || shown.base)}
       <BranchTable {items} authors={data.authors} {sort} onSort={toggleSort} onRange={(s, e) => (range = [s, e])} onOpen={primary} onMenu={openMenu}>
         {#snippet actions(r)}
           <RowActions
@@ -199,6 +198,11 @@
           />
         {/snippet}
       </BranchTable>
+    {/if}
+    {#if shown.empty && filter}
+      <p class="none">No branches match <code>{filter}</code></p>
+    {:else if shown.empty}
+      <p class="none">No branches in this view</p>
     {/if}
     <div class="foot">
       <span>{shown.total} branches</span>

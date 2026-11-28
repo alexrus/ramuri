@@ -76,9 +76,9 @@ describe("AllBranchesModal", () => {
     expect(screen.getByText("2 branches")).toBeTruthy();
     expect(screen.getByText("checked out")).toBeTruthy();
     expect(screen.getByText("base")).toBeTruthy();
-    // newest first: feat before main
+    // base pinned first, then newest first
     const names = [...document.querySelectorAll("[data-row-key]")].map((e) => e.getAttribute("data-row-key"));
-    expect(names).toEqual(["l:feat", "l:main"]);
+    expect(names).toEqual(["l:main", "l:feat"]);
   });
 
   it("esc_restores_previous_selection", async () => {
@@ -131,7 +131,30 @@ describe("AllBranchesModal", () => {
     render(AllBranchesModal, { repoId: 1 });
     await fireEvent.input(screen.getByPlaceholderText("Filter branches"), { target: { value: "zzz" } });
     expect(screen.getByText("No branches match", { exact: false }).textContent).toContain("zzz");
-    expect(document.querySelectorAll("[data-row-key]").length).toBe(0);
+    expect([...document.querySelectorAll("[data-row-key]")].map((e) => e.getAttribute("data-row-key"))).toEqual(["l:main"]);
+  });
+
+  it("base_pinned_first_in_every_scope", async () => {
+    setSnap(
+      [local("a", 0), local("main", 5, { upstream: { refName: "refs/remotes/origin/main", ahead: 0, behind: 0 } })],
+      [{ remote: "origin", name: "x", tipSha: "rx", tipTime: new Date(NOW).toISOString(), hasLocal: false }],
+    );
+    const { container } = render(AllBranchesModal, { repoId: 1 });
+    const keys = () => [...rowsIn(container)].map((e) => e.getAttribute("data-row-key"));
+    expect(keys()).toEqual(["l:main", "l:a", "r:origin/x"]);
+    expect(screen.queryByText(/^Synced ·/)).toBeNull();
+    expect(screen.getByText("base")).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Remote only" }));
+    expect(keys()).toEqual(["l:main", "r:origin/x"]);
+    await fireEvent.click(screen.getByRole("button", { name: "Local only" }));
+    expect(keys()).toEqual(["l:main", "l:a"]);
+  });
+
+  it("only_base_shows_table_without_message", async () => {
+    setSnap([local("main")]);
+    const { container } = render(AllBranchesModal, { repoId: 1 });
+    expect([...rowsIn(container)].map((e) => e.getAttribute("data-row-key"))).toEqual(["l:main"]);
+    expect(screen.queryByText("No branches in this view")).toBeNull();
   });
 
   it("closes_when_snapshot_errors", async () => {
