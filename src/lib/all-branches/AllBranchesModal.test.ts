@@ -188,6 +188,15 @@ describe("AllBranchesModal", () => {
     expect(keys()).toEqual(["l:b"]);
   });
 
+  it("base_row_uses_green_house_icon", async () => {
+    setSnap([local("main"), local("feat", 1)]);
+    const { container } = render(AllBranchesModal, { repoId: 1 });
+    const icon = (key: string) => container.querySelector(`[data-row-key="${key}"] svg`)!;
+    expect(icon("l:main").getAttribute("data-icon")).toBe("base");
+    expect(icon("l:main").classList.contains("passed")).toBe(true);
+    expect(icon("l:feat").getAttribute("data-icon")).toBe("branch");
+  });
+
   it("empty_section_without_filter_says_so", async () => {
     setSnap([local("b", 1)]);
     render(AllBranchesModal, { repoId: 1 });

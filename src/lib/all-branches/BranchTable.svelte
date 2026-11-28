@@ -72,13 +72,25 @@
     return [ahead > 0 ? `↑${ahead}` : "", behind > 0 ? `↓${behind}` : ""].filter(Boolean).join(" ");
   }
 
-  const tone = (row: Row) => (row.isHead ? "blue" : (row.checks ?? "none"));
+  // Base mirrors the sidebar: green house, blue when it is the checked-out branch.
+  const tone = (row: Row) => (row.isHead ? "blue" : row.isBase ? "passed" : (row.checks ?? "none"));
+
+  // A classic (non-overlay) scrollbar narrows only the body; pad the header by the same width.
+  let body: HTMLElement | undefined = $state();
+  let gutter = $state(0);
+  $effect(() => {
+    const el = body?.firstElementChild as HTMLElement | null | undefined;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => (gutter = el.offsetWidth - el.clientWidth));
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
   const pillText = (p: NonNullable<Row["pr"]>) => `#${p.number} ${p.kind}`;
   const pillColor = { open: "green", draft: "", merged: "purple" } as const;
 </script>
 
 <div class="table">
-  <div class="tr th">
+  <div class="tr th" style:padding-right="{8 + gutter}px">
     <span></span>
     {#each SORT_LABEL as [key, label] (key)}
       <button class="sortbtn" class:sorted={sort.key === key} onclick={() => onSort(key)}>{label}{mark(key)}</button>
@@ -87,7 +99,7 @@
     <span>Pull request</span>
     <span></span>
   </div>
-  <div class="body">
+  <div class="body" bind:this={body}>
     <VirtualList count={items.length} rowHeight={32} overscan={8} {onRange}>
       {#snippet row(i)}
         {@const it = items[i]}
@@ -96,9 +108,15 @@
         {:else if it}
           {@const r = it.row}
           <div class="tr data" class:cur={r.isHead} data-row-key={r.key} role="row" tabindex="-1" ondblclick={() => onOpen?.(r)} oncontextmenu={(e) => onMenu?.(r, e)}>
-            <svg class="i b-ico {tone(r)}" viewBox="0 0 24 24" aria-hidden="true"
-              ><circle cx="6" cy="6" r="2.5" /><circle cx="6" cy="18" r="2.5" /><circle cx="18" cy="8" r="2.5" /><path d="M6 8.5v7" /><path d="M18 10.5c0 4-12 2-12 5" /></svg
-            >
+            {#if r.isBase}
+              <svg class="i b-ico {tone(r)}" data-icon="base" viewBox="0 0 24 24" aria-hidden="true"
+                ><path d="M3 10.5 12 3l9 7.5" /><path d="M5 9.5V21h14V9.5" /><path d="M10 21v-6h4v6" /></svg
+              >
+            {:else}
+              <svg class="i b-ico {tone(r)}" data-icon="branch" viewBox="0 0 24 24" aria-hidden="true"
+                ><circle cx="6" cy="6" r="2.5" /><circle cx="6" cy="18" r="2.5" /><circle cx="18" cy="8" r="2.5" /><path d="M6 8.5v7" /><path d="M18 10.5c0 4-12 2-12 5" /></svg
+              >
+            {/if}
             <span class="nm">
               <span class="lbl" title={r.fullName}
                 >{#each pieces(r, it.match) as p, k (k)}{#if p.hit}<mark class:remote-name={p.muted}>{p.text}</mark>{:else}<span class:remote-name={p.muted}>{p.text}</span>{/if}{/each}</span
