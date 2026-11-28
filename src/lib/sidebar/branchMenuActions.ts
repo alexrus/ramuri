@@ -28,7 +28,7 @@ export function menuCtxFor(repoId: RepoId, name: string, data: RepoData): MenuCt
     pr: branchGitHub(repoId, name),
     github: repoGitHubState(repoId) === "ok" ? "ok" : "hidden",
     hasOriginUpstream: upstream?.refName.startsWith("refs/remotes/origin/") ?? false,
-    hasUpstream: upstream != null,
+    hasUpstream: upstream != null || (local?.upstreamConfigured ?? false),
     canCreatePr: !!meta && (meta.parent !== null || !!data.base),
     activeName,
     ...(local?.checkedOutIn ? { worktree: folderName(local.checkedOutIn) } : {}),

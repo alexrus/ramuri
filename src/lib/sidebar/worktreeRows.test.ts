@@ -66,6 +66,7 @@ describe("worktreeRows", () => {
           tipTime: new Date().toISOString(),
           isHead: true,
           upstream: { refName: "refs/remotes/origin/feat", ahead: 3, behind: 1 },
+          upstreamConfigured: true,
           mergedIntoBase: false,
           checkedOutIn: null,
         },

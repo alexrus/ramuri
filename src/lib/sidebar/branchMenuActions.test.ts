@@ -14,12 +14,13 @@ vi.mock("../remote/remoteOps.svelte", () => ({ remoteOps: remote }));
 
 import { branchMenuItems, menuCtxFor, runMenuItem } from "./branchMenuActions";
 
-const lb = (name: string, isHead = false, upstream: any = null) => ({
+const lb = (name: string, isHead = false, upstream: any = null, upstreamConfigured = upstream != null) => ({
   name,
   tipSha: "b".repeat(40),
   tipTime: "2026-01-01T00:00:00Z",
   isHead,
   upstream,
+  upstreamConfigured,
   mergedIntoBase: false,
   checkedOutIn: null,
 });
@@ -64,6 +65,9 @@ describe("branchMenuActions", () => {
     expect(menuCtxFor(7, "feat", data)).toMatchObject({ hasUpstream: false, hasOriginUpstream: false });
     const other = { ...data, localBranches: [lb("topic", false, { refName: "refs/remotes/upstream/topic", ahead: 0, behind: 0 })] };
     expect(menuCtxFor(7, "topic", other)).toMatchObject({ hasUpstream: true, hasOriginUpstream: false });
+    const gone = { ...data, localBranches: [lb("topic", false, null, true)] };
+    expect(menuCtxFor(7, "topic", gone)).toMatchObject({ hasUpstream: true, hasOriginUpstream: false });
+    expect(branchMenuItems(menuCtxFor(7, "topic", gone)).map((i) => i.id)).not.toContain("publish");
     expect(branchMenuItems(menuCtxFor(7, "topic", data)).map((i) => i.id)).toEqual([
       "switch",
       "newBranch",

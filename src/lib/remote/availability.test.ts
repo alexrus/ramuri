@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { remoteButtons } from "./availability";
 
-const data = (over: any = {}, upstream: any = { refName: "origin/feat", ahead: 0, behind: 0 }): any => ({
+const data = (
+  over: any = {},
+  upstream: any = { refName: "origin/feat", ahead: 0, behind: 0 },
+  upstreamConfigured = upstream != null,
+): any => ({
   operation: { kind: "none" },
-  localBranches: [{ name: "feat", upstream }],
+  localBranches: [{ name: "feat", upstream, upstreamConfigured }],
   ...over,
 });
 
@@ -45,6 +49,12 @@ describe("remoteButtons", () => {
     const b = remoteButtons(data({ operation: { kind: "merge" } }, null), "feat", ["origin"]);
     expect(b.push.disabled).toBe(false);
     expect(b.push.label).toBe("Publish ↑");
+  });
+
+  it("gone_upstream_is_push_not_publish", () => {
+    // Tracking ref pruned (or local upstream): push follows the config, so it is not a publish.
+    const b = remoteButtons(data({}, null, true), "feat", []);
+    expect(b.push).toEqual({ disabled: false, tooltip: null, label: "Push ↑" });
   });
 
   it("non_origin_upstream_is_push", () => {

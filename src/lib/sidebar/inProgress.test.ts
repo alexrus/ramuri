@@ -12,6 +12,7 @@ const br = (name: string, o: Partial<LocalBranch> = {}): LocalBranch => ({
   tipTime: new Date(2026, 0, 1, 0, 0, ++t).toISOString(),
   isHead: false,
   upstream: null,
+  upstreamConfigured: false,
   mergedIntoBase: false,
   checkedOutIn: null,
   ...o,
