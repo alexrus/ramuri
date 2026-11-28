@@ -20,6 +20,7 @@ fn branch(name: &str, upstream: Option<&str>) -> LocalBranch {
             ahead: 0,
             behind: 0,
         }),
+        upstream_configured: upstream.is_some(),
         merged_into_base: false,
         checked_out_in: None,
     }

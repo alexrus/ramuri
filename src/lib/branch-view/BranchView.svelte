@@ -96,15 +96,23 @@
 </section>
 
 <style>
-  .branch-view { display: flex; flex-direction: column; height: 100%; min-width: 0; }
-  header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; row-gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--border, #ddd); }
+  .branch-view { display: flex; flex-direction: column; height: 100%; min-width: 0; container-type: inline-size; }
+  /* Three columns: title pinned left, tabs centered, actions pinned right (even when tabs are absent). */
+  header { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr); align-items: center; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--border, #ddd); }
   h2 { margin: 0; font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  header > h2, .titles { flex: 1 1 180px; min-width: 180px; }
+  header > h2, .titles { grid-column: 1; min-width: 0; }
   .titles { display: flex; flex-direction: column; gap: 2px; }
-  .tabs { display: inline-flex; flex: none; border: 1px solid var(--border, #ddd); border-radius: 6px; overflow: hidden; }
+  .tabs { grid-column: 2; display: inline-flex; flex: none; border: 1px solid var(--border, #ddd); border-radius: 6px; overflow: hidden; }
   .tabs button { flex: none; white-space: nowrap; border: 0; background: transparent; padding: 3px 10px; font-size: 12px; cursor: pointer; color: inherit; }
   .tabs button.on { background: var(--selected, rgba(128, 128, 128, 0.2)); font-weight: 600; }
-  .actions { margin-left: auto; flex: none; display: flex; align-items: center; gap: 6px; }
+  .actions { grid-column: 3; justify-self: end; display: flex; align-items: center; gap: 6px; }
+  /* Narrow pane: three rows — title (left), tabs (centered), actions (centered, may wrap further). */
+  @container (max-width: 560px) {
+    header { grid-template-columns: minmax(0, 1fr); row-gap: 6px; }
+    header > h2, .titles { grid-column: 1; }
+    .tabs { grid-column: 1; justify-self: center; }
+    .actions { grid-column: 1; justify-self: center; flex-wrap: wrap; justify-content: center; }
+  }
   .error { display: flex; gap: 8px; align-items: center; padding: 6px 12px; font-size: 12px; color: var(--danger, #c0392b); }
   .body { flex: 1; min-height: 0; overflow: auto; }
 </style>

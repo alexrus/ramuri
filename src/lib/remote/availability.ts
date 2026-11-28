@@ -20,13 +20,19 @@ export function remoteButtons(
   else if (data.operation.kind !== "none")
     pull = { disabled: true, tooltip: "A merge or rebase is in progress" };
 
-  const label = upstream && upstream.ahead > 0 ? `Push ↑ ${upstream.ahead}` : "Push ↑";
+  // Nothing configured: the push creates the branch on origin and sets the upstream, so it is
+  // labeled Publish. A configured upstream whose tracking ref is gone still pushes to the config.
+  const publish = !upstream && !local.upstreamConfigured;
+  const label = publish ? "Publish ↑" : upstream && upstream.ahead > 0 ? `Push ↑ ${upstream.ahead}` : "Push ↑";
   const pullLabel = upstream && upstream.behind > 0 ? `Pull ↓ ${upstream.behind}` : "Pull ↓";
+  // A configured upstream without a tracking ref keeps the enabled default: push follows the config.
   let push: Avail = { disabled: false, tooltip: null };
   if (upstream) {
     if (upstream.ahead === 0) push = { disabled: true, tooltip: null };
-  } else if (!remotes.includes("origin")) {
-    push = { disabled: true, tooltip: "No origin remote" };
+  } else if (publish) {
+    push = remotes.includes("origin")
+      ? { disabled: false, tooltip: "Push to origin and set upstream" }
+      : { disabled: true, tooltip: "No origin remote" };
   }
   return { pull: { ...pull, label: pullLabel }, push: { ...push, label } };
 }

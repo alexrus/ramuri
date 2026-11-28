@@ -84,6 +84,10 @@ pub struct LocalBranch {
     pub tip_time: OffsetDateTime,
     pub is_head: bool,
     pub upstream: Option<Upstream>,
+    /// Whether `branch.<n>.remote` and `branch.<n>.merge` are set, even when `upstream` is
+    /// `None` (tracking ref pruned, or a local upstream). Push follows this config.
+    #[serde(default)]
+    pub upstream_configured: bool,
     pub merged_into_base: bool,
     /// Root of the linked worktree that has this branch checked out, if any.
     #[serde(default)]

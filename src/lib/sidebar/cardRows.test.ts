@@ -9,6 +9,7 @@ const lb = (name: string, ahead = 0, behind = 0): LocalBranch => ({
   tipTime: "2026-01-01T00:00:00Z",
   isHead: false,
   upstream: { refName: `refs/remotes/origin/${name}`, ahead, behind },
+  upstreamConfigured: true,
   mergedIntoBase: false,
   checkedOutIn: null,
 });

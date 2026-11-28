@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { remoteButtons } from "./availability";
 
-const data = (over: any = {}, upstream: any = { refName: "origin/feat", ahead: 0, behind: 0 }): any => ({
+const data = (
+  over: any = {},
+  upstream: any = { refName: "origin/feat", ahead: 0, behind: 0 },
+  upstreamConfigured = upstream != null,
+): any => ({
   operation: { kind: "none" },
-  localBranches: [{ name: "feat", upstream }],
+  localBranches: [{ name: "feat", upstream, upstreamConfigured }],
   ...over,
 });
 
@@ -12,7 +16,7 @@ describe("remoteButtons", () => {
     const up = (ahead: number) => ({ refName: "origin/feat", ahead, behind: 0 });
     expect(remoteButtons(data({}, up(2)), "feat", ["origin"]).push.label).toBe("Push ↑ 2");
     expect(remoteButtons(data({}, up(0)), "feat", ["origin"]).push.label).toBe("Push ↑");
-    expect(remoteButtons(data({}, null), "feat", ["origin"]).push.label).toBe("Push ↑");
+    expect(remoteButtons(data({}, null), "feat", ["origin"]).push.label).toBe("Publish ↑");
   });
 
   it("pull_label_shows_behind", () => {
@@ -31,10 +35,31 @@ describe("remoteButtons", () => {
     expect(b.pull).toEqual({ disabled: true, tooltip: "No upstream", label: "Pull ↓" });
   });
 
-  it("push_disabled_no_origin", () => {
+  it("publish_disabled_no_origin", () => {
     const b = remoteButtons(data({}, null), "feat", ["upstream"]);
-    expect(b.push).toEqual({ disabled: true, tooltip: "No origin remote", label: "Push ↑" });
-    expect(remoteButtons(data({}, null), "feat", ["origin"]).push.disabled).toBe(false);
+    expect(b.push).toEqual({ disabled: true, tooltip: "No origin remote", label: "Publish ↑" });
+  });
+
+  it("publish_when_no_upstream", () => {
+    const b = remoteButtons(data({}, null), "feat", ["origin"]);
+    expect(b.push).toEqual({ disabled: false, tooltip: "Push to origin and set upstream", label: "Publish ↑" });
+  });
+
+  it("publish_enabled_during_operation", () => {
+    const b = remoteButtons(data({ operation: { kind: "merge" } }, null), "feat", ["origin"]);
+    expect(b.push.disabled).toBe(false);
+    expect(b.push.label).toBe("Publish ↑");
+  });
+
+  it("gone_upstream_is_push_not_publish", () => {
+    // Tracking ref pruned (or local upstream): push follows the config, so it is not a publish.
+    const b = remoteButtons(data({}, null, true), "feat", []);
+    expect(b.push).toEqual({ disabled: false, tooltip: null, label: "Push ↑" });
+  });
+
+  it("non_origin_upstream_is_push", () => {
+    const up = { refName: "refs/remotes/upstream/feat", ahead: 1, behind: 0 };
+    expect(remoteButtons(data({}, up), "feat", ["origin", "upstream"]).push.label).toBe("Push ↑ 1");
   });
 
   it("pull_enabled_behind_zero", () => {

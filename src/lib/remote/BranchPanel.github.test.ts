@@ -121,7 +121,7 @@ describe("header PR button", () => {
     await mount();
     const b = screen.getByRole("button", { name: "Create PR" }) as HTMLButtonElement;
     expect(b.disabled).toBe(true);
-    expect(b.title).toBe("Push the branch first");
+    expect(b.title).toBe("Publish the branch first");
   });
 
   it("open_pr_replaces_create", async () => {

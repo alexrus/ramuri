@@ -271,7 +271,7 @@ describe("WorktreeSection", () => {
       await openMenu();
       const item = screen.getByRole("menuitem", { name: "Create PR" }) as HTMLButtonElement;
       expect(item.disabled).toBe(true);
-      expect(item.title).toBe("Push the branch first");
+      expect(item.title).toBe("Publish the branch first");
     });
 
     it("open_pr_when_one_is_open", async () => {

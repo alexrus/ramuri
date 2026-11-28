@@ -28,6 +28,7 @@ export function menuCtxFor(repoId: RepoId, name: string, data: RepoData): MenuCt
     pr: branchGitHub(repoId, name),
     github: repoGitHubState(repoId) === "ok" ? "ok" : "hidden",
     hasOriginUpstream: upstream?.refName.startsWith("refs/remotes/origin/") ?? false,
+    hasUpstream: upstream != null || (local?.upstreamConfigured ?? false),
     canCreatePr: !!meta && (meta.parent !== null || !!data.base),
     activeName,
     ...(local?.checkedOutIn ? { worktree: folderName(local.checkedOutIn) } : {}),
@@ -70,7 +71,7 @@ export function runMenuItem(repoId: RepoId, name: string, id: MenuItem["id"], ho
   else if (id === "newBranch") hooks.newBranch(name);
   else if (id === "merge") void remoteOps.merge(repoId, name, hooks.scope);
   else if (id === "pull") void remoteOps.pull(repoId, name, hooks.scope);
-  else if (id === "push") void remoteOps.push(repoId, name, hooks.scope);
+  else if (id === "push" || id === "publish") void remoteOps.push(repoId, name, hooks.scope);
   else if (id === "openPr" || id === "createPr") runPrItem(repoId, name, id);
   else if (id === "delete") hooks.remove(name);
   else if (id === "copyName") void navigator.clipboard?.writeText(name);

@@ -77,6 +77,7 @@ fn no_upstream_is_none() {
     repo.commit("init");
     let data = scan(&repo);
     assert_eq!(local(&data, "main").upstream, None);
+    assert!(!local(&data, "main").upstream_configured);
 }
 
 #[test]
@@ -92,7 +93,20 @@ fn upstream_ref_gone_is_none() {
     clone.git(&["fetch", "-q", "--prune"]);
     // The config still names the upstream, but its remote ref is gone.
     assert_eq!(clone.git(&["config", "branch.gone.remote"]), "origin");
-    assert_eq!(local(&scan(&clone), "gone").upstream, None);
+    let gone = scan(&clone);
+    assert_eq!(local(&gone, "gone").upstream, None);
+    assert!(local(&gone, "gone").upstream_configured);
+}
+
+#[test]
+fn local_upstream_is_configured() {
+    let repo = TestRepo::new();
+    repo.commit("init");
+    repo.git(&["branch", "--track", "feat", "main"]);
+    assert_eq!(repo.git(&["config", "branch.feat.remote"]), ".");
+    let data = scan(&repo);
+    assert_eq!(local(&data, "feat").upstream, None);
+    assert!(local(&data, "feat").upstream_configured);
 }
 
 #[test]

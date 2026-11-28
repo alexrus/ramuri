@@ -67,6 +67,7 @@ fn repo_data() -> RepoData {
         tip_time: t0(),
         is_head: name == "main",
         upstream: None,
+        upstream_configured: false,
         merged_into_base: false,
         checked_out_in: None,
     };

@@ -11,6 +11,7 @@ const ctx = {
   pr: null,
   github: "ok" as "hidden" | "ok",
   hasOriginUpstream: true,
+  hasUpstream: true,
   canCreatePr: true,
 };
 const prOf = (state: "open" | "merged", number = 44): any => ({
@@ -137,6 +138,20 @@ describe("menu", () => {
     expect(ids({ ...ctx, ahead: 2 })).toContain("push");
   });
 
+  it("menu_publish_when_no_upstream", () => {
+    const l = ids({ ...ctx, hasUpstream: false, hasOriginUpstream: false });
+    expect(l).toContain("publish");
+    expect(l).not.toContain("push");
+    expect(branchMenuItems({ ...ctx, hasUpstream: false }, all).find((i) => i.id === "publish")!.label).toBe("Publish");
+    expect(ids(ctx)).not.toContain("publish");
+    expect(ids({ ...ctx, hasUpstream: false }, none)).not.toContain("publish");
+  });
+
+  it("menu_publish_after_pull_slot", () => {
+    const l = ids({ ...ctx, hasUpstream: false });
+    expect(l.indexOf("publish")).toBe(l.indexOf("copyName") - 1);
+  });
+
   it("menu_pull_only_when_behind", () => {
     expect(ids(ctx)).not.toContain("pull");
     expect(ids({ ...ctx, behind: 3 })).toContain("pull");
@@ -190,7 +205,7 @@ describe("menu", () => {
       (i) => i.id === "createPr",
     )!;
     expect(item.disabled).toBe(true);
-    expect(item.tooltip).toBe("Push the branch first");
+    expect(item.tooltip).toBe("Publish the branch first");
     const ok = branchMenuItems(ctx, all).find((i) => i.id === "createPr")!;
     expect(ok.disabled).toBeUndefined();
   });
