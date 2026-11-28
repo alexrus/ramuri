@@ -20,13 +20,16 @@ export function remoteButtons(
   else if (data.operation.kind !== "none")
     pull = { disabled: true, tooltip: "A merge or rebase is in progress" };
 
-  const label = upstream && upstream.ahead > 0 ? `Push ↑ ${upstream.ahead}` : "Push ↑";
+  // No upstream: the push creates the branch on origin and sets the upstream, so it is labeled Publish.
+  const label = !upstream ? "Publish ↑" : upstream.ahead > 0 ? `Push ↑ ${upstream.ahead}` : "Push ↑";
   const pullLabel = upstream && upstream.behind > 0 ? `Pull ↓ ${upstream.behind}` : "Pull ↓";
   let push: Avail = { disabled: false, tooltip: null };
   if (upstream) {
     if (upstream.ahead === 0) push = { disabled: true, tooltip: null };
   } else if (!remotes.includes("origin")) {
     push = { disabled: true, tooltip: "No origin remote" };
+  } else {
+    push = { disabled: false, tooltip: "Push to origin and set upstream" };
   }
   return { pull: { ...pull, label: pullLabel }, push: { ...push, label } };
 }
