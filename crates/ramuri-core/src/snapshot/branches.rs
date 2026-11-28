@@ -124,7 +124,8 @@ fn upstream_tip(
 /// Whether both `branch.<n>.remote` and `branch.<n>.merge` are set (what `push` reads).
 fn upstream_configured(repo: &gix::Repository, branch: &gix::refs::FullNameRef) -> bool {
     let direction = gix::remote::Direction::Fetch;
-    repo.branch_remote_name(branch.shorten(), direction).is_some()
+    repo.branch_remote_name(branch.shorten(), direction)
+        .is_some()
         && repo.branch_remote_ref_name(branch, direction).is_some()
 }
 
