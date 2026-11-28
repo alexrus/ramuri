@@ -2,7 +2,7 @@ import { features } from "../features";
 import type { BranchGitHub } from "../stores/github.svelte";
 
 export interface MenuItem {
-  id: "switch" | "newBranch" | "merge" | "openPr" | "createPr" | "pull" | "push" | "copyName" | "delete";
+  id: "switch" | "newBranch" | "merge" | "openPr" | "createPr" | "pull" | "push" | "publish" | "copyName" | "delete";
   label: string;
   disabled?: boolean;
   tooltip?: string;
@@ -20,6 +20,8 @@ export interface MenuCtx {
   github: "hidden" | "ok";
   /** Whether the branch has an upstream on origin (Create PR needs a pushed branch). */
   hasOriginUpstream: boolean;
+  /** Whether the branch has an upstream on any remote; without one, Push becomes Publish. */
+  hasUpstream: boolean;
   /** False when no compare URL can be built (not a fork and no known base): Create PR is hidden (it is also hidden on the base branch). */
   canCreatePr: boolean;
   /** Name of the active branch, for the "Merge into <active>" label. */
@@ -54,11 +56,12 @@ export function branchMenuItems(ctx: MenuCtx, f: Pick<typeof features, "remote" 
       items.push({
         id: "createPr",
         label: "Create PR",
-        ...(ctx.hasOriginUpstream ? {} : { disabled: true, tooltip: "Push the branch first" }),
+        ...(ctx.hasOriginUpstream ? {} : { disabled: true, tooltip: "Publish the branch first" }),
       });
   }
   if (f.remote && ctx.behind > 0) items.push({ id: "pull", label: "Pull", ...locked });
   if (f.remote && ctx.ahead > 0) items.push({ id: "push", label: "Push" });
+  if (f.remote && !ctx.hasUpstream) items.push({ id: "publish", label: "Publish" });
   items.push({ id: "copyName", label: "Copy name" });
   if (f.remote && !ctx.isBase && !ctx.isActive) items.push({ id: "delete", label: "Delete…", ...(ctx.worktree ? locked : {}) });
   return items;
