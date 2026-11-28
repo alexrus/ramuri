@@ -61,6 +61,7 @@ fn data(tip: &str) -> RepoData {
             tip_time: OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap(),
             is_head: false,
             upstream: None,
+            upstream_configured: false,
             merged_into_base: false,
             checked_out_in: None,
         }],

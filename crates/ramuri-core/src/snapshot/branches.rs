@@ -67,6 +67,7 @@ pub(super) fn scan_local_branches(
             }
             None => None,
         };
+        let upstream_configured = upstream.is_some() || upstream_configured(repo, r.name());
         let merged_into_base = match &base_tip {
             Some((base_name, base_sha)) if *base_name != name => {
                 has_own_commits(&r) && is_ancestor(env, root, &tip_sha, base_sha)?
@@ -84,6 +85,7 @@ pub(super) fn scan_local_branches(
             tip_sha,
             tip_time,
             upstream,
+            upstream_configured,
             merged_into_base,
             checked_out_in,
         });
@@ -117,6 +119,13 @@ fn upstream_tip(
     };
     let sha = r.peel_to_id().map_err(transient)?.to_string();
     Ok(Some((tracking.as_bstr().to_string(), sha)))
+}
+
+/// Whether both `branch.<n>.remote` and `branch.<n>.merge` are set (what `push` reads).
+fn upstream_configured(repo: &gix::Repository, branch: &gix::refs::FullNameRef) -> bool {
+    let direction = gix::remote::Direction::Fetch;
+    repo.branch_remote_name(branch.shorten(), direction).is_some()
+        && repo.branch_remote_ref_name(branch, direction).is_some()
 }
 
 /// `(ahead, behind)` of `tip` relative to `upstream`.
