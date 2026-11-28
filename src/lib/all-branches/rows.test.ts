@@ -106,28 +106,58 @@ describe("buildRows", () => {
 
 describe("view", () => {
   // Upstreams stripped so all locals share one section; `real` keeps them.
-  const rows = () => buildRows(data(), null, {}).map((r) => ({ ...r, upstream: null }));
+  const rows = () => buildRows(data(), null, {}).map((r) => ({ ...r, upstream: null, isBase: false }));
   const real = () => buildRows(data(), null, {});
 
   it("sections_split_local_by_upstream", () => {
     const v = view(real(), opts());
-    expect(v.groups.map((g) => g.group)).toEqual(["synced", "local", "remote"]);
-    expect(names(v, "synced")).toEqual(["main"]);
+    expect(v.base?.row.fullName).toBe("main");
+    expect(v.groups.map((g) => g.group)).toEqual(["local", "remote"]);
     expect(names(v, "local")).toEqual(["feat", "dev"]);
-    expect(v.groups[0].rows[0].row.group).toBe("local");
   });
 
   it("scope_synced_and_local_only", () => {
-    expect(view(real(), opts({ scope: "synced" })).groups.map((g) => g.group)).toEqual(["synced"]);
+    const synced = view(real(), opts({ scope: "synced" }));
+    expect(synced.groups).toEqual([]);
+    expect(synced.base?.row.fullName).toBe("main");
     expect(names(view(real(), opts({ scope: "local" })), "local")).toEqual(["feat", "dev"]);
     const miss = view(real(), opts({ scope: "local", filter: "main" }));
     expect(miss.groups).toEqual([]);
     expect(miss.empty).toBe(true);
+    expect(miss.base?.match).toEqual([0, 4]);
   });
 
   it("filter_applies_per_section", () => {
     const v = view(real(), opts({ filter: "ma" }));
-    expect(v.groups.map((g) => g.group)).toEqual(["synced", "remote"]);
+    expect(v.groups.map((g) => g.group)).toEqual(["remote"]);
+    expect(v.base?.match).toEqual([0, 2]);
+  });
+
+  it("base_ignores_sort_and_scope", () => {
+    for (const scope of ["all", "synced", "local", "remote"] as const) {
+      const v = view(real(), opts({ scope, sort: { key: "lastCommit", dir: "asc" }, filter: "zzz" }));
+      expect(v.base?.row.fullName).toBe("main");
+      expect(v.base?.match).toBeNull();
+      for (const g of v.groups) expect(g.rows.some((r) => r.row.isBase)).toBe(false);
+    }
+  });
+
+  it("base_pinned_regardless_of_section", () => {
+    const v = view(buildRows(data(), null, {}).map((r) => ({ ...r, upstream: null })), opts());
+    expect(v.base?.row.fullName).toBe("main");
+    expect(names(v, "local")).toEqual(["feat", "dev"]);
+  });
+
+  it("only_base_not_empty", () => {
+    const only = buildRows(data(), null, {}).filter((r) => r.isBase);
+    const v = view(only, opts({ scope: "remote" }));
+    expect(v.base?.row.fullName).toBe("main");
+    expect(v.groups).toEqual([]);
+    expect(v.empty).toBe(false);
+  });
+
+  it("no_base_row_when_base_not_local", () => {
+    expect(view(rows(), opts()).base).toBeNull();
   });
 
   it("default_sort_newest_first_per_group", () => {

@@ -99,11 +99,22 @@ export interface ViewGroup {
   rows: { row: Row; match: [number, number] | null }[];
 }
 
+type ViewRow = ViewGroup["rows"][number];
+
+/**
+ * The base row is pinned outside every group: it ignores scope and filter (it only gets a
+ * highlight when the filter matches), and `empty` counts only non-base rows.
+ */
 export function view(
   rows: Row[],
   o: ViewOpts,
-): { groups: ViewGroup[]; total: number; empty: boolean } {
+): { base: ViewRow | null; groups: ViewGroup[]; total: number; empty: boolean } {
   const needle = o.filter.toLowerCase();
+  const matchOf = (row: Row): [number, number] | null => {
+    if (!needle) return null;
+    const i = row.fullName.toLowerCase().indexOf(needle);
+    return i >= 0 ? [i, i + needle.length] : null;
+  };
   const sign = o.sort.dir === "asc" ? 1 : -1;
   const cmp = (a: Row, b: Row): number => {
     switch (o.sort.key) {
@@ -121,21 +132,21 @@ export function view(
       }
     }
   };
+  const baseRow = rows.find((r) => r.isBase);
+  const base = baseRow ? { row: baseRow, match: matchOf(baseRow) } : null;
   const groups: ViewGroup[] = [];
   for (const group of ["synced", "local", "remote"] as const) {
     if (o.scope !== "all" && o.scope !== group) continue;
-    const out: ViewGroup["rows"] = [];
+    const out: ViewRow[] = [];
     for (const row of rows) {
-      if (sectionOf(row) !== group) continue;
-      if (!needle) {
-        out.push({ row, match: null });
-        continue;
-      }
-      const i = row.fullName.toLowerCase().indexOf(needle);
-      if (i >= 0) out.push({ row, match: [i, i + needle.length] });
+      if (row.isBase || sectionOf(row) !== group) continue;
+      const match = matchOf(row);
+      if (needle && !match) continue;
+      out.push({ row, match });
     }
     out.sort((a, b) => cmp(a.row, b.row));
     if (out.length) groups.push({ group, rows: out });
   }
-  return { groups, total: rows.length, empty: rows.length > 0 && groups.length === 0 };
+  const others = rows.some((r) => !r.isBase);
+  return { base, groups, total: rows.length, empty: others && groups.length === 0 };
 }
