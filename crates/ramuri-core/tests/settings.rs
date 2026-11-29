@@ -238,3 +238,44 @@ fn docker_show_compose_files_patch_persists() {
     assert!(!next.docker_show_compose_files);
     assert!(!load_settings(dir.path()).docker_show_compose_files);
 }
+
+mod agents {
+    use ramuri_core::settings::{update_settings, KeepFinished, Settings};
+    use serde_json::json;
+
+    fn patched(patch: serde_json::Value) -> Settings {
+        let dir = tempfile::tempdir().unwrap();
+        update_settings(dir.path(), &Settings::default(), patch).unwrap()
+    }
+
+    #[test]
+    fn agents_defaults() {
+        let s = Settings::default();
+        assert_eq!(s.agents_keep_finished, KeepFinished::CacheWarm);
+        assert_eq!(s.agents_keep_minutes, 30);
+        assert!(s.agents_show_cache_timer);
+        assert!(!s.ui.agents_hint_dismissed);
+        let json = serde_json::to_value(&s).unwrap();
+        assert_eq!(json["agentsKeepFinished"], "cacheWarm");
+        assert_eq!(
+            serde_json::to_value(KeepFinished::UntilHidden).unwrap(),
+            "untilHidden"
+        );
+    }
+
+    #[test]
+    fn agents_keep_minutes_clamped() {
+        assert_eq!(
+            patched(json!({"agentsKeepMinutes": 0})).agents_keep_minutes,
+            1
+        );
+        assert_eq!(
+            patched(json!({"agentsKeepMinutes": 999})).agents_keep_minutes,
+            240
+        );
+        assert_eq!(
+            patched(json!({"agentsKeepFinished": "minutes"})).agents_keep_finished,
+            KeepFinished::Minutes
+        );
+    }
+}

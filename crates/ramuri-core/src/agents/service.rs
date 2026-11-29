@@ -82,6 +82,11 @@ impl AgentsConfig {
     /// `ProcEnv` only carries the login shell's `PATH` today, so both
     /// variables are read from the process environment.
     pub fn from_env(_env: &ProcEnv, data_dir: &Path) -> AgentsConfig {
+        AgentsConfig::from_process(data_dir)
+    }
+
+    /// [`Self::from_env`] without a [`ProcEnv`] (it is not used).
+    pub fn from_process(data_dir: &Path) -> AgentsConfig {
         AgentsConfig {
             claude_dir: claude_dir_from(
                 std::env::var_os("CLAUDE_CONFIG_DIR"),

@@ -42,6 +42,7 @@ fn app(
         None,
         Some(terminals),
         None,
+        None,
     );
     let webview = WebviewWindowBuilder::new(&app, "main", Default::default())
         .build()

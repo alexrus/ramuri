@@ -44,6 +44,13 @@ pub const AUTO_FETCH_INTERVALS: [u32; 6] = [0, 1, 5, 10, 15, 30];
 /// Default auto-fetch interval in minutes.
 pub const AUTO_FETCH_INTERVAL_DEFAULT: u32 = 5;
 
+/// Default minutes finished agents stay listed ([`KeepFinished::Minutes`]).
+pub const AGENTS_KEEP_MINUTES_DEFAULT: u32 = 30;
+/// Smallest allowed value of `agents_keep_minutes`.
+pub const AGENTS_KEEP_MINUTES_MIN: u32 = 1;
+/// Largest allowed value of `agents_keep_minutes`.
+pub const AGENTS_KEEP_MINUTES_MAX: u32 = 240;
+
 /// Errors from updating settings (also reused by per-repo state).
 #[derive(Debug, thiserror::Error)]
 pub enum SettingsError {
@@ -153,6 +160,21 @@ impl<'de> Deserialize<'de> for PullMode {
     }
 }
 
+/// How long a finished agent stays in the agents list.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
+pub enum KeepFinished {
+    /// While its prompt cache is still warm.
+    #[default]
+    CacheWarm,
+    /// For `agents_keep_minutes` after it finished.
+    Minutes,
+    /// Until the user hides it.
+    UntilHidden,
+}
+
 /// Editor used to open files externally.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -237,6 +259,12 @@ pub struct Settings {
     pub external_editor: Option<ExternalEditor>,
     /// Whether the Docker view lists compose files before they are run.
     pub docker_show_compose_files: bool,
+    /// How long a finished agent stays listed.
+    pub agents_keep_finished: KeepFinished,
+    /// Minutes for [`KeepFinished::Minutes`], clamped to `1..=240`.
+    pub agents_keep_minutes: u32,
+    /// Whether agent rows show the prompt-cache timer.
+    pub agents_show_cache_timer: bool,
 }
 
 impl Default for Settings {
@@ -254,6 +282,9 @@ impl Default for Settings {
             pull_mode: PullMode::default(),
             external_editor: None,
             docker_show_compose_files: true,
+            agents_keep_finished: KeepFinished::default(),
+            agents_keep_minutes: AGENTS_KEEP_MINUTES_DEFAULT,
+            agents_show_cache_timer: true,
         }
     }
 }
@@ -273,6 +304,8 @@ pub struct UiSettings {
     pub repo_order: Vec<RepoId>,
     /// Whether the inactive repos section is collapsed.
     pub inactive_collapsed: bool,
+    /// Whether the one-time agents hint was dismissed.
+    pub agents_hint_dismissed: bool,
 }
 
 impl Default for UiSettings {
@@ -282,6 +315,7 @@ impl Default for UiSettings {
             last_selection: None,
             repo_order: Vec::new(),
             inactive_collapsed: true,
+            agents_hint_dismissed: false,
         }
     }
 }
@@ -299,6 +333,9 @@ impl Settings {
         self.file_groups_collapse_threshold = self
             .file_groups_collapse_threshold
             .clamp(COLLAPSE_THRESHOLD_MIN, COLLAPSE_THRESHOLD_MAX);
+        self.agents_keep_minutes = self
+            .agents_keep_minutes
+            .clamp(AGENTS_KEEP_MINUTES_MIN, AGENTS_KEEP_MINUTES_MAX);
         if !AUTO_FETCH_INTERVALS.contains(&self.auto_fetch_interval_min) {
             self.auto_fetch_interval_min = AUTO_FETCH_INTERVAL_DEFAULT;
         }

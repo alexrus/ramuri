@@ -7,16 +7,18 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
+use ramuri_core::agents::{AgentsConfig, HooksStatus};
 use ramuri_core::docker::{
     ContainerAction, ContainerKey, DockerError, GroupAction, LogRange, LogStreamId, LogTarget,
 };
 use ramuri_core::runtime::{CoreEvent, ErrorKind, JobId, RepoSnapshot, RunError, SnapshotStatus};
 use ramuri_core::{
-    load_repo_state, load_settings, repo_dir, resolve_login_env, BaseInfo, BaseSource, Core,
-    CoreOptions, Head, Operation, ProcEnv, Registry, RepoData, RepoId, ScanError, Tuning,
-    WorktreeCounts,
+    load_repo_state, load_settings, repo_dir, resolve_login_env, ActivityReason, BaseInfo,
+    BaseSource, Core, CoreOptions, Head, Operation, ProcEnv, Registry, RepoActivity, RepoData,
+    RepoId, ScanError, Tuning, WorktreeCounts,
 };
 use serde_json::json;
+use support::agents::FakeAgents;
 use support::containers::FakeContainers;
 use support::sink::RecordingSink;
 use support::TestRepo;
@@ -695,4 +697,119 @@ fn wait_until_core(what: &str, f: impl Fn() -> bool) {
         assert!(std::time::Instant::now() < deadline, "timed out: {what}");
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+fn agent_ts(t: time::OffsetDateTime) -> String {
+    t.format(&time::format_description::well_known::Rfc3339)
+        .unwrap()
+}
+
+#[test]
+fn agent_on_worktree_keeps_parent_active() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let main = repo_with_commit();
+    let siblings = tempfile::tempdir().unwrap();
+    let wt = siblings.path().canonicalize().unwrap().join("wt");
+    main.git(&["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "feat"]);
+    let data = tempfile::tempdir().unwrap();
+    let sink = Arc::new(RecordingSink::new());
+    let agents = Arc::new(FakeAgents::new());
+    let opts = CoreOptions {
+        agents: agents.clone(),
+        ..options()
+    };
+    let core = start_opts(data.path(), &sink, None, opts);
+    let parent = add_one(&core, main.path());
+    wait_until_core("child entry", || {
+        core.list_repos().iter().any(|r| r.parent == Some(parent))
+    });
+    let child = core
+        .list_repos()
+        .into_iter()
+        .find(|r| r.parent == Some(parent))
+        .unwrap()
+        .id;
+    let has_agent = |id: RepoId| {
+        matches!(
+            core.activity(id),
+            Some(RepoActivity::Active { reasons, .. }) if reasons.contains(&ActivityReason::Agent)
+        )
+    };
+    assert!(!has_agent(parent));
+
+    // `set_active` also fires the callbacks: no sleep needed, only polling.
+    agents.set_active(child, true);
+    wait_until_core("parent has the agent reason", || has_agent(parent));
+    agents.set_active(child, false);
+    wait_until_core("parent lost the agent reason", || !has_agent(parent));
+    rt.block_on(core.shutdown());
+}
+
+#[test]
+fn resume_agent_refuses_working() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let repo = repo_with_commit();
+    let data = tempfile::tempdir().unwrap();
+    let claude = tempfile::tempdir().unwrap();
+    let events = tempfile::tempdir().unwrap();
+    let sink = Arc::new(RecordingSink::new());
+    let opts = CoreOptions {
+        agents_config: Some(AgentsConfig {
+            claude_dir: claude.path().to_path_buf(),
+            events_dir: events.path().to_path_buf(),
+            tick: Duration::from_secs(1),
+            startup_window: Duration::from_secs(24 * 3600),
+        }),
+        ..options()
+    };
+    let core = start_opts(data.path(), &sink, None, opts);
+    let id = add_one(&core, repo.path());
+    let root = core
+        .list_repos()
+        .into_iter()
+        .find(|r| r.id == id)
+        .unwrap()
+        .root;
+    let folder = claude.path().join("projects").join("-repo");
+    fs::create_dir_all(&folder).unwrap();
+    let line = json!({
+        "type": "user", "isSidechain": false, "sessionId": "s1",
+        "cwd": root, "entrypoint": "cli",
+        "timestamp": agent_ts(time::OffsetDateTime::now_utc()),
+        "message": {"role": "user", "content": "Go"}
+    });
+    fs::write(folder.join("s1.jsonl"), format!("{line}\n")).unwrap();
+    // Re-announce the repos so the service scans with the transcript in place.
+    wait_until_core("agent listed", || {
+        core.list_agents()
+            .agents
+            .iter()
+            .any(|a| a.session_id == "s1")
+    });
+
+    assert_eq!(
+        core.resume_agent("s1"),
+        Err("Agent is still running".to_owned())
+    );
+    assert!(core.resume_agent("nope").is_err());
+    assert!(core.agent_detail("s1").is_some());
+    rt.block_on(core.shutdown());
+}
+
+#[test]
+fn agent_methods_empty_without_service() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let data = tempfile::tempdir().unwrap();
+    let sink = Arc::new(RecordingSink::new());
+    let core = start(data.path(), &sink, None);
+    assert!(core.list_agents().agents.is_empty());
+    assert!(core.agent_detail("x").is_none());
+    assert_eq!(core.agent_hooks_status(), HooksStatus::NotInstalled);
+    assert!(core.install_agent_hooks().is_err());
+    assert!(core.remove_agent_hooks().is_err());
+    assert!(core.resume_agent("x").is_err());
+    rt.block_on(core.shutdown());
 }
