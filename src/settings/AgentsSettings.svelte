@@ -17,7 +17,8 @@
   let status = $state<HooksStatus | null>(null);
   let preview = $state<string | null>(null);
   let busy = $state(false);
-  let opener: HTMLElement | null = null;
+  let openerBtn = $state<HTMLButtonElement>();
+  let dialogEl = $state<HTMLDivElement>();
   let cancelBtn = $state<HTMLButtonElement>();
   let installBtn = $state<HTMLButtonElement>();
 
@@ -25,19 +26,24 @@
 
   function closePreview() {
     preview = null;
-    opener?.focus();
-    opener = null;
+    // A bound ref, not document.activeElement: WebKit does not focus a clicked button.
+    openerBtn?.focus();
   }
 
-  // Escape cancels; Tab cycles between the two dialog buttons so the page behind is unreachable.
-  function onDialogKeydown(e: KeyboardEvent) {
+  // Document-level while open: Escape cancels; Tab never reaches the page behind.
+  function onDocKeydown(e: KeyboardEvent) {
     if (e.key === "Escape") {
       e.preventDefault();
+      e.stopPropagation();
       closePreview();
     } else if (e.key === "Tab") {
+      const inside = dialogEl?.contains(document.activeElement) ?? false;
       const first = cancelBtn;
       const last = installBtn?.disabled ? cancelBtn : installBtn;
-      if (e.shiftKey && document.activeElement === first) {
+      if (!inside) {
+        e.preventDefault();
+        first?.focus();
+      } else if (e.shiftKey && document.activeElement === first) {
         e.preventDefault();
         last?.focus();
       } else if (!e.shiftKey && document.activeElement === last) {
@@ -46,6 +52,12 @@
       }
     }
   }
+
+  $effect(() => {
+    if (preview === null) return;
+    document.addEventListener("keydown", onDocKeydown, true);
+    return () => document.removeEventListener("keydown", onDocKeydown, true);
+  });
 
   const statusText: Record<HooksStatus, string> = {
     notInstalled: "Not installed",
@@ -66,7 +78,6 @@
   onMount(refresh);
 
   async function openPreview() {
-    opener = document.activeElement as HTMLElement | null;
     hooksError = null;
     try {
       preview = await agentHooksPreview();
@@ -80,7 +91,6 @@
     try {
       await installAgentHooks();
       preview = null;
-      opener = null;
       hooksError = null;
     } catch (e) {
       preview = null;
@@ -166,7 +176,7 @@
   <span class="v hooks">
     {#if status}<span class="status" class:warn={status === "unreadable" || status === "outdated"}>{statusText[status]}</span>{/if}
     {#if status === "notInstalled" || status === "outdated"}
-      <button class="btn" disabled={busy} onclick={openPreview}>{status === "outdated" ? "Update…" : "Install…"}</button>
+      <button class="btn" bind:this={openerBtn} disabled={busy} onclick={openPreview}>{status === "outdated" ? "Update…" : "Install…"}</button>
     {/if}
     {#if status === "installed"}
       <button class="btn" disabled={busy} onclick={remove}>Remove</button>
@@ -176,9 +186,8 @@
 {#if hooksError}<div class="err" role="alert">{hooksError}</div>{/if}
 
 {#if preview !== null}
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="backdrop" onkeydown={onDialogKeydown}>
-    <div class="dialog" role="dialog" aria-modal="true" aria-label="Install Claude Code hooks">
+  <div class="backdrop">
+    <div class="dialog" bind:this={dialogEl} role="dialog" aria-modal="true" aria-label="Install Claude Code hooks">
       <div class="k">Add these hooks to <span class="mono">{HOOKS_FILE}</span>?</div>
       <pre>{preview}</pre>
       <div class="actions">

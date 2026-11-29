@@ -112,7 +112,6 @@ describe("AgentsSettings", () => {
   it("escape_cancels_dialog_and_returns_focus", async () => {
     render(AgentsSettings);
     const open = await screen.findByRole("button", { name: "Install…" });
-    open.focus();
     await fireEvent.click(open);
     const dialog = await screen.findByRole("dialog");
     await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
@@ -136,6 +135,18 @@ describe("AgentsSettings", () => {
 
     await fireEvent.keyDown(document.activeElement as Element, { key: "Tab", shiftKey: true });
     expect(document.activeElement).toBe(install);
+    expect(dialog.contains(document.activeElement)).toBe(true);
+  });
+
+  it("tab_with_focus_outside_moves_into_dialog", async () => {
+    render(AgentsSettings);
+    await fireEvent.click(await screen.findByRole("button", { name: "Install…" }));
+    const dialog = await screen.findByRole("dialog");
+    (document.activeElement as HTMLElement | null)?.blur();
+    expect(dialog.contains(document.activeElement)).toBe(false);
+
+    await fireEvent.keyDown(document.body, { key: "Tab" });
+
     expect(dialog.contains(document.activeElement)).toBe(true);
   });
 });
