@@ -353,3 +353,37 @@ fn partial_last_line_is_ignored() {
     t.apply_line("not json at all");
     assert_eq!(t.view().state, TranscriptState::Working);
 }
+
+#[test]
+fn interrupt_ends_turn_as_done() {
+    let t = fixture("interrupted.jsonl");
+    let v = t.view();
+    assert_eq!(v.state, TranscriptState::Done);
+    assert_eq!(v.pending_tool, None);
+    assert_eq!(v.state_since, Some(ts("2026-11-20T10:00:30Z")));
+    let d = t.detail("s-1");
+    assert_eq!(d.prompt.as_deref(), Some("Run the long job"));
+    assert_eq!(d.activity.len(), 1);
+    assert_eq!(d.activity[0].text, "Running sleep 600");
+}
+
+#[test]
+fn interrupt_without_tool_result_clears_pending() {
+    let mut t = fixture("working.jsonl");
+    t.apply_line(&user(
+        "2026-11-20T10:00:30Z",
+        "[Request interrupted by user]",
+    ));
+    assert_eq!(t.view().state, TranscriptState::Done);
+    assert_eq!(t.view().pending_tool, None);
+}
+
+#[test]
+fn prompt_after_interrupt_starts_new_turn() {
+    let mut t = fixture("interrupted.jsonl");
+    t.apply_line(&user("2026-11-20T10:01:00Z", "Try again"));
+    let v = t.view();
+    assert_eq!(v.state, TranscriptState::Working);
+    assert_eq!(v.state_since, Some(ts("2026-11-20T10:01:00Z")));
+    assert!(t.detail("s-1").activity.is_empty());
+}

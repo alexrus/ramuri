@@ -13,6 +13,8 @@ use super::{
 };
 
 const ASK_USER_QUESTION: &str = "AskUserQuestion";
+/// Text Claude Code writes as a user entry when the user interrupts.
+const INTERRUPT_MARKER: &str = "[Request interrupted by user";
 
 /// State derived from the transcript alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -204,6 +206,16 @@ impl SessionTracker {
             }
         }
         let Some(prompt) = prompt else { return };
+        if prompt.trim_start().starts_with(INTERRUPT_MARKER) {
+            // Interrupted by the user: the turn ends, what happened stays.
+            self.pending.clear();
+            for a in &mut self.activity {
+                a.event.pending = false;
+            }
+            self.message_id = None;
+            self.stop_reason = Some("end_turn".to_string());
+            return;
+        }
         // A real prompt starts a new turn.
         self.pending.clear();
         self.activity.clear();
