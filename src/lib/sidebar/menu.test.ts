@@ -88,6 +88,10 @@ describe("menu", () => {
     expect(label).toBe("Rename…");
   });
 
+  it("rename_hidden_on_detached_head", () => {
+    expect(ids({ ...ctx, name: "HEAD", isActive: true })).not.toContain("rename");
+  });
+
   it("rename_busy", () => {
     const m = branchMenuItems({ ...ctx, operationBusy: true }, all).find((i) => i.id === "rename")!;
     expect(m.disabled).toBe(true);

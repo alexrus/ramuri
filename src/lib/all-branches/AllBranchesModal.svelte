@@ -244,7 +244,7 @@
       {repoId}
       branch={old}
       {...renameInfo(repoId, old, repoData)}
-      onRenamed={(n) => followRename(repoId, old, n)}
+      onRenamed={(n) => void followRename(repoId, old, n)}
       onClose={() => (renaming = null)}
     />
   {/if}

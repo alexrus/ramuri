@@ -63,7 +63,8 @@ export function branchMenuItems(ctx: MenuCtx, f: Pick<typeof features, "remote" 
   if (f.remote && ctx.ahead > 0) items.push({ id: "push", label: "Push" });
   if (f.remote && !ctx.hasUpstream) items.push({ id: "publish", label: "Publish" });
   items.push({ id: "copyName", label: "Copy name" });
-  if (f.remote) items.push({ id: "rename", label: "Rename…", ...busy });
+  // "HEAD" is the detached row: no branch to rename.
+  if (f.remote && ctx.name !== "HEAD") items.push({ id: "rename", label: "Rename…", ...busy });
   if (f.remote && !ctx.isBase && !ctx.isActive) items.push({ id: "delete", label: "Delete…", ...(ctx.worktree ? locked : {}) });
   return items;
 }

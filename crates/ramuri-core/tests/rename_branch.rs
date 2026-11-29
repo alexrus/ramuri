@@ -178,3 +178,17 @@ fn rename_refused_during_operation() {
     assert!(ref_exists(&local, "refs/heads/x"));
     f.shutdown();
 }
+
+#[test]
+fn rename_moves_base_override() {
+    let (_origin, local) = TestRepo::with_bare_origin();
+    local_branch(&local, "x");
+    let f = open(&local);
+    f.core
+        .update_repo_state(f.id, serde_json::json!({ "baseOverride": "x" }))
+        .unwrap();
+    f.core.rename_branch(f.id, "x", "y").unwrap();
+    let state = f.core.get_repo_state(f.id).unwrap();
+    assert_eq!(state.base_override.as_deref(), Some("y"));
+    f.shutdown();
+}

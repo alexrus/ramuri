@@ -109,6 +109,27 @@ describe("RenameBranchDialog", () => {
     expect(p.onRenamed).toHaveBeenCalledWith("feat/y");
   });
 
+  it("enter_on_cancel_does_not_rename", async () => {
+    const p = props();
+    render(RenameBranchDialog, p);
+    await type("feat/y");
+    await waitFor(() => expect(renameBtn().disabled).toBe(false));
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    await fireEvent.keyDown(cancel, { key: "Enter" });
+    expect(renameBranch).not.toHaveBeenCalled();
+  });
+
+  it("enter_in_input_renames", async () => {
+    renameBranch.mockResolvedValue(undefined);
+    const p = props();
+    render(RenameBranchDialog, p);
+    await type("feat/y");
+    await waitFor(() => expect(renameBtn().disabled).toBe(false));
+    await fireEvent.keyDown(input(), { key: "Enter" });
+    await waitFor(() => expect(p.onClose).toHaveBeenCalled());
+    expect(renameBranch).toHaveBeenCalledWith(1, "feat/x", "feat/y");
+  });
+
   it("git_error_inline", async () => {
     renameBranch.mockRejectedValue({ message: "boom" });
     const p = props();

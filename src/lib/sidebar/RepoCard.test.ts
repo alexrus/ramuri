@@ -79,6 +79,10 @@ vi.mock("../features", async (orig) => {
 vi.mock("../terminals/actions", () => actions);
 vi.mock("../stores/jobs.svelte", () => ({ jobs: { busy: () => false } }));
 vi.mock("../ipc", () => ipc);
+vi.mock("../all-branches/afterSwitch", async (orig) => ({
+  ...(await orig<object>()),
+  waitForBranch: async () => {},
+}));
 const switchSpy = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => true));
 vi.mock("./switchFlow", async (orig) => {
   const m = await orig<typeof import("./switchFlow")>();

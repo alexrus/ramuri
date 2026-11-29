@@ -948,7 +948,8 @@ impl Core {
             .block_on(branch_ops::delete_branch(&h, branch, also_remote))
     }
 
-    /// Renames the local `branch` to `new_name`; nothing on the remote.
+    /// Renames the local `branch` to `new_name`; nothing on the remote. A
+    /// base override naming `branch` follows it, so the base stays put.
     pub fn rename_branch(
         &self,
         id: RepoId,
@@ -958,7 +959,16 @@ impl Core {
         let h = self.handle(id).ok_or(RunError::RepoRemoved)?;
         self.inner
             .rt
-            .block_on(branch_ops::rename_branch(&h, branch, new_name))
+            .block_on(branch_ops::rename_branch(&h, branch, new_name))?;
+        let overridden = self
+            .get_repo_state(id)
+            .is_some_and(|s| s.base_override.as_deref() == Some(branch));
+        if overridden {
+            // The rename itself succeeded; a failed state write only leaves
+            // the old override behind, as before this feature.
+            let _ = self.update_repo_state(id, serde_json::json!({ "baseOverride": new_name }));
+        }
+        Ok(())
     }
 
     /// Removes linked worktree `child` with `git worktree remove` (no

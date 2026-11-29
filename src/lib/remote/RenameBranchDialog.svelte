@@ -79,11 +79,16 @@
     }
   }
 
-  function onKey(e: KeyboardEvent) {
+  // Enter submits only from the name field; on a button it keeps its default.
+  function onInputKey(e: KeyboardEvent) {
     if (e.key === "Enter") {
       e.preventDefault();
       void confirm();
-    } else if (e.key === "Escape" && !busy) {
+    }
+  }
+
+  function onKey(e: KeyboardEvent) {
+    if (e.key === "Escape" && !busy) {
       e.preventDefault();
       onClose();
     }
@@ -110,6 +115,7 @@
       disabled={busy}
       bind:value
       oninput={onInput}
+      onkeydown={onInputKey}
     />
     {#if bad}
       <p class="err">

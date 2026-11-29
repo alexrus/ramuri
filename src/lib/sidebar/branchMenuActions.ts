@@ -4,6 +4,7 @@ import { createPrUrl, openGithubUrl } from "../ipc";
 import { branchGitHub, githubRepo, repoGitHubState } from "../stores/github.svelte";
 import { remoteOps, type Scope } from "../remote/remoteOps.svelte";
 import { select, selection } from "../stores/selection.svelte";
+import { waitForBranch } from "../all-branches/afterSwitch";
 import { folderName } from "../all-branches/rows";
 import { cardRows } from "./cardRows";
 import { branchMenuItems, type MenuCtx, type MenuItem } from "./menu";
@@ -90,8 +91,18 @@ export function renameInfo(repoId: RepoId, name: string, data: RepoData | null):
   };
 }
 
-/** Keeps the selection on a renamed branch. */
-export function followRename(repoId: RepoId, oldName: string, newName: string): void {
-  const sel = selection.value;
-  if (sel.kind === "branch" && sel.repoId === repoId && sel.name === oldName) void select({ ...sel, name: newName });
+/**
+ * Keeps the selection on a renamed branch. Waits for a snapshot that lists `newName`: selecting it
+ * earlier would fall back to the repo. That same snapshot makes the selection store drop the old
+ * name first (its listener runs before ours), so the repo fallback still counts as "not moved on".
+ */
+export async function followRename(repoId: RepoId, oldName: string, newName: string): Promise<void> {
+  const unchanged = (repoFallbackOk: boolean) => {
+    const sel = selection.value;
+    if (sel.kind === "branch") return sel.repoId === repoId && sel.name === oldName;
+    return repoFallbackOk && sel.kind === "repo" && sel.repoId === repoId;
+  };
+  if (!unchanged(false)) return;
+  await waitForBranch(repoId, newName);
+  if (unchanged(true)) await select({ kind: "branch", repoId, name: newName });
 }
