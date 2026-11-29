@@ -78,8 +78,12 @@ import { initCommandStatus } from "./lib/stores/commandStatus.svelte";
       await Promise.all([initSelection(settings.value?.ui.lastSelection ?? null), initActivity()]);
       await Promise.all([initRepoStates(), initJobs(), initGitHub(), initCommandStatus()]);
     })();
+    // Settings is a separate window: re-check the hooks after the user comes back from it.
+    const onFocus = () => void refreshHooksStatus().catch((e) => console.error("agent_hooks_status failed", e));
+    window.addEventListener("focus", onFocus);
     return () => {
       destroyed = true;
+      window.removeEventListener("focus", onFocus);
       disposeTerminalPool();
     };
   });

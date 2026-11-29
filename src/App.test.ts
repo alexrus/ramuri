@@ -51,7 +51,8 @@ vi.mock("./lib/stores/repoStates.svelte", () => ({ initRepoStates: async () => {
 vi.mock("./lib/stores/jobs.svelte", () => ({ initJobs: async () => {} }));
 vi.mock("./lib/stores/terminals.svelte", () => ({ initTerminals: async () => {} }));
 vi.mock("./lib/stores/containers.svelte", () => ({ initContainers: async () => {} }));
-vi.mock("./lib/stores/agents.svelte", () => ({ initAgents: async () => {}, refreshHooksStatus: async () => {} }));
+const refreshHooksStatus = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock("./lib/stores/agents.svelte", () => ({ initAgents: async () => {}, refreshHooksStatus }));
 vi.mock("./lib/stores/selection.svelte", () => ({
   initSelection: async () => {},
   selection: {
@@ -99,5 +100,14 @@ describe("App", () => {
     render(App);
     expect(screen.getByTestId("repo-details")).toBeTruthy();
     expect(screen.getByTestId("all-branches-modal")).toBeTruthy();
+  });
+
+  it("window_focus_refreshes_hooks_status", async () => {
+    render(App);
+    await vi.waitFor(() => expect(refreshHooksStatus).toHaveBeenCalledTimes(1));
+
+    window.dispatchEvent(new Event("focus"));
+
+    expect(refreshHooksStatus).toHaveBeenCalledTimes(2);
   });
 });

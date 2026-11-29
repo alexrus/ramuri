@@ -108,4 +108,34 @@ describe("AgentsSettings", () => {
     await fireEvent.click(await screen.findByRole("button", { name: "Install" }));
     expect((await screen.findByRole("alert")).textContent).toContain("boom");
   });
+
+  it("escape_cancels_dialog_and_returns_focus", async () => {
+    render(AgentsSettings);
+    const open = await screen.findByRole("button", { name: "Install…" });
+    open.focus();
+    await fireEvent.click(open);
+    const dialog = await screen.findByRole("dialog");
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+
+    await fireEvent.keyDown(document.activeElement as Element, { key: "Escape" });
+
+    expect(installAgentHooks).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Install…" })));
+  });
+
+  it("tab_stays_inside_dialog", async () => {
+    render(AgentsSettings);
+    await fireEvent.click(await screen.findByRole("button", { name: "Install…" }));
+    const dialog = await screen.findByRole("dialog");
+    const install = screen.getByRole("button", { name: "Install" });
+    install.focus();
+
+    await fireEvent.keyDown(install, { key: "Tab" });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" }));
+
+    await fireEvent.keyDown(document.activeElement as Element, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(install);
+    expect(dialog.contains(document.activeElement)).toBe(true);
+  });
 });

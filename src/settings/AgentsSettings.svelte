@@ -17,6 +17,35 @@
   let status = $state<HooksStatus | null>(null);
   let preview = $state<string | null>(null);
   let busy = $state(false);
+  let opener: HTMLElement | null = null;
+  let cancelBtn = $state<HTMLButtonElement>();
+  let installBtn = $state<HTMLButtonElement>();
+
+  $effect(() => cancelBtn?.focus());
+
+  function closePreview() {
+    preview = null;
+    opener?.focus();
+    opener = null;
+  }
+
+  // Escape cancels; Tab cycles between the two dialog buttons so the page behind is unreachable.
+  function onDialogKeydown(e: KeyboardEvent) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      closePreview();
+    } else if (e.key === "Tab") {
+      const first = cancelBtn;
+      const last = installBtn?.disabled ? cancelBtn : installBtn;
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last?.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first?.focus();
+      }
+    }
+  }
 
   const statusText: Record<HooksStatus, string> = {
     notInstalled: "Not installed",
@@ -37,6 +66,7 @@
   onMount(refresh);
 
   async function openPreview() {
+    opener = document.activeElement as HTMLElement | null;
     hooksError = null;
     try {
       preview = await agentHooksPreview();
@@ -50,6 +80,7 @@
     try {
       await installAgentHooks();
       preview = null;
+      opener = null;
       hooksError = null;
     } catch (e) {
       preview = null;
@@ -145,13 +176,14 @@
 {#if hooksError}<div class="err" role="alert">{hooksError}</div>{/if}
 
 {#if preview !== null}
-  <div class="backdrop">
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="backdrop" onkeydown={onDialogKeydown}>
     <div class="dialog" role="dialog" aria-modal="true" aria-label="Install Claude Code hooks">
       <div class="k">Add these hooks to <span class="mono">{HOOKS_FILE}</span>?</div>
       <pre>{preview}</pre>
       <div class="actions">
-        <button class="btn" onclick={() => (preview = null)}>Cancel</button>
-        <button class="btn primary" disabled={busy} onclick={confirmInstall}>Install</button>
+        <button class="btn" bind:this={cancelBtn} onclick={closePreview}>Cancel</button>
+        <button class="btn primary" bind:this={installBtn} disabled={busy} onclick={confirmInstall}>Install</button>
       </div>
     </div>
   </div>
