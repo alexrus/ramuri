@@ -7,6 +7,7 @@ import type { TerminalInfo } from "../generated/TerminalInfo";
 
 const h = vi.hoisted(() => ({
   agent: null as AgentInfo | null,
+  agents: {} as Record<string, AgentInfo>,
   terminals: [] as TerminalInfo[],
   hooks: "installed" as string | null,
   showCache: true,
@@ -20,7 +21,7 @@ const ipc = vi.hoisted(() => ({
 const sel = vi.hoisted(() => ({ select: vi.fn(async () => {}) }));
 vi.mock("../ipc", () => ipc);
 vi.mock("../stores/agents.svelte", () => ({
-  agentById: () => h.agent,
+  agentById: (id: string) => h.agents[id] ?? h.agent,
   hooksStatus: { get value() { return h.hooks; } },
   onAgentsChanged: (fn: () => void) => {
     h.changed.add(fn);
@@ -85,6 +86,7 @@ const openMenu = () => fireEvent.click(screen.getByLabelText("More actions"));
 beforeEach(() => {
   clock.now = NOW;
   h.agent = agent();
+  h.agents = {};
   h.terminals = [];
   h.hooks = "installed";
   h.showCache = true;
@@ -157,7 +159,7 @@ describe("AgentPanel", () => {
     await mount();
     await openMenu();
     await fireEvent.click(screen.getByText("Copy resume command"));
-    expect(writeText).toHaveBeenCalledWith("cd /w/shop && claude --resume s1");
+    expect(writeText).toHaveBeenCalledWith("cd '/w/shop' && claude --resume 's1'");
   });
 
   it("Hide hides then selects the card repo", async () => {
@@ -205,5 +207,78 @@ describe("AgentPanel", () => {
     h.agent = agent({ state: "working" });
     await mount(detail({ activity: [{ at: "2026-11-28T11:59:00Z", kind: "tool", text: "Bash ls", pending: true }] }));
     expect(screen.getByText("running, or waiting for permission")).toBeTruthy();
+  });
+
+  it("out-of-order detail responses: newer wins", async () => {
+    const resolvers: ((d: AgentDetail) => void)[] = [];
+    ipc.agentDetail.mockImplementation(() => new Promise<AgentDetail | null>((r) => resolvers.push(r)));
+    render(AgentPanel, { repoId: 1, sessionId: "s1" });
+    await vi.waitFor(() => expect(resolvers.length).toBe(1));
+    h.agent = agent({ stateSince: "2026-11-28T11:55:00Z" });
+    h.changed.forEach((f) => f());
+    await vi.waitFor(() => expect(resolvers.length).toBe(2));
+    resolvers[1](detail({ prompt: "newer prompt" }));
+    await new Promise((r) => setTimeout(r, 0));
+    resolvers[0](detail({ prompt: "older prompt" }));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.getByText("newer prompt")).toBeTruthy();
+    expect(screen.queryByText("older prompt")).toBeNull();
+  });
+
+  it("change to another session does not refetch", async () => {
+    await mount();
+    ipc.agentDetail.mockClear();
+    h.agents = { s2: agent({ sessionId: "s2", state: "working" }) };
+    h.changed.forEach((f) => f());
+    await new Promise((r) => setTimeout(r, 0));
+    expect(ipc.agentDetail).not.toHaveBeenCalled();
+    h.agent = agent({ state: "working" });
+    h.changed.forEach((f) => f());
+    await vi.waitFor(() => expect(ipc.agentDetail).toHaveBeenCalledTimes(1));
+  });
+
+  it("resume failure shows an error line", async () => {
+    ipc.resumeAgent.mockRejectedValueOnce(new Error("no terminal"));
+    await mount();
+    await openMenu();
+    await fireEvent.click(screen.getByText("Resume in a Ramuri terminal"));
+    await vi.waitFor(() => expect(screen.getByRole("alert").textContent).toContain("no terminal"));
+  });
+
+  it("detail load failure shows an error line", async () => {
+    ipc.agentDetail.mockRejectedValueOnce(new Error("boom"));
+    render(AgentPanel, { repoId: 1, sessionId: "s1" });
+    await vi.waitFor(() => expect(screen.getByRole("alert").textContent).toContain("boom"));
+  });
+
+  it("vanished agent shows unavailable message", async () => {
+    h.agent = null;
+    await mount(null);
+    expect(screen.getByText("This agent is no longer available.")).toBeTruthy();
+  });
+
+  it("null detail shows no stale sections", async () => {
+    await mount(detail());
+    expect(screen.getByText("All fixed.")).toBeTruthy();
+    ipc.agentDetail.mockResolvedValue(null);
+    h.agent = agent({ state: "working" });
+    h.changed.forEach((f) => f());
+    await vi.waitFor(() => expect(screen.queryByText("please fix it")).toBeNull());
+  });
+
+  it("waiting header uses orange and the hand icon", async () => {
+    h.agent = agent({ state: "needsPermission", wait: { kind: "permission", tool: "Bash", input: "ls" } });
+    await mount();
+    expect(document.querySelector(".hico.wait path[d^='M18 11V6']")).toBeTruthy();
+  });
+
+  it("copy command single-quotes cwd and id", async () => {
+    const writeText = vi.fn(async () => {});
+    Object.assign(navigator, { clipboard: { writeText } });
+    h.agent = agent({ cwd: "/w/my proj/it's" });
+    await mount();
+    await openMenu();
+    await fireEvent.click(screen.getByText("Copy resume command"));
+    expect(writeText).toHaveBeenCalledWith("cd '/w/my proj/it'\\''s' && claude --resume 's1'");
   });
 });

@@ -36,21 +36,43 @@
 
   let detail = $state<AgentDetail | null>(null);
   let menuOpen = $state(false);
+  let error = $state<string | null>(null);
 
+  const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+  /** Only the newest request may write; unmount invalidates all of them. */
+  let seq = 0;
   async function load() {
+    const mine = ++seq;
     try {
       const d = await agentDetail(sessionId);
+      if (mine !== seq) return;
       detail = d;
+      error = null;
     } catch (e) {
+      if (mine !== seq) return;
       console.error("agent_detail failed", e);
+      error = `Could not load agent detail: ${msg(e)}`;
     }
   }
 
+  /** Cheap key of what the detail depends on; other sessions' changes leave it alone. */
+  const infoKey = (a: typeof agent) =>
+    a ? JSON.stringify([a.state, a.stateSince, a.wait, a.cacheExpiresAt, a.closed]) : "";
+  let lastKey = "";
+
   onMount(() => {
+    lastKey = infoKey(agentById(sessionId));
     void load();
-    const off = onAgentsChanged(() => void load());
+    const off = onAgentsChanged(() => {
+      const k = infoKey(agentById(sessionId));
+      if (k === lastKey) return;
+      lastKey = k;
+      void load();
+    });
     const stopClosing = closeOnOutside(() => (menuOpen = false));
     return () => {
+      seq++;
       off();
       stopClosing();
     };
@@ -63,7 +85,10 @@
   };
 
   function copy(text: string) {
-    void navigator.clipboard?.writeText(text).catch((e) => console.error("clipboard write failed", e));
+    void navigator.clipboard?.writeText(text).catch((e) => {
+      console.error("clipboard write failed", e);
+      error = `Could not copy: ${msg(e)}`;
+    });
   }
 
   function openBranch() {
@@ -77,6 +102,7 @@
       await select({ kind: "terminal", repoId, terminalId: id });
     } catch (e) {
       console.error("resume_agent failed", e);
+      error = `Could not resume: ${msg(e)}`;
     }
   }
 
@@ -86,8 +112,11 @@
       await select({ kind: "repo", repoId });
     } catch (e) {
       console.error("hide_agent failed", e);
+      error = `Could not hide: ${msg(e)}`;
     }
   }
+
+  const q = (v: string) => `'${v.replaceAll("'", "'\\''")}'`;
 
   const visibleActivity = $derived((detail?.activity ?? []).slice(-ACTIVITY_SHOWN));
 </script>
@@ -100,7 +129,7 @@
           {#if agent.state === "working"}
             <path d="M21 12a9 9 0 1 1-6.22-8.56" />
           {:else if agent.state === "needsPermission"}
-            <path d="M12 3 4 6v6c0 5 3.4 8.5 8 9 4.6-.5 8-4 8-9V6Z" />
+            <path d="M18 11V6a2 2 0 0 0-4 0v1" /><path d="M14 10V4a2 2 0 0 0-4 0v2" /><path d="M10 10.5V6a2 2 0 0 0-4 0v8" /><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" />
           {:else if agent.state === "asksQuestion"}
             <circle cx="12" cy="12" r="9" /><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3" /><path d="M12 17h.01" />
           {:else}
@@ -162,7 +191,7 @@
             class="item"
             onclick={() => {
               menuOpen = false;
-              copy(`cd ${agent.cwd} && claude --resume ${agent.sessionId}`);
+              copy(`cd ${q(agent.cwd)} && claude --resume ${q(agent.sessionId)}`);
             }}>Copy resume command</button
           >
           <button role="menuitem" class="item" onclick={() => { menuOpen = false; openBranch(); }}>Open branch view</button>
@@ -177,7 +206,10 @@
     {/if}
   </header>
 
-  {#if agent}
+  {#if error}<div class="err" role="alert">{error}</div>{/if}
+  {#if !agent}
+    <div class="body"><div class="faint">This agent is no longer available.</div></div>
+  {:else}
     <div class="body">
       {#if agent.wait}
         <div class="box {agent.wait.kind}">
@@ -263,7 +295,7 @@
   .hico { width: 30px; height: 30px; border-radius: 7px; display: grid; place-items: center; background: var(--badge); color: var(--muted); flex: none; }
   .hico .i { width: 17px; height: 17px; }
   .hico.working { color: var(--blue, var(--green)); }
-  .hico.wait { color: var(--yellow); }
+  .hico.wait { color: var(--orange); background: var(--orange-bg); }
   .hico.done { color: var(--green); }
   .titles { min-width: 0; }
   .crumb { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -273,7 +305,7 @@
   .faint { color: var(--faint); }
   .pill { font-size: 11px; padding: 1px 7px; border-radius: 10px; font-weight: 600; background: var(--badge); color: var(--muted); }
   .pill.working { background: color-mix(in srgb, var(--blue, var(--green)) 15%, transparent); color: var(--blue, var(--green)); }
-  .pill.wait { background: color-mix(in srgb, var(--yellow) 18%, transparent); color: var(--yellow); }
+  .pill.wait { background: var(--orange-bg); color: var(--orange); }
   .pill.done { background: color-mix(in srgb, var(--green) 15%, transparent); color: var(--green); }
   .cachebox { display: inline-flex; align-items: center; gap: 6px; }
   .cachebar { width: 90px; height: 4px; border-radius: 2px; background: var(--badge); overflow: hidden; display: inline-block; }
@@ -286,13 +318,14 @@
   .item:hover { background: var(--selected); }
   .sep { height: 1px; background: var(--border); margin: 4px 2px; }
   .body { flex: 1; min-height: 0; overflow: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 14px; }
-  .box { border: 1px solid var(--border-strong); border-radius: 8px; padding: 10px 12px; background: color-mix(in srgb, var(--yellow) 8%, transparent); }
+  .box { border: 1px solid var(--border-strong); border-radius: 8px; padding: 10px 12px; background: var(--orange-bg); }
   .bh { font-weight: 600; font-size: 13px; }
   .tool { font-size: 12px; color: var(--muted); margin-top: 4px; }
   pre { margin: 6px 0 0; padding: 8px; border-radius: 6px; background: var(--badge); font-size: 12px; white-space: pre-wrap; word-break: break-all; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
   .chip { font-size: 12px; padding: 2px 10px; border-radius: 12px; border: 1px solid var(--border-strong); color: var(--muted); }
   .ask { margin-top: 8px; font-size: 12px; color: var(--muted); }
+  .err { margin: 8px 16px 0; padding: 6px 10px; border-radius: 6px; font-size: 12px; color: var(--red); background: color-mix(in srgb, var(--red) 10%, transparent); }
   h4 { margin: 0 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
   .msg { font-size: 13px; white-space: pre-wrap; }
   .files, .acti { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
