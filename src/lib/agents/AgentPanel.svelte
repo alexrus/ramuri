@@ -1,0 +1,309 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import type { AgentDetail } from "../generated/AgentDetail";
+  import type { RepoId } from "../generated/RepoId";
+  import { agentDetail, hideAgent, resumeAgent } from "../ipc";
+  import { agentById, hooksStatus, onAgentsChanged } from "../stores/agents.svelte";
+  import { selection, select } from "../stores/selection.svelte";
+  import { settings } from "../stores/settings.svelte";
+  import { allTerminals } from "../stores/terminals.svelte";
+  import { closeOnOutside } from "../docker/panelMenu";
+  import { clock } from "./clock.svelte";
+  import { cacheLabel, isWaiting, ramuriTerminalFor, stateLabel, whereLabel } from "./logic";
+
+  /** One panel per session: the parent re-creates it when the session changes. */
+  let { repoId, sessionId }: { repoId: RepoId; sessionId: string } = $props();
+
+  const ACTIVITY_SHOWN = 20;
+
+  const agent = $derived(agentById(sessionId));
+  const cardName = $derived(selection.repos.find((r) => r.id === repoId)?.name ?? "");
+  const agentRepoName = $derived(selection.repos.find((r) => r.id === agent?.repoId)?.name ?? null);
+  const terminalId = $derived(agent ? ramuriTerminalFor(agent, allTerminals()) : null);
+  const done = $derived(agent?.state === "done");
+  const waiting = $derived(agent ? isWaiting(agent) : false);
+  const hooksOn = $derived(hooksStatus.value === "installed");
+  const showCache = $derived(settings.value?.agentsShowCacheTimer ?? true);
+  const cache = $derived(agent && (done || waiting) && showCache ? cacheLabel(agent.cacheExpiresAt, clock.now) : null);
+  const cachePct = $derived.by(() => {
+    if (!agent?.cacheExpiresAt || !agent.cacheTtlSecs) return 0;
+    const left = new Date(agent.cacheExpiresAt).getTime() - clock.now.getTime();
+    return Math.max(0, Math.min(100, (left / (agent.cacheTtlSecs * 1000)) * 100));
+  });
+  const ttl = $derived(agent?.cacheTtlSecs ? (agent.cacheTtlSecs >= 3600 ? `${Math.round(agent.cacheTtlSecs / 3600)}h TTL` : `${Math.round(agent.cacheTtlSecs / 60)}m TTL`) : null);
+  const where = $derived(agent ? whereLabel(agent, terminalId !== null) : null);
+  const branch = $derived(agent?.gitBranch ?? null);
+
+  let detail = $state<AgentDetail | null>(null);
+  let menuOpen = $state(false);
+
+  async function load() {
+    try {
+      const d = await agentDetail(sessionId);
+      detail = d;
+    } catch (e) {
+      console.error("agent_detail failed", e);
+    }
+  }
+
+  onMount(() => {
+    void load();
+    const off = onAgentsChanged(() => void load());
+    const stopClosing = closeOnOutside(() => (menuOpen = false));
+    return () => {
+      off();
+      stopClosing();
+    };
+  });
+
+  const time = (iso: string | null) => {
+    if (!iso) return "";
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? "" : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  };
+
+  function copy(text: string) {
+    void navigator.clipboard?.writeText(text).catch((e) => console.error("clipboard write failed", e));
+  }
+
+  function openBranch() {
+    if (!agent) return;
+    void select({ kind: "branch", repoId: agent.repoId, name: branch ?? "HEAD" });
+  }
+
+  async function resume() {
+    try {
+      const id = await resumeAgent(sessionId);
+      await select({ kind: "terminal", repoId, terminalId: id });
+    } catch (e) {
+      console.error("resume_agent failed", e);
+    }
+  }
+
+  async function hide() {
+    try {
+      await hideAgent(sessionId);
+      await select({ kind: "repo", repoId });
+    } catch (e) {
+      console.error("hide_agent failed", e);
+    }
+  }
+
+  const visibleActivity = $derived((detail?.activity ?? []).slice(-ACTIVITY_SHOWN));
+</script>
+
+<div class="panel">
+  <header>
+    {#if agent}
+      <div class="hico {waiting ? 'wait' : agent.state}">
+        <svg class="i" class:spin={agent.state === "working"} viewBox="0 0 24 24" aria-hidden="true">
+          {#if agent.state === "working"}
+            <path d="M21 12a9 9 0 1 1-6.22-8.56" />
+          {:else if agent.state === "needsPermission"}
+            <path d="M12 3 4 6v6c0 5 3.4 8.5 8 9 4.6-.5 8-4 8-9V6Z" />
+          {:else if agent.state === "asksQuestion"}
+            <circle cx="12" cy="12" r="9" /><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3" /><path d="M12 17h.01" />
+          {:else}
+            <circle cx="12" cy="12" r="9" /><path d="m8.5 12 2.5 2.5 4.5-5" />
+          {/if}
+        </svg>
+      </div>
+      <div class="titles">
+        <div class="crumb">{cardName} / Agents / <b>{agent.title}</b></div>
+        <div class="substat">
+          <span class="pill {waiting ? 'wait' : agent.state}">{stateLabel(agent, clock.now)}</span>
+          {#if cache !== null}
+            {#if cache === "cold"}
+              <span class="cold">cold</span>
+            {:else}
+              <span class="cachebox">
+                <span>cache warm · {cache} left</span>
+                <span class="cachebar" aria-hidden="true"><span class="fill" style="width: {cachePct}%"></span></span>
+                {#if ttl}<span class="faint">{ttl}</span>{/if}
+              </span>
+            {/if}
+          {/if}
+          <span>Claude Code</span>
+          {#if agentRepoName && agent.repoId !== repoId}<span>{agentRepoName}</span>{/if}
+          {#if branch}<span class="mono">{branch}</span>{/if}
+          {#if where}<span>{where}</span>{/if}
+          {#if agent.closed}<span class="faint">session closed</span>{/if}
+        </div>
+      </div>
+      <div class="acts">
+        {#if terminalId}
+          <button class="btn" onclick={() => void select({ kind: "terminal", repoId, terminalId })}>Show terminal</button>
+        {/if}
+        {#if done}
+          <button class="btn" onclick={openBranch}>Review changes</button>
+        {/if}
+        <button
+          class="btn"
+          title="More"
+          aria-label="More actions"
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          onclick={(e) => {
+            e.stopPropagation();
+            menuOpen = !menuOpen;
+          }}
+        >
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /></svg>
+        </button>
+      </div>
+      {#if menuOpen}
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
+        <div class="menu" role="menu" tabindex="-1" onclick={(e) => e.stopPropagation()}>
+          {#if done}
+            <button role="menuitem" class="item" onclick={() => { menuOpen = false; void resume(); }}>Resume in a Ramuri terminal</button>
+          {/if}
+          <button
+            role="menuitem"
+            class="item"
+            onclick={() => {
+              menuOpen = false;
+              copy(`cd ${agent.cwd} && claude --resume ${agent.sessionId}`);
+            }}>Copy resume command</button
+          >
+          <button role="menuitem" class="item" onclick={() => { menuOpen = false; openBranch(); }}>Open branch view</button>
+          {#if done}
+            <div class="sep" role="separator"></div>
+            <button role="menuitem" class="item" onclick={() => { menuOpen = false; void hide(); }}>Hide from list</button>
+          {/if}
+        </div>
+      {/if}
+    {:else}
+      <div class="crumb">{cardName} / Agents</div>
+    {/if}
+  </header>
+
+  {#if agent}
+    <div class="body">
+      {#if agent.wait}
+        <div class="box {agent.wait.kind}">
+          {#if agent.wait.kind === "permission"}
+            <div class="bh">Wants to run a command</div>
+            <div class="tool">{agent.wait.tool}</div>
+            <pre>{agent.wait.input}</pre>
+          {:else}
+            <div class="bh">{agent.wait.question}</div>
+            <div class="chips">
+              {#each agent.wait.options as o (o)}<span class="chip">{o}</span>{/each}
+            </div>
+          {/if}
+          <div class="ask">Answer it where the agent runs</div>
+        </div>
+      {/if}
+
+      {#if done && detail?.lastMessage}
+        <section>
+          <h4>Last message</h4>
+          <div class="msg">{detail.lastMessage}</div>
+        </section>
+      {/if}
+      {#if done && detail && detail.filesChanged.length > 0}
+        <section>
+          <h4>Files changed</h4>
+          <ul class="files">
+            {#each detail.filesChanged as f (f.path)}
+              <li>
+                <span class="mono path">{f.path}</span>
+                <span class="add">+{f.added}</span>
+                <span class="del">-{f.removed}</span>
+              </li>
+            {/each}
+          </ul>
+        </section>
+      {/if}
+
+      {#if detail?.prompt}
+        <section>
+          <h4>Prompt{#if time(detail.promptAt)}<span class="faint"> · {time(detail.promptAt)}</span>{/if}</h4>
+          <div class="msg">{detail.prompt}</div>
+        </section>
+      {/if}
+
+      {#if visibleActivity.length > 0}
+        <section>
+          <h4>Activity</h4>
+          <ul class="acti">
+            {#each visibleActivity as ev, i (i)}
+              <li class="ev">
+                <span class="faint at">{time(ev.at)}</span>
+                {#if ev.pending}
+                  <svg class="i spin" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.22-8.56" /></svg>
+                {/if}
+                <span class="txt">{ev.text}</span>
+                {#if ev.pending && ev.kind === "tool" && !hooksOn}
+                  <span class="faint">running, or waiting for permission</span>
+                {/if}
+              </li>
+            {/each}
+          </ul>
+        </section>
+      {/if}
+    </div>
+  {/if}
+</div>
+
+<style>
+  .panel { display: flex; flex-direction: column; height: 100%; min-width: 0; }
+  header {
+    position: relative;
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--border);
+    min-height: 58px;
+    box-sizing: border-box;
+    min-width: 0;
+  }
+  .hico { width: 30px; height: 30px; border-radius: 7px; display: grid; place-items: center; background: var(--badge); color: var(--muted); flex: none; }
+  .hico .i { width: 17px; height: 17px; }
+  .hico.working { color: var(--blue, var(--green)); }
+  .hico.wait { color: var(--yellow); }
+  .hico.done { color: var(--green); }
+  .titles { min-width: 0; }
+  .crumb { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .crumb b { color: var(--text); font-size: 15px; }
+  .substat { font-size: 12px; color: var(--muted); display: flex; gap: 10px; align-items: center; margin-top: 1px; white-space: nowrap; overflow: hidden; }
+  .mono { font-family: "SF Mono", ui-monospace, Menlo, monospace; font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; }
+  .faint { color: var(--faint); }
+  .pill { font-size: 11px; padding: 1px 7px; border-radius: 10px; font-weight: 600; background: var(--badge); color: var(--muted); }
+  .pill.working { background: color-mix(in srgb, var(--blue, var(--green)) 15%, transparent); color: var(--blue, var(--green)); }
+  .pill.wait { background: color-mix(in srgb, var(--yellow) 18%, transparent); color: var(--yellow); }
+  .pill.done { background: color-mix(in srgb, var(--green) 15%, transparent); color: var(--green); }
+  .cachebox { display: inline-flex; align-items: center; gap: 6px; }
+  .cachebar { width: 90px; height: 4px; border-radius: 2px; background: var(--badge); overflow: hidden; display: inline-block; }
+  .cachebar .fill { display: block; height: 100%; background: var(--green); }
+  .acts { margin-left: auto; display: flex; gap: 6px; align-items: center; flex: none; }
+  .btn { display: inline-flex; align-items: center; gap: 5px; font: inherit; font-size: 12px; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--border-strong); background: var(--card); color: var(--text); cursor: pointer; }
+  .btn:hover { background: var(--card-hover); }
+  .menu { position: absolute; right: 16px; top: 52px; background: var(--card); border: 1px solid var(--border-strong); border-radius: 8px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18); padding: 4px; min-width: 230px; z-index: 5; display: flex; flex-direction: column; }
+  .item { all: unset; padding: 6px 10px; border-radius: 5px; display: flex; gap: 8px; align-items: center; cursor: pointer; font-size: 12.5px; color: var(--text); }
+  .item:hover { background: var(--selected); }
+  .sep { height: 1px; background: var(--border); margin: 4px 2px; }
+  .body { flex: 1; min-height: 0; overflow: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 14px; }
+  .box { border: 1px solid var(--border-strong); border-radius: 8px; padding: 10px 12px; background: color-mix(in srgb, var(--yellow) 8%, transparent); }
+  .bh { font-weight: 600; font-size: 13px; }
+  .tool { font-size: 12px; color: var(--muted); margin-top: 4px; }
+  pre { margin: 6px 0 0; padding: 8px; border-radius: 6px; background: var(--badge); font-size: 12px; white-space: pre-wrap; word-break: break-all; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .chip { font-size: 12px; padding: 2px 10px; border-radius: 12px; border: 1px solid var(--border-strong); color: var(--muted); }
+  .ask { margin-top: 8px; font-size: 12px; color: var(--muted); }
+  h4 { margin: 0 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+  .msg { font-size: 13px; white-space: pre-wrap; }
+  .files, .acti { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+  .files li { display: flex; gap: 8px; font-size: 12px; }
+  .path { flex: 1; min-width: 0; }
+  .add { color: var(--green); }
+  .del { color: var(--red); }
+  .ev { display: flex; gap: 8px; align-items: center; font-size: 12.5px; }
+  .at { font-size: 11px; flex: none; }
+  .txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .i { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .spin { animation: ag-spin 1.2s linear infinite; }
+  @keyframes ag-spin { to { transform: rotate(360deg); } }
+</style>

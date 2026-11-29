@@ -1,0 +1,209 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
+import type { AgentInfo } from "../generated/AgentInfo";
+import type { AgentDetail } from "../generated/AgentDetail";
+import type { TerminalInfo } from "../generated/TerminalInfo";
+
+const h = vi.hoisted(() => ({
+  agent: null as AgentInfo | null,
+  terminals: [] as TerminalInfo[],
+  hooks: "installed" as string | null,
+  showCache: true,
+  changed: new Set<() => void>(),
+}));
+const ipc = vi.hoisted(() => ({
+  agentDetail: vi.fn(async (): Promise<AgentDetail | null> => null),
+  hideAgent: vi.fn(async () => {}),
+  resumeAgent: vi.fn(async () => "T9"),
+}));
+const sel = vi.hoisted(() => ({ select: vi.fn(async () => {}) }));
+vi.mock("../ipc", () => ipc);
+vi.mock("../stores/agents.svelte", () => ({
+  agentById: () => h.agent,
+  hooksStatus: { get value() { return h.hooks; } },
+  onAgentsChanged: (fn: () => void) => {
+    h.changed.add(fn);
+    return () => h.changed.delete(fn);
+  },
+}));
+vi.mock("../stores/terminals.svelte", () => ({ allTerminals: () => h.terminals }));
+vi.mock("../stores/settings.svelte", () => ({
+  settings: { get value() { return { agentsShowCacheTimer: h.showCache }; } },
+}));
+vi.mock("../stores/selection.svelte", () => ({
+  select: sel.select,
+  selection: {
+    get repos() {
+      return [{ id: 1, root: "/w/shop", name: "shop", identity: null, parent: null }];
+    },
+  },
+}));
+
+import AgentPanel from "./AgentPanel.svelte";
+import { clock } from "./clock.svelte";
+
+const NOW = new Date("2026-11-28T12:00:00Z");
+const agent = (over: Partial<AgentInfo> = {}): AgentInfo => ({
+  sessionId: "s1",
+  repoId: 1,
+  cwd: "/w/shop",
+  title: "Fix login bug",
+  state: "done",
+  wait: null,
+  mayNeedYou: false,
+  closed: false,
+  stale: false,
+  entrypoint: "cli",
+  gitBranch: "feat/x",
+  stateSince: "2026-11-28T11:50:00Z",
+  cacheExpiresAt: "2026-11-28T12:48:00Z",
+  cacheTtlSecs: 3600,
+  hidden: false,
+  ...over,
+});
+const detail = (over: Partial<AgentDetail> = {}): AgentDetail => ({
+  sessionId: "s1",
+  prompt: "please fix it",
+  promptAt: "2026-11-28T11:40:00Z",
+  activity: [],
+  lastMessage: "All fixed.",
+  filesChanged: [{ path: "src/a.ts", added: 3, removed: 1 }],
+  ...over,
+});
+const term = (over: Partial<TerminalInfo> = {}) =>
+  ({ id: "T1", repoId: 1, cwd: "/w/shop", foreground: { label: "claude" }, ...over }) as unknown as TerminalInfo;
+
+async function mount(d: AgentDetail | null = detail()) {
+  ipc.agentDetail.mockResolvedValue(d);
+  render(AgentPanel, { repoId: 1, sessionId: "s1" });
+  await vi.waitFor(() => expect(ipc.agentDetail).toHaveBeenCalled());
+  await new Promise((r) => setTimeout(r, 0));
+}
+const openMenu = () => fireEvent.click(screen.getByLabelText("More actions"));
+
+beforeEach(() => {
+  clock.now = NOW;
+  h.agent = agent();
+  h.terminals = [];
+  h.hooks = "installed";
+  h.showCache = true;
+  vi.clearAllMocks();
+});
+afterEach(cleanup);
+
+describe("AgentPanel", () => {
+  it("permission shows the command and no Allow/Deny/reply/Interrupt", async () => {
+    h.agent = agent({ state: "needsPermission", wait: { kind: "permission", tool: "Bash", input: "rm -rf dist" } });
+    await mount(detail());
+    expect(screen.getByText("Wants to run a command")).toBeTruthy();
+    expect(screen.getByText("rm -rf dist")).toBeTruthy();
+    expect(screen.getByText("Answer it where the agent runs")).toBeTruthy();
+    expect(screen.queryByText(/^Allow/)).toBeNull();
+    expect(screen.queryByText(/^Deny/)).toBeNull();
+    expect(screen.queryByText(/Interrupt/)).toBeNull();
+    expect(document.querySelector("textarea, input")).toBeNull();
+  });
+
+  it("question options are plain chips, not buttons", async () => {
+    h.agent = agent({ state: "asksQuestion", wait: { kind: "question", question: "Which db?", options: ["pg", "sqlite"] } });
+    await mount(detail());
+    expect(screen.getByText("Which db?")).toBeTruthy();
+    expect(screen.getByText("pg").closest("button")).toBeNull();
+    expect(screen.getByText("sqlite")).toBeTruthy();
+  });
+
+  it("done shows last message, files changed and Review changes", async () => {
+    await mount(detail());
+    expect(screen.getByText("All fixed.")).toBeTruthy();
+    expect(screen.getByText("src/a.ts")).toBeTruthy();
+    await fireEvent.click(screen.getByText("Review changes"));
+    expect(sel.select).toHaveBeenCalledWith({ kind: "branch", repoId: 1, name: "feat/x" });
+  });
+
+  it("Show terminal hidden without a unique terminal, selects it otherwise", async () => {
+    await mount();
+    expect(screen.queryByText("Show terminal")).toBeNull();
+    cleanup();
+    h.terminals = [term()];
+    await mount();
+    await fireEvent.click(screen.getByText("Show terminal"));
+    expect(sel.select).toHaveBeenCalledWith({ kind: "terminal", repoId: 1, terminalId: "T1" });
+  });
+
+  it("Resume only in the menu for done, and selects the new terminal", async () => {
+    await mount();
+    expect(screen.queryByText("Resume in a Ramuri terminal")).toBeNull();
+    await openMenu();
+    await fireEvent.click(screen.getByText("Resume in a Ramuri terminal"));
+    await vi.waitFor(() => expect(sel.select).toHaveBeenCalledWith({ kind: "terminal", repoId: 1, terminalId: "T9" }));
+    expect(ipc.resumeAgent).toHaveBeenCalledWith("s1");
+  });
+
+  it("menu for working agent: no Resume, no Hide, no full transcript", async () => {
+    h.agent = agent({ state: "working" });
+    await mount(detail());
+    await openMenu();
+    expect(screen.queryByText("Resume in a Ramuri terminal")).toBeNull();
+    expect(screen.queryByText("Hide from list")).toBeNull();
+    expect(screen.queryByText(/transcript/)).toBeNull();
+    expect(screen.getByText("Copy resume command")).toBeTruthy();
+    expect(screen.getByText("Open branch view")).toBeTruthy();
+  });
+
+  it("copy resume command prefixes cd", async () => {
+    const writeText = vi.fn(async () => {});
+    Object.assign(navigator, { clipboard: { writeText } });
+    await mount();
+    await openMenu();
+    await fireEvent.click(screen.getByText("Copy resume command"));
+    expect(writeText).toHaveBeenCalledWith("cd /w/shop && claude --resume s1");
+  });
+
+  it("Hide hides then selects the card repo", async () => {
+    await mount();
+    await openMenu();
+    await fireEvent.click(screen.getByText("Hide from list"));
+    await vi.waitFor(() => expect(sel.select).toHaveBeenCalledWith({ kind: "repo", repoId: 1 }));
+    expect(ipc.hideAgent).toHaveBeenCalledWith("s1");
+  });
+
+  it("cache line shown for done and waiting, hidden when setting off or working", async () => {
+    await mount();
+    expect(screen.getByText(/cache warm · 48m left/)).toBeTruthy();
+    expect(screen.getByText("1h TTL")).toBeTruthy();
+    cleanup();
+    h.agent = agent({ state: "needsPermission", wait: { kind: "permission", tool: "Bash", input: "ls" } });
+    await mount();
+    expect(screen.getByText(/cache warm/)).toBeTruthy();
+    cleanup();
+    h.agent = agent({ state: "working" });
+    await mount();
+    expect(screen.queryByText(/cache/)).toBeNull();
+    cleanup();
+    h.agent = agent();
+    h.showCache = false;
+    await mount();
+    expect(screen.queryByText(/cache/)).toBeNull();
+  });
+
+  it("cold cache shows cold and no bar", async () => {
+    h.agent = agent({ cacheExpiresAt: "2026-11-28T11:00:00Z" });
+    await mount();
+    expect(screen.getByText("cold")).toBeTruthy();
+    expect(document.querySelector(".cachebar")).toBeNull();
+  });
+
+  it("closed shows session closed", async () => {
+    h.agent = agent({ closed: true });
+    await mount();
+    expect(screen.getByText("session closed")).toBeTruthy();
+  });
+
+  it("pending tool without hooks reads running, or waiting for permission", async () => {
+    h.hooks = "notInstalled";
+    h.agent = agent({ state: "working" });
+    await mount(detail({ activity: [{ at: "2026-11-28T11:59:00Z", kind: "tool", text: "Bash ls", pending: true }] }));
+    expect(screen.getByText("running, or waiting for permission")).toBeTruthy();
+  });
+});
