@@ -311,4 +311,29 @@ describe("AgentPanel", () => {
     await fireEvent.click(screen.getByText("Open branch view"));
     expect(screen.queryByRole("alert")).toBeNull();
   });
+
+  it("same-key events while a load is pending trigger no second fetch", async () => {
+    let resolve: (d: AgentDetail) => void = () => {};
+    ipc.agentDetail.mockImplementation(() => new Promise<AgentDetail | null>((r) => (resolve = r)));
+    render(AgentPanel, { repoId: 1, sessionId: "s1" });
+    await vi.waitFor(() => expect(ipc.agentDetail).toHaveBeenCalledTimes(1));
+    h.changed.forEach((f) => f());
+    h.changed.forEach((f) => f());
+    await new Promise((r) => setTimeout(r, 0));
+    expect(ipc.agentDetail).toHaveBeenCalledTimes(1);
+    resolve(detail());
+  });
+
+  it("Show terminal and Review changes clear the error", async () => {
+    h.terminals = [term()];
+    ipc.resumeAgent.mockRejectedValue(new Error("no terminal"));
+    await mount();
+    for (const label of ["Show terminal", "Review changes"]) {
+      await openMenu();
+      await fireEvent.click(screen.getByText("Resume in a Ramuri terminal"));
+      await vi.waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+      await fireEvent.click(screen.getByText(label));
+      expect(screen.queryByRole("alert")).toBeNull();
+    }
+  });
 });

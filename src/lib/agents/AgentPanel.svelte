@@ -44,14 +44,16 @@
   let seq = 0;
   async function load(key: string) {
     const mine = ++seq;
+    // Set before awaiting so same-key events during a slow load do not start another one.
+    lastKey = key;
     try {
       const d = await agentDetail(sessionId);
       if (mine !== seq) return;
       detail = d;
       error = null;
-      lastKey = key;
     } catch (e) {
       if (mine !== seq) return;
+      lastKey = ""; // the next event retries
       console.error("agent_detail failed", e);
       error = `Could not load agent detail: ${msg(e)}`;
     }
@@ -66,7 +68,7 @@
     void load(infoKey(agentById(sessionId)));
     const off = onAgentsChanged(() => {
       const k = infoKey(agentById(sessionId));
-      // lastKey only moves on a successful load, so a failed one retries on the next event.
+      // A failed load resets lastKey, so the next event retries.
       if (k !== lastKey) void load(k);
     });
     const stopClosing = closeOnOutside(() => (menuOpen = false));
@@ -164,7 +166,7 @@
       </div>
       <div class="acts">
         {#if terminalId}
-          <button class="btn" onclick={() => void select({ kind: "terminal", repoId, terminalId })}>Show terminal</button>
+          <button class="btn" onclick={() => { error = null; void select({ kind: "terminal", repoId, terminalId }); }}>Show terminal</button>
         {/if}
         {#if done}
           <button class="btn" onclick={openBranch}>Review changes</button>
