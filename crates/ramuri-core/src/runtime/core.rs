@@ -662,6 +662,9 @@ impl Core {
             }
             if claude_dirs_changed {
                 if let Some(service) = &self.inner.agent_service {
+                    // Lock order: settings, then hooks (install and remove
+                    // take only the hooks lock).
+                    let _hooks = lock(&self.inner.agent_hooks_lock);
                     service
                         .set_claude_dirs(effective_agent_dirs(service, &next.agents_claude_dirs));
                     sync_hooks_status(service);
@@ -1318,8 +1321,10 @@ impl Core {
 
     /// Adds the hooks to `<dir>/settings.json`; `dir` must be watched.
     pub fn install_agent_hooks(&self, dir: &str) -> Result<(), String> {
-        let (service, dir) = self.agent_dir(dir)?;
         let _guard = lock(&self.inner.agent_hooks_lock);
+        // Checked under the lock: a settings change swaps the dir list
+        // under it too, so a dir being removed is never written.
+        let (service, dir) = self.agent_dir(dir)?;
         let result =
             agent_install::install(&dir.join("settings.json"), &service.config().events_dir);
         sync_hooks_status(service);
@@ -1328,8 +1333,10 @@ impl Core {
 
     /// Removes the hooks from `<dir>/settings.json`; `dir` must be watched.
     pub fn remove_agent_hooks(&self, dir: &str) -> Result<(), String> {
-        let (service, dir) = self.agent_dir(dir)?;
         let _guard = lock(&self.inner.agent_hooks_lock);
+        // Checked under the lock: a settings change swaps the dir list
+        // under it too, so a dir being removed is never written.
+        let (service, dir) = self.agent_dir(dir)?;
         let result = agent_install::remove(&dir.join("settings.json"));
         sync_hooks_status(service);
         result.map_err(|e| e.to_string())

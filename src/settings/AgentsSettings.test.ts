@@ -231,6 +231,18 @@ describe("AgentsSettings", () => {
     expect(patchSettings).toHaveBeenLastCalledWith({ agentsClaudeDirs: [] });
   });
 
+  it("add_folder_keeps_it_when_refresh_fails", async () => {
+    render(AgentsSettings);
+    await screen.findAllByText("/h/.claude");
+    agentHooksStatus.mockRejectedValueOnce(new Error("status down"));
+    await fireEvent.input(screen.getByLabelText("Claude Code folder"), { target: { value: "/new" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("status down");
+    expect(screen.queryByText("Same folder as one already listed")).toBeNull();
+    expect(patchSettings).toHaveBeenCalledTimes(1);
+    expect(patchSettings).toHaveBeenCalledWith({ agentsClaudeDirs: ["/new"] });
+  });
+
   it("add_folder_without_sessions_warns_but_adds", async () => {
     render(AgentsSettings);
     await screen.findAllByText("/h/.claude");

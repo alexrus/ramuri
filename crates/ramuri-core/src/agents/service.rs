@@ -31,7 +31,8 @@
 //! full rescan. When `projects` does not exist yet, nothing is created in
 //! the Claude dir: the Claude dir itself is watched (non-recursive, only
 //! when it exists) and every tick retries, so `projects` is picked up once
-//! it appears.
+//! it appears. The tick retries and scans only the dirs without a
+//! `projects` watcher, never the watched ones.
 //!
 //! Output: every change arms a 150 ms debounce; the emit re-derives every
 //! session with `clock.now()` and emits `CoreEvent::AgentsChanged` (agents
@@ -194,6 +195,8 @@ pub struct Agents {
     /// Wakes the task for a (debounced) emit or an overflow.
     wake: Arc<Notify>,
     task: Mutex<Option<AbortHandle>>,
+    /// Scans per Claude dir, see [`Agents::scan_count`].
+    scans: Mutex<HashMap<PathBuf, u64>>,
 }
 
 #[derive(Default)]
@@ -245,6 +248,9 @@ struct Session {
 #[derive(Default)]
 struct Work {
     rescan: bool,
+    /// Tick: retry the watchers of the dirs without a `projects` watcher
+    /// and scan only those dirs.
+    retry: bool,
     hooks: bool,
     /// (Claude dir, transcript path).
     transcripts: BTreeSet<(PathBuf, PathBuf)>,
@@ -292,6 +298,7 @@ impl Agents {
             overflow: Arc::new(AtomicBool::new(false)),
             wake: Arc::new(Notify::new()),
             task: Mutex::new(None),
+            scans: Mutex::new(HashMap::new()),
         });
         let events = svc.watch(&svc.config.events_dir, RecursiveMode::NonRecursive, None);
         if let Some(w) = svc.watchers.lock().unwrap().as_mut() {
@@ -427,7 +434,7 @@ impl Agents {
                 _ = &mut tick => {
                     tick = self.clock.sleep_until(self.next_tick());
                     if !self.projects_watched() {
-                        let work = Work { rescan: true, ..Work::default() };
+                        let work = Work { retry: true, ..Work::default() };
                         self.clone().process(work).await;
                     }
                     self.emit(false);
@@ -451,6 +458,12 @@ impl Agents {
         if work.rescan {
             self.ensure_watchers();
             self.scan_projects();
+        } else if work.retry {
+            let pending = self.unwatched_dirs();
+            self.ensure_watchers();
+            for dir in pending {
+                self.scan_dir(&dir);
+            }
         }
         for (dir, path) in &work.transcripts {
             self.read_transcript(dir, path);
@@ -463,33 +476,55 @@ impl Agents {
     /// Reads every tracked transcript and opens the untracked recent ones,
     /// in every Claude dir.
     fn scan_projects(&self) {
-        let oldest = self.clock.now() - self.config.startup_window;
         for claude_dir in self.claude_dirs() {
-            let Ok(dirs) = fs::read_dir(claude_dir.join("projects")) else {
+            self.scan_dir(&claude_dir);
+        }
+    }
+
+    /// [`Self::scan_projects`] for one Claude dir.
+    fn scan_dir(&self, claude_dir: &Path) {
+        *self
+            .scans
+            .lock()
+            .unwrap()
+            .entry(claude_dir.to_path_buf())
+            .or_default() += 1;
+        let Ok(dirs) = fs::read_dir(claude_dir.join("projects")) else {
+            return;
+        };
+        let oldest = self.clock.now() - self.config.startup_window;
+        for dir in dirs.flatten() {
+            let Ok(files) = fs::read_dir(dir.path()) else {
                 continue;
             };
-            for dir in dirs.flatten() {
-                let Ok(files) = fs::read_dir(dir.path()) else {
+            for file in files.flatten() {
+                let path = file.path();
+                let Some(id) = session_key(&path) else {
                     continue;
                 };
-                for file in files.flatten() {
-                    let path = file.path();
-                    let Some(id) = session_key(&path) else {
-                        continue;
-                    };
-                    let key = (claude_dir.clone(), id);
-                    let tracked = self.readers.lock().unwrap().contains_key(&key);
-                    let recent = || {
-                        file.metadata()
-                            .and_then(|m| m.modified())
-                            .is_ok_and(|t| OffsetDateTime::from(t) >= oldest)
-                    };
-                    if tracked || recent() {
-                        self.read_transcript(&claude_dir, &path);
-                    }
+                let key = (claude_dir.to_path_buf(), id);
+                let tracked = self.readers.lock().unwrap().contains_key(&key);
+                let recent = || {
+                    file.metadata()
+                        .and_then(|m| m.modified())
+                        .is_ok_and(|t| OffsetDateTime::from(t) >= oldest)
+                };
+                if tracked || recent() {
+                    self.read_transcript(claude_dir, &path);
                 }
             }
         }
+    }
+
+    /// How many times `claude_dir`'s `projects` was scanned (tests).
+    #[doc(hidden)]
+    pub fn scan_count(&self, claude_dir: &Path) -> u64 {
+        self.scans
+            .lock()
+            .unwrap()
+            .get(claude_dir)
+            .copied()
+            .unwrap_or(0)
     }
 
     /// Opens or tails one transcript of `claude_dir` and feeds its new lines
@@ -649,6 +684,18 @@ impl Agents {
                 f(repo);
             }
         }
+    }
+
+    /// Claude dirs without a `projects` watcher.
+    fn unwatched_dirs(&self) -> Vec<PathBuf> {
+        let dirs = self.claude_dirs();
+        let slot = self.watchers.lock().unwrap();
+        let Some(w) = slot.as_ref() else {
+            return Vec::new();
+        };
+        dirs.into_iter()
+            .filter(|d| w.dirs.get(d).is_none_or(|x| x.projects.is_none()))
+            .collect()
     }
 
     fn projects_watched(&self) -> bool {

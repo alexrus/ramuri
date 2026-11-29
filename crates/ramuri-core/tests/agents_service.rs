@@ -960,3 +960,61 @@ fn resume_command_prefixes_config_dir_off_default() {
         "claude --resume 'it'\\''s'"
     );
 }
+
+#[test]
+fn tick_scans_only_dirs_without_projects_watcher() {
+    let (_r, repo) = canon_dir();
+    let (_m, missing_base) = canon_dir();
+    let missing = missing_base.join("claude-later");
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let mut fx = Fx::start_dirs(clock.clone(), 1, 1, |dirs, _| {
+        write_transcript(&dirs[0], "-repo", "s1", &[user_line("s1", &repo, t0, "Go")]);
+    });
+    fx.claude.push(missing.clone());
+    let populated = fx.claude[0].clone();
+    fx.svc
+        .set_claude_dirs(vec![populated.clone(), missing.clone()]);
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    fx.wait_list(|l| agent(l, "s1").is_some());
+    // The rescan of set_claude_dirs is done once the missing dir was scanned.
+    poll("first scan of the missing dir", || {
+        fx.svc.scan_count(&missing) > 0
+    });
+    // Let a startup rescan still in flight finish (no tick runs meanwhile).
+    thread::sleep(Duration::from_millis(300));
+    let populated_scans = fx.svc.scan_count(&populated);
+
+    // Ticks retry only the dir without a `projects` watcher.
+    let before = fx.svc.scan_count(&missing);
+    poll("tick scans the missing dir", || {
+        fx.clock.advance(time::Duration::seconds(2));
+        thread::sleep(Duration::from_millis(30));
+        fx.svc.scan_count(&missing) >= before + 2
+    });
+    assert_eq!(fx.svc.scan_count(&populated), populated_scans);
+
+    // Once its `projects` appears, a tick picks its sessions up.
+    write_transcript(
+        &missing,
+        "-repo",
+        "s2",
+        &[user_line("s2", &repo, t0, "Later")],
+    );
+    poll("session of the late dir", || {
+        fx.clock.advance(time::Duration::seconds(2));
+        thread::sleep(Duration::from_millis(30));
+        agent(&fx.svc.list(), "s2").is_some()
+    });
+    // (Starting the new watcher may report the fresh `projects` folder
+    // itself, a one-time full rescan.) With every dir watched, ticks scan
+    // nothing.
+    thread::sleep(Duration::from_millis(300));
+    let (a, b) = (fx.svc.scan_count(&populated), fx.svc.scan_count(&missing));
+    for _ in 0..3 {
+        fx.clock.advance(time::Duration::seconds(2));
+        thread::sleep(Duration::from_millis(30));
+    }
+    assert_eq!(fx.svc.scan_count(&populated), a);
+    assert_eq!(fx.svc.scan_count(&missing), b);
+}

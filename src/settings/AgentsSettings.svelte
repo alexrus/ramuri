@@ -76,11 +76,14 @@
 
   const msg = (e: unknown) => (e instanceof Error ? e.message : typeof e === "string" ? e : JSON.stringify(e));
 
-  async function refresh() {
+  /** Re-reads the hooks rows; false (rows kept, error shown) when that failed. */
+  async function refresh(): Promise<boolean> {
     try {
       rows = await agentHooksStatus();
+      return true;
     } catch (e) {
       hooksError = msg(e);
+      return false;
     }
   }
   onMount(refresh);
@@ -111,7 +114,8 @@
       return;
     }
     newDir = "";
-    await refresh();
+    // Without fresh rows nothing tells a duplicate apart: keep the saved folder.
+    if (!(await refresh())) return;
     // The core drops a folder that is the same as a listed one (e.g. ~/x and its full path).
     const added = (rows ?? []).find((r) => !known.has(r.dir));
     if (rows && !added) {
