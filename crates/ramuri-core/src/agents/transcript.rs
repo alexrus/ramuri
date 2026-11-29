@@ -20,6 +20,9 @@ const INTERRUPT_MARKER: &str = "[Request interrupted by user";
 const LOCAL_COMMAND_OUTPUT: [&str; 2] = ["<local-command-stdout>", "<local-command-stderr>"];
 /// Note Claude Code writes before local command output; never a prompt.
 const LOCAL_COMMAND_CAVEAT: &str = "<local-command-caveat>";
+/// Message Claude Code sends when a background task (a subagent, a command)
+/// ends; it wakes the agent but is no prompt.
+const TASK_NOTIFICATION: &str = "<task-notification>";
 
 /// State derived from the transcript alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,6 +53,18 @@ pub struct TranscriptView {
     pub question: Option<AgentWait>,
     pub cache_expires_at: Option<OffsetDateTime>,
     pub cache_ttl_secs: Option<u32>,
+    /// Background subagents launched and not finished yet, launch order.
+    pub background: Vec<BackgroundAgent>,
+}
+
+/// A subagent launched in the background (`Agent` tool with an async
+/// result). It outlives turns: only a `<task-notification>` naming it ends it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BackgroundAgent {
+    pub agent_id: String,
+    /// The launching `tool_use` id.
+    pub tool_use_id: Option<String>,
+    pub launched_at: Option<OffsetDateTime>,
 }
 
 struct PendingTool {
@@ -92,6 +107,8 @@ pub struct SessionTracker {
     message_id: Option<String>,
     stop_reason: Option<String>,
     has_entries: bool,
+    /// Pending background subagents; never cleared by a prompt or interrupt.
+    background: Vec<BackgroundAgent>,
 }
 
 impl Default for SessionTracker {
@@ -123,6 +140,7 @@ impl SessionTracker {
             message_id: None,
             stop_reason: None,
             has_entries: false,
+            background: Vec::new(),
         }
     }
 
@@ -148,7 +166,27 @@ impl SessionTracker {
                     self.cwd = Some(PathBuf::from(c));
                 }
             }
-            Some(kind @ ("user" | "assistant")) if entry["isSidechain"].as_bool() != Some(true) => {
+            Some("queue-operation") if !is_sidechain(&entry) => {
+                if entry["operation"].as_str() == Some("enqueue") {
+                    if let Some(text) = entry["content"].as_str() {
+                        self.close_background(text);
+                    }
+                }
+            }
+            Some("attachment") if !is_sidechain(&entry) => {
+                let a = &entry["attachment"];
+                if a["type"].as_str() == Some("queued_command") {
+                    if let Some(text) = a["prompt"].as_str() {
+                        self.close_background(text);
+                    }
+                }
+            }
+            Some(kind @ ("user" | "assistant")) if !is_sidechain(&entry) => {
+                if kind == "user" && is_task_notification(&entry) {
+                    if let Some(text) = user_text(&entry["message"]["content"]) {
+                        self.close_background(&text);
+                    }
+                }
                 if kind == "user" && is_ignored_user(&entry) {
                     return;
                 }
@@ -183,7 +221,12 @@ impl SessionTracker {
             self.entrypoint = Some(s.to_string());
         }
         let message = &entry["message"];
-        if is_user {
+        if is_user && is_task_notification(entry) {
+            // The notification wakes the agent: working again, same turn.
+            self.message_id = None;
+            self.stop_reason = None;
+        } else if is_user {
+            self.launch_background(entry, at);
             self.user_entry(&message["content"], at);
         } else {
             self.assistant_entry(message, at);
@@ -230,6 +273,48 @@ impl SessionTracker {
             self.first_prompt = title_of(&prompt);
         }
         self.prompt = Some(prompt);
+    }
+
+    /// Records a background subagent launch: a tool result whose
+    /// `toolUseResult` is async and names the agent.
+    fn launch_background(&mut self, entry: &Value, at: Option<OffsetDateTime>) {
+        let result = &entry["toolUseResult"];
+        if result["isAsync"].as_bool() != Some(true) {
+            return;
+        }
+        let Some(agent_id) = result["agentId"].as_str() else {
+            return;
+        };
+        if self.background.iter().any(|b| b.agent_id == agent_id) {
+            return;
+        }
+        let tool_use_id = entry["message"]["content"].as_array().and_then(|blocks| {
+            blocks
+                .iter()
+                .find(|b| b["type"].as_str() == Some("tool_result"))
+                .and_then(|b| b["tool_use_id"].as_str())
+                .map(str::to_string)
+        });
+        self.background.push(BackgroundAgent {
+            agent_id: agent_id.to_string(),
+            tool_use_id,
+            launched_at: at,
+        });
+    }
+
+    /// Ends the background subagent a `<task-notification>` names, by
+    /// `<task-id>` (agent id) or `<tool-use-id>`; any other text, or one
+    /// naming neither, ends nothing.
+    fn close_background(&mut self, text: &str) {
+        if !text.contains(TASK_NOTIFICATION) {
+            return;
+        }
+        let task_id = tag_text(text, "task-id").map(str::trim);
+        let tool_use_id = tag_text(text, "tool-use-id").map(str::trim);
+        self.background.retain(|b| {
+            Some(b.agent_id.as_str()) != task_id
+                && (b.tool_use_id.is_none() || b.tool_use_id.as_deref() != tool_use_id)
+        });
     }
 
     fn close_tool(&mut self, id: &str) {
@@ -419,6 +504,7 @@ impl SessionTracker {
             },
             cache_expires_at: self.cache_expires_at,
             cache_ttl_secs: self.cache_ttl_secs,
+            background: self.background.clone(),
         }
     }
 
@@ -446,6 +532,18 @@ fn user_text(content: &Value) -> Option<String> {
         .filter_map(|b| b["text"].as_str())
         .collect();
     (!texts.is_empty()).then(|| texts.join("\n"))
+}
+
+fn is_sidechain(entry: &Value) -> bool {
+    entry["isSidechain"].as_bool() == Some(true)
+}
+
+/// A user entry Claude Code wrote for a `<task-notification>`: by its
+/// origin, else by its text.
+fn is_task_notification(entry: &Value) -> bool {
+    entry["origin"]["kind"].as_str() == Some("task-notification")
+        || user_text(&entry["message"]["content"])
+            .is_some_and(|t| t.trim_start().starts_with(TASK_NOTIFICATION))
 }
 
 /// User entries that are no prompt and never change state or title: meta

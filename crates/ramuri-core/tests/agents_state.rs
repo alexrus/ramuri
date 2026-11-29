@@ -26,6 +26,7 @@ fn view(state: TranscriptState, last_entry: Option<i64>) -> TranscriptView {
         question: None,
         cache_expires_at: None,
         cache_ttl_secs: None,
+        background: vec![],
     }
 }
 
