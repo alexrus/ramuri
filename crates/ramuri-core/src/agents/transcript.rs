@@ -183,9 +183,13 @@ impl SessionTracker {
             }
             Some(kind @ ("user" | "assistant")) if !is_sidechain(&entry) => {
                 if kind == "user" && is_task_notification(&entry) {
+                    // Ends the subagent it names; no prompt and no state
+                    // change: Claude Code may write it after the turn ended
+                    // and start no turn for it. A reply makes it working.
                     if let Some(text) = user_text(&entry["message"]["content"]) {
                         self.close_background(&text);
                     }
+                    return;
                 }
                 if kind == "user" && is_ignored_user(&entry) {
                     return;
@@ -221,11 +225,7 @@ impl SessionTracker {
             self.entrypoint = Some(s.to_string());
         }
         let message = &entry["message"];
-        if is_user && is_task_notification(entry) {
-            // The notification wakes the agent: working again, same turn.
-            self.message_id = None;
-            self.stop_reason = None;
-        } else if is_user {
+        if is_user {
             self.launch_background(entry, at);
             self.user_entry(&message["content"], at);
         } else {

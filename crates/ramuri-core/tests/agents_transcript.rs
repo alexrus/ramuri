@@ -526,12 +526,15 @@ fn background_launch_then_end_turn_is_done_with_one_pending() {
 }
 
 #[test]
-fn notification_user_entry_closes_and_resumes() {
+fn notification_user_entry_closes_without_waking() {
+    // Claude Code may write the notification after the turn ended and start
+    // no turn for it: it changes no state, only the assistant reply does.
     let t = fixture("bg_notified.jsonl");
     let v = t.view();
     assert!(v.background.is_empty());
-    assert_eq!(v.state, TranscriptState::Working);
-    assert_eq!(v.state_since, Some(ts("2026-11-20T10:00:21Z")));
+    assert_eq!(v.state, TranscriptState::Done);
+    assert_eq!(v.state_since, Some(ts("2026-11-20T10:00:05Z")));
+    assert_eq!(v.last_entry_at, Some(ts("2026-11-20T10:00:05Z")));
     assert_eq!(v.title.as_deref(), Some("Scan the repo"));
     let d = t.detail("s-bg");
     assert_eq!(d.prompt.as_deref(), Some("Scan the repo"));
@@ -541,6 +544,31 @@ fn notification_user_entry_closes_and_resumes() {
     assert_eq!(
         d.last_message.as_deref(),
         Some("Scanning in the background.")
+    );
+}
+
+#[test]
+fn assistant_reply_after_notification_resumes_same_turn() {
+    let mut t = fixture("bg_notified.jsonl");
+    t.apply_line(&assistant(
+        "2026-11-20T10:00:23Z",
+        "msg_3",
+        Some("tool_use"),
+        serde_json::json!([tool(
+            "toolu_r",
+            "Read",
+            serde_json::json!({"file_path":"out.md"})
+        )]),
+    ));
+    let v = t.view();
+    assert_eq!(v.state, TranscriptState::Working);
+    assert_eq!(v.state_since, Some(ts("2026-11-20T10:00:23Z")));
+    let d = t.detail("s-bg");
+    assert_eq!(d.prompt.as_deref(), Some("Scan the repo"));
+    let texts: Vec<_> = d.activity.iter().map(|e| e.text.as_str()).collect();
+    assert_eq!(
+        texts,
+        ["Agent", "Scanning in the background.", "Read out.md"]
     );
 }
 
@@ -570,7 +598,7 @@ fn two_launches_one_finished_by_tool_use_id() {
 fn notification_without_ids_closes_nothing() {
     let t = fixture("bg_notice_no_ids.jsonl");
     assert_eq!(bg_ids(&t), ["a1"]);
-    assert_eq!(t.view().state, TranscriptState::Working);
+    assert_eq!(t.view().state, TranscriptState::Done);
     assert_eq!(t.detail("s-bg").prompt.as_deref(), Some("Scan the repo"));
 }
 
@@ -601,7 +629,7 @@ fn notification_text_without_origin_is_no_prompt() {
     let mut t = fixture("bg_launched.jsonl");
     t.apply_line(&user("2026-11-20T10:00:30Z", NOTE_A1));
     assert!(bg_ids(&t).is_empty());
-    assert_eq!(t.view().state, TranscriptState::Working);
+    assert_eq!(t.view().state, TranscriptState::Done);
     assert_eq!(t.view().title.as_deref(), Some("Scan the repo"));
     assert_eq!(t.detail("s-bg").prompt.as_deref(), Some("Scan the repo"));
 }
