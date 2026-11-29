@@ -21,6 +21,7 @@
   let dialogEl = $state<HTMLDivElement>();
   let cancelBtn = $state<HTMLButtonElement>();
   let installBtn = $state<HTMLButtonElement>();
+  let minutesRadio = $state<HTMLInputElement>();
 
   $effect(() => cancelBtn?.focus());
 
@@ -125,7 +126,7 @@
       While the prompt cache is warm
     </label>
     <label>
-      <input type="radio" name="agents-keep" aria-label="For N minutes" checked={keep === "minutes"}
+      <input type="radio" name="agents-keep" aria-label="For N minutes" bind:this={minutesRadio} checked={keep === "minutes"}
         onchange={async () => (error = await trySave({ agentsKeepFinished: "minutes" }))} />
       For
       <input
@@ -133,15 +134,22 @@
         class="num"
         aria-label="Keep minutes"
         value={minutes}
+        oninput={() => {
+          // Typing a number picks this option; the change below saves both.
+          if (minutesRadio) minutesRadio.checked = true;
+        }}
         onchange={async (e) => {
           const input = e.currentTarget;
           const n = Number(input.value);
           if (input.value.trim() === "" || !Number.isFinite(n)) {
             input.value = String(minutes);
+            if (minutesRadio) minutesRadio.checked = keep === "minutes";
             return;
           }
-          error = await trySave({ agentsKeepMinutes: n });
+          if (minutesRadio) minutesRadio.checked = true;
+          error = await trySave({ agentsKeepFinished: "minutes", agentsKeepMinutes: n });
           input.value = String(settings.value?.agentsKeepMinutes ?? minutes);
+          if (error && minutesRadio) minutesRadio.checked = keep === "minutes";
         }} />
       minutes
     </label>
@@ -178,7 +186,7 @@
     {#if status === "notInstalled" || status === "outdated"}
       <button class="btn" bind:this={openerBtn} disabled={busy} onclick={openPreview}>{status === "outdated" ? "Update…" : "Install…"}</button>
     {/if}
-    {#if status === "installed"}
+    {#if status === "installed" || status === "outdated"}
       <button class="btn" disabled={busy} onclick={remove}>Remove</button>
     {/if}
   </span>

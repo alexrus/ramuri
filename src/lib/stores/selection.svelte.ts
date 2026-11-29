@@ -3,7 +3,7 @@ import type { RepoId } from "../generated/RepoId";
 import type { RepoInfo } from "../generated/RepoInfo";
 import { snapshots, onSnapshotsChanged } from "./snapshots.svelte";
 import { containerByKey, groupBy, onContainersChanged } from "./containers.svelte";
-import { agentById, onAgentsChanged } from "./agents.svelte";
+import { agentById, agentsLoaded, onAgentsChanged } from "./agents.svelte";
 import { onTerminalsChanged, terminalById } from "./terminals.svelte";
 import {
   NONE,
@@ -46,7 +46,8 @@ const containerLookup: ContainerLookup = {
   hasGroup: (repoId, project) => groupBy(repoId, project) !== null,
 };
 
-const agentLookup: AgentLookup = { hasAgent: (id) => agentById(id) !== null };
+/** Before the first agents list (startup scan still running) every agent is trusted. */
+const agentLookup: AgentLookup = { hasAgent: (id) => !agentsLoaded() || agentById(id) !== null };
 
 /** A recreated container is briefly absent from the list; its selection waits this long before falling back. */
 const RECREATE_GRACE_MS = 2000;

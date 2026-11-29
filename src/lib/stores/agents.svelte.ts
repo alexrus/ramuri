@@ -45,6 +45,11 @@ export function allAgents(): AgentInfo[] {
   return current.agents;
 }
 
+/** True once a list from the core's first scan arrived (`rev > 0`); before that, a missing agent may still show up. */
+export function agentsLoaded(): boolean {
+  return current.rev > 0;
+}
+
 export function agentById(sessionId: string): AgentInfo | null {
   return current.agents.find((a) => a.sessionId === sessionId) ?? null;
 }

@@ -45,8 +45,16 @@ describe("AgentsSettings", () => {
     render(AgentsSettings);
     const input = screen.getByLabelText("Keep minutes") as HTMLInputElement;
     await fireEvent.change(input, { target: { value: "500" } });
-    expect(patchSettings).toHaveBeenCalledWith({ agentsKeepMinutes: 500 });
+    expect(patchSettings).toHaveBeenCalledWith({ agentsKeepFinished: "minutes", agentsKeepMinutes: 500 });
     await waitFor(() => expect(input.value).toBe("240"));
+  });
+
+  it("minutes_input_selects_for_n_minutes", async () => {
+    render(AgentsSettings);
+    const input = screen.getByLabelText("Keep minutes") as HTMLInputElement;
+    await fireEvent.change(input, { target: { value: "45" } });
+    expect(patchSettings).toHaveBeenCalledWith({ agentsKeepFinished: "minutes", agentsKeepMinutes: 45 });
+    expect((screen.getByRole("radio", { name: "For N minutes" }) as HTMLInputElement).checked).toBe(true);
   });
 
   it("cache_timer_checkbox_saves", async () => {
@@ -87,11 +95,13 @@ describe("AgentsSettings", () => {
     await waitFor(() => expect(removeAgentHooks).toHaveBeenCalledTimes(1));
   });
 
-  it("outdated_shows_update", async () => {
+  it("outdated_shows_update_and_remove", async () => {
     agentHooksStatus.mockResolvedValue("outdated");
     render(AgentsSettings);
     expect(await screen.findByText("Outdated")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Update…" })).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(removeAgentHooks).toHaveBeenCalledTimes(1));
   });
 
   it("unreadable_shows_message_and_no_install", async () => {
