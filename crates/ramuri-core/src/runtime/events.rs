@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
+use crate::agents::AgentList;
 use crate::docker::ContainerList;
 use crate::github::{GitHubAuth, GitHubHealth, GitHubRepoStatus, OpenPrList};
 use crate::ids::RepoId;
@@ -239,6 +240,8 @@ pub enum CoreEvent {
     TerminalsChanged(TerminalList),
     /// Every compose group, after each change (`rev` grows by one per event).
     ContainersChanged(ContainerList),
+    /// Every agent session, after each change (`rev` grows by one per event).
+    AgentsChanged(AgentList),
     Fatal {
         message: String,
     },
@@ -257,6 +260,7 @@ pub trait EventSink: Send + Sync + 'static {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agents::{AgentInfo, AgentState};
     use crate::docker::{ComposeGroup, GroupTone};
     use crate::ids::TerminalId;
     use crate::providers::TerminalInfo;
@@ -368,6 +372,26 @@ mod tests {
                     declared_services: vec![],
                     not_created: false,
                     config_error: None,
+                }],
+            }),
+            CoreEvent::AgentsChanged(AgentList {
+                rev: 2,
+                agents: vec![AgentInfo {
+                    session_id: "s-1".into(),
+                    repo_id: RepoId(2),
+                    cwd: "/w".into(),
+                    title: "Fix it".into(),
+                    state: AgentState::Working,
+                    wait: None,
+                    may_need_you: false,
+                    closed: false,
+                    stale: false,
+                    entrypoint: Some("cli".into()),
+                    git_branch: None,
+                    state_since: OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap(),
+                    cache_expires_at: None,
+                    cache_ttl_secs: Some(300),
+                    hidden: false,
                 }],
             }),
             CoreEvent::Fatal {

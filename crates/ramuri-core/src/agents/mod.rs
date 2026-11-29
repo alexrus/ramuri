@@ -1,7 +1,8 @@
-//! AI agents (Claude Code sessions): model types shown in the UI and the
-//! transcript parser. The service that fills them comes with later tasks.
+//! AI agents (Claude Code sessions): model types shown in the UI, the
+//! transcript parser, hook events and the service that watches them.
 
 pub mod model;
+pub mod service;
 pub mod state;
 pub mod tail;
 pub mod transcript;
@@ -10,6 +11,7 @@ pub use model::{
     AgentDetail, AgentEvent, AgentEventKind, AgentInfo, AgentList, AgentState, AgentWait,
     FileTouched, HooksStatus,
 };
+pub use service::{Agents, AgentsConfig};
 
 /// Most events kept in [`AgentDetail::activity`].
 pub const ACTIVITY_LIMIT: usize = 20;
