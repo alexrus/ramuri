@@ -10,7 +10,7 @@
   import { allTerminals } from "../stores/terminals.svelte";
   import { closeOnOutside } from "../docker/panelMenu";
   import { clock } from "./clock.svelte";
-  import { cacheLabel, isWaiting, ramuriTerminalFor, stateLabel, whereLabel } from "./logic";
+  import { backgroundLabel, cacheLabel, isWaiting, ramuriTerminalFor, stateLabel, whereLabel } from "./logic";
 
   /** One panel per session: the parent re-creates it when the session changes. */
   let { repoId, sessionId }: { repoId: RepoId; sessionId: string } = $props();
@@ -34,6 +34,7 @@
   });
   const ttl = $derived(agent?.cacheTtlSecs ? (agent.cacheTtlSecs >= 3600 ? `${Math.round(agent.cacheTtlSecs / 3600)}h TTL` : `${Math.round(agent.cacheTtlSecs / 60)}m TTL`) : null);
   const where = $derived(agent ? whereLabel(agent, terminalId !== null) : null);
+  const background = $derived(agent ? backgroundLabel(agent) : null);
   const branch = $derived(agent?.gitBranch ?? null);
 
   let detail = $state<AgentDetail | null>(null);
@@ -154,6 +155,7 @@
         <div class="crumb">{cardName} / Agents / <b>{agent.title}</b></div>
         <div class="substat">
           <span class="pill {waiting ? 'wait' : agent.state}">{stateLabel(agent, clock.now)}</span>
+          {#if background}<span>{background}</span>{/if}
           {#if cache !== null}
             {#if cache === "cold"}
               <span class="cold">cold</span>

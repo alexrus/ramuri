@@ -85,9 +85,17 @@ export function stateLabel(a: AgentInfo, now: Date): string {
   }
 }
 
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** Panel text when only background subagents keep the agent working, else null. */
+export function backgroundLabel(a: AgentInfo): string | null {
+  if (!a.waitingForBackground || a.backgroundAgents <= 0) return null;
+  return `waiting for ${plural(a.backgroundAgents, "background subagent")}`;
+}
+
 export type RowMeta = {
   text: string | null;
-  kind: "why" | "where" | "cache" | "hint" | null;
+  kind: "why" | "where" | "cache" | "hint" | "background" | null;
   cache: string | null;
 };
 
@@ -101,6 +109,9 @@ export function rowMeta(a: AgentInfo, worktreeName: string | null, now: Date): R
       kind: "why",
       cache,
     };
+  }
+  if (a.waitingForBackground && a.backgroundAgents > 0) {
+    return { text: plural(a.backgroundAgents, "subagent"), kind: "background", cache: null };
   }
   const showCache = a.state === "done";
   if (a.mayNeedYou) return { text: "may need you", kind: "hint", cache: showCache ? cache : null };

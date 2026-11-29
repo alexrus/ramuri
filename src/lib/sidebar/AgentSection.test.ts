@@ -25,6 +25,8 @@ const agent = (over: Partial<AgentInfo>): AgentInfo => ({
   cacheTtlSecs: null,
   lastEntryAt: null,
   hidden: false,
+  backgroundAgents: 0,
+  waitingForBackground: false,
   claudeDir: "/h/.claude",
   ...over,
 });
@@ -69,6 +71,13 @@ describe("AgentSection", () => {
     expect(container.querySelector(".ag.wait")).not.toBeNull();
     expect(screen.getByText("needs permission")).toBeTruthy();
     expect(container.querySelector(".cache")?.textContent).toContain("48m");
+  });
+
+  it("background_only_row_shows_subagent_count_instead_of_worktree", () => {
+    const a = agent({ repoId: 2, state: "working", waitingForBackground: true, backgroundAgents: 2 });
+    const { container } = render(AgentSection, props([a], { worktreeNames: new Map([[2, "wt-x"]]) }));
+    expect(container.querySelector(".ag .meta .background")?.textContent).toBe("2 subagents");
+    expect(screen.queryByText("wt-x")).toBeNull();
   });
 
   it("done_row_shows_cache_only_when_enabled", () => {
