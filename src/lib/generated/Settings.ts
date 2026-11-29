@@ -3,6 +3,7 @@ import type { CommitGenerator } from "./CommitGenerator";
 import type { ExternalEditor } from "./ExternalEditor";
 import type { FileGroup } from "./FileGroup";
 import type { GeneratorModel } from "./GeneratorModel";
+import type { KeepFinished } from "./KeepFinished";
 import type { PullMode } from "./PullMode";
 import type { StagedPosition } from "./StagedPosition";
 import type { Theme } from "./Theme";
@@ -55,4 +56,21 @@ externalEditor: ExternalEditor | null,
 /**
  * Whether the Docker view lists compose files before they are run.
  */
-dockerShowComposeFiles: boolean, };
+dockerShowComposeFiles: boolean, 
+/**
+ * How long a finished agent stays listed.
+ */
+agentsKeepFinished: KeepFinished, 
+/**
+ * Minutes for [`KeepFinished::Minutes`], clamped to `1..=240`.
+ */
+agentsKeepMinutes: number, 
+/**
+ * Whether agent rows show the prompt-cache timer.
+ */
+agentsShowCacheTimer: boolean, 
+/**
+ * Extra Claude Code config dirs watched besides the default one, as
+ * typed (a leading `~/` expands at use, see [`expand_home`]).
+ */
+agentsClaudeDirs: Array<string>, };

@@ -1,6 +1,9 @@
 import { invoke, type Channel } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
+import type { AgentDetail } from "./generated/AgentDetail";
+import type { AgentList } from "./generated/AgentList";
+import type { HooksDirStatus } from "./generated/HooksDirStatus";
 import type { AddResult } from "./generated/AddResult";
 import type { BranchDetails } from "./generated/BranchDetails";
 import type { BranchHistory } from "./generated/BranchHistory";
@@ -69,6 +72,7 @@ export interface EventMap {
   "repo-activity": RepoActivityEntry;
   "terminals-changed": TerminalList;
   "containers-changed": ContainerList;
+  "agents-changed": AgentList;
   "quit-requested": { processes: RunningProcess[] };
   "menu-new-terminal": null;
   "menu-close": null;
@@ -173,6 +177,17 @@ export const attachTerminalOutput = (terminalId: TerminalId, channel: Channel<Ar
 export const ackTerminalOutput = (terminalId: TerminalId, offset: number) =>
   invoke<void>("ack_terminal_output", { terminalId, offset });
 export const listContainers = () => invoke<ContainerList>("list_containers");
+export const listAgents = () => invoke<AgentList>("list_agents");
+export const agentDetail = (sessionId: string) =>
+  invoke<AgentDetail | null>("agent_detail", { sessionId });
+export const hideAgent = (sessionId: string) => invoke<void>("hide_agent", { sessionId });
+/** Opens a terminal resuming the session; returns its id. */
+export const resumeAgent = (sessionId: string) => invoke<string>("resume_agent", { sessionId });
+/** One row per watched Claude Code folder, the default one first. */
+export const agentHooksStatus = () => invoke<HooksDirStatus[]>("agent_hooks_status");
+export const agentHooksPreview = (dir: string) => invoke<string>("agent_hooks_preview", { dir });
+export const installAgentHooks = (dir: string) => invoke<void>("install_agent_hooks", { dir });
+export const removeAgentHooks = (dir: string) => invoke<void>("remove_agent_hooks", { dir });
 /** Command output (if any) streams to `channel`; omit it when not shown. */
 export const containerAction = (
   repoId: RepoId,

@@ -20,4 +20,8 @@ repoOrder: Array<RepoId>,
 /**
  * Whether the inactive repos section is collapsed.
  */
-inactiveCollapsed: boolean, };
+inactiveCollapsed: boolean, 
+/**
+ * Whether the one-time agents hint was dismissed.
+ */
+agentsHintDismissed: boolean, };

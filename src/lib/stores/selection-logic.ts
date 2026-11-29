@@ -10,7 +10,13 @@ export type Selection =
   | { kind: "terminal"; repoId: RepoId; terminalId: string }
   | { kind: "allBranches"; repoId: RepoId }
   | { kind: "container"; repoId: RepoId; key: ContainerKey }
-  | { kind: "composeGroup"; repoId: RepoId; project: string };
+  | { kind: "composeGroup"; repoId: RepoId; project: string }
+  | { kind: "agent"; repoId: RepoId; sessionId: string };
+
+/** What the agents store currently knows; a missing agent drops its selection. */
+export interface AgentLookup {
+  hasAgent(sessionId: string): boolean;
+}
 
 /** What the container store currently knows; used to drop selections whose target is gone. */
 export interface ContainerLookup {
@@ -52,6 +58,8 @@ export function parseSelection(raw: unknown): Selection {
     }
     case "composeGroup":
       return typeof o.project === "string" ? { kind: "composeGroup", repoId: id, project: o.project } : NONE;
+    case "agent":
+      return typeof o.sessionId === "string" ? { kind: "agent", repoId: id, sessionId: o.sessionId } : NONE;
     default:
       return NONE;
   }
@@ -71,10 +79,11 @@ export function resolveSelection(
   snaps: Map<RepoId, RepoSnapshot>,
   hasTerminal: (id: string) => boolean,
   containers?: ContainerLookup,
+  agents?: AgentLookup,
 ): Selection {
   if (sel.kind === "none") return sel;
   if (!repos.some((r) => r.id === sel.repoId)) return NONE;
-  return narrowSelection(sel, snaps, hasTerminal, containers, repos);
+  return narrowSelection(sel, snaps, hasTerminal, containers, repos, agents);
 }
 
 /**
@@ -101,8 +110,12 @@ export function narrowSelection(
   hasTerminal: (id: string) => boolean,
   containers?: ContainerLookup,
   repos: RepoInfo[] = [],
+  agents?: AgentLookup,
 ): Selection {
   const fallback = (id: RepoId): Selection => repoFallback(id, snaps, repos);
+  if (agents && sel.kind === "agent") {
+    return agents.hasAgent(sel.sessionId) ? sel : fallback(sel.repoId);
+  }
   // Missing container -> its group if present, else the repo; missing group -> repo.
   if (containers && sel.kind === "container") {
     if (containers.hasContainer(sel.repoId, sel.key)) return sel;

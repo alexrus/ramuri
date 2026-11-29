@@ -238,3 +238,81 @@ fn docker_show_compose_files_patch_persists() {
     assert!(!next.docker_show_compose_files);
     assert!(!load_settings(dir.path()).docker_show_compose_files);
 }
+
+mod agents {
+    use ramuri_core::settings::{update_settings, KeepFinished, Settings};
+    use serde_json::json;
+
+    fn patched(patch: serde_json::Value) -> Settings {
+        let dir = tempfile::tempdir().unwrap();
+        update_settings(dir.path(), &Settings::default(), patch).unwrap()
+    }
+
+    #[test]
+    fn agents_defaults() {
+        let s = Settings::default();
+        assert_eq!(s.agents_keep_finished, KeepFinished::CacheWarm);
+        assert_eq!(s.agents_keep_minutes, 30);
+        assert!(s.agents_show_cache_timer);
+        assert!(!s.ui.agents_hint_dismissed);
+        let json = serde_json::to_value(&s).unwrap();
+        assert_eq!(json["agentsKeepFinished"], "cacheWarm");
+        assert_eq!(
+            serde_json::to_value(KeepFinished::UntilHidden).unwrap(),
+            "untilHidden"
+        );
+    }
+
+    #[test]
+    fn agents_keep_minutes_clamped() {
+        assert_eq!(
+            patched(json!({"agentsKeepMinutes": 0})).agents_keep_minutes,
+            1
+        );
+        assert_eq!(
+            patched(json!({"agentsKeepMinutes": 999})).agents_keep_minutes,
+            240
+        );
+        assert_eq!(
+            patched(json!({"agentsKeepFinished": "minutes"})).agents_keep_finished,
+            KeepFinished::Minutes
+        );
+    }
+}
+
+#[test]
+fn agents_claude_dirs_default_empty_and_old_file_loads() {
+    assert!(Settings::default().agents_claude_dirs.is_empty());
+    let dir = tempfile::tempdir().unwrap();
+    write_data(dir.path(), r#"{"agentsKeepMinutes":10}"#);
+    let s = load_settings(dir.path());
+    assert!(s.agents_claude_dirs.is_empty());
+    assert_eq!(s.agents_keep_minutes, 10);
+}
+
+#[test]
+fn agents_claude_dirs_trimmed_and_deduped() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = std::env::var("HOME").unwrap();
+    let s = update_settings(
+        dir.path(),
+        &Settings::default(),
+        json!({"agentsClaudeDirs": [
+            "  /a/claude2 ", "", "   ", "/a/claude2", "~/x", format!("{home}/x"), "/b"
+        ]}),
+    )
+    .unwrap();
+    assert_eq!(s.agents_claude_dirs, vec!["/a/claude2", "~/x", "/b"]);
+}
+
+#[test]
+fn expand_home_only_expands_leading_tilde_slash() {
+    use ramuri_core::settings::expand_home;
+    use std::path::{Path, PathBuf};
+    let home = Some(Path::new("/h"));
+    assert_eq!(expand_home("~/c", home), PathBuf::from("/h/c"));
+    assert_eq!(expand_home("~", home), PathBuf::from("/h"));
+    assert_eq!(expand_home("/x/~/c", home), PathBuf::from("/x/~/c"));
+    assert_eq!(expand_home("~bob/c", home), PathBuf::from("~bob/c"));
+    assert_eq!(expand_home("~/c", None), PathBuf::from("~/c"));
+}

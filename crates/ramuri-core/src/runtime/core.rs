@@ -19,7 +19,7 @@
 //! tick reconciles repos whose root came back after `FolderMissing`, and
 //! repos whose root vanished without the watcher reporting it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -35,6 +35,10 @@ use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
 
 use crate::activity::RepoActivity;
+use crate::agents::{
+    effective_claude_dirs, install as agent_install, resume_command, AgentDetail, AgentList,
+    AgentState, Agents, AgentsConfig, HooksDirStatus, HooksStatus,
+};
 use crate::branch_ops::{self, SwitchError, SwitchMode};
 use crate::branch_view::groups::FileGroupMatcher;
 use crate::details::DetailsCache;
@@ -54,7 +58,8 @@ use crate::github::host::{CoreGitHubHost, GitHubTee};
 use crate::github::service::{GitHubConfig, GitHubHandle, GitHubService, PollTarget};
 use crate::ids::{RepoId, TerminalId};
 use crate::providers::{
-    ContainerProvider, NoContainers, NoTerminals, TerminalList, TerminalProvider,
+    AgentProvider, ContainerProvider, NoAgents, NoContainers, NoTerminals, TerminalList,
+    TerminalProvider,
 };
 use crate::queries::{check_name, worktree_files, NameCheck, WorktreeFiles};
 use crate::registry::{AddResult, Registry, RegistryError, RepoInfo};
@@ -112,6 +117,13 @@ pub struct CoreOptions {
     /// [`TerminalError::Unavailable`]. [`Core::start`] passes
     /// `Some(TerminalsConfig::default())`.
     pub terminals_config: Option<TerminalsConfig>,
+    /// Agent provider used when `agents_config` is `None`. Defaults to
+    /// [`NoAgents`] (tests inject fakes here).
+    pub agents: Arc<dyn AgentProvider>,
+    /// Builds the [`Agents`] service (and uses it as the provider).
+    /// `None` (the default): no service, the agent methods behave as empty.
+    /// [`Core::start`] passes `Some(AgentsConfig::from_env(..))`.
+    pub agents_config: Option<AgentsConfig>,
     /// The GitHub service (spec 5). `None` (the default): no service, no
     /// `gh`, and the GitHub methods return the signed-out shape.
     /// [`Core::start`] passes `Some(GitHubConfig::default())`.
@@ -143,6 +155,8 @@ impl Default for CoreOptions {
             clock: Arc::new(SystemClock),
             terminals: Arc::new(NoTerminals),
             terminals_config: None,
+            agents: Arc::new(NoAgents),
+            agents_config: None,
             github: None,
             containers: Arc::new(NoContainers),
             docker: None,
@@ -214,6 +228,12 @@ pub(crate) struct Inner {
     /// The Docker service, when [`CoreOptions::docker`] is set (then also
     /// `containers`).
     container_service: Option<Arc<Containers>>,
+    agents: Arc<dyn AgentProvider>,
+    /// The agents service, when [`CoreOptions::agents_config`] is set (then
+    /// also `agents`).
+    agent_service: Option<Arc<Agents>>,
+    /// Serializes hook install and remove (they share a temp file name).
+    agent_hooks_lock: Mutex<()>,
     /// Set right after spawn when [`CoreOptions::github`] is given.
     github: OnceLock<GitHubHandle>,
     trash: TrashFn,
@@ -245,6 +265,7 @@ impl Core {
         selected: Option<RepoId>,
     ) -> Result<Core, StartError> {
         let options = CoreOptions {
+            agents_config: Some(AgentsConfig::from_process(&data_dir)),
             github: Some(GitHubConfig::default()),
             terminals_config: Some(TerminalsConfig::default()),
             docker: Some(DockerConfig::default()),
@@ -339,11 +360,24 @@ impl Core {
             Some(c) => c.clone(),
             None => options.containers.clone(),
         };
+        // Agent events also go straight to the app sink.
+        let agent_service = options.agents_config.clone().map(|cfg| {
+            let _context = rt.enter();
+            let service = Agents::new(cfg, options.clock.clone(), sink.clone());
+            service.set_claude_dirs(effective_agent_dirs(&service, &settings.agents_claude_dirs));
+            sync_hooks_status(&service);
+            service
+        });
+        let agents: Arc<dyn AgentProvider> = match &agent_service {
+            Some(a) => a.clone(),
+            None => options.agents.clone(),
+        };
         let (activity, tee) = ActivityService::spawn(
             options.clock.clone(),
             sink,
             terminals.clone(),
             containers.clone(),
+            agents.clone(),
             states
                 .iter()
                 .map(|(info, state)| (info.id, info.parent, lock(state).clone(), None))
@@ -398,6 +432,9 @@ impl Core {
             terminal_service,
             containers,
             container_service,
+            agents,
+            agent_service,
+            agent_hooks_lock: Mutex::new(()),
             github: OnceLock::new(),
             trash: options.trash,
             editor_app_dirs: options.editor_app_dirs,
@@ -414,7 +451,7 @@ impl Core {
         for (info, state) in first.into_iter().chain(rest) {
             inner.spawn_actor(info, state, 0);
         }
-        inner.set_container_repos(&registered);
+        inner.set_service_repos(&registered);
 
         let wake_task = rt.spawn(wake_loop(inner.clone(), options.wall_clock));
         let reconcile_task = rt.spawn(reconcile_loop(Arc::downgrade(&inner), linked_rx));
@@ -536,7 +573,7 @@ impl Core {
         }
         let list = registry.list_repos();
         drop(registry);
-        self.inner.set_container_repos(&list);
+        self.inner.set_service_repos(&list);
         self.inner.emit(CoreEvent::ReposAdded(result.clone()));
         if !result.added.is_empty() {
             self.inner.emit(CoreEvent::ReposChanged(list));
@@ -563,7 +600,7 @@ impl Core {
             .try_for_each(|r| self.inner.remove_entry(&mut registry, r));
         let list = registry.list_repos();
         drop(registry);
-        self.inner.set_container_repos(&list);
+        self.inner.set_service_repos(&list);
         self.inner.emit(CoreEvent::ReposChanged(list));
         result
     }
@@ -585,7 +622,7 @@ impl Core {
         self.inner.spawn_actor(info.clone(), state, version);
         let list = registry.list_repos();
         drop(registry);
-        self.inner.set_container_repos(&list);
+        self.inner.set_service_repos(&list);
         self.inner.emit(CoreEvent::ReposChanged(list));
         Ok(info)
     }
@@ -614,12 +651,23 @@ impl Core {
             let next = update_settings(&self.inner.data_dir, &current, patch)?;
             let discovery_changed =
                 next.docker_show_compose_files != current.docker_show_compose_files;
+            let claude_dirs_changed = next.agents_claude_dirs != current.agents_claude_dirs;
             *current = next.clone();
             // Under the settings lock, so concurrent toggles reach the
             // service in the order they were stored (it never takes this lock).
             if discovery_changed {
                 if let Some(service) = &self.inner.container_service {
                     service.set_discovery(next.docker_show_compose_files);
+                }
+            }
+            if claude_dirs_changed {
+                if let Some(service) = &self.inner.agent_service {
+                    // Lock order: settings, then hooks (install and remove
+                    // take only the hooks lock).
+                    let _hooks = lock(&self.inner.agent_hooks_lock);
+                    service
+                        .set_claude_dirs(effective_agent_dirs(service, &next.agents_claude_dirs));
+                    sync_hooks_status(service);
                 }
             }
             next
@@ -993,7 +1041,7 @@ impl Core {
     /// gone (and closes the new terminal) or runs before the removal (whose
     /// `close_terminals` then closes it).
     pub fn open_terminal(&self, repo_id: RepoId) -> Result<TerminalId, TerminalError> {
-        self.open_terminal_with(repo_id, None)
+        self.open_terminal_with(repo_id, None, None)
     }
 
     /// [`Self::open_terminal`], optionally running `cmd` instead of an
@@ -1002,12 +1050,15 @@ impl Core {
         &self,
         repo_id: RepoId,
         cmd: Option<TerminalCommand>,
+        cwd: Option<PathBuf>,
     ) -> Result<TerminalId, TerminalError> {
         let service = self.terminal_service()?;
         let root = lock(&self.inner.registry)
             .get(repo_id)
             .map(|info| info.root.clone())
             .ok_or(TerminalError::UnknownRepo(repo_id))?;
+        // A missing folder falls back to the entry's root.
+        let root = cwd.filter(|c| c.is_dir()).unwrap_or(root);
         let id = service.open_with(repo_id, &root, cmd)?;
         if lock(&self.inner.registry).get(repo_id).is_none() {
             let _ = service.close(id);
@@ -1183,8 +1234,112 @@ impl Core {
                 c.name
             ),
         };
-        self.open_terminal_with(repo, Some(cmd))
+        self.open_terminal_with(repo, Some(cmd), None)
             .map_err(|e| e.to_string())
+    }
+
+    fn agent_service(&self) -> Result<&Arc<Agents>, String> {
+        self.inner
+            .agent_service
+            .as_ref()
+            .ok_or_else(|| "Agents are not available".to_owned())
+    }
+
+    /// Every agent; empty without the service.
+    pub fn list_agents(&self) -> AgentList {
+        self.inner.agents.list()
+    }
+
+    /// One agent's detail; `None` for an unknown session.
+    pub fn agent_detail(&self, session_id: &str) -> Option<AgentDetail> {
+        self.inner.agent_service.as_ref()?.detail(session_id)
+    }
+
+    /// Hides a finished agent until it works again.
+    pub fn hide_agent(&self, session_id: &str) {
+        if let Some(a) = &self.inner.agent_service {
+            a.hide(session_id);
+        }
+    }
+
+    /// Opens a terminal in the agent's registry entry (in its cwd) running
+    /// `claude --resume <id>` (label "claude"), with `CLAUDE_CONFIG_DIR` set
+    /// when the session is not of the default Claude dir (see
+    /// [`resume_command`]). Only for a `Done` agent. The same id in two dirs
+    /// resumes the first in dir order.
+    pub fn resume_agent(&self, session_id: &str) -> Result<TerminalId, String> {
+        let service = self.agent_service()?;
+        let agent = self
+            .inner
+            .agents
+            .list()
+            .agents
+            .into_iter()
+            .find(|a| a.session_id == session_id)
+            .ok_or_else(|| "Unknown agent".to_owned())?;
+        if agent.state != AgentState::Done {
+            return Err("Agent is still running".to_owned());
+        }
+        let cmd = TerminalCommand {
+            label: "claude".to_owned(),
+            command: resume_command(
+                session_id,
+                &agent.claude_dir,
+                service.config().default_claude_dir(),
+            ),
+        };
+        self.open_terminal_with(agent.repo_id, Some(cmd), Some(agent.cwd))
+            .map_err(|e| e.to_string())
+    }
+
+    /// A watched Claude dir, given as [`HooksDirStatus::dir`].
+    fn agent_dir(&self, dir: &str) -> Result<(&Arc<Agents>, PathBuf), String> {
+        let service = self.agent_service()?;
+        let dir = service
+            .claude_dirs()
+            .into_iter()
+            .find(|d| d.as_path() == Path::new(dir))
+            .ok_or_else(|| format!("{dir} is not a watched Claude Code folder"))?;
+        Ok((service, dir))
+    }
+
+    /// The hooks status of every watched Claude dir, the default one first;
+    /// resyncs the service with it, so edits made outside Ramuri count.
+    /// Empty without the service.
+    pub fn agent_hooks_status(&self) -> Vec<HooksDirStatus> {
+        match &self.inner.agent_service {
+            Some(service) => sync_hooks_status(service),
+            None => Vec::new(),
+        }
+    }
+
+    /// The hook entries the install into `dir` would add (JSON text).
+    pub fn agent_hooks_preview(&self, dir: &str) -> Result<String, String> {
+        let (service, _) = self.agent_dir(dir)?;
+        Ok(agent_install::preview(&service.config().events_dir))
+    }
+
+    /// Adds the hooks to `<dir>/settings.json`; `dir` must be watched.
+    pub fn install_agent_hooks(&self, dir: &str) -> Result<(), String> {
+        let _guard = lock(&self.inner.agent_hooks_lock);
+        // Checked under the lock: a settings change swaps the dir list
+        // under it too, so a dir being removed is never written.
+        let (service, dir) = self.agent_dir(dir)?;
+        let result =
+            agent_install::install(&dir.join("settings.json"), &service.config().events_dir);
+        sync_hooks_status(service);
+        result.map_err(|e| e.to_string())
+    }
+
+    /// Removes the hooks from `<dir>/settings.json`; `dir` must be watched.
+    pub fn remove_agent_hooks(&self, dir: &str) -> Result<(), String> {
+        let _guard = lock(&self.inner.agent_hooks_lock);
+        // Checked under the lock: a settings change swaps the dir list
+        // under it too, so a dir being removed is never written.
+        let (service, dir) = self.agent_dir(dir)?;
+        let result = agent_install::remove(&dir.join("settings.json"));
+        sync_hooks_status(service);
+        result.map_err(|e| e.to_string())
     }
 
     /// Gives the repo's waiting scans priority and publishes the selection.
@@ -1241,6 +1396,9 @@ impl Core {
         if let Some(c) = &self.inner.container_service {
             c.shutdown();
         }
+        if let Some(a) = &self.inner.agent_service {
+            a.shutdown();
+        }
         let task = lock(&self.wake_task).take();
         if let Some(task) = task {
             task.abort();
@@ -1284,12 +1442,48 @@ impl Drop for Core {
         if let Some(c) = &self.inner.container_service {
             c.shutdown();
         }
+        if let Some(a) = &self.inner.agent_service {
+            a.shutdown();
+        }
         self.autofetch.stop();
         if let Some(gh) = self.github() {
             gh.stop();
         }
         self.inner.activity.stop();
     }
+}
+
+/// The service's configured Claude dirs (the default first), then the
+/// settings' extra ones.
+fn effective_agent_dirs(service: &Agents, extras: &[String]) -> Vec<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    effective_claude_dirs(&service.config().claude_dirs, extras, home.as_deref())
+}
+
+/// Reads the hooks status of every watched Claude dir and tells the service
+/// which ones have them installed.
+fn sync_hooks_status(service: &Agents) -> Vec<HooksDirStatus> {
+    let mut installed = HashSet::new();
+    let rows = service
+        .claude_dirs()
+        .into_iter()
+        .map(|dir| {
+            let path = dir.join("settings.json");
+            let status = agent_install::status(&path);
+            let row = HooksDirStatus {
+                dir: dir.to_string_lossy().into_owned(),
+                settings_path: path.to_string_lossy().into_owned(),
+                status,
+                has_projects: dir.join("projects").is_dir(),
+            };
+            if status == HooksStatus::Installed {
+                installed.insert(dir);
+            }
+            row
+        })
+        .collect();
+    service.set_hooks_installed_dirs(installed);
+    rows
 }
 
 /// RFC 3339 text of `t`, as stored in `RepoState`.
@@ -1302,17 +1496,32 @@ impl Inner {
         self.ctx.sink.emit(e);
     }
 
-    /// Hands the registered main repos to the Docker service: child
-    /// entries get no containers, so a container in a nested linked
-    /// worktree maps to its parent. Call it with no core lock held: it may
-    /// emit and fire the activity callbacks.
-    fn set_container_repos(&self, repos: &[RepoInfo]) {
+    /// Hands the registry to the services. The Docker service gets the main
+    /// repos only: child entries get no containers, so a container in a
+    /// nested linked worktree maps to its parent. The agents service gets
+    /// every entry (parents and linked-worktree children) with canonical
+    /// roots. Call it with no core lock held: it may emit and fire the
+    /// activity callbacks.
+    fn set_service_repos(&self, repos: &[RepoInfo]) {
         if let Some(c) = &self.container_service {
             c.set_repos(
                 repos
                     .iter()
                     .filter(|r| r.parent.is_none())
                     .map(|r| (r.id, r.root.clone()))
+                    .collect(),
+            );
+        }
+        if let Some(a) = &self.agent_service {
+            a.set_repos(
+                repos
+                    .iter()
+                    .map(|r| {
+                        (
+                            r.id,
+                            r.root.canonicalize().unwrap_or_else(|_| r.root.clone()),
+                        )
+                    })
                     .collect(),
             );
         }
@@ -1390,7 +1599,7 @@ impl Inner {
         }
         let list = registry.list_repos();
         drop(registry);
-        self.set_container_repos(&list);
+        self.set_service_repos(&list);
         self.emit(CoreEvent::ReposChanged(list));
     }
 

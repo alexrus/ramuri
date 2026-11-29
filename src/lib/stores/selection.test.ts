@@ -279,3 +279,54 @@ describe("narrowSelection head rules", () => {
     expect(narrowSelection(sel, snapWith({ kind: "unborn", name: "main" }), () => false)).toEqual(sel);
   });
 });
+
+describe("agent selection", () => {
+  const sel = { kind: "agent", repoId: 1, sessionId: "s1" } as const;
+
+  it("restored_agent_waits_for_first_agents_list", async () => {
+    // The startup scan may still run: an agent list with rev 0 says nothing yet.
+    vi.resetModules();
+    handlers.clear();
+    calls.length = 0;
+    const { selection, initSelection } = await import("./selection.svelte");
+    const { initAgents } = await import("./agents.svelte");
+    await initAgents();
+    const init = initSelection(sel);
+    await vi.waitFor(() => expect(calls.some(([c]) => c === "list_repos")).toBe(true));
+    resolveList([repo(1)]);
+    await init;
+    expect(selection.value).toEqual(sel);
+    handlers.get("agents-changed")!({ payload: { rev: 1, agents: [] } });
+    expect(selection.value).toEqual({ kind: "repo", repoId: 1 });
+  });
+
+  it("restored_agent_kept_when_first_list_has_it", async () => {
+    vi.resetModules();
+    handlers.clear();
+    calls.length = 0;
+    const { selection, initSelection } = await import("./selection.svelte");
+    const { initAgents } = await import("./agents.svelte");
+    await initAgents();
+    const init = initSelection(sel);
+    await vi.waitFor(() => expect(calls.some(([c]) => c === "list_repos")).toBe(true));
+    resolveList([repo(1)]);
+    await init;
+    const a = { sessionId: "s1", repoId: 1 };
+    handlers.get("agents-changed")!({ payload: { rev: 1, agents: [a] } });
+    expect(selection.value).toEqual(sel);
+  });
+
+  it("parse_agent", async () => {
+    const { parseSelection } = await import("./selection-logic");
+    expect(parseSelection(JSON.parse(JSON.stringify(sel)))).toEqual(sel);
+    expect(parseSelection({ kind: "agent", repoId: 1 })).toEqual({ kind: "none" });
+  });
+
+  it("missing_agent_falls_back_to_repo", () => {
+    const none = () => false;
+    const lookup = (has: boolean) => ({ hasAgent: () => has });
+    expect(narrowSelection(sel, new Map(), none, undefined, [], lookup(false))).toEqual({ kind: "repo", repoId: 1 });
+    expect(narrowSelection(sel, new Map(), none, undefined, [], lookup(true))).toEqual(sel);
+    expect(narrowSelection(sel, new Map(), none)).toEqual(sel);
+  });
+});

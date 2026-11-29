@@ -1,0 +1,193 @@
+//! Hook events and the merge of hooks with the transcript view into an
+//! agent's final state. Pure: the service feeds it files and clock values.
+
+use std::path::PathBuf;
+
+use serde_json::Value;
+use time::OffsetDateTime;
+
+use super::transcript::{TranscriptState, TranscriptView};
+use super::{AgentState, AgentWait, MAY_NEED_YOU_AFTER, STALE_AFTER};
+
+/// What a hook reported.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HookKind {
+    PromptSubmit,
+    Permission { message: String },
+    ToolDone,
+    Stop,
+    SessionEnd,
+    Other,
+}
+
+/// One parsed hook drop file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HookEvent {
+    pub session_id: String,
+    pub cwd: Option<PathBuf>,
+    /// The session's transcript; tells which Claude dir it belongs to.
+    pub transcript_path: Option<PathBuf>,
+    pub kind: HookKind,
+    /// When the hook ran.
+    pub at: OffsetDateTime,
+}
+
+/// Parses a drop file (the hook's stdin JSON). `at` is the file's mtime.
+/// `None` for invalid JSON or a missing session id.
+pub fn parse_hook_file(bytes: &[u8], at: OffsetDateTime) -> Option<HookEvent> {
+    let v: Value = serde_json::from_slice(bytes).ok()?;
+    let str_of = |key: &str| v.get(key).and_then(Value::as_str);
+    let session_id = str_of("session_id").filter(|s| !s.is_empty())?.to_string();
+    let kind = match str_of("hook_event_name").unwrap_or_default() {
+        "UserPromptSubmit" => HookKind::PromptSubmit,
+        "PostToolUse" => HookKind::ToolDone,
+        "Stop" => HookKind::Stop,
+        "SessionEnd" => HookKind::SessionEnd,
+        "Notification" => {
+            let message = str_of("message").unwrap_or_default();
+            let is_permission = match str_of("notification_type") {
+                Some(t) => t == "permission_prompt",
+                None => message.contains("permission"),
+            };
+            if is_permission {
+                HookKind::Permission {
+                    message: message.to_string(),
+                }
+            } else {
+                HookKind::Other
+            }
+        }
+        _ => HookKind::Other,
+    };
+    Some(HookEvent {
+        session_id,
+        cwd: str_of("cwd").filter(|s| !s.is_empty()).map(PathBuf::from),
+        transcript_path: str_of("transcript_path")
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from),
+        kind,
+        at,
+    })
+}
+
+/// Final state of one session.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Derived {
+    pub state: AgentState,
+    pub wait: Option<AgentWait>,
+    pub may_need_you: bool,
+    pub closed: bool,
+    pub stale: bool,
+    pub state_since: OffsetDateTime,
+}
+
+/// Merges the transcript view with the newest state-bearing hook event of
+/// the session (`last_hook`; an [`HookKind::Other`] there is ignored).
+/// `last_hook_at` is the time of the newest hook of any kind, used only to
+/// keep a working session from going stale. `hooks_active`: hooks are
+/// installed and this session sent at least one hook event (sessions started
+/// before Install never do). `None` when the transcript is empty and no hook
+/// counts.
+pub fn derive(
+    view: &TranscriptView,
+    last_hook: Option<&HookEvent>,
+    last_hook_at: Option<OffsetDateTime>,
+    closed_at: Option<OffsetDateTime>,
+    hooks_active: bool,
+    now: OffsetDateTime,
+) -> Option<Derived> {
+    let newer_than_entry = |t: OffsetDateTime| view.last_entry_at.is_none_or(|e| t > e);
+    // A hook counts only while no transcript entry is newer than it.
+    // A tool hook never hides a pending question: the transcript owns that state.
+    let hook = last_hook.filter(|h| {
+        h.kind != HookKind::Other
+            && newer_than_entry(h.at)
+            && !(h.kind == HookKind::ToolDone && view.state == TranscriptState::AsksQuestion)
+    });
+
+    // closed_at stays sticky until a newer entry or prompt hook.
+    let reopened = |c: OffsetDateTime| {
+        view.last_entry_at.is_some_and(|e| e > c)
+            || hook.is_some_and(|h| h.kind == HookKind::PromptSubmit && h.at > c)
+    };
+    let sticky_closed = closed_at.filter(|c| !reopened(*c));
+    if let Some(c) = sticky_closed {
+        return Some(done(c, true));
+    }
+
+    let transcript_since = || view.state_since.or(view.last_entry_at).unwrap_or(now);
+    let transcript_working = view.state == TranscriptState::Working;
+
+    let (state, wait, since) = match hook.map(|h| (&h.kind, h.at)) {
+        Some((HookKind::Permission { message }, at)) => {
+            let (tool, input) = view
+                .pending_tool
+                .clone()
+                .unwrap_or_else(|| ("Tool".to_string(), message.clone()));
+            (
+                AgentState::NeedsPermission,
+                Some(AgentWait::Permission { tool, input }),
+                at,
+            )
+        }
+        Some((HookKind::PromptSubmit | HookKind::ToolDone, at)) => {
+            let since = if transcript_working {
+                transcript_since()
+            } else {
+                at
+            };
+            (AgentState::Working, None, since)
+        }
+        Some((HookKind::Stop, at)) => (AgentState::Done, None, at),
+        Some((HookKind::SessionEnd, at)) => return Some(done(at, true)),
+        Some((HookKind::Other, _)) | None => match view.state {
+            TranscriptState::Empty => return None,
+            TranscriptState::Working => (AgentState::Working, None, transcript_since()),
+            TranscriptState::AsksQuestion => (
+                AgentState::AsksQuestion,
+                view.question.clone(),
+                view.pending_since.unwrap_or_else(transcript_since),
+            ),
+            TranscriptState::Done => (AgentState::Done, None, transcript_since()),
+        },
+    };
+
+    if state == AgentState::Working {
+        let last_activity = [view.last_entry_at, last_hook.map(|h| h.at), last_hook_at]
+            .into_iter()
+            .flatten()
+            .max()
+            .unwrap_or(since);
+        if last_activity + STALE_AFTER <= now {
+            return Some(Derived {
+                stale: true,
+                ..done(last_activity, false)
+            });
+        }
+    }
+
+    let may_need_you = !hooks_active
+        && state == AgentState::Working
+        && view
+            .pending_since
+            .is_some_and(|p| p + MAY_NEED_YOU_AFTER <= now);
+    Some(Derived {
+        state,
+        wait,
+        may_need_you,
+        closed: false,
+        stale: false,
+        state_since: since,
+    })
+}
+
+fn done(since: OffsetDateTime, closed: bool) -> Derived {
+    Derived {
+        state: AgentState::Done,
+        wait: None,
+        may_need_you: false,
+        closed,
+        stale: false,
+        state_since: since,
+    }
+}

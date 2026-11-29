@@ -39,6 +39,7 @@ impl<R: Runtime> EventSink for TauriSink<R> {
             CoreEvent::GitHubHealth(h) => app.emit("github-health", h),
             CoreEvent::TerminalsChanged(list) => app.emit("terminals-changed", list),
             CoreEvent::ContainersChanged(list) => app.emit("containers-changed", list),
+            CoreEvent::AgentsChanged(list) => app.emit("agents-changed", list),
             CoreEvent::Fatal { message } => app.emit("fatal-error", json!({ "message": message })),
         };
         if let Err(err) = result {
@@ -137,5 +138,25 @@ mod tests {
         let seen = seen.lock().unwrap();
         assert_eq!(seen.len(), 1);
         assert!(seen[0].contains("\"rev\":3") && seen[0].contains("\"groups\":[]"));
+    }
+
+    #[test]
+    fn agents_changed_event_name() {
+        let app = mock_builder()
+            .build(mock_context(noop_assets()))
+            .expect("mock app");
+        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let sink_seen = seen.clone();
+        app.listen("agents-changed", move |e| {
+            sink_seen.lock().unwrap().push(e.payload().to_string());
+        });
+        let sink = TauriSink(app.handle().clone());
+        sink.emit(CoreEvent::AgentsChanged(ramuri_core::agents::AgentList {
+            rev: 5,
+            agents: Vec::new(),
+        }));
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        assert!(seen[0].contains("\"rev\":5") && seen[0].contains("\"agents\":[]"));
     }
 }

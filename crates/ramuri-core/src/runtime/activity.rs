@@ -6,7 +6,8 @@
 //! app's sink: it forwards snapshots, repo state, settings and repo list
 //! changes to the service and passes every event on unchanged. Terminal flag
 //! changes come from [`TerminalProvider::on_running_changed`], container
-//! changes from [`ContainerProvider::on_changed`], wakes from
+//! changes from [`ContainerProvider::on_changed`], agent changes from
+//! [`AgentProvider::on_active_changed`], wakes from
 //! the core's wake broadcast.
 //!
 //! Plan's calls: before a repo's first snapshot with data, its last activity
@@ -35,7 +36,7 @@ use tokio::task::AbortHandle;
 
 use crate::activity::{compute_activity, ActivityInputs, RepoActivity};
 use crate::ids::RepoId;
-use crate::providers::{ContainerChange, ContainerProvider, TerminalProvider};
+use crate::providers::{AgentProvider, ContainerChange, ContainerProvider, TerminalProvider};
 use crate::repo_state::RepoState;
 use crate::runtime::actor::lock;
 use crate::runtime::clock::{BoxFuture, Clock};
@@ -62,6 +63,7 @@ enum Msg {
     Repos(Vec<(RepoId, Option<RepoId>)>),
     Terminal(RepoId),
     Container(RepoId, ContainerChange),
+    Agent(RepoId),
     Sync(oneshot::Sender<()>),
 }
 
@@ -146,11 +148,13 @@ impl ActivityService {
     /// handle, not emitted) and spawns the service task on the current
     /// tokio runtime. `inner_sink` gets `RepoActivity` events and, through
     /// the returned tee, every other event.
+    #[allow(clippy::too_many_arguments)]
     pub fn spawn(
         clock: Arc<dyn Clock>,
         inner_sink: Arc<dyn EventSink>,
         terminals: Arc<dyn TerminalProvider>,
         containers: Arc<dyn ContainerProvider>,
+        agents: Arc<dyn AgentProvider>,
         initial: Vec<(RepoId, Option<RepoId>, RepoState, Option<RepoSnapshot>)>,
         window_days: u32,
         wake: broadcast::Receiver<()>,
@@ -166,7 +170,12 @@ impl ActivityService {
             if let Some(parent) = parent {
                 parent_of.insert(id, parent);
             }
-            let mut entry = RepoEntry::new(&state, terminals.running(id), containers.running(id));
+            let mut entry = RepoEntry::new(
+                &state,
+                terminals.running(id),
+                containers.running(id),
+                agents.active(id),
+            );
             if let Some(s) = &snapshot {
                 entry.frozen = is_error(s);
                 if let Some(data) = &s.data {
@@ -204,11 +213,19 @@ impl ActivityService {
             }
         }));
 
+        let weak = tx.downgrade();
+        agents.on_active_changed(Box::new(move |id| {
+            if let Some(tx) = weak.upgrade() {
+                let _ = tx.send(Msg::Agent(id));
+            }
+        }));
+
         let service = Service {
             clock,
             sink: inner_sink.clone(),
             terminals,
             containers,
+            agents,
             entries,
             parent_of,
             pending: BTreeSet::new(),
@@ -244,7 +261,12 @@ struct RepoEntry {
 }
 
 impl RepoEntry {
-    fn new(state: &RepoState, terminal_running: bool, container_running: bool) -> RepoEntry {
+    fn new(
+        state: &RepoState,
+        terminal_running: bool,
+        container_running: bool,
+        agent_active: bool,
+    ) -> RepoEntry {
         RepoEntry {
             inputs: ActivityInputs {
                 last_activity: state.watcher_activity_at,
@@ -253,6 +275,7 @@ impl RepoEntry {
                 terminal_running,
                 container_running,
                 container_started_at: None,
+                agent_active,
             },
             has_data: false,
             frozen: false,
@@ -267,6 +290,7 @@ struct Service {
     sink: Arc<dyn EventSink>,
     terminals: Arc<dyn TerminalProvider>,
     containers: Arc<dyn ContainerProvider>,
+    agents: Arc<dyn AgentProvider>,
     entries: BTreeMap<RepoId, RepoEntry>,
     /// Linked worktree -> its main repo.
     parent_of: BTreeMap<RepoId, RepoId>,
@@ -393,6 +417,13 @@ impl Service {
                     self.recompute(id, false);
                 }
             }
+            Msg::Agent(id) => {
+                let active = self.agents.active(id);
+                if let Some(entry) = self.entries.get_mut(&id) {
+                    entry.inputs.agent_active = active;
+                    self.recompute(id, false);
+                }
+            }
             Msg::Container(id, change) => {
                 let now = self.clock.now();
                 let running = self.containers.running(id);
@@ -417,9 +448,15 @@ impl Service {
         }
         let terminal_running = self.terminals.running(id);
         let container_running = self.containers.running(id);
+        let agent_active = self.agents.active(id);
         self.entries.insert(
             id,
-            RepoEntry::new(&RepoState::default(), terminal_running, container_running),
+            RepoEntry::new(
+                &RepoState::default(),
+                terminal_running,
+                container_running,
+                agent_active,
+            ),
         );
         if !self.known.contains(&id) {
             self.pending.insert(id);
@@ -526,6 +563,7 @@ fn effective_inputs(
         if let Some(c) = entries.get(child) {
             inputs.last_activity = inputs.last_activity.max(c.inputs.last_activity);
             inputs.terminal_running |= c.inputs.terminal_running;
+            inputs.agent_active |= c.inputs.agent_active;
         }
     }
     Some(inputs)

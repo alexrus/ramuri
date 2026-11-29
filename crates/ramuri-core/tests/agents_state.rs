@@ -1,0 +1,309 @@
+use ramuri_core::agents::state::{derive, parse_hook_file, HookEvent, HookKind};
+use ramuri_core::agents::transcript::{TranscriptState, TranscriptView};
+use ramuri_core::agents::{AgentState, AgentWait};
+use time::{Duration, OffsetDateTime};
+
+fn t0() -> OffsetDateTime {
+    OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap()
+}
+
+fn at(secs: i64) -> OffsetDateTime {
+    t0() + Duration::seconds(secs)
+}
+
+fn view(state: TranscriptState, last_entry: Option<i64>) -> TranscriptView {
+    TranscriptView {
+        session_id: Some("s1".into()),
+        cwd: None,
+        title: None,
+        entrypoint: None,
+        git_branch: None,
+        state,
+        last_entry_at: last_entry.map(at),
+        state_since: last_entry.map(at),
+        pending_tool: None,
+        pending_since: None,
+        question: None,
+        cache_expires_at: None,
+        cache_ttl_secs: None,
+    }
+}
+
+fn hook(kind: HookKind, secs: i64) -> HookEvent {
+    HookEvent {
+        session_id: "s1".into(),
+        cwd: None,
+        transcript_path: None,
+        kind,
+        at: at(secs),
+    }
+}
+
+fn permission(secs: i64) -> HookEvent {
+    hook(
+        HookKind::Permission {
+            message: "Claude needs your permission to use Bash".into(),
+        },
+        secs,
+    )
+}
+
+#[test]
+fn parse_permission_notification() {
+    let json = br#"{"hook_event_name":"Notification","session_id":"s1","cwd":"/tmp/x","transcript_path":"/t.jsonl","notification_type":"permission_prompt","message":"needs ok"}"#;
+    let ev = parse_hook_file(json, at(5)).unwrap();
+    assert_eq!(ev.session_id, "s1");
+    assert_eq!(ev.cwd.as_deref(), Some(std::path::Path::new("/tmp/x")));
+    assert_eq!(
+        ev.kind,
+        HookKind::Permission {
+            message: "needs ok".into()
+        }
+    );
+    assert_eq!(ev.at, at(5));
+}
+
+#[test]
+fn parse_notification_message_fallback() {
+    let json = br#"{"hook_event_name":"Notification","session_id":"s1","message":"Claude needs your permission to use Bash"}"#;
+    let ev = parse_hook_file(json, at(5)).unwrap();
+    assert!(matches!(ev.kind, HookKind::Permission { .. }));
+    let idle = br#"{"hook_event_name":"Notification","session_id":"s1","notification_type":"idle_prompt","message":"waiting"}"#;
+    assert_eq!(parse_hook_file(idle, at(5)).unwrap().kind, HookKind::Other);
+}
+
+#[test]
+fn parse_other_events() {
+    let p = |name: &str| {
+        let json = format!(r#"{{"hook_event_name":"{name}","session_id":"s1"}}"#);
+        parse_hook_file(json.as_bytes(), at(1)).unwrap().kind
+    };
+    assert_eq!(p("UserPromptSubmit"), HookKind::PromptSubmit);
+    assert_eq!(p("PostToolUse"), HookKind::ToolDone);
+    assert_eq!(p("Stop"), HookKind::Stop);
+    assert_eq!(p("SessionEnd"), HookKind::SessionEnd);
+    assert_eq!(p("PreCompact"), HookKind::Other);
+}
+
+#[test]
+fn parse_garbage_is_none() {
+    assert!(parse_hook_file(b"not json", at(1)).is_none());
+    assert!(parse_hook_file(br#"{"hook_event_name":"Stop"}"#, at(1)).is_none());
+    assert!(parse_hook_file(br#"{"hook_event_name":"Stop","session_id":""}"#, at(1)).is_none());
+}
+
+#[test]
+fn transcript_entry_after_permission_clears_it() {
+    let v = view(TranscriptState::Working, Some(20));
+    let d = derive(&v, Some(&permission(10)), None, None, true, at(25)).unwrap();
+    assert_eq!(d.state, AgentState::Working);
+    assert_eq!(d.wait, None);
+}
+
+#[test]
+fn permission_newer_than_transcript_wins() {
+    let mut v = view(TranscriptState::Working, Some(20));
+    v.pending_tool = Some((
+        "Bash".into(),
+        "stripe listen --forward-to localhost:8080/api/webhooks/stripe".into(),
+    ));
+    v.pending_since = Some(at(20));
+    let d = derive(&v, Some(&permission(30)), None, None, true, at(35)).unwrap();
+    assert_eq!(d.state, AgentState::NeedsPermission);
+    assert_eq!(
+        d.wait,
+        Some(AgentWait::Permission {
+            tool: "Bash".into(),
+            input: "stripe listen --forward-to localhost:8080/api/webhooks/stripe".into()
+        })
+    );
+    assert_eq!(d.state_since, at(30));
+    assert!(!d.stale);
+}
+
+#[test]
+fn permission_without_pending_tool_uses_message() {
+    let v = view(TranscriptState::Working, Some(20));
+    let d = derive(&v, Some(&permission(30)), None, None, true, at(35)).unwrap();
+    assert_eq!(
+        d.wait,
+        Some(AgentWait::Permission {
+            tool: "Tool".into(),
+            input: "Claude needs your permission to use Bash".into()
+        })
+    );
+}
+
+#[test]
+fn old_permission_replayed_on_startup_is_overridden() {
+    let now = at(3 * 3600);
+    let old = now - Duration::minutes(40);
+    let ev = HookEvent {
+        session_id: "s1".into(),
+        cwd: None,
+        transcript_path: None,
+        kind: HookKind::Permission {
+            message: "m".into(),
+        },
+        at: old,
+    };
+    let mut v = view(TranscriptState::Done, None);
+    v.last_entry_at = Some(old + Duration::minutes(5));
+    v.state_since = v.last_entry_at;
+    let d = derive(&v, Some(&ev), None, None, true, now).unwrap();
+    assert_eq!(d.state, AgentState::Done);
+    assert_eq!(d.wait, None);
+}
+
+fn long_tool(pending_for: i64, hooks: bool) -> bool {
+    let mut v = view(TranscriptState::Working, Some(100));
+    v.pending_tool = Some(("Bash".into(), "sleep 60".into()));
+    v.pending_since = Some(at(100));
+    let d = derive(&v, None, None, None, hooks, at(100 + pending_for)).unwrap();
+    assert_eq!(d.state, AgentState::Working);
+    d.may_need_you
+}
+
+#[test]
+fn long_tool_without_hooks_is_working_with_hint() {
+    assert!(long_tool(16, false));
+    assert!(!long_tool(14, false));
+}
+
+#[test]
+fn long_tool_with_hooks_has_no_hint() {
+    assert!(!long_tool(16, true));
+}
+
+#[test]
+fn stale_after_30_min() {
+    let v = view(TranscriptState::Working, Some(0));
+    let d = derive(&v, None, None, None, false, at(31 * 60)).unwrap();
+    assert_eq!(d.state, AgentState::Done);
+    assert!(d.stale);
+    let d = derive(&v, None, None, None, false, at(29 * 60)).unwrap();
+    assert_eq!(d.state, AgentState::Working);
+    assert!(!d.stale);
+    // A recent hook event keeps it alive.
+    let h = hook(HookKind::ToolDone, 30 * 60);
+    let d = derive(&v, Some(&h), None, None, true, at(31 * 60)).unwrap();
+    assert_eq!(d.state, AgentState::Working);
+}
+
+#[test]
+fn waiting_states_never_go_stale() {
+    let v = view(TranscriptState::Working, Some(0));
+    let d = derive(&v, Some(&permission(10)), None, None, true, at(5 * 3600)).unwrap();
+    assert_eq!(d.state, AgentState::NeedsPermission);
+    assert!(!d.stale);
+}
+
+#[test]
+fn session_end_closes_until_new_prompt() {
+    let v = view(TranscriptState::Done, Some(40));
+    let end = hook(HookKind::SessionEnd, 50);
+    let d = derive(&v, Some(&end), None, None, true, at(60)).unwrap();
+    assert_eq!(d.state, AgentState::Done);
+    assert!(d.closed);
+    assert_eq!(d.state_since, at(50));
+    // Sticky via closed_at while nothing newer exists.
+    let d = derive(&v, None, None, Some(at(50)), true, at(70)).unwrap();
+    assert!(d.closed);
+    assert_eq!(d.state, AgentState::Done);
+    // A newer transcript entry reopens it.
+    let v2 = view(TranscriptState::Working, Some(60));
+    let d = derive(&v2, Some(&end), None, Some(at(50)), true, at(65)).unwrap();
+    assert!(!d.closed);
+    assert_eq!(d.state, AgentState::Working);
+    // A newer PromptSubmit hook reopens it too.
+    let p = hook(HookKind::PromptSubmit, 55);
+    let d = derive(&v, Some(&p), None, Some(at(50)), true, at(56)).unwrap();
+    assert!(!d.closed);
+    assert_eq!(d.state, AgentState::Working);
+}
+
+#[test]
+fn asks_question_from_transcript_without_hooks() {
+    let mut v = view(TranscriptState::AsksQuestion, Some(20));
+    v.pending_since = Some(at(18));
+    v.state_since = Some(at(18));
+    v.question = Some(AgentWait::Question {
+        question: "Which?".into(),
+        options: vec!["A".into(), "B".into()],
+    });
+    let d = derive(&v, None, None, None, false, at(30)).unwrap();
+    assert_eq!(d.state, AgentState::AsksQuestion);
+    assert_eq!(d.wait, v.question);
+    assert!(!d.may_need_you);
+}
+
+#[test]
+fn prompt_hook_keeps_turn_start_when_transcript_working() {
+    let mut v = view(TranscriptState::Working, Some(10));
+    v.state_since = Some(at(5));
+    let h = hook(HookKind::ToolDone, 20);
+    let d = derive(&v, Some(&h), None, None, true, at(21)).unwrap();
+    assert_eq!(d.state_since, at(5));
+    let v = view(TranscriptState::Done, Some(10));
+    let h = hook(HookKind::PromptSubmit, 20);
+    let d = derive(&v, Some(&h), None, None, true, at(21)).unwrap();
+    assert_eq!(d.state, AgentState::Working);
+    assert_eq!(d.state_since, at(20));
+}
+
+#[test]
+fn stop_hook_is_done() {
+    let v = view(TranscriptState::Working, Some(10));
+    let h = hook(HookKind::Stop, 20);
+    let d = derive(&v, Some(&h), None, None, true, at(21)).unwrap();
+    assert_eq!(d.state, AgentState::Done);
+    assert_eq!(d.state_since, at(20));
+    assert!(!d.closed);
+}
+
+#[test]
+fn empty_without_hook_is_none() {
+    let v = view(TranscriptState::Empty, None);
+    assert!(derive(&v, None, None, None, true, at(1)).is_none());
+    let other = hook(HookKind::Other, 1);
+    assert!(derive(&v, Some(&other), None, None, true, at(2)).is_none());
+    let p = hook(HookKind::PromptSubmit, 1);
+    assert!(derive(&v, Some(&p), None, None, true, at(2)).is_some());
+}
+
+#[test]
+fn tool_done_hook_does_not_hide_question() {
+    let mut v = view(TranscriptState::AsksQuestion, Some(20));
+    v.pending_since = Some(at(18));
+    v.state_since = Some(at(18));
+    v.question = Some(AgentWait::Question {
+        question: "Which?".into(),
+        options: vec!["A".into()],
+    });
+    let h = hook(HookKind::ToolDone, 30);
+    let d = derive(&v, Some(&h), None, None, true, at(35)).unwrap();
+    assert_eq!(d.state, AgentState::AsksQuestion);
+    assert_eq!(d.wait, v.question);
+    assert_eq!(d.state_since, at(18));
+}
+
+#[test]
+fn other_hook_after_permission_keeps_needs_permission() {
+    let v = view(TranscriptState::Working, Some(5));
+    // Newest hook of any kind is an `Other` at t=20; the state-bearing one
+    // stays the permission prompt at t=10.
+    let d = derive(&v, Some(&permission(10)), Some(at(20)), None, true, at(25)).unwrap();
+    assert_eq!(d.state, AgentState::NeedsPermission);
+    // An `Other` handed in as the state hook never decides the state.
+    let other = hook(HookKind::Other, 20);
+    let d = derive(&v, Some(&other), Some(at(20)), None, true, at(25)).unwrap();
+    assert_eq!(d.state, AgentState::Working);
+}
+
+#[test]
+fn any_hook_activity_keeps_working_agent_alive() {
+    let v = view(TranscriptState::Working, Some(0));
+    let d = derive(&v, None, Some(at(30 * 60)), None, true, at(31 * 60)).unwrap();
+    assert_eq!(d.state, AgentState::Working);
+    assert!(!d.stale);
+}

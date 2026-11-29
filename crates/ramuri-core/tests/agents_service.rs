@@ -1,0 +1,1020 @@
+//! The `Agents` service against temp Claude dirs: startup reads, live
+//! appends, repo mapping, hook drop files, hiding, the activity flag and
+//! the re-evaluation tick. Never touches the real `~/.claude`.
+
+mod support;
+
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime};
+
+use ramuri_core::agents::{AgentInfo, AgentList, AgentState, Agents, AgentsConfig};
+use ramuri_core::providers::AgentProvider;
+use ramuri_core::runtime::{CoreEvent, FakeClock};
+use ramuri_core::RepoId;
+use support::sink::RecordingSink;
+use tempfile::TempDir;
+use time::format_description::well_known::Rfc3339;
+use time::OffsetDateTime;
+use tokio::runtime::Runtime;
+
+const WAIT: Duration = Duration::from_secs(10);
+
+fn runtime() -> Runtime {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap()
+}
+
+/// A canonical temp dir (macOS temp dirs live behind `/var -> /private/var`).
+fn canon_dir() -> (TempDir, PathBuf) {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().canonicalize().unwrap();
+    (d, p)
+}
+
+fn ts(t: OffsetDateTime) -> String {
+    t.format(&Rfc3339).unwrap()
+}
+
+fn user_line(session: &str, cwd: &Path, at: OffsetDateTime, text: &str) -> String {
+    serde_json::json!({
+        "type": "user", "isSidechain": false, "sessionId": session,
+        "cwd": cwd, "entrypoint": "cli", "timestamp": ts(at),
+        "message": {"role": "user", "content": text}
+    })
+    .to_string()
+}
+
+fn tool_line(
+    session: &str,
+    cwd: &Path,
+    at: OffsetDateTime,
+    name: &str,
+    input: serde_json::Value,
+) -> String {
+    serde_json::json!({
+        "type": "assistant", "isSidechain": false, "sessionId": session,
+        "cwd": cwd, "timestamp": ts(at),
+        "message": {"id": format!("msg_{name}"), "role": "assistant", "stop_reason": "tool_use",
+            "content": [{"type": "tool_use", "id": format!("toolu_{name}"), "name": name, "input": input}]}
+    })
+    .to_string()
+}
+
+fn end_line(session: &str, cwd: &Path, at: OffsetDateTime, text: &str) -> String {
+    serde_json::json!({
+        "type": "assistant", "isSidechain": false, "sessionId": session,
+        "cwd": cwd, "timestamp": ts(at),
+        "message": {"id": "msg_end", "role": "assistant", "stop_reason": "end_turn",
+            "content": [{"type": "text", "text": text}]}
+    })
+    .to_string()
+}
+
+fn question_input() -> serde_json::Value {
+    serde_json::json!({"questions": [{"question": "Which one?", "header": "Pick",
+        "multiSelect": false, "options": [{"label": "A"}, {"label": "B"}]}]})
+}
+
+/// Writes `projects/<dir>/<session>.jsonl` under `claude`.
+fn write_transcript(claude: &Path, dir: &str, session: &str, lines: &[String]) -> PathBuf {
+    let folder = claude.join("projects").join(dir);
+    fs::create_dir_all(&folder).unwrap();
+    let path = folder.join(format!("{session}.jsonl"));
+    let mut text = lines.join("\n");
+    text.push('\n');
+    fs::write(&path, text).unwrap();
+    path
+}
+
+fn append(path: &Path, line: &str) {
+    let mut f = fs::OpenOptions::new().append(true).open(path).unwrap();
+    f.write_all(format!("{line}\n").as_bytes()).unwrap();
+}
+
+fn set_mtime(path: &Path, ago: Duration) {
+    let f = fs::File::options().write(true).open(path).unwrap();
+    f.set_modified(SystemTime::now() - ago).unwrap();
+}
+
+/// Writes a hook drop file like the hook does: a dot temp file, then a rename.
+fn drop_hook(events: &Path, name: &str, json: serde_json::Value) -> PathBuf {
+    let tmp = events.join(format!(".{name}.tmp"));
+    fs::write(&tmp, json.to_string()).unwrap();
+    let path = events.join(format!("{name}.json"));
+    fs::rename(&tmp, &path).unwrap();
+    path
+}
+
+fn poll(what: &str, cond: impl Fn() -> bool) {
+    let deadline = Instant::now() + WAIT;
+    while !cond() {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+struct Fx {
+    svc: Arc<Agents>,
+    sink: Arc<RecordingSink>,
+    clock: Arc<FakeClock>,
+    events: PathBuf,
+    /// Claude dirs, canonical; the first is the default.
+    claude: Vec<PathBuf>,
+    _dirs: Vec<TempDir>,
+    _rt: Runtime,
+}
+
+impl Drop for Fx {
+    fn drop(&mut self) {
+        self.svc.shutdown();
+    }
+}
+
+impl Fx {
+    /// `setup` writes files into the Claude dir and the drop folder before
+    /// the service starts.
+    fn start(clock: Arc<FakeClock>, setup: impl FnOnce(&Path, &Path)) -> Fx {
+        Fx::start_dirs(clock, 1, 1, |dirs, events| setup(&dirs[0], events))
+    }
+
+    /// `total` temp Claude dirs, of which the first `watched` are given to
+    /// the service. `setup` writes into them before the service starts.
+    fn start_dirs(
+        clock: Arc<FakeClock>,
+        total: usize,
+        watched: usize,
+        setup: impl FnOnce(&[PathBuf], &Path),
+    ) -> Fx {
+        let mut temps = Vec::new();
+        let mut claude = Vec::new();
+        for _ in 0..total {
+            let (t, p) = canon_dir();
+            temps.push(t);
+            claude.push(p);
+        }
+        let (data_dir, data) = canon_dir();
+        temps.push(data_dir);
+        let events = data.join("agent-events");
+        fs::create_dir_all(&events).unwrap();
+        setup(&claude, &events);
+        let rt = runtime();
+        let sink = Arc::new(RecordingSink::new());
+        let config = AgentsConfig {
+            claude_dirs: claude[..watched].to_vec(),
+            events_dir: events.clone(),
+            tick: Duration::from_secs(1),
+            startup_window: Duration::from_secs(24 * 3600),
+        };
+        let svc = {
+            let _g = rt.enter();
+            Agents::new(config, clock.clone(), sink.clone())
+        };
+        Fx {
+            svc,
+            sink,
+            clock,
+            events,
+            claude,
+            _dirs: temps,
+            _rt: rt,
+        }
+    }
+
+    fn hooks_in(&self, dirs: &[usize]) {
+        self.svc
+            .set_hooks_installed_dirs(dirs.iter().map(|&i| self.claude[i].clone()).collect());
+    }
+
+    /// First `AgentsChanged` list at index >= `start` matching `pred`.
+    fn wait_list_after(&self, start: usize, pred: impl Fn(&AgentList) -> bool) -> AgentList {
+        match self.sink.wait_for_after(
+            start,
+            |e| matches!(e, CoreEvent::AgentsChanged(l) if pred(l)),
+            WAIT,
+        ) {
+            CoreEvent::AgentsChanged(l) => l,
+            _ => unreachable!(),
+        }
+    }
+
+    fn wait_list(&self, pred: impl Fn(&AgentList) -> bool) -> AgentList {
+        self.wait_list_after(0, pred)
+    }
+}
+
+fn agent<'a>(list: &'a AgentList, session: &str) -> Option<&'a AgentInfo> {
+    list.agents.iter().find(|a| a.session_id == session)
+}
+
+fn has(list: &AgentList, session: &str, pred: impl Fn(&AgentInfo) -> bool) -> bool {
+    agent(list, session).is_some_and(pred)
+}
+
+fn now_clock() -> Arc<FakeClock> {
+    FakeClock::new(OffsetDateTime::now_utc())
+}
+
+#[test]
+fn startup_lists_recent_session_in_repo() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let fx = Fx::start(clock, |claude, _| {
+        write_transcript(
+            claude,
+            "-tmp-repo",
+            "s1",
+            &[user_line("s1", &repo, t0, "Fix the bug")],
+        );
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    let list = fx.wait_list(|l| agent(l, "s1").is_some());
+    let a = agent(&list, "s1").unwrap();
+    assert_eq!(a.repo_id, RepoId(1));
+    assert_eq!(a.state, AgentState::Working);
+    assert_eq!(a.title, "Fix the bug");
+    assert_eq!(fx.svc.list(), list);
+    assert!(fx.svc.detail("s1").is_some());
+}
+
+#[test]
+fn old_transcript_ignored_on_startup() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let fx = Fx::start(clock, |claude, _| {
+        let old = write_transcript(
+            claude,
+            "-tmp-repo",
+            "old",
+            &[user_line("old", &repo, t0, "Old")],
+        );
+        set_mtime(&old, Duration::from_secs(25 * 3600));
+        write_transcript(
+            claude,
+            "-tmp-repo",
+            "new",
+            &[user_line("new", &repo, t0, "New")],
+        );
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    let list = fx.wait_list(|l| agent(l, "new").is_some());
+    assert!(agent(&list, "old").is_none(), "{list:#?}");
+}
+
+#[test]
+fn appended_end_turn_emits_done() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let mut path = PathBuf::new();
+    let fx = Fx::start(clock, |claude, _| {
+        path = write_transcript(
+            claude,
+            "-tmp-repo",
+            "s1",
+            &[user_line("s1", &repo, t0, "Go")],
+        );
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    fx.wait_list(|l| has(l, "s1", |a| a.state == AgentState::Working));
+    let start = fx.sink.len();
+    append(
+        &path,
+        &end_line("s1", &repo, t0 + time::Duration::seconds(5), "Done."),
+    );
+    fx.wait_list_after(start, |l| has(l, "s1", |a| a.state == AgentState::Done));
+}
+
+#[test]
+fn appended_tool_use_emits_newer_last_entry_at_with_same_state() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let mut path = PathBuf::new();
+    let fx = Fx::start(clock, |claude, _| {
+        path = write_transcript(
+            claude,
+            "-tmp-repo",
+            "s1",
+            &[user_line("s1", &repo, t0, "Go")],
+        );
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    let first = fx.wait_list(|l| has(l, "s1", |a| a.state == AgentState::Working));
+    let before = agent(&first, "s1").unwrap().last_entry_at;
+    assert!(before.is_some());
+    let start = fx.sink.len();
+    append(
+        &path,
+        &tool_line(
+            "s1",
+            &repo,
+            t0 + time::Duration::seconds(3),
+            "Read",
+            serde_json::json!({"file_path": "/x"}),
+        ),
+    );
+    let next = fx.wait_list_after(start, |l| has(l, "s1", |a| a.last_entry_at > before));
+    assert_eq!(agent(&next, "s1").unwrap().state, AgentState::Working);
+}
+
+#[test]
+fn worktree_beats_parent() {
+    let (_r, repo) = canon_dir();
+    let wt = repo.join(".claude/worktrees/a");
+    fs::create_dir_all(wt.join("src")).unwrap();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let cwd = wt.join("src");
+    let fx = Fx::start(clock, |claude, _| {
+        write_transcript(claude, "-r-a", "s1", &[user_line("s1", &cwd, t0, "Go")]);
+    });
+    fx.svc
+        .set_repos(vec![(RepoId(1), repo.clone()), (RepoId(2), wt.clone())]);
+    fx.wait_list(|l| has(l, "s1", |a| a.repo_id == RepoId(2)));
+}
+
+#[test]
+fn unmapped_cwd_not_listed() {
+    let (_r, repo) = canon_dir();
+    let (_o, other) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let fx = Fx::start(clock, |claude, _| {
+        write_transcript(
+            claude,
+            "-other",
+            "lost",
+            &[user_line("lost", &other, t0, "x")],
+        );
+        write_transcript(claude, "-repo", "s1", &[user_line("s1", &repo, t0, "y")]);
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    let list = fx.wait_list(|l| agent(l, "s1").is_some());
+    assert!(agent(&list, "lost").is_none(), "{list:#?}");
+}
+
+#[test]
+fn removed_root_drops_agent_and_activity() {
+    let (_r, repo) = canon_dir();
+    // A linked worktree beside its parent, as `git worktree add ../wt` makes.
+    let (_w, wt) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let fx = Fx::start(clock, |claude, _| {
+        write_transcript(claude, "-wt", "s1", &[user_line("s1", &wt, t0, "Go")]);
+    });
+    let fired = Arc::new(Mutex::new(Vec::new()));
+    let f = fired.clone();
+    fx.svc
+        .on_active_changed(Box::new(move |r| f.lock().unwrap().push(r)));
+    fx.svc
+        .set_repos(vec![(RepoId(1), repo.clone()), (RepoId(2), wt.clone())]);
+    fx.wait_list(|l| has(l, "s1", |a| a.repo_id == RepoId(2)));
+    assert!(fx.svc.active(RepoId(2)));
+    // The activation callback runs after the emit: wait for it before clearing.
+    poll("activation callback for repo 2", || {
+        fired.lock().unwrap().contains(&RepoId(2))
+    });
+    fired.lock().unwrap().clear();
+
+    let start = fx.sink.len();
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    fx.wait_list_after(start, |l| l.agents.is_empty());
+    assert!(!fx.svc.active(RepoId(2)));
+    assert!(!fx.svc.active(RepoId(1)));
+    poll("callback for repo 2", || {
+        fired.lock().unwrap().contains(&RepoId(2))
+    });
+}
+
+#[test]
+fn removed_nested_worktree_hides_agent() {
+    let (_r, repo) = canon_dir();
+    let wt = repo.join(".claude/worktrees/a");
+    fs::create_dir_all(&wt).unwrap();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let fx = Fx::start(clock, |claude, _| {
+        write_transcript(claude, "-r-a", "s1", &[user_line("s1", &wt, t0, "Go")]);
+    });
+    fx.svc
+        .set_repos(vec![(RepoId(1), repo.clone()), (RepoId(2), wt.clone())]);
+    fx.wait_list(|l| has(l, "s1", |a| a.repo_id == RepoId(2)));
+
+    fs::remove_dir_all(&wt).unwrap();
+    let start = fx.sink.len();
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    fx.wait_list_after(start, |l| l.agents.is_empty());
+    assert!(!fx.svc.active(RepoId(1)));
+    assert!(!fx.svc.active(RepoId(2)));
+}
+
+#[test]
+fn cwd_created_later_is_mapped_then() {
+    let (_r, repo) = canon_dir();
+    let later = repo.join("later");
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let fx = Fx::start(clock, |claude, _| {
+        write_transcript(claude, "-repo", "s0", &[user_line("s0", &repo, t0, "Here")]);
+        write_transcript(claude, "-later", "s1", &[user_line("s1", &later, t0, "Go")]);
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    let list = fx.wait_list(|l| agent(l, "s0").is_some());
+    assert!(agent(&list, "s1").is_none(), "missing cwd is not mapped");
+
+    fs::create_dir_all(&later).unwrap();
+    let start = fx.sink.len();
+    fx.clock.advance(time::Duration::seconds(2));
+    fx.wait_list_after(start, |l| has(l, "s1", |a| a.repo_id == RepoId(1)));
+}
+
+#[test]
+fn drop_file_permission_sets_needs_permission_and_is_deleted() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let fx = Fx::start(clock, |claude, _| {
+        write_transcript(
+            claude,
+            "-repo",
+            "s1",
+            &[
+                user_line("s1", &repo, t0, "Go"),
+                tool_line(
+                    "s1",
+                    &repo,
+                    t0,
+                    "Bash",
+                    serde_json::json!({"command": "rm -rf build"}),
+                ),
+            ],
+        );
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    fx.wait_list(|l| has(l, "s1", |a| a.state == AgentState::Working));
+    let start = fx.sink.len();
+    let file = drop_hook(
+        &fx.events,
+        "123-1800000000",
+        serde_json::json!({
+            "session_id": "s1", "cwd": repo, "hook_event_name": "Notification",
+            "notification_type": "permission_prompt",
+            "message": "Claude needs your permission to use Bash"
+        }),
+    );
+    let list = fx.wait_list_after(start, |l| {
+        has(l, "s1", |a| a.state == AgentState::NeedsPermission)
+    });
+    assert!(agent(&list, "s1").unwrap().wait.is_some());
+    poll("drop file deleted", || !file.exists());
+    assert!(fx.svc.active(RepoId(1)));
+}
+
+#[test]
+fn other_hook_after_permission_keeps_needs_permission() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(60);
+    let fx = Fx::start(clock, |claude, events| {
+        write_transcript(
+            claude,
+            "-repo",
+            "s1",
+            &[
+                user_line("s1", &repo, t0, "Go"),
+                tool_line(
+                    "s1",
+                    &repo,
+                    t0,
+                    "Bash",
+                    serde_json::json!({"command": "rm -rf build"}),
+                ),
+            ],
+        );
+        let perm = drop_hook(
+            events,
+            "1-1",
+            serde_json::json!({
+                "session_id": "s1", "cwd": repo, "hook_event_name": "Notification",
+                "notification_type": "permission_prompt", "message": "permission"
+            }),
+        );
+        set_mtime(&perm, Duration::from_secs(30));
+        let idle = drop_hook(
+            events,
+            "1-2",
+            serde_json::json!({
+                "session_id": "s1", "cwd": repo, "hook_event_name": "Notification",
+                "notification_type": "idle_prompt", "message": "Claude is waiting"
+            }),
+        );
+        set_mtime(&idle, Duration::from_secs(20));
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    let list = fx.wait_list(|l| agent(l, "s1").is_some());
+    assert_eq!(
+        agent(&list, "s1").unwrap().state,
+        AgentState::NeedsPermission
+    );
+}
+
+#[test]
+fn may_need_you_until_session_sends_hooks() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(60);
+    let fx = Fx::start(clock, |claude, _| {
+        write_transcript(
+            claude,
+            "-repo",
+            "s1",
+            &[
+                user_line("s1", &repo, t0, "Go"),
+                tool_line(
+                    "s1",
+                    &repo,
+                    t0,
+                    "Bash",
+                    serde_json::json!({"command": "sleep 600"}),
+                ),
+            ],
+        );
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    fx.hooks_in(&[0]);
+    // Started before Install: no hook events, so the hint stays.
+    let list = fx.wait_list(|l| has(l, "s1", |a| a.state == AgentState::Working));
+    let a = agent(&list, "s1").unwrap();
+    assert!(a.may_need_you);
+    assert!(!a.hooks_active);
+
+    let start = fx.sink.len();
+    drop_hook(
+        &fx.events,
+        "2-1",
+        serde_json::json!({
+            "session_id": "s1", "cwd": repo, "hook_event_name": "Notification",
+            "notification_type": "idle_prompt", "message": "Claude is waiting"
+        }),
+    );
+    let list = fx.wait_list_after(start, |l| has(l, "s1", |a| a.hooks_active));
+    let a = agent(&list, "s1").unwrap();
+    assert!(!a.may_need_you);
+    assert_eq!(a.state, AgentState::Working);
+
+    // Uninstalled: the session's hooks no longer count.
+    let start = fx.sink.len();
+    fx.hooks_in(&[]);
+    let list = fx.wait_list_after(start, |l| has(l, "s1", |a| !a.hooks_active));
+    assert!(agent(&list, "s1").unwrap().may_need_you);
+}
+
+#[test]
+fn stale_drop_file_deleted_unread() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let mut file = PathBuf::new();
+    let fx = Fx::start(clock, |claude, events| {
+        write_transcript(claude, "-repo", "s1", &[user_line("s1", &repo, t0, "Go")]);
+        file = drop_hook(
+            events,
+            "1-1",
+            serde_json::json!({
+                "session_id": "s1", "cwd": repo, "hook_event_name": "Notification",
+                "notification_type": "permission_prompt", "message": "permission"
+            }),
+        );
+        set_mtime(&file, Duration::from_secs(2 * 3600));
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    let list = fx.wait_list(|l| agent(l, "s1").is_some());
+    assert_eq!(agent(&list, "s1").unwrap().state, AgentState::Working);
+    poll("stale drop file deleted", || !file.exists());
+    assert_eq!(
+        agent(&fx.svc.list(), "s1").unwrap().state,
+        AgentState::Working
+    );
+}
+
+#[test]
+fn hide_hides_done_until_working_again() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(60);
+    let mut path = PathBuf::new();
+    let fx = Fx::start(clock, |claude, _| {
+        path = write_transcript(
+            claude,
+            "-repo",
+            "s1",
+            &[
+                user_line("s1", &repo, t0, "Go"),
+                end_line("s1", &repo, t0 + time::Duration::seconds(1), "Done."),
+            ],
+        );
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    fx.wait_list(|l| has(l, "s1", |a| a.state == AgentState::Done && !a.hidden));
+
+    let start = fx.sink.len();
+    fx.svc.hide("s1");
+    fx.wait_list_after(start, |l| has(l, "s1", |a| a.hidden));
+
+    let start = fx.sink.len();
+    append(
+        &path,
+        &user_line("s1", &repo, t0 + time::Duration::seconds(2), "Again"),
+    );
+    fx.wait_list_after(start, |l| {
+        has(l, "s1", |a| a.state == AgentState::Working && !a.hidden)
+    });
+
+    // Hiding a working agent is a no-op: once done it shows again.
+    fx.svc.hide("s1");
+    let start = fx.sink.len();
+    append(
+        &path,
+        &end_line("s1", &repo, t0 + time::Duration::seconds(3), "Ok."),
+    );
+    let list = fx.wait_list_after(start, |l| has(l, "s1", |a| a.state == AgentState::Done));
+    assert!(!agent(&list, "s1").unwrap().hidden);
+}
+
+#[test]
+fn hidden_agent_shows_again_after_whole_turn_in_one_read() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(60);
+    let mut path = PathBuf::new();
+    let fx = Fx::start(clock, |claude, _| {
+        path = write_transcript(
+            claude,
+            "-repo",
+            "s1",
+            &[
+                user_line("s1", &repo, t0, "Go"),
+                end_line("s1", &repo, t0 + time::Duration::seconds(1), "Done."),
+            ],
+        );
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    fx.wait_list(|l| has(l, "s1", |a| a.state == AgentState::Done));
+    let start = fx.sink.len();
+    fx.svc.hide("s1");
+    fx.wait_list_after(start, |l| has(l, "s1", |a| a.hidden));
+
+    // Prompt and end of turn in one write: the service never sees it working.
+    let start = fx.sink.len();
+    append(
+        &path,
+        &format!(
+            "{}\n{}",
+            user_line("s1", &repo, t0 + time::Duration::seconds(2), "More"),
+            end_line("s1", &repo, t0 + time::Duration::seconds(3), "Done again.")
+        ),
+    );
+    fx.wait_list_after(start, |l| {
+        has(l, "s1", |a| a.state == AgentState::Done && !a.hidden)
+    });
+}
+
+#[test]
+fn active_only_for_working_and_waiting() {
+    let (_a, r1) = canon_dir();
+    let (_b, r2) = canon_dir();
+    let (_c, r3) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let fx = Fx::start(clock, |claude, _| {
+        write_transcript(claude, "-r1", "w", &[user_line("w", &r1, t0, "Work")]);
+        write_transcript(
+            claude,
+            "-r2",
+            "q",
+            &[
+                user_line("q", &r2, t0, "Ask"),
+                tool_line("q", &r2, t0, "AskUserQuestion", question_input()),
+            ],
+        );
+        write_transcript(
+            claude,
+            "-r3",
+            "d",
+            &[
+                user_line("d", &r3, t0, "Done"),
+                end_line("d", &r3, t0 + time::Duration::seconds(1), "Ok."),
+            ],
+        );
+    });
+    fx.svc.set_repos(vec![
+        (RepoId(1), r1.clone()),
+        (RepoId(2), r2.clone()),
+        (RepoId(3), r3.clone()),
+    ]);
+    let list = fx.wait_list(|l| l.agents.len() == 3);
+    assert_eq!(agent(&list, "q").unwrap().state, AgentState::AsksQuestion);
+    let ids: Vec<&str> = list.agents.iter().map(|a| a.session_id.as_str()).collect();
+    assert_eq!(ids, ["d", "q", "w"], "sorted by session id");
+    assert!(fx.svc.active(RepoId(1)));
+    assert!(fx.svc.active(RepoId(2)));
+    assert!(!fx.svc.active(RepoId(3)));
+}
+
+#[test]
+fn tick_marks_silent_working_agent_stale() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let fx = Fx::start(clock, |claude, _| {
+        write_transcript(claude, "-repo", "s1", &[user_line("s1", &repo, t0, "Go")]);
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    fx.wait_list(|l| has(l, "s1", |a| a.state == AgentState::Working));
+    let start = fx.sink.len();
+    fx.clock.advance(time::Duration::minutes(31));
+    let list = fx.wait_list_after(start, |l| has(l, "s1", |a| a.stale));
+    assert_eq!(agent(&list, "s1").unwrap().state, AgentState::Done);
+    assert!(!fx.svc.active(RepoId(1)));
+}
+
+#[test]
+fn config_from_env_defaults_to_home_claude() {
+    let env = ramuri_core::ProcEnv {
+        path: "/usr/bin:/bin".into(),
+        shell: "/bin/sh".into(),
+        git: "/usr/bin/git".into(),
+    };
+    let c = AgentsConfig::from_env(&env, Path::new("/data"));
+    assert_eq!(c.events_dir, Path::new("/data/agent-events"));
+    assert_eq!(c.tick, Duration::from_secs(30));
+    assert_eq!(c.startup_window, Duration::from_secs(24 * 3600));
+    assert_eq!(c.claude_dirs.len(), 1);
+    assert!(c.default_claude_dir().is_absolute());
+}
+
+fn clock_now(clock: &Arc<FakeClock>) -> OffsetDateTime {
+    use ramuri_core::runtime::Clock;
+    clock.now()
+}
+
+fn agent_in<'a>(list: &'a AgentList, session: &str, dir: &Path) -> Option<&'a AgentInfo> {
+    list.agents
+        .iter()
+        .find(|a| a.session_id == session && a.claude_dir == dir)
+}
+
+#[test]
+fn sessions_from_every_claude_dir_listed_with_their_dir() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(60);
+    let fx = Fx::start_dirs(clock, 2, 2, |dirs, _| {
+        write_transcript(&dirs[0], "-repo", "s1", &[user_line("s1", &repo, t0, "A")]);
+        write_transcript(&dirs[1], "-repo", "s2", &[user_line("s2", &repo, t0, "B")]);
+        // Same stem in both dirs: two distinct sessions.
+        write_transcript(
+            &dirs[0],
+            "-repo",
+            "dup",
+            &[user_line("dup", &repo, t0, "dA")],
+        );
+        write_transcript(
+            &dirs[1],
+            "-repo",
+            "dup",
+            &[user_line("dup", &repo, t0, "dB")],
+        );
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    let (a, b) = (fx.claude[0].clone(), fx.claude[1].clone());
+    let list = fx.wait_list(|l| l.agents.len() == 4);
+    assert!(agent_in(&list, "s1", &a).is_some());
+    assert!(agent_in(&list, "s2", &b).is_some());
+    assert_eq!(agent_in(&list, "dup", &a).unwrap().title, "dA");
+    assert_eq!(agent_in(&list, "dup", &b).unwrap().title, "dB");
+    assert_eq!(fx.svc.claude_dirs(), vec![a, b]);
+}
+
+#[test]
+fn set_claude_dirs_adds_and_drops_sessions() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(60);
+    let mut second = PathBuf::new();
+    let fx = Fx::start_dirs(clock, 2, 1, |dirs, _| {
+        write_transcript(&dirs[0], "-repo", "s1", &[user_line("s1", &repo, t0, "A")]);
+        second = write_transcript(&dirs[1], "-repo", "s2", &[user_line("s2", &repo, t0, "B")]);
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    let (a, b) = (fx.claude[0].clone(), fx.claude[1].clone());
+    let list = fx.wait_list(|l| agent(l, "s1").is_some());
+    assert!(agent(&list, "s2").is_none());
+
+    // Added: its recent session shows, and it is watched from then on.
+    let start = fx.sink.len();
+    fx.svc.set_claude_dirs(vec![a.clone(), b.clone()]);
+    let list = fx.wait_list_after(start, |l| agent_in(l, "s2", &b).is_some());
+    assert_eq!(agent(&list, "s2").unwrap().state, AgentState::Working);
+    let start = fx.sink.len();
+    append(
+        &second,
+        &end_line("s2", &repo, t0 + time::Duration::seconds(1), "ok"),
+    );
+    fx.wait_list_after(start, |l| has(l, "s2", |x| x.state == AgentState::Done));
+
+    // Removed: its sessions go, the others stay.
+    let start = fx.sink.len();
+    fx.svc.set_claude_dirs(vec![a.clone()]);
+    let list = fx.wait_list_after(start, |l| agent(l, "s2").is_none());
+    assert!(agent_in(&list, "s1", &a).is_some());
+    assert_eq!(fx.svc.claude_dirs(), vec![a]);
+}
+
+#[test]
+fn removed_claude_dir_drops_activity() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let fx = Fx::start_dirs(clock, 2, 2, |dirs, _| {
+        write_transcript(&dirs[1], "-repo", "s2", &[user_line("s2", &repo, t0, "B")]);
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    fx.wait_list(|l| has(l, "s2", |a| a.state == AgentState::Working));
+    assert!(fx.svc.active(RepoId(1)));
+    let start = fx.sink.len();
+    fx.svc.set_claude_dirs(vec![fx.claude[0].clone()]);
+    fx.wait_list_after(start, |l| l.agents.is_empty());
+    assert!(!fx.svc.active(RepoId(1)));
+}
+
+#[test]
+fn hooks_active_only_for_dirs_with_hooks_installed() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(60);
+    let mut paths = Vec::new();
+    let fx = Fx::start_dirs(clock, 2, 2, |dirs, events| {
+        for (i, s) in ["s1", "s2"].iter().enumerate() {
+            let p = write_transcript(&dirs[i], "-repo", s, &[user_line(s, &repo, t0, "Go")]);
+            drop_hook(
+                events,
+                &format!("{i}-1"),
+                serde_json::json!({
+                    "session_id": s, "cwd": repo, "hook_event_name": "UserPromptSubmit",
+                    "transcript_path": p,
+                }),
+            );
+            paths.push(p);
+        }
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    fx.hooks_in(&[0]);
+    let list = fx.wait_list(|l| has(l, "s1", |a| a.hooks_active));
+    assert!(!agent(&list, "s2").unwrap().hooks_active);
+    assert_eq!(agent(&list, "s1").unwrap().claude_dir, fx.claude[0]);
+
+    let start = fx.sink.len();
+    fx.hooks_in(&[1]);
+    let list = fx.wait_list_after(start, |l| has(l, "s2", |a| a.hooks_active));
+    assert!(!agent(&list, "s1").unwrap().hooks_active);
+}
+
+#[test]
+fn hook_with_unwatched_transcript_path_ignored() {
+    let (_r, repo) = canon_dir();
+    let (_o, other) = canon_dir();
+    let clock = now_clock();
+    let fx = Fx::start(clock, |_, events| {
+        drop_hook(
+            events,
+            "1-1",
+            serde_json::json!({
+                "session_id": "x1", "cwd": repo, "hook_event_name": "UserPromptSubmit",
+                "transcript_path": other.join("projects/-repo/x1.jsonl"),
+            }),
+        );
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    // A later session of a watched dir proves the hook was read by then.
+    drop_hook(
+        &fx.events,
+        "2-1",
+        serde_json::json!({
+            "session_id": "y1", "cwd": repo, "hook_event_name": "UserPromptSubmit",
+            "transcript_path": fx.claude[0].join("projects/-repo/y1.jsonl"),
+        }),
+    );
+    let list = fx.wait_list(|l| agent(l, "y1").is_some());
+    assert!(agent(&list, "x1").is_none());
+    assert_eq!(agent(&list, "y1").unwrap().claude_dir, fx.claude[0]);
+}
+
+#[test]
+fn effective_claude_dirs_default_first_then_extras_deduped() {
+    use ramuri_core::agents::effective_claude_dirs;
+    let (_h, home) = canon_dir();
+    let default = home.join(".claude");
+    let two = home.join(".claude-two");
+    fs::create_dir_all(&default).unwrap();
+    fs::create_dir_all(&two).unwrap();
+    // A symlink to the default dir is the same dir.
+    let link = home.join("link");
+    std::os::unix::fs::symlink(&default, &link).unwrap();
+    let extras: Vec<String> = vec![
+        "~/.claude-two".into(),
+        link.to_string_lossy().into_owned(),
+        two.to_string_lossy().into_owned(),
+        "/missing/claude".into(),
+        "/missing/claude/".into(),
+        "relative/dir".into(),
+    ];
+    let dirs = effective_claude_dirs(std::slice::from_ref(&default), &extras, Some(&home));
+    assert_eq!(dirs, vec![default, two, PathBuf::from("/missing/claude")]);
+}
+
+#[test]
+fn resume_command_prefixes_config_dir_off_default() {
+    use ramuri_core::agents::resume_command;
+    let default = Path::new("/h/.claude");
+    assert_eq!(
+        resume_command("s-1", default, default),
+        "claude --resume s-1"
+    );
+    assert_eq!(
+        resume_command("s-1", Path::new("/h/my claude"), default),
+        "CLAUDE_CONFIG_DIR='/h/my claude' claude --resume s-1"
+    );
+    assert_eq!(
+        resume_command("it's", default, default),
+        "claude --resume 'it'\\''s'"
+    );
+}
+
+#[test]
+fn tick_scans_only_dirs_without_projects_watcher() {
+    let (_r, repo) = canon_dir();
+    let (_m, missing_base) = canon_dir();
+    let missing = missing_base.join("claude-later");
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let mut fx = Fx::start_dirs(clock.clone(), 1, 1, |dirs, _| {
+        write_transcript(&dirs[0], "-repo", "s1", &[user_line("s1", &repo, t0, "Go")]);
+    });
+    fx.claude.push(missing.clone());
+    let populated = fx.claude[0].clone();
+    fx.svc
+        .set_claude_dirs(vec![populated.clone(), missing.clone()]);
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    fx.wait_list(|l| agent(l, "s1").is_some());
+    // The rescan of set_claude_dirs is done once the missing dir was scanned.
+    poll("first scan of the missing dir", || {
+        fx.svc.scan_count(&missing) > 0
+    });
+    // Let a startup rescan still in flight finish (no tick runs meanwhile).
+    thread::sleep(Duration::from_millis(300));
+    let populated_scans = fx.svc.scan_count(&populated);
+
+    // Ticks retry only the dir without a `projects` watcher.
+    let before = fx.svc.scan_count(&missing);
+    poll("tick scans the missing dir", || {
+        fx.clock.advance(time::Duration::seconds(2));
+        thread::sleep(Duration::from_millis(30));
+        fx.svc.scan_count(&missing) >= before + 2
+    });
+    assert_eq!(fx.svc.scan_count(&populated), populated_scans);
+
+    // Once its `projects` appears, a tick picks its sessions up.
+    write_transcript(
+        &missing,
+        "-repo",
+        "s2",
+        &[user_line("s2", &repo, t0, "Later")],
+    );
+    poll("session of the late dir", || {
+        fx.clock.advance(time::Duration::seconds(2));
+        thread::sleep(Duration::from_millis(30));
+        agent(&fx.svc.list(), "s2").is_some()
+    });
+    // (Starting the new watcher may report the fresh `projects` folder
+    // itself, a one-time full rescan.) With every dir watched, ticks scan
+    // nothing.
+    thread::sleep(Duration::from_millis(300));
+    let (a, b) = (fx.svc.scan_count(&populated), fx.svc.scan_count(&missing));
+    for _ in 0..3 {
+        fx.clock.advance(time::Duration::seconds(2));
+        thread::sleep(Duration::from_millis(30));
+    }
+    assert_eq!(fx.svc.scan_count(&populated), a);
+    assert_eq!(fx.svc.scan_count(&missing), b);
+}

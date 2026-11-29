@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration as StdDuration;
 
 use ramuri_core::providers::{
-    ContainerChange, ContainerProvider, NoContainers, NoTerminals, TerminalProvider,
+    ContainerChange, ContainerProvider, NoAgents, NoContainers, NoTerminals, TerminalProvider,
 };
 use ramuri_core::runtime::activity::{
     ActivityHandle, ActivityService, ActivityTee, RepoActivityEntry,
@@ -16,6 +16,7 @@ use ramuri_core::{
     ActivityReason, Core, CoreOptions, Head, Operation, RepoActivity, RepoData, RepoId, RepoInfo,
     RepoState, Settings, SnapshotErrorKind, Tuning, WorktreeCounts,
 };
+use support::agents::FakeAgents;
 use support::containers::FakeContainers;
 use support::sink::RecordingSink;
 use support::terminals::FakeTerminals;
@@ -94,6 +95,7 @@ fn service_with(
         sink.clone(),
         terminals,
         containers,
+        Arc::new(NoAgents),
         vec![(ID, None, RepoState::default(), Some(snapshot(1, last)))],
         2,
         wake_rx,
@@ -423,6 +425,7 @@ async fn wake_rearms_timer() {
         sink,
         Arc::new(NoTerminals),
         Arc::new(NoContainers),
+        Arc::new(NoAgents),
         // Expires at t0 + 1 h.
         vec![(
             ID,
@@ -476,6 +479,7 @@ fn service_with_child(
         sink.clone(),
         terminals,
         Arc::new(NoContainers),
+        Arc::new(NoAgents),
         vec![
             (
                 ID,
@@ -866,4 +870,58 @@ fn deactivate_closes_terminals_first() {
         |a| matches!(a, RepoActivity::Active { reasons, .. } if reasons.contains(&ActivityReason::Manual)),
     );
     rt.block_on(core.shutdown());
+}
+
+#[tokio::test]
+async fn agent_on_child_worktree_activates_parent() {
+    let agents = Arc::new(FakeAgents::new());
+    let old = t0() - Duration::days(10);
+    let clock = FakeClock::new(t0());
+    let sink = Arc::new(RecordingSink::new());
+    let (_wake, wake_rx) = broadcast::channel(4);
+    let (handle, _tee) = ActivityService::spawn(
+        clock,
+        sink,
+        Arc::new(NoTerminals),
+        Arc::new(NoContainers),
+        agents.clone(),
+        vec![
+            (ID, None, RepoState::default(), Some(snapshot(1, old))),
+            (
+                CHILD,
+                Some(ID),
+                RepoState::default(),
+                Some(RepoSnapshot {
+                    repo_id: CHILD,
+                    ..snapshot(1, old)
+                }),
+            ),
+        ],
+        2,
+        wake_rx,
+    );
+    let mut events = handle.subscribe();
+    assert_eq!(handle.get(ID), Some(RepoActivity::Inactive));
+
+    agents.set_active(CHILD, true);
+    let e = tokio::time::timeout(WAIT, events.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(e.repo_id, ID);
+    assert_eq!(
+        e.activity,
+        RepoActivity::Active {
+            reasons: vec![ActivityReason::Agent],
+            until: None,
+        }
+    );
+
+    agents.set_active(CHILD, false);
+    let e = tokio::time::timeout(WAIT, events.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(e.repo_id, ID);
+    assert_eq!(e.activity, RepoActivity::Inactive);
 }

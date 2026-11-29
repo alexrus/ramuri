@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use ramuri_core::agents::{AgentDetail, AgentList, HooksDirStatus};
 use ramuri_core::branch_view::commit::CommitInfo;
 use ramuri_core::branch_view::history::BranchHistory;
 use ramuri_core::branch_view::writes::DiscardSide;
@@ -1080,6 +1081,61 @@ pub async fn open_container_shell(
     key: ContainerKey,
 ) -> Result<TerminalId, String> {
     with_core(&state, move |core| core.open_container_shell(repo_id, &key)).await
+}
+
+#[tauri::command]
+pub async fn list_agents(state: State<'_, AppState>) -> Result<AgentList, String> {
+    with_core(&state, |core| Ok(core.list_agents())).await
+}
+
+#[tauri::command]
+pub async fn agent_detail(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Result<Option<AgentDetail>, String> {
+    with_core(&state, move |core| Ok(core.agent_detail(&session_id))).await
+}
+
+#[tauri::command]
+pub async fn hide_agent(state: State<'_, AppState>, session_id: String) -> Result<(), String> {
+    with_core(&state, move |core| {
+        core.hide_agent(&session_id);
+        Ok(())
+    })
+    .await
+}
+
+/// Opens a terminal running `claude --resume <id>` for a finished agent.
+#[tauri::command]
+pub async fn resume_agent(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Result<TerminalId, String> {
+    with_core(&state, move |core| core.resume_agent(&session_id)).await
+}
+
+/// Hooks status of every watched Claude Code folder, the default one first.
+#[tauri::command]
+pub async fn agent_hooks_status(state: State<'_, AppState>) -> Result<Vec<HooksDirStatus>, String> {
+    with_core(&state, |core| Ok(core.agent_hooks_status())).await
+}
+
+#[tauri::command]
+pub async fn agent_hooks_preview(
+    state: State<'_, AppState>,
+    dir: String,
+) -> Result<String, String> {
+    with_core(&state, move |core| core.agent_hooks_preview(&dir)).await
+}
+
+#[tauri::command]
+pub async fn install_agent_hooks(state: State<'_, AppState>, dir: String) -> Result<(), String> {
+    with_core(&state, move |core| core.install_agent_hooks(&dir)).await
+}
+
+#[tauri::command]
+pub async fn remove_agent_hooks(state: State<'_, AppState>, dir: String) -> Result<(), String> {
+    with_core(&state, move |core| core.remove_agent_hooks(&dir)).await
 }
 
 /// Opens a link clicked in a terminal; only `http://` and `https://` pass.

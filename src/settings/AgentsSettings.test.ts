@@ -1,0 +1,292 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
+
+const BASE = { agentsKeepFinished: "cacheWarm", agentsKeepMinutes: 30, agentsShowCacheTimer: true, agentsClaudeDirs: [] as string[] };
+const state = vi.hoisted(() => ({ value: {} as Record<string, unknown> }));
+const patchSettings = vi.fn(async (_patch: unknown) => {});
+vi.mock("../lib/stores/settings.svelte", () => ({
+  settings: state,
+  patchSettings: (p: unknown) => patchSettings(p),
+}));
+
+type Row = { dir: string; settingsPath: string; status: string; hasProjects: boolean };
+const row = (dir: string, status = "notInstalled", hasProjects = true): Row => ({
+  dir,
+  settingsPath: `${dir}/settings.json`,
+  status,
+  hasProjects,
+});
+/** Rows of the default dir only, with this status. */
+const only = (status: string) => [row("/h/.claude", status)];
+const agentHooksStatus = vi.fn(async (): Promise<Row[]> => only("notInstalled"));
+const agentHooksPreview = vi.fn(async (_dir: string) => "PREVIEW-JSON");
+const installAgentHooks = vi.fn(async (_dir: string) => {});
+const removeAgentHooks = vi.fn(async (_dir: string) => {});
+vi.mock("../lib/ipc", () => ({
+  agentHooksStatus: () => agentHooksStatus(),
+  agentHooksPreview: (dir: string) => agentHooksPreview(dir),
+  installAgentHooks: (dir: string) => installAgentHooks(dir),
+  removeAgentHooks: (dir: string) => removeAgentHooks(dir),
+}));
+
+import AgentsSettings from "./AgentsSettings.svelte";
+
+beforeEach(() => {
+  state.value = { ...BASE };
+  for (const m of [patchSettings, agentHooksStatus, agentHooksPreview, installAgentHooks, removeAgentHooks]) m.mockReset();
+  agentHooksStatus.mockResolvedValue(only("notInstalled"));
+  agentHooksPreview.mockResolvedValue("PREVIEW-JSON");
+  patchSettings.mockImplementation(async (p: unknown) => {
+    state.value = { ...state.value, ...(p as Record<string, unknown>) };
+  });
+});
+afterEach(cleanup);
+
+describe("AgentsSettings", () => {
+  it("radio_saves_keep_finished_patch", async () => {
+    render(AgentsSettings);
+    await fireEvent.click(screen.getByRole("radio", { name: "Until I hide them" }));
+    expect(patchSettings).toHaveBeenCalledWith({ agentsKeepFinished: "untilHidden" });
+    await fireEvent.click(screen.getByRole("radio", { name: "For N minutes" }));
+    expect(patchSettings).toHaveBeenLastCalledWith({ agentsKeepFinished: "minutes" });
+  });
+
+  it("minutes_input_shows_clamped_value_from_core", async () => {
+    patchSettings.mockImplementationOnce(async () => {
+      state.value = { ...state.value, agentsKeepMinutes: 240 };
+    });
+    render(AgentsSettings);
+    const input = screen.getByLabelText("Keep minutes") as HTMLInputElement;
+    await fireEvent.change(input, { target: { value: "500" } });
+    expect(patchSettings).toHaveBeenCalledWith({ agentsKeepFinished: "minutes", agentsKeepMinutes: 500 });
+    await waitFor(() => expect(input.value).toBe("240"));
+  });
+
+  it("minutes_input_selects_for_n_minutes", async () => {
+    render(AgentsSettings);
+    const input = screen.getByLabelText("Keep minutes") as HTMLInputElement;
+    await fireEvent.change(input, { target: { value: "45" } });
+    expect(patchSettings).toHaveBeenCalledWith({ agentsKeepFinished: "minutes", agentsKeepMinutes: 45 });
+    expect((screen.getByRole("radio", { name: "For N minutes" }) as HTMLInputElement).checked).toBe(true);
+  });
+
+  it("cache_timer_checkbox_saves", async () => {
+    render(AgentsSettings);
+    await fireEvent.click(screen.getByRole("checkbox", { name: "Show cache timer" }));
+    expect(patchSettings).toHaveBeenCalledWith({ agentsShowCacheTimer: false });
+  });
+
+  it("install_calls_ipc_only_after_confirm", async () => {
+    render(AgentsSettings);
+    await fireEvent.click(await screen.findByRole("button", { name: "Install…" }));
+    expect(await screen.findByText("PREVIEW-JSON")).toBeTruthy();
+    expect(screen.getByText("/h/.claude/settings.json", { selector: "[role=dialog] *" })).toBeTruthy();
+    expect(agentHooksPreview).toHaveBeenCalledWith("/h/.claude");
+    expect(installAgentHooks).not.toHaveBeenCalled();
+    agentHooksStatus.mockResolvedValue(only("installed"));
+    await fireEvent.click(screen.getByRole("button", { name: "Install" }));
+    await waitFor(() => expect(installAgentHooks).toHaveBeenCalledWith("/h/.claude"));
+    await waitFor(() => expect(screen.getByText("Installed")).toBeTruthy());
+    expect(screen.queryByText("PREVIEW-JSON")).toBeNull();
+  });
+
+  it("cancel_calls_nothing", async () => {
+    render(AgentsSettings);
+    await fireEvent.click(await screen.findByRole("button", { name: "Install…" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    expect(installAgentHooks).not.toHaveBeenCalled();
+    expect(screen.queryByText("PREVIEW-JSON")).toBeNull();
+  });
+
+  it("remove_visible_only_when_installed", async () => {
+    render(AgentsSettings);
+    await screen.findByText("Not installed");
+    expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+    cleanup();
+    agentHooksStatus.mockResolvedValue(only("installed"));
+    render(AgentsSettings);
+    await fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(removeAgentHooks).toHaveBeenCalledWith("/h/.claude"));
+  });
+
+  it("outdated_shows_update_and_remove", async () => {
+    agentHooksStatus.mockResolvedValue(only("outdated"));
+    render(AgentsSettings);
+    expect(await screen.findByText("Outdated")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Update…" })).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(removeAgentHooks).toHaveBeenCalledTimes(1));
+  });
+
+  it("unreadable_shows_message_and_no_install", async () => {
+    agentHooksStatus.mockResolvedValue(only("unreadable"));
+    render(AgentsSettings);
+    expect(await screen.findByText("settings.json is not plain JSON")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Install|Update/ })).toBeNull();
+  });
+
+  it("install_error_is_shown", async () => {
+    installAgentHooks.mockRejectedValueOnce("boom");
+    render(AgentsSettings);
+    await fireEvent.click(await screen.findByRole("button", { name: "Install…" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Install" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("boom");
+  });
+
+  it("escape_cancels_dialog_and_returns_focus", async () => {
+    render(AgentsSettings);
+    const open = await screen.findByRole("button", { name: "Install…" });
+    await fireEvent.click(open);
+    const dialog = await screen.findByRole("dialog");
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+
+    await fireEvent.keyDown(document.activeElement as Element, { key: "Escape" });
+
+    expect(installAgentHooks).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Install…" })));
+  });
+
+  it("tab_stays_inside_dialog", async () => {
+    render(AgentsSettings);
+    await fireEvent.click(await screen.findByRole("button", { name: "Install…" }));
+    const dialog = await screen.findByRole("dialog");
+    const install = screen.getByRole("button", { name: "Install" });
+    install.focus();
+
+    await fireEvent.keyDown(install, { key: "Tab" });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" }));
+
+    await fireEvent.keyDown(document.activeElement as Element, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(install);
+    expect(dialog.contains(document.activeElement)).toBe(true);
+  });
+
+  it("tab_with_focus_outside_moves_into_dialog", async () => {
+    render(AgentsSettings);
+    await fireEvent.click(await screen.findByRole("button", { name: "Install…" }));
+    const dialog = await screen.findByRole("dialog");
+    (document.activeElement as HTMLElement | null)?.blur();
+    expect(dialog.contains(document.activeElement)).toBe(false);
+
+    await fireEvent.keyDown(document.body, { key: "Tab" });
+
+    expect(dialog.contains(document.activeElement)).toBe(true);
+  });
+
+  it("folders_show_default_read_only_and_extras_with_remove", async () => {
+    state.value = { ...BASE, agentsClaudeDirs: ["~/.claude-two"] };
+    agentHooksStatus.mockResolvedValue([row("/h/.claude"), row("/h/.claude-two")]);
+    render(AgentsSettings);
+    const list = await screen.findByRole("list", { name: "Claude Code folders" });
+    await within(list).findByText("/h/.claude");
+    expect(within(list).getByText("default")).toBeTruthy();
+    expect(within(list).getAllByRole("button")).toHaveLength(1);
+    await fireEvent.click(within(list).getByRole("button", { name: "Remove folder ~/.claude-two" }));
+    expect(patchSettings).toHaveBeenCalledWith({ agentsClaudeDirs: [] });
+  });
+
+  it("add_folder_saves_trimmed_path", async () => {
+    state.value = { ...BASE, agentsClaudeDirs: ["/a"] };
+    agentHooksStatus.mockResolvedValue([row("/h/.claude"), row("/a")]);
+    render(AgentsSettings);
+    await screen.findAllByText("/h/.claude");
+    agentHooksStatus.mockResolvedValue([row("/h/.claude"), row("/a"), row("/x/c")]);
+    await fireEvent.input(screen.getByLabelText("Claude Code folder"), { target: { value: "  /x/c  " } });
+    await fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    expect(patchSettings).toHaveBeenCalledWith({ agentsClaudeDirs: ["/a", "/x/c"] });
+    await waitFor(() => expect((screen.getByLabelText("Claude Code folder") as HTMLInputElement).value).toBe(""));
+    expect(screen.queryByText("No Claude Code sessions found there yet")).toBeNull();
+  });
+
+  it("add_folder_rejects_empty_relative_and_duplicate", async () => {
+    state.value = { ...BASE, agentsClaudeDirs: ["~/two"] };
+    agentHooksStatus.mockResolvedValue([row("/h/.claude"), row("/h/two")]);
+    render(AgentsSettings);
+    await screen.findAllByText("/h/.claude");
+    const input = screen.getByLabelText("Claude Code folder");
+    const add = screen.getByRole("button", { name: "Add" });
+    for (const [value, text] of [
+      ["   ", "Enter a folder path"],
+      ["rel/dir", "Use a full path, starting with / or ~/"],
+      ["~/two", "Already listed"],
+      ["/h/.claude", "Already listed"],
+    ]) {
+      await fireEvent.input(input, { target: { value } });
+      await fireEvent.click(add);
+      expect((await screen.findByRole("alert")).textContent).toContain(text);
+    }
+    expect(patchSettings).not.toHaveBeenCalled();
+  });
+
+  it("add_folder_same_as_listed_one_is_undone", async () => {
+    render(AgentsSettings);
+    await screen.findAllByText("/h/.claude");
+    // The core drops it (same canonical folder): no new row.
+    await fireEvent.input(screen.getByLabelText("Claude Code folder"), { target: { value: "~/.claude" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Same folder as one already listed");
+    expect(patchSettings).toHaveBeenNthCalledWith(1, { agentsClaudeDirs: ["~/.claude"] });
+    expect(patchSettings).toHaveBeenLastCalledWith({ agentsClaudeDirs: [] });
+  });
+
+  it("add_folder_keeps_it_when_refresh_fails", async () => {
+    render(AgentsSettings);
+    await screen.findAllByText("/h/.claude");
+    agentHooksStatus.mockRejectedValueOnce(new Error("status down"));
+    await fireEvent.input(screen.getByLabelText("Claude Code folder"), { target: { value: "/new" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("status down");
+    expect(screen.queryByText("Same folder as one already listed")).toBeNull();
+    expect(patchSettings).toHaveBeenCalledTimes(1);
+    expect(patchSettings).toHaveBeenCalledWith({ agentsClaudeDirs: ["/new"] });
+  });
+
+  it("add_folder_without_sessions_warns_but_adds", async () => {
+    render(AgentsSettings);
+    await screen.findAllByText("/h/.claude");
+    agentHooksStatus.mockResolvedValue([row("/h/.claude"), row("/new", "notInstalled", false)]);
+    await fireEvent.input(screen.getByLabelText("Claude Code folder"), { target: { value: "/new" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    expect(await screen.findByText("No Claude Code sessions found there yet")).toBeTruthy();
+    expect(patchSettings).toHaveBeenCalledWith({ agentsClaudeDirs: ["/new"] });
+    expect(patchSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("hooks_rows_per_dir_act_on_their_dir", async () => {
+    state.value = { ...BASE, agentsClaudeDirs: ["/h/two"] };
+    agentHooksStatus.mockResolvedValue([row("/h/.claude", "installed"), row("/h/two", "notInstalled")]);
+    render(AgentsSettings);
+    const first = await screen.findByRole("group", { name: "Hooks in /h/.claude" });
+    const second = screen.getByRole("group", { name: "Hooks in /h/two" });
+    expect(within(first).getByText("Installed")).toBeTruthy();
+    expect(within(first).queryByRole("button", { name: "Install…" })).toBeNull();
+    expect(within(second).getByText("Not installed")).toBeTruthy();
+    expect(within(second).queryByRole("button", { name: "Remove" })).toBeNull();
+
+    await fireEvent.click(within(second).getByRole("button", { name: "Install…" }));
+    expect(await screen.findByText("/h/two/settings.json", { selector: "[role=dialog] *" })).toBeTruthy();
+    expect(agentHooksPreview).toHaveBeenCalledWith("/h/two");
+    await fireEvent.click(screen.getByRole("button", { name: "Install" }));
+    await waitFor(() => expect(installAgentHooks).toHaveBeenCalledWith("/h/two"));
+    expect(installAgentHooks).toHaveBeenCalledTimes(1);
+
+    await fireEvent.click(within(first).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(removeAgentHooks).toHaveBeenCalledWith("/h/.claude"));
+  });
+
+  it("escape_returns_focus_to_the_rows_opener", async () => {
+    state.value = { ...BASE, agentsClaudeDirs: ["/h/two"] };
+    agentHooksStatus.mockResolvedValue([row("/h/.claude"), row("/h/two")]);
+    render(AgentsSettings);
+    const second = await screen.findByRole("group", { name: "Hooks in /h/two" });
+    const open = within(second).getByRole("button", { name: "Install…" });
+    await fireEvent.click(open);
+    const dialog = await screen.findByRole("dialog");
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+    await fireEvent.keyDown(document.activeElement as Element, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(open));
+  });
+});

@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use ramuri_core::agents::AgentsConfig;
 use ramuri_core::docker::DockerConfig;
 use ramuri_core::github::service::GitHubConfig;
 use ramuri_core::{load_settings, Core, CoreOptions, RepoId, TerminalsConfig};
@@ -104,12 +105,14 @@ impl AppState {
 /// The selected repo of the persisted `ui.lastSelection` (its `repoId`) gets
 /// the first scan.
 pub fn setup_core<R: Runtime>(app: &AppHandle<R>, data_dir: PathBuf) {
+    let agents = Some(AgentsConfig::from_process(&data_dir));
     setup_core_with(
         app,
         data_dir,
         Some(GitHubConfig::default()),
         Some(TerminalsConfig::default()),
         Some(DockerConfig::default()),
+        agents,
     );
 }
 
@@ -118,12 +121,14 @@ pub fn setup_core<R: Runtime>(app: &AppHandle<R>, data_dir: PathBuf) {
 /// `terminals: None` starts no terminal service; the integration tests pass a
 /// config with a fixed shell and a temp `HOME`, so no user dotfiles are read.
 /// `docker: None` starts no Docker service (no `docker` binary is run).
+/// `agents: None` starts no agents service (the real `~/.claude` is never read).
 pub fn setup_core_with<R: Runtime>(
     app: &AppHandle<R>,
     data_dir: PathBuf,
     github: Option<GitHubConfig>,
     terminals: Option<TerminalsConfig>,
     docker: Option<DockerConfig>,
+    agents: Option<AgentsConfig>,
 ) {
     let (tx, rx) = watch::channel(None);
     app.manage(AppState::new(rx));
@@ -136,6 +141,7 @@ pub fn setup_core_with<R: Runtime>(
             github,
             terminals_config: terminals,
             docker,
+            agents_config: agents,
             ..CoreOptions::default()
         };
         let ready = match Core::start_with(data_dir, sink, selected, options) {
@@ -212,6 +218,14 @@ pub fn invoke_handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync 
         commands::container_stats,
         commands::running_containers,
         commands::open_container_shell,
+        commands::list_agents,
+        commands::agent_detail,
+        commands::hide_agent,
+        commands::resume_agent,
+        commands::agent_hooks_status,
+        commands::agent_hooks_preview,
+        commands::install_agent_hooks,
+        commands::remove_agent_hooks,
         commands::open_terminal_link,
         commands::confirm_quit,
         commands::hide_main_window,

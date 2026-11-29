@@ -17,6 +17,7 @@ fn inputs() -> ActivityInputs {
         terminal_running: false,
         container_running: false,
         container_started_at: None,
+        agent_active: false,
     }
 }
 
@@ -193,4 +194,19 @@ async fn fake_clock_wakes_sleepers() {
         .await
         .unwrap()
         .unwrap();
+}
+
+#[test]
+fn agent_active_keeps_repo_active_without_expiry() {
+    let i = ActivityInputs {
+        agent_active: true,
+        ..inputs()
+    };
+    assert_eq!(
+        compute_activity(&i, t0(), 7),
+        RepoActivity::Active {
+            reasons: vec![ActivityReason::Agent],
+            until: None
+        }
+    );
 }

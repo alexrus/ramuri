@@ -3,12 +3,14 @@ import type { RepoId } from "../generated/RepoId";
 import type { RepoInfo } from "../generated/RepoInfo";
 import { snapshots, onSnapshotsChanged } from "./snapshots.svelte";
 import { containerByKey, groupBy, onContainersChanged } from "./containers.svelte";
+import { agentById, agentsLoaded, onAgentsChanged } from "./agents.svelte";
 import { onTerminalsChanged, terminalById } from "./terminals.svelte";
 import {
   NONE,
   narrowSelection,
   parseSelection,
   resolveSelection,
+  type AgentLookup,
   type ContainerLookup,
   sameSelection,
   type Selection,
@@ -44,6 +46,9 @@ const containerLookup: ContainerLookup = {
   hasGroup: (repoId, project) => groupBy(repoId, project) !== null,
 };
 
+/** Before the first agents list (startup scan still running) every agent is trusted. */
+const agentLookup: AgentLookup = { hasAgent: (id) => !agentsLoaded() || agentById(id) !== null };
+
 /** A recreated container is briefly absent from the list; its selection waits this long before falling back. */
 const RECREATE_GRACE_MS = 2000;
 let graceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -70,7 +75,7 @@ function reresolve(graceExpired = false) {
   } else {
     clearGrace();
   }
-  const next = resolveSelection(current, repoList, snapshots.map, hasTerminal, lookup);
+  const next = resolveSelection(current, repoList, snapshots.map, hasTerminal, lookup, agentLookup);
   if (!sameSelection(next, current)) {
     current = next;
     void setSelection(next).catch((e) => console.error("set_selection failed", e));
@@ -82,7 +87,7 @@ export async function select(sel: Selection): Promise<void> {
   // repo; removal is handled by `reresolve` on repos-changed.
   // A terminal is trusted for the same reason: `terminals-changed` may trail the
   // `open_terminal` reply; `reresolve` drops it once the list says it is gone.
-  const resolved = sel.kind === "terminal" ? sel : narrowSelection(sel, snapshots.map, hasTerminal, containerLookup, repoList);
+  const resolved = sel.kind === "terminal" ? sel : narrowSelection(sel, snapshots.map, hasTerminal, containerLookup, repoList, agentLookup);
   // Only the modal remembers where it came from; any other target forgets it, so a later
   // direct select (e.g. after a Checkout) leaves no stale restore target.
   if (resolved.kind === "allBranches") {
@@ -110,7 +115,7 @@ export function backdropSelection(): Selection {
   if (current.kind !== "allBranches") return current;
   // Same trust rule as `select`: a terminal is kept; a branch deleted meanwhile falls back to the repo.
   if (!previous) return { kind: "repo", repoId: current.repoId };
-  return previous.kind === "terminal" ? previous : narrowSelection(previous, snapshots.map, hasTerminal, containerLookup, repoList);
+  return previous.kind === "terminal" ? previous : narrowSelection(previous, snapshots.map, hasTerminal, containerLookup, repoList, agentLookup);
 }
 
 /**
@@ -129,11 +134,12 @@ export async function initSelection(lastSelection: unknown): Promise<void> {
   onSnapshotsChanged(() => reresolve());
   onTerminalsChanged(() => reresolve());
   onContainersChanged(() => reresolve());
+  onAgentsChanged(() => reresolve());
   const listed = await listRepos();
   // a repos-changed event that landed meanwhile is newer
   if (!eventSeen) repoList = listed;
   reposLoaded = true;
-  const restored = resolveSelection(parseSelection(lastSelection), repoList, snapshots.map, hasTerminal, containerLookup);
+  const restored = resolveSelection(parseSelection(lastSelection), repoList, snapshots.map, hasTerminal, containerLookup, agentLookup);
   current = restored;
   // Core was started with the raw last repo; tell it the resolved selection.
   if (!sameSelection(restored, parseSelection(lastSelection))) {

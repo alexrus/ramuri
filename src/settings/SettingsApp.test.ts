@@ -19,7 +19,7 @@ describe("SettingsApp", () => {
 
     const headings = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
 
-    expect(headings).toEqual(["General", "File groups", "Fetch & pull", "GitHub", "Tools", "Docker"]);
+    expect(headings).toEqual(["General", "File groups", "Fetch & pull", "GitHub", "Tools", "Docker", "Agents"]);
   });
 
   it("show_compose_files_checked_by_default", () => {
@@ -36,5 +36,17 @@ describe("SettingsApp", () => {
     await fireEvent.click(screen.getByRole("checkbox", { name: "Show compose files" }));
 
     expect(patchSettings).toHaveBeenCalledWith({ dockerShowComposeFiles: false });
+  });
+
+  it("hash_agents_scrolls_to_agents_section", () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    location.hash = "#agents";
+
+    render(SettingsApp);
+
+    expect(scroll).toHaveBeenCalled();
+    expect((scroll.mock.instances[0] as HTMLElement).id).toBe("agents");
+    location.hash = "";
   });
 });

@@ -1,0 +1,499 @@
+use std::path::{Path, PathBuf};
+
+use ramuri_core::agents::transcript::{SessionTracker, TranscriptState};
+use ramuri_core::agents::{AgentEventKind, AgentWait, FileTouched};
+use time::format_description::well_known::Rfc3339;
+use time::{Duration, OffsetDateTime};
+
+fn load(text: &str) -> SessionTracker {
+    let mut t = SessionTracker::new();
+    for line in text.lines() {
+        t.apply_line(line);
+    }
+    t
+}
+
+fn fixture(name: &str) -> SessionTracker {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/agents")
+        .join(name);
+    load(&std::fs::read_to_string(path).unwrap())
+}
+
+fn ts(s: &str) -> OffsetDateTime {
+    OffsetDateTime::parse(s, &Rfc3339).unwrap()
+}
+
+fn user(at: &str, text: &str) -> String {
+    serde_json::json!({"type":"user","timestamp":at,"message":{"role":"user","content":text}})
+        .to_string()
+}
+
+fn result(at: &str, id: &str) -> String {
+    serde_json::json!({"type":"user","timestamp":at,"message":{"role":"user",
+        "content":[{"type":"tool_result","tool_use_id":id,"content":"ok"}]}})
+    .to_string()
+}
+
+fn assistant(at: &str, msg: &str, stop: Option<&str>, blocks: serde_json::Value) -> String {
+    serde_json::json!({"type":"assistant","timestamp":at,"message":{"id":msg,"role":"assistant",
+        "stop_reason":stop,"content":blocks}})
+    .to_string()
+}
+
+fn tool(id: &str, name: &str, input: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({"type":"tool_use","id":id,"name":name,"input":input})
+}
+
+#[test]
+fn empty_file_is_empty() {
+    let t = load("");
+    assert_eq!(t.view().state, TranscriptState::Empty);
+}
+
+#[test]
+fn prompt_then_pending_bash_is_working() {
+    let v = fixture("working.jsonl").view();
+    assert_eq!(v.state, TranscriptState::Working);
+    assert_eq!(
+        v.pending_tool,
+        Some(("Bash".to_string(), "npm test -- checkout".to_string()))
+    );
+    assert_eq!(v.pending_since, Some(ts("2026-11-20T10:00:05Z")));
+    assert_eq!(v.session_id.as_deref(), Some("s-1"));
+    assert_eq!(v.cwd, Some(PathBuf::from("/work/shop")));
+    assert_eq!(v.git_branch.as_deref(), Some("fix/checkout"));
+    assert_eq!(v.entrypoint.as_deref(), Some("cli"));
+    assert_eq!(v.state_since, Some(ts("2026-11-20T10:00:00Z")));
+    assert_eq!(v.last_entry_at, Some(ts("2026-11-20T10:00:05Z")));
+}
+
+#[test]
+fn end_turn_is_done() {
+    let t = fixture("done.jsonl");
+    assert_eq!(t.view().state, TranscriptState::Done);
+    assert_eq!(t.view().state_since, Some(ts("2026-11-20T10:00:10Z")));
+    let d = t.detail("s-1");
+    assert_eq!(
+        d.last_message.as_deref(),
+        Some("The expiry test is stricter now.")
+    );
+    assert_eq!(d.prompt.as_deref(), Some("Make the expiry test stricter"));
+    assert_eq!(
+        d.files_changed,
+        vec![FileTouched {
+            path: "tests/cart/expiry.test.ts".into(),
+            added: 6,
+            removed: 2
+        }]
+    );
+}
+
+#[test]
+fn pending_ask_user_question() {
+    let v = fixture("question.jsonl").view();
+    assert_eq!(v.state, TranscriptState::AsksQuestion);
+    assert_eq!(v.pending_tool, None);
+    assert_eq!(
+        v.question,
+        Some(AgentWait::Question {
+            question: "Where should sessions be stored?".into(),
+            options: vec![
+                "Database table".into(),
+                "Redis".into(),
+                "Signed cookie".into()
+            ],
+        })
+    );
+}
+
+#[test]
+fn parallel_tools_partial_results_stay_working() {
+    let mut t = fixture("parallel_tools.jsonl");
+    assert_eq!(t.view().state, TranscriptState::Working);
+    assert_eq!(
+        t.view().pending_tool,
+        Some(("Read".to_string(), "src/b.ts".to_string()))
+    );
+    t.apply_line(&result("2026-11-20T10:00:07Z", "toolu_b"));
+    assert_eq!(t.view().state, TranscriptState::Working);
+    assert_eq!(t.view().pending_tool, None);
+    t.apply_line(&assistant(
+        "2026-11-20T10:00:09Z",
+        "msg_2",
+        Some("end_turn"),
+        serde_json::json!([{"type":"text","text":"Done looking."}]),
+    ));
+    assert_eq!(t.view().state, TranscriptState::Done);
+}
+
+#[test]
+fn streamed_lines_merge_by_message_id() {
+    let t = fixture("streamed.jsonl");
+    assert_eq!(t.view().state, TranscriptState::Done);
+    let d = t.detail("s-1");
+    let texts: Vec<_> = d
+        .activity
+        .iter()
+        .filter(|e| e.kind == AgentEventKind::Text)
+        .collect();
+    assert_eq!(texts.len(), 1);
+    assert!(texts[0].text.contains("The cart expires after a day."));
+    assert!(texts[0].text.contains("Items are removed lazily."));
+    assert_eq!(d.activity.len(), 1);
+}
+
+#[test]
+fn null_stop_reason_alone_does_not_finish() {
+    let mut t = fixture("streamed.jsonl");
+    t.apply_line(&user("2026-11-20T10:01:00Z", "More"));
+    t.apply_line(&assistant(
+        "2026-11-20T10:01:02Z",
+        "msg_9",
+        None,
+        serde_json::json!([{"type":"text","text":"Thinking aloud"}]),
+    ));
+    assert_eq!(t.view().state, TranscriptState::Working);
+}
+
+#[test]
+fn sidechain_lines_ignored() {
+    let t = fixture("sidechain.jsonl");
+    let v = t.view();
+    assert_eq!(v.state, TranscriptState::Done);
+    assert_eq!(v.pending_tool, None);
+    assert_eq!(v.last_entry_at, Some(ts("2026-11-20T10:00:05Z")));
+    assert_eq!(t.detail("s-1").activity.len(), 1);
+}
+
+#[test]
+fn custom_title_wins_over_prompt() {
+    let mut t = fixture("done.jsonl");
+    t.apply_line(r#"{"type":"custom-title","customTitle":"Strict expiry","sessionId":"s-1"}"#);
+    assert_eq!(t.view().title.as_deref(), Some("Strict expiry"));
+    t.apply_line(r#"{"type":"custom-title","customTitle":"Newer title","sessionId":"s-1"}"#);
+    assert_eq!(t.view().title.as_deref(), Some("Newer title"));
+}
+
+#[test]
+fn title_falls_back_to_first_prompt_one_line() {
+    let mut t = load(&user(
+        "2026-11-20T10:00:00Z",
+        "First line of prompt\nsecond line",
+    ));
+    t.apply_line(&user("2026-11-20T10:05:00Z", "Another prompt"));
+    assert_eq!(t.view().title.as_deref(), Some("First line of prompt"));
+    let long = load(&user("2026-11-20T10:00:00Z", &"x".repeat(300)));
+    assert_eq!(long.view().title.unwrap().chars().count(), 120);
+}
+
+#[test]
+fn relocated_sets_cwd() {
+    let mut t = fixture("done.jsonl");
+    t.apply_line(r#"{"type":"relocated","relocatedCwd":"/work/shop-moved"}"#);
+    assert_eq!(t.view().cwd, Some(PathBuf::from("/work/shop-moved")));
+}
+
+#[test]
+fn cache_ttl_from_1h_creation() {
+    let v = fixture("cache_1h.jsonl").view();
+    assert_eq!(v.cache_ttl_secs, Some(3600));
+    assert_eq!(
+        v.cache_expires_at,
+        Some(ts("2026-11-20T10:00:05Z") + Duration::hours(1))
+    );
+}
+
+#[test]
+fn cache_read_only_reuses_last_ttl() {
+    let v = fixture("cache_read_only.jsonl").view();
+    assert_eq!(v.cache_ttl_secs, Some(3600));
+    assert_eq!(
+        v.cache_expires_at,
+        Some(ts("2026-11-20T10:10:05Z") + Duration::hours(1))
+    );
+}
+
+#[test]
+fn cache_defaults_to_5m() {
+    let mut t = SessionTracker::new();
+    t.apply_line(
+        r#"{"type":"assistant","timestamp":"2026-11-20T10:00:05Z","message":{"id":"m","stop_reason":"end_turn","content":[],"usage":{"cache_read_input_tokens":9,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":0}}}}"#,
+    );
+    let v = t.view();
+    assert_eq!(v.cache_ttl_secs, Some(300));
+    assert_eq!(
+        v.cache_expires_at,
+        Some(ts("2026-11-20T10:00:05Z") + Duration::minutes(5))
+    );
+}
+
+#[test]
+fn cache_none_without_usage() {
+    let v = fixture("question.jsonl").view();
+    assert_eq!(v.cache_ttl_secs, None);
+    assert_eq!(v.cache_expires_at, None);
+}
+
+#[test]
+fn activity_capped_at_20() {
+    let mut t = SessionTracker::new();
+    t.apply_line(&user("2026-11-20T10:00:00Z", "Go"));
+    for i in 0..25 {
+        t.apply_line(&assistant(
+            "2026-11-20T10:00:05Z",
+            &format!("msg_{i}"),
+            Some("tool_use"),
+            serde_json::json!([tool(
+                &format!("t{i}"),
+                "Bash",
+                serde_json::json!({"command": format!("echo {i}")})
+            )]),
+        ));
+        t.apply_line(&result("2026-11-20T10:00:06Z", &format!("t{i}")));
+    }
+    let a = t.detail("s").activity;
+    assert_eq!(a.len(), 20);
+    assert_eq!(a[0].text, "Running echo 5");
+    assert_eq!(a[19].text, "Running echo 24");
+    assert!(a.iter().all(|e| !e.pending));
+}
+
+#[test]
+fn tool_summaries() {
+    let mut t = SessionTracker::new();
+    t.apply_line(&user("2026-11-20T10:00:00Z", "Go"));
+    t.apply_line(&assistant(
+        "2026-11-20T10:00:05Z",
+        "m",
+        Some("tool_use"),
+        serde_json::json!([
+            tool("a", "Read", serde_json::json!({"file_path":"a.rs"})),
+            tool(
+                "b",
+                "Edit",
+                serde_json::json!({"file_path":"b.rs","old_string":"x","new_string":"y\nz"})
+            ),
+            tool(
+                "c",
+                "MultiEdit",
+                serde_json::json!({"file_path":"c.rs","edits":[
+                {"old_string":"1","new_string":"1\n2"},{"old_string":"a\nb","new_string":"c"}]})
+            ),
+            tool(
+                "d",
+                "Write",
+                serde_json::json!({"file_path":"d.rs","content":"l1\nl2\nl3"})
+            ),
+            tool("e", "Grep", serde_json::json!({"pattern":"foo"})),
+            tool(
+                "f",
+                "Bash",
+                serde_json::json!({"command": format!("echo {}", "y".repeat(300))})
+            ),
+        ]),
+    ));
+    let d = t.detail("s");
+    let texts: Vec<_> = d.activity.iter().map(|e| e.text.clone()).collect();
+    assert_eq!(
+        &texts[..5],
+        [
+            "Read a.rs",
+            "Edited b.rs",
+            "Edited c.rs",
+            "Created d.rs",
+            "Grep"
+        ]
+    );
+    assert_eq!(texts[5].chars().count(), 160);
+    assert!(d.activity.iter().all(|e| e.pending));
+    assert_eq!(
+        d.files_changed,
+        vec![
+            FileTouched {
+                path: "b.rs".into(),
+                added: 2,
+                removed: 1
+            },
+            FileTouched {
+                path: "c.rs".into(),
+                added: 3,
+                removed: 3
+            },
+            FileTouched {
+                path: "d.rs".into(),
+                added: 3,
+                removed: 0
+            },
+        ]
+    );
+}
+
+#[test]
+fn new_prompt_resets_turn() {
+    let mut t = fixture("done.jsonl");
+    t.apply_line(&user("2026-11-20T10:05:00Z", "Next task"));
+    let v = t.view();
+    assert_eq!(v.state, TranscriptState::Working);
+    assert_eq!(v.state_since, Some(ts("2026-11-20T10:05:00Z")));
+    let d = t.detail("s-1");
+    assert!(d.activity.is_empty());
+    assert!(d.files_changed.is_empty());
+    assert_eq!(d.last_message, None);
+    assert_eq!(d.prompt.as_deref(), Some("Next task"));
+    assert_eq!(d.prompt_at, Some(ts("2026-11-20T10:05:00Z")));
+}
+
+#[test]
+fn partial_last_line_is_ignored() {
+    let mut t = fixture("working.jsonl");
+    t.apply_line(
+        "{\"type\":\"assistant\",\"message\":{\"id\":\"msg_9\",\"stop_reason\":\"end_turn\"",
+    );
+    t.apply_line("not json at all");
+    assert_eq!(t.view().state, TranscriptState::Working);
+}
+
+#[test]
+fn interrupt_ends_turn_as_done() {
+    let t = fixture("interrupted.jsonl");
+    let v = t.view();
+    assert_eq!(v.state, TranscriptState::Done);
+    assert_eq!(v.pending_tool, None);
+    assert_eq!(v.state_since, Some(ts("2026-11-20T10:00:30Z")));
+    let d = t.detail("s-1");
+    assert_eq!(d.prompt.as_deref(), Some("Run the long job"));
+    assert_eq!(d.activity.len(), 1);
+    assert_eq!(d.activity[0].text, "Running sleep 600");
+}
+
+#[test]
+fn interrupt_without_tool_result_clears_pending() {
+    let mut t = fixture("working.jsonl");
+    t.apply_line(&user(
+        "2026-11-20T10:00:30Z",
+        "[Request interrupted by user]",
+    ));
+    assert_eq!(t.view().state, TranscriptState::Done);
+    assert_eq!(t.view().pending_tool, None);
+}
+
+#[test]
+fn prompt_after_interrupt_starts_new_turn() {
+    let mut t = fixture("interrupted.jsonl");
+    t.apply_line(&user("2026-11-20T10:01:00Z", "Try again"));
+    let v = t.view();
+    assert_eq!(v.state, TranscriptState::Working);
+    assert_eq!(v.state_since, Some(ts("2026-11-20T10:01:00Z")));
+    assert!(t.detail("s-1").activity.is_empty());
+}
+
+fn user_with(at: &str, text: &str, extra: serde_json::Value) -> String {
+    let mut v = serde_json::json!({"type":"user","timestamp":at,
+        "message":{"role":"user","content":text}});
+    for (k, val) in extra.as_object().unwrap() {
+        v[k] = val.clone();
+    }
+    v.to_string()
+}
+
+const MODEL_COMMAND: &str =
+    "<command-name>/model</command-name>\n<command-message>model</command-message>\n<command-args></command-args>";
+
+#[test]
+fn local_command_output_ends_turn_as_done() {
+    let mut t = fixture("done.jsonl");
+    t.apply_line(&user_with(
+        "2026-11-20T10:05:00Z",
+        "<local-command-caveat>Caveat: generated by local commands.</local-command-caveat>",
+        serde_json::json!({"isMeta": true}),
+    ));
+    t.apply_line(&user("2026-11-20T10:05:00Z", MODEL_COMMAND));
+    assert_eq!(t.view().state, TranscriptState::Working);
+    t.apply_line(&user(
+        "2026-11-20T10:05:01Z",
+        "<local-command-stdout>Set model to opus</local-command-stdout>",
+    ));
+    let v = t.view();
+    assert_eq!(v.state, TranscriptState::Done);
+    assert_eq!(v.state_since, Some(ts("2026-11-20T10:05:01Z")));
+    assert_eq!(v.pending_tool, None);
+}
+
+#[test]
+fn local_command_stderr_ends_turn_and_keeps_activity() {
+    let mut t = fixture("working.jsonl");
+    t.apply_line(&user(
+        "2026-11-20T10:00:30Z",
+        "<local-command-stderr>Error: unknown model</local-command-stderr>",
+    ));
+    let v = t.view();
+    assert_eq!(v.state, TranscriptState::Done);
+    assert_eq!(v.pending_tool, None);
+    let d = t.detail("s-1");
+    assert!(!d.activity.is_empty());
+    assert!(d.activity.iter().all(|a| !a.pending));
+}
+
+#[test]
+fn caveat_and_compact_summary_do_not_change_state_or_title() {
+    let mut t = fixture("done.jsonl");
+    let before = t.view();
+    t.apply_line(&user(
+        "2026-11-20T10:06:00Z",
+        "<local-command-caveat>Caveat: the messages below were generated by the user.</local-command-caveat>",
+    ));
+    t.apply_line(&user_with(
+        "2026-11-20T10:07:00Z",
+        "This session is being continued from a previous conversation.",
+        serde_json::json!({"isCompactSummary": true}),
+    ));
+    t.apply_line(&user_with(
+        "2026-11-20T10:08:00Z",
+        "Base directory for this skill: /x",
+        serde_json::json!({"isMeta": true}),
+    ));
+    let v = t.view();
+    assert_eq!(v.state, TranscriptState::Done);
+    assert_eq!(v.state_since, before.state_since);
+    assert_eq!(v.title, before.title);
+    assert_eq!(
+        t.detail("s-1").prompt.as_deref(),
+        Some("Make the expiry test stricter")
+    );
+
+    // As first entries they never become the title.
+    let mut t = load(&user(
+        "2026-11-20T10:00:00Z",
+        "<local-command-caveat>Caveat</local-command-caveat>",
+    ));
+    t.apply_line(&user_with(
+        "2026-11-20T10:00:01Z",
+        "Summary of earlier work",
+        serde_json::json!({"isCompactSummary": true}),
+    ));
+    assert_eq!(t.view().state, TranscriptState::Empty);
+    assert_eq!(t.view().title, None);
+    t.apply_line(&user("2026-11-20T10:00:02Z", "Real prompt"));
+    assert_eq!(t.view().title.as_deref(), Some("Real prompt"));
+}
+
+#[test]
+fn command_prompt_title_is_command_name() {
+    let t = load(&user(
+        "2026-11-20T10:00:00Z",
+        "<command-message>review</command-message>\n<command-name>/review</command-name>\n<command-args>PR 12</command-args>",
+    ));
+    assert_eq!(t.view().state, TranscriptState::Working);
+    assert_eq!(t.view().title.as_deref(), Some("/review"));
+    let t = load(&user("2026-11-20T10:00:00Z", MODEL_COMMAND));
+    assert_eq!(t.view().title.as_deref(), Some("/model"));
+}
+
+#[test]
+fn whitespace_only_first_prompt_is_no_title() {
+    let mut t = load(&user("2026-11-20T10:00:00Z", "  \n\t \n"));
+    assert_eq!(t.view().title, None);
+    t.apply_line(&user("2026-11-20T10:00:05Z", "Actual task"));
+    assert_eq!(t.view().title.as_deref(), Some("Actual task"));
+}

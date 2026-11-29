@@ -17,7 +17,13 @@
   import DeclaredServiceRow from "../docker/DeclaredServiceRow.svelte";
   import type { ComposeGroup } from "../generated/ComposeGroup";
   import type { ContainerInfo } from "../generated/ContainerInfo";
-  import { containerAction, groupAction, openContainerShell, openInEditor } from "../ipc";
+  import { containerAction, groupAction, openContainerShell, openInEditor, openSettings } from "../ipc";
+  import { agentsForCard, cardCounts } from "../agents/logic";
+  import { clock } from "../agents/clock.svelte";
+  import { allAgents, hooksHintNeeded, hooksStatus } from "../stores/agents.svelte";
+  import { patchSettings, settings } from "../stores/settings.svelte";
+  import { childrenOf } from "../stores/worktrees";
+  import AgentSection from "./AgentSection.svelte";
   import { actionLog, attempt, containerScope, dockerOps, groupScope, runAction } from "../docker/dockerOps.svelte";
   import { containerMenuItems, groupMenuItems, notCreatedGroupMenuItems, type ContainerMenuId, type GroupMenuId, type NotCreatedMenuId } from "../docker/rowMenu";
   import { allBranchesCount, inProgressRows } from "./inProgress";
@@ -81,6 +87,23 @@
     sel.key.project === k.project &&
     sel.key.service === k.service &&
     sel.key.number === k.number;
+  const children = $derived(childrenOf(selection.repos, repo.id));
+  const cfg = $derived(settings.value);
+  const cardAgents = $derived(
+    agentsForCard(
+      allAgents(),
+      repo.id,
+      children.map((c) => c.id),
+      { keep: cfg?.agentsKeepFinished ?? "cacheWarm", minutes: cfg?.agentsKeepMinutes ?? 30 },
+      clock.now,
+    ),
+  );
+  const agentCounts = $derived(cardCounts(cardAgents));
+  const worktreeNames = $derived(new Map(children.map((c) => [c.id, c.name] as const)));
+  const showAgentHint = $derived(
+    hooksHintNeeded(hooksStatus.value) && !(cfg?.ui.agentsHintDismissed ?? false),
+  );
+  const selectedAgent = $derived(sel.kind === "agent" && sel.repoId === repo.id ? sel.sessionId : null);
   const counts = (name: string) => {
     const u = data?.localBranches.find((b) => b.name === name)?.upstream;
     return { ahead: u?.ahead ?? 0, behind: u?.behind ?? 0 };
@@ -205,6 +228,8 @@
     name={repo.name}
     collapsed={rs.cardCollapsed}
     selected={isSel}
+    waiting={agentCounts.waiting}
+    working={agentCounts.working}
     onToggleCollapsed={() => void patchRepoState(repo.id, { cardCollapsed: !rs.cardCollapsed })}
     onSelect={() => void select({ kind: "repo", repoId: repo.id })}
     onNewTerminal={() => void openTerminalFor(repo.id).catch((e) => console.error("open_terminal failed", e))}
@@ -293,6 +318,17 @@
           {/each}
         {/if}
       {/each}
+      <AgentSection
+        cardId={repo.id}
+        agents={cardAgents}
+        {worktreeNames}
+        selectedSessionId={selectedAgent}
+        showCacheTimer={cfg?.agentsShowCacheTimer ?? true}
+        showHint={showAgentHint}
+        onSelect={(sessionId) => void select({ kind: "agent", repoId: repo.id, sessionId })}
+        onDismissHint={() => void patchSettings({ ui: { agentsHintDismissed: true } }).catch((e) => console.error("update_settings failed", e))}
+        onOpenSettings={() => void openSettings("agents").catch((e) => console.error("open_settings failed", e))}
+      />
       {#if data}
         <WorktreeSection parent={repo} {data} />
       {/if}
