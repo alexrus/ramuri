@@ -1,0 +1,486 @@
+//! Claude Code transcript parser: turns JSONL lines into derived session
+//! state. Pure: no I/O, so the tail reader and tests feed it lines.
+
+use std::path::PathBuf;
+
+use serde_json::Value;
+use time::format_description::well_known::Rfc3339;
+use time::{Duration, OffsetDateTime};
+
+use super::{
+    AgentDetail, AgentEvent, AgentEventKind, AgentWait, FileTouched, ACTIVITY_LIMIT,
+    DEFAULT_CACHE_TTL_SECS, SUMMARY_MAX_CHARS, TITLE_MAX_CHARS,
+};
+
+const ASK_USER_QUESTION: &str = "AskUserQuestion";
+
+/// State derived from the transcript alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TranscriptState {
+    Empty,
+    Working,
+    AsksQuestion,
+    Done,
+}
+
+/// Everything the transcript says about a session right now.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TranscriptView {
+    pub session_id: Option<String>,
+    pub cwd: Option<PathBuf>,
+    /// Latest custom title, else the first prompt cut to one line.
+    pub title: Option<String>,
+    pub entrypoint: Option<String>,
+    pub git_branch: Option<String>,
+    pub state: TranscriptState,
+    /// Last top-level user/assistant entry.
+    pub last_entry_at: Option<OffsetDateTime>,
+    pub state_since: Option<OffsetDateTime>,
+    /// (tool name, one-line input) of the oldest pending non-question tool.
+    pub pending_tool: Option<(String, String)>,
+    pub pending_since: Option<OffsetDateTime>,
+    /// `Question` variant when the state is `AsksQuestion`.
+    pub question: Option<AgentWait>,
+    pub cache_expires_at: Option<OffsetDateTime>,
+    pub cache_ttl_secs: Option<u32>,
+}
+
+struct PendingTool {
+    id: String,
+    name: String,
+    input: String,
+    at: OffsetDateTime,
+    question: Option<AgentWait>,
+}
+
+struct ActivityEntry {
+    event: AgentEvent,
+    /// Message id and full text, for text events (streamed lines merge).
+    text: Option<(String, String)>,
+    /// `tool_use` id, for tool events.
+    tool_id: Option<String>,
+}
+
+/// Parses one session's transcript line by line.
+pub struct SessionTracker {
+    session_id: Option<String>,
+    cwd: Option<PathBuf>,
+    custom_title: Option<String>,
+    first_prompt: Option<String>,
+    entrypoint: Option<String>,
+    git_branch: Option<String>,
+    last_entry_at: Option<OffsetDateTime>,
+    state_since: Option<OffsetDateTime>,
+    cache_expires_at: Option<OffsetDateTime>,
+    cache_ttl_secs: Option<u32>,
+    last_prompt: Option<String>,
+    // Current turn.
+    prompt: Option<String>,
+    prompt_at: Option<OffsetDateTime>,
+    pending: Vec<PendingTool>,
+    activity: Vec<ActivityEntry>,
+    files: Vec<FileTouched>,
+    last_message: Option<String>,
+    /// Id of the latest assistant message and its decided stop reason.
+    message_id: Option<String>,
+    stop_reason: Option<String>,
+    has_entries: bool,
+}
+
+impl Default for SessionTracker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SessionTracker {
+    pub fn new() -> Self {
+        Self {
+            session_id: None,
+            cwd: None,
+            custom_title: None,
+            first_prompt: None,
+            entrypoint: None,
+            git_branch: None,
+            last_entry_at: None,
+            state_since: None,
+            cache_expires_at: None,
+            cache_ttl_secs: None,
+            last_prompt: None,
+            prompt: None,
+            prompt_at: None,
+            pending: Vec::new(),
+            activity: Vec::new(),
+            files: Vec::new(),
+            last_message: None,
+            message_id: None,
+            stop_reason: None,
+            has_entries: false,
+        }
+    }
+
+    /// Feeds one transcript line. Lines that do not parse (for example a
+    /// partly written last line) are ignored.
+    pub fn apply_line(&mut self, line: &str) {
+        let Ok(entry) = serde_json::from_str::<Value>(line) else {
+            return;
+        };
+        match entry["type"].as_str() {
+            Some("custom-title") => {
+                if let Some(t) = entry["customTitle"].as_str() {
+                    self.custom_title = Some(t.to_string());
+                }
+            }
+            Some("last-prompt") => {
+                if let Some(p) = entry["lastPrompt"].as_str() {
+                    self.last_prompt = Some(p.to_string());
+                }
+            }
+            Some("relocated") => {
+                if let Some(c) = entry["relocatedCwd"].as_str() {
+                    self.cwd = Some(PathBuf::from(c));
+                }
+            }
+            Some(kind @ ("user" | "assistant")) if entry["isSidechain"].as_bool() != Some(true) => {
+                let before = self.state();
+                self.top_level(kind == "user", &entry);
+                if self.state() != before {
+                    self.state_since = self.last_entry_at;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn top_level(&mut self, is_user: bool, entry: &Value) {
+        let at = entry["timestamp"]
+            .as_str()
+            .and_then(|s| OffsetDateTime::parse(s, &Rfc3339).ok());
+        if at.is_some() {
+            self.last_entry_at = at;
+        }
+        self.has_entries = true;
+        if let Some(s) = entry["sessionId"].as_str() {
+            self.session_id = Some(s.to_string());
+        }
+        if let Some(s) = entry["cwd"].as_str() {
+            self.cwd = Some(PathBuf::from(s));
+        }
+        if let Some(s) = entry["gitBranch"].as_str() {
+            self.git_branch = Some(s.to_string());
+        }
+        if let Some(s) = entry["entrypoint"].as_str() {
+            self.entrypoint = Some(s.to_string());
+        }
+        let message = &entry["message"];
+        if is_user {
+            self.user_entry(&message["content"], at);
+        } else {
+            self.assistant_entry(message, at);
+        }
+    }
+
+    fn user_entry(&mut self, content: &Value, at: Option<OffsetDateTime>) {
+        let mut prompt: Option<String> = content.as_str().map(str::to_string);
+        if let Some(blocks) = content.as_array() {
+            let mut texts = Vec::new();
+            for b in blocks {
+                match b["type"].as_str() {
+                    Some("tool_result") => {
+                        if let Some(id) = b["tool_use_id"].as_str() {
+                            self.close_tool(id);
+                        }
+                    }
+                    Some("text") => {
+                        if let Some(t) = b["text"].as_str() {
+                            texts.push(t);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if !texts.is_empty() {
+                prompt = Some(texts.join("\n"));
+            }
+        }
+        let Some(prompt) = prompt else { return };
+        // A real prompt starts a new turn.
+        self.pending.clear();
+        self.activity.clear();
+        self.files.clear();
+        self.last_message = None;
+        self.message_id = None;
+        self.stop_reason = None;
+        self.last_prompt = None;
+        self.prompt_at = at;
+        if self.first_prompt.is_none() {
+            self.first_prompt = Some(first_line(&prompt, TITLE_MAX_CHARS));
+        }
+        self.prompt = Some(prompt);
+    }
+
+    fn close_tool(&mut self, id: &str) {
+        self.pending.retain(|p| p.id != id);
+        for a in &mut self.activity {
+            if a.tool_id.as_deref() == Some(id) {
+                a.event.pending = false;
+            }
+        }
+    }
+
+    fn assistant_entry(&mut self, message: &Value, at: Option<OffsetDateTime>) {
+        let id = message["id"].as_str().unwrap_or_default().to_string();
+        if self.message_id.as_deref() != Some(id.as_str()) {
+            self.stop_reason = None;
+            self.message_id = Some(id.clone());
+        }
+        if let Some(sr) = message["stop_reason"].as_str() {
+            self.stop_reason = Some(sr.to_string());
+        }
+        self.cache_from_usage(&message["usage"], at);
+        let at = at.unwrap_or(OffsetDateTime::UNIX_EPOCH);
+        let Some(blocks) = message["content"].as_array() else {
+            return;
+        };
+        for b in blocks {
+            match b["type"].as_str() {
+                Some("text") => {
+                    if let Some(t) = b["text"].as_str() {
+                        self.add_text(&id, t, at);
+                    }
+                }
+                Some("tool_use") => self.add_tool(b, at),
+                _ => {}
+            }
+        }
+    }
+
+    fn add_text(&mut self, msg_id: &str, text: &str, at: OffsetDateTime) {
+        if text.trim().is_empty() {
+            return;
+        }
+        if let Some(last) = self.activity.last_mut() {
+            if let Some((id, full)) = &mut last.text {
+                if id == msg_id {
+                    full.push('\n');
+                    full.push_str(text);
+                    last.event.text = one_line(full, SUMMARY_MAX_CHARS);
+                    self.last_message = Some(full.clone());
+                    return;
+                }
+            }
+        }
+        self.last_message = Some(text.to_string());
+        self.push_activity(ActivityEntry {
+            event: AgentEvent {
+                at,
+                kind: AgentEventKind::Text,
+                text: one_line(text, SUMMARY_MAX_CHARS),
+                pending: false,
+            },
+            text: Some((msg_id.to_string(), text.to_string())),
+            tool_id: None,
+        });
+    }
+
+    fn add_tool(&mut self, block: &Value, at: OffsetDateTime) {
+        let (Some(id), Some(name)) = (block["id"].as_str(), block["name"].as_str()) else {
+            return;
+        };
+        if self.pending.iter().any(|p| p.id == id) {
+            return;
+        }
+        let input = &block["input"];
+        self.track_files(name, input);
+        let question = (name == ASK_USER_QUESTION).then(|| question_of(input));
+        self.pending.push(PendingTool {
+            id: id.to_string(),
+            name: name.to_string(),
+            input: one_line(&input_summary(name, input), SUMMARY_MAX_CHARS),
+            at,
+            question,
+        });
+        self.push_activity(ActivityEntry {
+            event: AgentEvent {
+                at,
+                kind: AgentEventKind::Tool,
+                text: tool_text(name, input),
+                pending: true,
+            },
+            text: None,
+            tool_id: Some(id.to_string()),
+        });
+    }
+
+    fn push_activity(&mut self, entry: ActivityEntry) {
+        self.activity.push(entry);
+        if self.activity.len() > ACTIVITY_LIMIT {
+            self.activity.remove(0);
+        }
+    }
+
+    fn track_files(&mut self, name: &str, input: &Value) {
+        let Some(path) = input["file_path"].as_str() else {
+            return;
+        };
+        let (added, removed) = match name {
+            "Edit" => edit_counts(input),
+            "MultiEdit" => input["edits"]
+                .as_array()
+                .map(|edits| {
+                    edits.iter().fold((0, 0), |(a, r), e| {
+                        let (ea, er) = edit_counts(e);
+                        (a + ea, r + er)
+                    })
+                })
+                .unwrap_or((0, 0)),
+            "Write" => (count_lines(input["content"].as_str()), 0),
+            _ => return,
+        };
+        match self.files.iter_mut().find(|f| f.path == path) {
+            Some(f) => {
+                f.added += added;
+                f.removed += removed;
+            }
+            None => self.files.push(FileTouched {
+                path: path.to_string(),
+                added,
+                removed,
+            }),
+        }
+    }
+
+    fn cache_from_usage(&mut self, usage: &Value, at: Option<OffsetDateTime>) {
+        let Some(at) = at else { return };
+        if !usage.is_object() {
+            return;
+        }
+        let created = &usage["cache_creation"];
+        let ttl = if created["ephemeral_1h_input_tokens"].as_u64().unwrap_or(0) > 0 {
+            3600
+        } else if created["ephemeral_5m_input_tokens"].as_u64().unwrap_or(0) > 0 {
+            300
+        } else {
+            self.cache_ttl_secs.unwrap_or(DEFAULT_CACHE_TTL_SECS)
+        };
+        self.cache_ttl_secs = Some(ttl);
+        self.cache_expires_at = Some(at + Duration::seconds(ttl as i64));
+    }
+
+    fn state(&self) -> TranscriptState {
+        if !self.has_entries {
+            TranscriptState::Empty
+        } else if self.pending.iter().any(|p| p.question.is_some()) {
+            TranscriptState::AsksQuestion
+        } else if !self.pending.is_empty() {
+            TranscriptState::Working
+        } else if self.stop_reason.as_deref() == Some("end_turn") {
+            TranscriptState::Done
+        } else {
+            TranscriptState::Working
+        }
+    }
+
+    pub fn view(&self) -> TranscriptView {
+        let state = self.state();
+        let pending = self.pending.iter().find(|p| p.question.is_none());
+        let title = self
+            .custom_title
+            .clone()
+            .or_else(|| self.first_prompt.clone());
+        TranscriptView {
+            session_id: self.session_id.clone(),
+            cwd: self.cwd.clone(),
+            title,
+            entrypoint: self.entrypoint.clone(),
+            git_branch: self.git_branch.clone(),
+            state,
+            last_entry_at: self.last_entry_at,
+            state_since: self.state_since,
+            pending_tool: pending.map(|p| (p.name.clone(), p.input.clone())),
+            pending_since: pending.map(|p| p.at),
+            question: if state == TranscriptState::AsksQuestion {
+                self.pending.iter().find_map(|p| p.question.clone())
+            } else {
+                None
+            },
+            cache_expires_at: self.cache_expires_at,
+            cache_ttl_secs: self.cache_ttl_secs,
+        }
+    }
+
+    pub fn detail(&self, session_id: &str) -> AgentDetail {
+        AgentDetail {
+            session_id: session_id.to_string(),
+            prompt: self.last_prompt.clone().or_else(|| self.prompt.clone()),
+            prompt_at: self.prompt_at,
+            activity: self.activity.iter().map(|a| a.event.clone()).collect(),
+            last_message: self.last_message.clone(),
+            files_changed: self.files.clone(),
+        }
+    }
+}
+
+fn question_of(input: &Value) -> AgentWait {
+    let q = &input["questions"][0];
+    AgentWait::Question {
+        question: q["question"].as_str().unwrap_or_default().to_string(),
+        options: q["options"]
+            .as_array()
+            .map(|o| {
+                o.iter()
+                    .filter_map(|o| o["label"].as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default(),
+    }
+}
+
+fn edit_counts(input: &Value) -> (u32, u32) {
+    (
+        count_lines(input["new_string"].as_str()),
+        count_lines(input["old_string"].as_str()),
+    )
+}
+
+fn count_lines(s: Option<&str>) -> u32 {
+    s.map_or(0, |s| s.lines().count() as u32)
+}
+
+/// Main argument of a tool call, for the pending-tool hint.
+fn input_summary(name: &str, input: &Value) -> String {
+    let key = match name {
+        "Bash" => "command",
+        "Read" | "Edit" | "MultiEdit" | "Write" => "file_path",
+        _ => return String::new(),
+    };
+    input[key].as_str().unwrap_or_default().to_string()
+}
+
+fn tool_text(name: &str, input: &Value) -> String {
+    let arg = input_summary(name, input);
+    let text = match name {
+        "Bash" => format!("Running {arg}"),
+        "Read" => format!("Read {arg}"),
+        "Edit" | "MultiEdit" => format!("Edited {arg}"),
+        "Write" => format!("Created {arg}"),
+        _ => name.to_string(),
+    };
+    one_line(&text, SUMMARY_MAX_CHARS)
+}
+
+/// Collapses whitespace and cuts to `max` characters.
+fn one_line(s: &str, max: usize) -> String {
+    s.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(max)
+        .collect()
+}
+
+/// First non-empty line, cut to `max` characters.
+fn first_line(s: &str, max: usize) -> String {
+    let line = s.lines().map(str::trim).find(|l| !l.is_empty());
+    line.unwrap_or_default().chars().take(max).collect()
+}

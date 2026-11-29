@@ -7,9 +7,6 @@ use time::OffsetDateTime;
 
 use crate::ids::RepoId;
 
-/// Most events kept in [`AgentDetail::activity`].
-pub const ACTIVITY_LIMIT: usize = 30;
-
 /// What an agent is doing.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
