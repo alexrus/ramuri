@@ -1467,6 +1467,7 @@ fn sync_hooks_status(service: &Agents) -> Vec<HooksDirStatus> {
                 dir: dir.to_string_lossy().into_owned(),
                 settings_path: path.to_string_lossy().into_owned(),
                 status,
+                has_projects: dir.join("projects").is_dir(),
             };
             if status == HooksStatus::Installed {
                 installed.insert(dir);

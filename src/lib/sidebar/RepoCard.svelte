@@ -20,7 +20,7 @@
   import { containerAction, groupAction, openContainerShell, openInEditor, openSettings } from "../ipc";
   import { agentsForCard, cardCounts } from "../agents/logic";
   import { clock } from "../agents/clock.svelte";
-  import { allAgents, hooksStatus } from "../stores/agents.svelte";
+  import { allAgents, hooksHintNeeded, hooksStatus } from "../stores/agents.svelte";
   import { patchSettings, settings } from "../stores/settings.svelte";
   import { childrenOf } from "../stores/worktrees";
   import AgentSection from "./AgentSection.svelte";
@@ -101,7 +101,7 @@
   const agentCounts = $derived(cardCounts(cardAgents));
   const worktreeNames = $derived(new Map(children.map((c) => [c.id, c.name] as const)));
   const showAgentHint = $derived(
-    hooksStatus.value !== null && hooksStatus.value !== "installed" && !(cfg?.ui.agentsHintDismissed ?? false),
+    hooksHintNeeded(hooksStatus.value) && !(cfg?.ui.agentsHintDismissed ?? false),
   );
   const selectedAgent = $derived(sel.kind === "agent" && sel.repoId === repo.id ? sel.sessionId : null);
   const counts = (name: string) => {

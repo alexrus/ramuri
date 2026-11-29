@@ -3,7 +3,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { AgentDetail } from "./generated/AgentDetail";
 import type { AgentList } from "./generated/AgentList";
-import type { HooksStatus } from "./generated/HooksStatus";
+import type { HooksDirStatus } from "./generated/HooksDirStatus";
 import type { AddResult } from "./generated/AddResult";
 import type { BranchDetails } from "./generated/BranchDetails";
 import type { BranchHistory } from "./generated/BranchHistory";
@@ -183,10 +183,11 @@ export const agentDetail = (sessionId: string) =>
 export const hideAgent = (sessionId: string) => invoke<void>("hide_agent", { sessionId });
 /** Opens a terminal resuming the session; returns its id. */
 export const resumeAgent = (sessionId: string) => invoke<string>("resume_agent", { sessionId });
-export const agentHooksStatus = () => invoke<HooksStatus>("agent_hooks_status");
-export const agentHooksPreview = () => invoke<string>("agent_hooks_preview");
-export const installAgentHooks = () => invoke<void>("install_agent_hooks");
-export const removeAgentHooks = () => invoke<void>("remove_agent_hooks");
+/** One row per watched Claude Code folder, the default one first. */
+export const agentHooksStatus = () => invoke<HooksDirStatus[]>("agent_hooks_status");
+export const agentHooksPreview = (dir: string) => invoke<string>("agent_hooks_preview", { dir });
+export const installAgentHooks = (dir: string) => invoke<void>("install_agent_hooks", { dir });
+export const removeAgentHooks = (dir: string) => invoke<void>("remove_agent_hooks", { dir });
 /** Command output (if any) streams to `channel`; omit it when not shown. */
 export const containerAction = (
   repoId: RepoId,

@@ -163,4 +163,6 @@ pub struct HooksDirStatus {
     /// `<dir>/settings.json`, the file Install and Remove edit.
     pub settings_path: String,
     pub status: HooksStatus,
+    /// `<dir>/projects` exists: Claude Code has stored sessions there.
+    pub has_projects: bool,
 }

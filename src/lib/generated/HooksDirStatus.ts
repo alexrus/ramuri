@@ -12,4 +12,8 @@ dir: string,
 /**
  * `<dir>/settings.json`, the file Install and Remove edit.
  */
-settingsPath: string, status: HooksStatus, };
+settingsPath: string, status: HooksStatus, 
+/**
+ * `<dir>/projects` exists: Claude Code has stored sessions there.
+ */
+hasProjects: boolean, };

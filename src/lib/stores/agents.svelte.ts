@@ -2,12 +2,12 @@ import { startClock } from "../agents/clock.svelte";
 import { agentHooksStatus, listAgents, on } from "../ipc";
 import type { AgentInfo } from "../generated/AgentInfo";
 import type { AgentList } from "../generated/AgentList";
-import type { HooksStatus } from "../generated/HooksStatus";
+import type { HooksDirStatus } from "../generated/HooksDirStatus";
 
 let current = $state<AgentList>({ rev: 0, agents: [] });
 
-/** Hooks state of the Claude Code integration; null until first refresh. */
-export const hooksStatus = $state<{ value: HooksStatus | null }>({ value: null });
+/** Hooks state per watched Claude Code folder (the default one first); null until first refresh. */
+export const hooksStatus = $state<{ value: HooksDirStatus[] | null }>({ value: null });
 
 const subscribers = new Set<() => void>();
 export function onAgentsChanged(fn: () => void): () => void {
@@ -56,4 +56,14 @@ export function agentById(sessionId: string): AgentInfo | null {
 
 export async function refreshHooksStatus(): Promise<void> {
   hooksStatus.value = await agentHooksStatus();
+}
+
+/** The default Claude Code folder (first hooks row); null until known. */
+export function defaultClaudeDir(): string | null {
+  return hooksStatus.value?.[0]?.dir ?? null;
+}
+
+/** The install hint shows while any watched folder lacks the current hooks. */
+export function hooksHintNeeded(rows: HooksDirStatus[] | null): boolean {
+  return rows?.some((r) => r.status !== "installed") ?? false;
 }

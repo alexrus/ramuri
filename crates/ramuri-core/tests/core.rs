@@ -926,6 +926,9 @@ fn agent_hooks_per_claude_dir() {
         b.join("settings.json").to_string_lossy()
     );
     assert!(rows.iter().all(|r| r.status == HooksStatus::NotInstalled));
+    // No `projects` yet in the extra dir (the UI warns), nothing created.
+    assert!(!rows[1].has_projects);
+    assert!(!b.join("projects").exists());
 
     // Sessions of the extra dir show up with their dir.
     let folder = b.join("projects").join("-repo");
@@ -943,6 +946,8 @@ fn agent_hooks_per_claude_dir() {
             .iter()
             .any(|x| x.session_id == "s2" && x.claude_dir == b)
     });
+
+    assert!(core.agent_hooks_status()[1].has_projects);
 
     // Install touches only that dir.
     assert!(core

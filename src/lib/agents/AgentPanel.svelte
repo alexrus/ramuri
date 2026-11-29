@@ -1,9 +1,10 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import type { AgentDetail } from "../generated/AgentDetail";
+  import type { AgentInfo } from "../generated/AgentInfo";
   import type { RepoId } from "../generated/RepoId";
   import { agentDetail, hideAgent, resumeAgent } from "../ipc";
-  import { agentById, onAgentsChanged } from "../stores/agents.svelte";
+  import { agentById, defaultClaudeDir, onAgentsChanged } from "../stores/agents.svelte";
   import { selection, select } from "../stores/selection.svelte";
   import { settings } from "../stores/settings.svelte";
   import { allTerminals } from "../stores/terminals.svelte";
@@ -123,6 +124,12 @@
   }
 
   const q = (v: string) => `'${v.replaceAll("'", "'\\''")}'`;
+  // Same rule as the core's resume: a session of another Claude Code folder (or any, while the
+  // default one is unknown) runs with that folder as CLAUDE_CONFIG_DIR.
+  const resumeCommand = (a: AgentInfo) => {
+    const env = a.claudeDir === defaultClaudeDir() ? "" : `CLAUDE_CONFIG_DIR=${q(a.claudeDir)} `;
+    return `cd ${q(a.cwd)} && ${env}claude --resume ${q(a.sessionId)}`;
+  };
 
   const visibleActivity = $derived((detail?.activity ?? []).slice(-ACTIVITY_SHOWN));
 </script>
@@ -197,7 +204,7 @@
             class="item"
             onclick={() => {
               menuOpen = false;
-              copy(`cd ${q(agent.cwd)} && claude --resume ${q(agent.sessionId)}`);
+              copy(resumeCommand(agent));
             }}>Copy resume command</button
           >
           <button role="menuitem" class="item" onclick={() => { menuOpen = false; openBranch(); }}>Open branch view</button>

@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
   agents: {} as Record<string, AgentInfo>,
   terminals: [] as TerminalInfo[],
   hooks: "installed" as string | null,
+  defaultDir: "/h/.claude" as string | null,
   showCache: true,
   changed: new Set<() => void>(),
 }));
@@ -23,6 +24,7 @@ vi.mock("../ipc", () => ipc);
 vi.mock("../stores/agents.svelte", () => ({
   agentById: (id: string) => h.agents[id] ?? h.agent,
   hooksStatus: { get value() { return h.hooks; } },
+  defaultClaudeDir: () => h.defaultDir,
   onAgentsChanged: (fn: () => void) => {
     h.changed.add(fn);
     return () => h.changed.delete(fn);
@@ -92,6 +94,7 @@ beforeEach(() => {
   h.agents = {};
   h.terminals = [];
   h.hooks = "installed";
+  h.defaultDir = "/h/.claude";
   h.showCache = true;
   vi.clearAllMocks();
 });
@@ -307,6 +310,26 @@ describe("AgentPanel", () => {
     h.agent = agent({ state: "needsPermission", wait: { kind: "permission", tool: "Bash", input: "ls" } });
     await mount();
     expect(document.querySelector(".hico.wait path[d^='M18 11V6']")).toBeTruthy();
+  });
+
+  it("copy resume command sets CLAUDE_CONFIG_DIR for a non-default dir", async () => {
+    const writeText = vi.fn(async () => {});
+    Object.assign(navigator, { clipboard: { writeText } });
+    h.agent = agent({ claudeDir: "/h/claude two" });
+    await mount();
+    await openMenu();
+    await fireEvent.click(screen.getByText("Copy resume command"));
+    expect(writeText).toHaveBeenCalledWith("cd '/w/shop' && CLAUDE_CONFIG_DIR='/h/claude two' claude --resume 's1'");
+  });
+
+  it("copy resume command sets CLAUDE_CONFIG_DIR while the default dir is unknown", async () => {
+    const writeText = vi.fn(async () => {});
+    Object.assign(navigator, { clipboard: { writeText } });
+    h.defaultDir = null;
+    await mount();
+    await openMenu();
+    await fireEvent.click(screen.getByText("Copy resume command"));
+    expect(writeText).toHaveBeenCalledWith("cd '/w/shop' && CLAUDE_CONFIG_DIR='/h/.claude' claude --resume 's1'");
   });
 
   it("copy command single-quotes cwd and id", async () => {

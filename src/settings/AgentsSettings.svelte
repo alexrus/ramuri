@@ -2,22 +2,27 @@
   import { onMount } from "svelte";
   import { settings } from "../lib/stores/settings.svelte";
   import { agentHooksPreview, agentHooksStatus, installAgentHooks, removeAgentHooks } from "../lib/ipc";
+  import type { HooksDirStatus } from "../lib/generated/HooksDirStatus";
   import type { HooksStatus } from "../lib/generated/HooksStatus";
   import { trySave } from "./save";
-
-  // Display text only: the backend does not expose the real path.
-  const HOOKS_FILE = "~/.claude/settings.json";
 
   const keep = $derived(settings.value?.agentsKeepFinished ?? "cacheWarm");
   const minutes = $derived(settings.value?.agentsKeepMinutes ?? 30);
   const showTimer = $derived(settings.value?.agentsShowCacheTimer ?? true);
+  const extraDirs = $derived<string[]>(settings.value?.agentsClaudeDirs ?? []);
 
   let error = $state<string | null>(null);
   let hooksError = $state<string | null>(null);
-  let status = $state<HooksStatus | null>(null);
+  /** One row per watched Claude Code folder, the default one first. */
+  let rows = $state<HooksDirStatus[] | null>(null);
   let preview = $state<string | null>(null);
+  /** The row whose Install… opened the dialog. */
+  let previewRow = $state<HooksDirStatus | null>(null);
   let busy = $state(false);
-  let openerBtn = $state<HTMLButtonElement>();
+  const openerBtns = $state<Record<string, HTMLButtonElement | undefined>>({});
+  let newDir = $state("");
+  let dirError = $state<string | null>(null);
+  let dirWarning = $state<string | null>(null);
   let dialogEl = $state<HTMLDivElement>();
   let cancelBtn = $state<HTMLButtonElement>();
   let installBtn = $state<HTMLButtonElement>();
@@ -26,9 +31,11 @@
   $effect(() => cancelBtn?.focus());
 
   function closePreview() {
+    const dir = previewRow?.dir;
     preview = null;
+    previewRow = null;
     // A bound ref, not document.activeElement: WebKit does not focus a clicked button.
-    openerBtn?.focus();
+    if (dir !== undefined) openerBtns[dir]?.focus();
   }
 
   // Document-level while open: Escape cancels; Tab never reaches the page behind.
@@ -71,30 +78,81 @@
 
   async function refresh() {
     try {
-      status = await agentHooksStatus();
+      rows = await agentHooksStatus();
     } catch (e) {
       hooksError = msg(e);
     }
   }
   onMount(refresh);
 
-  async function openPreview() {
+  const isFullPath = (d: string) => d.startsWith("/") || d === "~" || d.startsWith("~/");
+
+  async function addDir() {
+    const dir = newDir.trim();
+    dirError = null;
+    dirWarning = null;
+    if (dir === "") {
+      dirError = "Enter a folder path";
+      return;
+    }
+    if (!isFullPath(dir)) {
+      dirError = "Use a full path, starting with / or ~/";
+      return;
+    }
+    if (extraDirs.includes(dir) || (rows ?? []).some((r) => r.dir === dir)) {
+      dirError = "Already listed";
+      return;
+    }
+    const before = extraDirs;
+    const known = new Set((rows ?? []).map((r) => r.dir));
+    const err = await trySave({ agentsClaudeDirs: [...before, dir] });
+    if (err) {
+      dirError = err;
+      return;
+    }
+    newDir = "";
+    await refresh();
+    // The core drops a folder that is the same as a listed one (e.g. ~/x and its full path).
+    const added = (rows ?? []).find((r) => !known.has(r.dir));
+    if (rows && !added) {
+      dirError = "Same folder as one already listed";
+      const undo = await trySave({ agentsClaudeDirs: before });
+      if (undo) dirError = undo;
+      return;
+    }
+    if (added && !added.hasProjects) dirWarning = "No Claude Code sessions found there yet";
+  }
+
+  async function removeDir(dir: string) {
+    dirError = null;
+    dirWarning = null;
+    const err = await trySave({ agentsClaudeDirs: extraDirs.filter((d) => d !== dir) });
+    if (err) dirError = err;
+    await refresh();
+  }
+
+  async function openPreview(row: HooksDirStatus) {
     hooksError = null;
     try {
-      preview = await agentHooksPreview();
+      preview = await agentHooksPreview(row.dir);
+      previewRow = row;
     } catch (e) {
       hooksError = msg(e);
     }
   }
 
   async function confirmInstall() {
+    const dir = previewRow?.dir;
+    if (dir === undefined) return;
     busy = true;
     try {
-      await installAgentHooks();
+      await installAgentHooks(dir);
       preview = null;
+      previewRow = null;
       hooksError = null;
     } catch (e) {
       preview = null;
+      previewRow = null;
       hooksError = `Couldn't install: ${msg(e)}`;
     } finally {
       busy = false;
@@ -102,11 +160,11 @@
     await refresh();
   }
 
-  async function remove() {
+  async function remove(dir: string) {
     busy = true;
     hooksError = null;
     try {
-      await removeAgentHooks();
+      await removeAgentHooks(dir);
     } catch (e) {
       hooksError = `Couldn't remove: ${msg(e)}`;
     } finally {
@@ -178,25 +236,52 @@
 </label>
 {#if error}<div class="err" role="alert">{error}</div>{/if}
 
-<div class="field">
+<div class="block">
+  <span class="k">Claude Code folders</span>
+  <span class="d">Sessions of every folder show up. Add the folders other Claude Code setups use (their CLAUDE_CONFIG_DIR).</span>
+  <ul class="dirs" aria-label="Claude Code folders">
+    {#if rows?.[0]}
+      <li><span class="mono path">{rows[0].dir}</span><span class="tag">default</span></li>
+    {/if}
+    {#each extraDirs as dir (dir)}
+      <li>
+        <span class="mono path">{dir}</span>
+        <button class="btn" aria-label={`Remove folder ${dir}`} onclick={() => removeDir(dir)}>Remove</button>
+      </li>
+    {/each}
+  </ul>
+  <form class="add" onsubmit={(e) => { e.preventDefault(); void addDir(); }}>
+    <input type="text" class="mono" aria-label="Claude Code folder" placeholder="~/.claude-work" bind:value={newDir} />
+    <button class="btn" type="submit">Add</button>
+  </form>
+  {#if dirError}<div class="err" role="alert">{dirError}</div>{/if}
+  {#if dirWarning}<div class="warn-line" role="status">{dirWarning}</div>{/if}
+</div>
+
+<div class="block">
   <span class="k">Claude Code hooks</span>
-  <span class="d">Exact "needs permission" state. Adds hooks to {HOOKS_FILE}.</span>
-  <span class="v hooks">
-    {#if status}<span class="status" class:warn={status === "unreadable" || status === "outdated"}>{statusText[status]}</span>{/if}
-    {#if status === "notInstalled" || status === "outdated"}
-      <button class="btn" bind:this={openerBtn} disabled={busy} onclick={openPreview}>{status === "outdated" ? "Update…" : "Install…"}</button>
-    {/if}
-    {#if status === "installed" || status === "outdated"}
-      <button class="btn" disabled={busy} onclick={remove}>Remove</button>
-    {/if}
-  </span>
+  <span class="d">Exact "needs permission" state. Adds hooks to each folder's settings.json.</span>
+  {#each rows ?? [] as row (row.dir)}
+    <div class="hooks-row" role="group" aria-label={`Hooks in ${row.dir}`}>
+      <span class="mono path">{row.dir}</span>
+      <span class="hooks">
+        <span class="status" class:warn={row.status === "unreadable" || row.status === "outdated"}>{statusText[row.status]}</span>
+        {#if row.status === "notInstalled" || row.status === "outdated"}
+          <button class="btn" bind:this={openerBtns[row.dir]} disabled={busy} onclick={() => openPreview(row)}>{row.status === "outdated" ? "Update…" : "Install…"}</button>
+        {/if}
+        {#if row.status === "installed" || row.status === "outdated"}
+          <button class="btn" disabled={busy} onclick={() => remove(row.dir)}>Remove</button>
+        {/if}
+      </span>
+    </div>
+  {/each}
 </div>
 {#if hooksError}<div class="err" role="alert">{hooksError}</div>{/if}
 
-{#if preview !== null}
+{#if preview !== null && previewRow}
   <div class="backdrop">
     <div class="dialog" bind:this={dialogEl} role="dialog" aria-modal="true" aria-label="Install Claude Code hooks">
-      <div class="k">Add these hooks to <span class="mono">{HOOKS_FILE}</span>?</div>
+      <div class="k">Add these hooks to <span class="mono">{previewRow.settingsPath}</span>?</div>
       <pre>{preview}</pre>
       <div class="actions">
         <button class="btn" bind:this={cancelBtn} onclick={closePreview}>Cancel</button>
@@ -214,6 +299,14 @@
   .radio { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text); }
   .num { width: 56px; margin: 0 4px; }
   .hooks { display: flex; align-items: center; gap: 8px; }
+  .block { display: flex; flex-direction: column; gap: 6px; padding: 10px 0; }
+  .dirs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+  .dirs li, .hooks-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 26px; }
+  .path { font-size: 11.5px; color: var(--text); overflow-wrap: anywhere; }
+  .tag { font-size: 11px; color: var(--muted); }
+  .add { display: flex; gap: 8px; }
+  .add input { flex: 1; min-width: 0; font-size: 11.5px; }
+  .warn-line { font-size: 11.5px; color: var(--muted); }
   .status { font-size: 11.5px; color: var(--muted); }
   .status.warn { color: var(--red); }
   .err { font-size: 11.5px; color: var(--red); padding-bottom: 6px; }
