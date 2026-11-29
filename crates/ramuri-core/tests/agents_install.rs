@@ -166,3 +166,42 @@ fn hook_command_writes_drop_file() {
     fs::set_permissions(&ro, fs::Permissions::from_mode(0o700)).unwrap();
     assert!(ok);
 }
+
+#[test]
+fn install_through_dangling_symlink_writes_target() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dots = tmp.path().join("dots");
+    fs::create_dir(&dots).unwrap();
+    let link = tmp.path().join("settings.json");
+    std::os::unix::fs::symlink("dots/settings.json", &link).unwrap();
+    install(&link, &tmp.path().join("events")).unwrap();
+    assert!(fs::symlink_metadata(&link)
+        .unwrap()
+        .file_type()
+        .is_symlink());
+    assert_eq!(status(&dots.join("settings.json")), HooksStatus::Installed);
+    remove(&link).unwrap();
+    assert!(fs::symlink_metadata(&link)
+        .unwrap()
+        .file_type()
+        .is_symlink());
+    assert_eq!(read(&dots.join("settings.json")), json!({}));
+}
+
+#[test]
+fn install_with_dangling_symlink_to_missing_dir_refuses() {
+    let tmp = tempfile::tempdir().unwrap();
+    let link = tmp.path().join("settings.json");
+    std::os::unix::fs::symlink("nodir/settings.json", &link).unwrap();
+    let err = install(&link, &tmp.path().join("events")).unwrap_err();
+    assert!(matches!(err, InstallError::Io(_)));
+    assert!(fs::symlink_metadata(&link)
+        .unwrap()
+        .file_type()
+        .is_symlink());
+    assert_eq!(
+        fs::read_link(&link).unwrap(),
+        Path::new("nodir/settings.json")
+    );
+    assert!(!tmp.path().join("nodir").exists());
+}

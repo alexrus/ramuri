@@ -3,7 +3,7 @@
 //! only on Install or Remove; the user's own settings and hooks stay as they are.
 
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Map, Value};
@@ -139,8 +139,24 @@ fn strip_ours(root: &mut Map<String, Value>) -> bool {
     changed
 }
 
-fn resolve(settings_path: &Path) -> PathBuf {
-    fs::canonicalize(settings_path).unwrap_or_else(|_| settings_path.to_path_buf())
+/// Follows symlinks by hand (also dangling ones) to the file to write.
+/// The bool says whether a symlink was crossed.
+fn resolve(settings_path: &Path) -> Result<(PathBuf, bool), InstallError> {
+    const MAX_HOPS: usize = 40;
+    let mut path = settings_path.to_path_buf();
+    for hop in 0..=MAX_HOPS {
+        match fs::symlink_metadata(&path) {
+            Ok(m) if m.file_type().is_symlink() => {
+                let to = fs::read_link(&path)?;
+                path = match path.parent() {
+                    Some(parent) if to.is_relative() => parent.join(to),
+                    _ => to,
+                };
+            }
+            _ => return Ok((path, hop > 0)),
+        }
+    }
+    Err(io::Error::other("too many levels of symbolic links").into())
 }
 
 fn load(target: &Path) -> Result<Option<Map<String, Value>>, InstallError> {
@@ -170,7 +186,10 @@ fn write_back(target: &Path, had_file: bool, root: Map<String, Value>) -> Result
     tmp_name.push(format!(".ramuri-{}.tmp", std::process::id()));
     let tmp = dir.join(tmp_name);
     let result = (|| {
-        fs::write(&tmp, &text)?;
+        let mut f = fs::File::create(&tmp)?;
+        f.write_all(text.as_bytes())?;
+        f.sync_all()?;
+        drop(f);
         if had_file {
             fs::set_permissions(&tmp, fs::metadata(target)?.permissions())?;
         }
@@ -183,7 +202,17 @@ fn write_back(target: &Path, had_file: bool, root: Map<String, Value>) -> Result
 }
 
 pub fn install(settings_path: &Path, events_dir: &Path) -> Result<(), InstallError> {
-    let target = resolve(settings_path);
+    let (target, via_link) = resolve(settings_path)?;
+    if via_link && !target.parent().is_some_and(Path::is_dir) {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!(
+                "target folder of {} does not exist",
+                settings_path.display()
+            ),
+        )
+        .into());
+    }
     let loaded = load(&target)?;
     let had_file = loaded.is_some();
     let mut root = loaded.unwrap_or_default();
@@ -206,7 +235,7 @@ pub fn install(settings_path: &Path, events_dir: &Path) -> Result<(), InstallErr
 }
 
 pub fn remove(settings_path: &Path) -> Result<(), InstallError> {
-    let target = resolve(settings_path);
+    let (target, _) = resolve(settings_path)?;
     let Some(mut root) = load(&target)? else {
         return Ok(());
     };
