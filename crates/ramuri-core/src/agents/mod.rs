@@ -2,6 +2,7 @@
 //! transcript parser. The service that fills them comes with later tasks.
 
 pub mod model;
+pub mod state;
 pub mod transcript;
 
 pub use model::{
@@ -17,3 +18,7 @@ pub const TITLE_MAX_CHARS: usize = 120;
 pub const SUMMARY_MAX_CHARS: usize = 160;
 /// Prompt-cache lifetime assumed when a session shows none.
 pub const DEFAULT_CACHE_TTL_SECS: u32 = 300;
+/// Pending non-question tool older than this shows "may need you" (no hooks).
+pub const MAY_NEED_YOU_AFTER: time::Duration = time::Duration::seconds(15);
+/// A working session silent for this long shows as done ("no activity").
+pub const STALE_AFTER: time::Duration = time::Duration::minutes(30);
