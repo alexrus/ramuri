@@ -394,6 +394,8 @@ mod tests {
                     cache_ttl_secs: Some(300),
                     last_entry_at: None,
                     hidden: false,
+                    background_agents: 0,
+                    waiting_for_background: false,
                     claude_dir: "/h/.claude".into(),
                 }],
             }),

@@ -70,6 +70,10 @@ pub struct AgentInfo {
     #[cfg_attr(feature = "ts", ts(type = "string | null"))]
     pub last_entry_at: Option<OffsetDateTime>,
     pub hidden: bool,
+    /// Background subagents still running (0 when closed).
+    pub background_agents: u32,
+    /// Working only because background subagents run: its own turn ended.
+    pub waiting_for_background: bool,
     /// Claude Code config dir the session's transcript lives in.
     #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub claude_dir: PathBuf,

@@ -508,6 +508,11 @@ impl SessionTracker {
         }
     }
 
+    /// Pending background subagents (as in [`TranscriptView::background`]).
+    pub fn background(&self) -> &[BackgroundAgent] {
+        &self.background
+    }
+
     pub fn detail(&self, session_id: &str) -> AgentDetail {
         AgentDetail {
             session_id: session_id.to_string(),
