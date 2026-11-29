@@ -320,7 +320,11 @@ fn removed_root_drops_agent_and_activity() {
     fx.svc
         .set_repos(vec![(RepoId(1), repo.clone()), (RepoId(2), wt.clone())]);
     fx.wait_list(|l| has(l, "s1", |a| a.repo_id == RepoId(2)));
-    poll("active(2)", || fx.svc.active(RepoId(2)));
+    assert!(fx.svc.active(RepoId(2)));
+    // The activation callback runs after the emit: wait for it before clearing.
+    poll("activation callback for repo 2", || {
+        fired.lock().unwrap().contains(&RepoId(2))
+    });
     fired.lock().unwrap().clear();
 
     let start = fx.sink.len();
@@ -331,6 +335,48 @@ fn removed_root_drops_agent_and_activity() {
     poll("callback for repo 2", || {
         fired.lock().unwrap().contains(&RepoId(2))
     });
+}
+
+#[test]
+fn removed_nested_worktree_hides_agent() {
+    let (_r, repo) = canon_dir();
+    let wt = repo.join(".claude/worktrees/a");
+    fs::create_dir_all(&wt).unwrap();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let fx = Fx::start(clock, |claude, _| {
+        write_transcript(claude, "-r-a", "s1", &[user_line("s1", &wt, t0, "Go")]);
+    });
+    fx.svc
+        .set_repos(vec![(RepoId(1), repo.clone()), (RepoId(2), wt.clone())]);
+    fx.wait_list(|l| has(l, "s1", |a| a.repo_id == RepoId(2)));
+
+    fs::remove_dir_all(&wt).unwrap();
+    let start = fx.sink.len();
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    fx.wait_list_after(start, |l| l.agents.is_empty());
+    assert!(!fx.svc.active(RepoId(1)));
+    assert!(!fx.svc.active(RepoId(2)));
+}
+
+#[test]
+fn cwd_created_later_is_mapped_then() {
+    let (_r, repo) = canon_dir();
+    let later = repo.join("later");
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let fx = Fx::start(clock, |claude, _| {
+        write_transcript(claude, "-repo", "s0", &[user_line("s0", &repo, t0, "Here")]);
+        write_transcript(claude, "-later", "s1", &[user_line("s1", &later, t0, "Go")]);
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    let list = fx.wait_list(|l| agent(l, "s0").is_some());
+    assert!(agent(&list, "s1").is_none(), "missing cwd is not mapped");
+
+    fs::create_dir_all(&later).unwrap();
+    let start = fx.sink.len();
+    fx.clock.advance(time::Duration::seconds(2));
+    fx.wait_list_after(start, |l| has(l, "s1", |a| a.repo_id == RepoId(1)));
 }
 
 #[test]
@@ -445,6 +491,44 @@ fn hide_hides_done_until_working_again() {
     );
     let list = fx.wait_list_after(start, |l| has(l, "s1", |a| a.state == AgentState::Done));
     assert!(!agent(&list, "s1").unwrap().hidden);
+}
+
+#[test]
+fn hidden_agent_shows_again_after_whole_turn_in_one_read() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(60);
+    let mut path = PathBuf::new();
+    let fx = Fx::start(clock, |claude, _| {
+        path = write_transcript(
+            claude,
+            "-repo",
+            "s1",
+            &[
+                user_line("s1", &repo, t0, "Go"),
+                end_line("s1", &repo, t0 + time::Duration::seconds(1), "Done."),
+            ],
+        );
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    fx.wait_list(|l| has(l, "s1", |a| a.state == AgentState::Done));
+    let start = fx.sink.len();
+    fx.svc.hide("s1");
+    fx.wait_list_after(start, |l| has(l, "s1", |a| a.hidden));
+
+    // Prompt and end of turn in one write: the service never sees it working.
+    let start = fx.sink.len();
+    append(
+        &path,
+        &format!(
+            "{}\n{}",
+            user_line("s1", &repo, t0 + time::Duration::seconds(2), "More"),
+            end_line("s1", &repo, t0 + time::Duration::seconds(3), "Done again.")
+        ),
+    );
+    fx.wait_list_after(start, |l| {
+        has(l, "s1", |a| a.state == AgentState::Done && !a.hidden)
+    });
 }
 
 #[test]

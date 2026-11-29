@@ -159,6 +159,9 @@ struct Session {
     /// Time of the latest `SessionEnd` hook.
     closed_at: Option<OffsetDateTime>,
     hidden: bool,
+    /// Last transcript entry when hidden: a newer one means it worked again
+    /// (even when the whole turn was read at once, never showing working).
+    hidden_entry: Option<OffsetDateTime>,
 }
 
 /// I/O the task runs on `spawn_blocking`.
@@ -243,6 +246,7 @@ impl Agents {
             return;
         };
         s.hidden = true;
+        s.hidden_entry = s.tracker.view().last_entry_at;
         drop(st);
         self.wake.notify_one();
     }
@@ -563,7 +567,7 @@ impl AgentProvider for Agents {
 }
 
 /// Every listed agent: derived, mapped to a repo, sorted by session id.
-/// Clears `hidden` of sessions that are no longer done.
+/// Clears `hidden` of sessions that worked since they were hidden.
 fn derive_all(st: &mut State, now: OffsetDateTime) -> Vec<AgentInfo> {
     let State {
         repos,
@@ -584,7 +588,7 @@ fn derive_all(st: &mut State, now: OffsetDateTime) -> Vec<AgentInfo> {
         ) else {
             continue;
         };
-        if d.state != AgentState::Done {
+        if d.state != AgentState::Done || view.last_entry_at != s.hidden_entry {
             s.hidden = false;
         }
         let hook_cwd = || s.last_hook.as_ref().and_then(|h| h.cwd.clone());
@@ -616,15 +620,24 @@ fn derive_all(st: &mut State, now: OffsetDateTime) -> Vec<AgentInfo> {
     agents
 }
 
-/// Deepest registry root that is or contains the canonical `cwd`.
+/// Deepest registry root that is or contains the canonical `cwd`. A cwd
+/// that does not exist (any more) maps to nothing: a removed worktree hides
+/// its agents even when it was nested in its parent. Only successful
+/// canonicalizations are cached; existence is checked on every call.
 fn map_cwd(
     repos: &[(RepoId, PathBuf)],
     canon: &mut HashMap<PathBuf, PathBuf>,
     cwd: &Path,
 ) -> Option<RepoId> {
-    let cwd = canon
-        .entry(cwd.to_path_buf())
-        .or_insert_with(|| cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf()));
+    let cwd = match canon.get(cwd) {
+        Some(c) if c.exists() => c.clone(),
+        Some(_) => return None,
+        None => {
+            let c = cwd.canonicalize().ok()?;
+            canon.insert(cwd.to_path_buf(), c.clone());
+            c
+        }
+    };
     repos
         .iter()
         .filter(|(_, root)| cwd.starts_with(root))
