@@ -644,6 +644,19 @@ pub async fn delete_branch(
 }
 
 #[tauri::command]
+pub async fn rename_branch(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+    branch: String,
+    new_name: String,
+) -> Result<(), OpError> {
+    with_op_core(&state, move |core| {
+        core.rename_branch(repo_id, &branch, &new_name)
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn apply_stash(
     state: State<'_, AppState>,
     repo_id: RepoId,

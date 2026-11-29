@@ -948,6 +948,19 @@ impl Core {
             .block_on(branch_ops::delete_branch(&h, branch, also_remote))
     }
 
+    /// Renames the local `branch` to `new_name`; nothing on the remote.
+    pub fn rename_branch(
+        &self,
+        id: RepoId,
+        branch: &str,
+        new_name: &str,
+    ) -> Result<(), crate::remote::OpError> {
+        let h = self.handle(id).ok_or(RunError::RepoRemoved)?;
+        self.inner
+            .rt
+            .block_on(branch_ops::rename_branch(&h, branch, new_name))
+    }
+
     /// Removes linked worktree `child` with `git worktree remove` (no
     /// `--force`) on its parent's write runner. Refused while a terminal of
     /// the child runs a process, or while it has staged, unstaged, untracked

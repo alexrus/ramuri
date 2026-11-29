@@ -385,3 +385,25 @@ pub async fn delete_branch(
     }
     Ok(result)
 }
+
+/// Renames the local `branch` to `new_name` (`branch -m`, never `-M`).
+/// Local only: the upstream config is kept, so the branch keeps tracking
+/// its old remote branch.
+pub async fn rename_branch(h: &RepoHandle, branch: &str, new_name: &str) -> Result<(), OpError> {
+    let Some(data) = h.current().data else {
+        return Err(OpError::other("Repository not loaded yet"));
+    };
+    if !matches!(data.operation, Operation::None) {
+        return Err(OpError::other(
+            "A merge, rebase, cherry-pick or revert is in progress",
+        ));
+    }
+    run_op(
+        h,
+        OpKind::Other,
+        vec!["branch".into(), "-m".into(), branch.into(), new_name.into()],
+        OpOpts::default(),
+    )
+    .await?;
+    Ok(())
+}

@@ -249,6 +249,7 @@ pub fn invoke_handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync 
         commands::continue_rebase,
         commands::abort_operation,
         commands::delete_branch,
+        commands::rename_branch,
         commands::apply_stash,
         commands::drop_stash,
         commands::get_remote_names,
