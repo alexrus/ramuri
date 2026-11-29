@@ -60,6 +60,7 @@ const agent = (over: Partial<AgentInfo> = {}): AgentInfo => ({
   stateSince: "2026-11-28T11:50:00Z",
   cacheExpiresAt: "2026-11-28T12:48:00Z",
   cacheTtlSecs: 3600,
+  lastEntryAt: "2026-11-28T11:59:00Z",
   hidden: false,
   ...over,
 });
@@ -280,5 +281,34 @@ describe("AgentPanel", () => {
     await openMenu();
     await fireEvent.click(screen.getByText("Copy resume command"));
     expect(writeText).toHaveBeenCalledWith("cd '/w/my proj/it'\\''s' && claude --resume 's1'");
+  });
+
+  it("same state, newer lastEntryAt refetches detail", async () => {
+    h.agent = agent({ state: "working" });
+    await mount(detail());
+    ipc.agentDetail.mockClear();
+    h.agent = agent({ state: "working", lastEntryAt: "2026-11-28T11:59:30Z" });
+    h.changed.forEach((f) => f());
+    await vi.waitFor(() => expect(ipc.agentDetail).toHaveBeenCalledTimes(1));
+  });
+
+  it("failed load retries on the next event even if info is unchanged", async () => {
+    ipc.agentDetail.mockRejectedValueOnce(new Error("boom"));
+    render(AgentPanel, { repoId: 1, sessionId: "s1" });
+    await vi.waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+    ipc.agentDetail.mockResolvedValue(detail());
+    h.changed.forEach((f) => f());
+    await vi.waitFor(() => expect(screen.getByText("please fix it")).toBeTruthy());
+  });
+
+  it("starting another action clears the error", async () => {
+    ipc.resumeAgent.mockRejectedValueOnce(new Error("no terminal"));
+    await mount();
+    await openMenu();
+    await fireEvent.click(screen.getByText("Resume in a Ramuri terminal"));
+    await vi.waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+    await openMenu();
+    await fireEvent.click(screen.getByText("Open branch view"));
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });

@@ -11,7 +11,7 @@ const ahead = (min: number) => new Date(NOW.getTime() + min * 60_000).toISOStrin
 const ag = (o: any = {}): any => ({
   sessionId: "s", repoId: 1, cwd: "/r", title: "t", state: "done", wait: null, mayNeedYou: false,
   closed: false, stale: false, entrypoint: null, gitBranch: null, stateSince: ago(5),
-  cacheExpiresAt: ahead(10), cacheTtlSecs: 300, hidden: false, ...o,
+  cacheExpiresAt: ahead(10), cacheTtlSecs: 300, lastEntryAt: null, hidden: false, ...o,
 });
 const warm = { keep: "cacheWarm", minutes: 30 } as const;
 

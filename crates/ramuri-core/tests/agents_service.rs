@@ -268,6 +268,39 @@ fn appended_end_turn_emits_done() {
 }
 
 #[test]
+fn appended_tool_use_emits_newer_last_entry_at_with_same_state() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let mut path = PathBuf::new();
+    let fx = Fx::start(clock, |claude, _| {
+        path = write_transcript(
+            claude,
+            "-tmp-repo",
+            "s1",
+            &[user_line("s1", &repo, t0, "Go")],
+        );
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    let first = fx.wait_list(|l| has(l, "s1", |a| a.state == AgentState::Working));
+    let before = agent(&first, "s1").unwrap().last_entry_at;
+    assert!(before.is_some());
+    let start = fx.sink.len();
+    append(
+        &path,
+        &tool_line(
+            "s1",
+            &repo,
+            t0 + time::Duration::seconds(3),
+            "Read",
+            serde_json::json!({"file_path": "/x"}),
+        ),
+    );
+    let next = fx.wait_list_after(start, |l| has(l, "s1", |a| a.last_entry_at > before));
+    assert_eq!(agent(&next, "s1").unwrap().state, AgentState::Working);
+}
+
+#[test]
 fn worktree_beats_parent() {
     let (_r, repo) = canon_dir();
     let wt = repo.join(".claude/worktrees/a");

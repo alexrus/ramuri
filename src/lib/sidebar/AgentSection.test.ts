@@ -22,6 +22,7 @@ const agent = (over: Partial<AgentInfo>): AgentInfo => ({
   stateSince: iso(5),
   cacheExpiresAt: null,
   cacheTtlSecs: null,
+  lastEntryAt: null,
   hidden: false,
   ...over,
 });

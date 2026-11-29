@@ -10,4 +10,9 @@ export type AgentInfo = { sessionId: string,
 /**
  * Registry entry the cwd maps to (may be a linked worktree child).
  */
-repoId: RepoId, cwd: string, title: string, state: AgentState, wait: AgentWait | null, mayNeedYou: boolean, closed: boolean, stale: boolean, entrypoint: string | null, gitBranch: string | null, stateSince: string, cacheExpiresAt: string | null, cacheTtlSecs: number | null, hidden: boolean, };
+repoId: RepoId, cwd: string, title: string, state: AgentState, wait: AgentWait | null, mayNeedYou: boolean, closed: boolean, stale: boolean, entrypoint: string | null, gitBranch: string | null, stateSince: string, cacheExpiresAt: string | null, cacheTtlSecs: number | null, 
+/**
+ * Time of the newest top-level transcript entry; changes the list on every entry so the
+ * UI refetches the detail while an agent works.
+ */
+lastEntryAt: string | null, hidden: boolean, };

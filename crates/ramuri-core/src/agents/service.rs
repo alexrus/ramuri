@@ -618,6 +618,7 @@ fn derive_all(st: &mut State, now: OffsetDateTime) -> Vec<AgentInfo> {
             state_since: d.state_since,
             cache_expires_at: view.cache_expires_at,
             cache_ttl_secs: view.cache_ttl_secs,
+            last_entry_at: view.last_entry_at,
             hidden: s.hidden,
         });
     }

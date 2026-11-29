@@ -391,6 +391,7 @@ mod tests {
                     state_since: OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap(),
                     cache_expires_at: None,
                     cache_ttl_secs: Some(300),
+                    last_entry_at: None,
                     hidden: false,
                 }],
             }),

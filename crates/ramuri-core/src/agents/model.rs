@@ -61,6 +61,11 @@ pub struct AgentInfo {
     #[cfg_attr(feature = "ts", ts(type = "string | null"))]
     pub cache_expires_at: Option<OffsetDateTime>,
     pub cache_ttl_secs: Option<u32>,
+    /// Time of the newest top-level transcript entry; changes the list on every entry so the
+    /// UI refetches the detail while an agent works.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[cfg_attr(feature = "ts", ts(type = "string | null"))]
+    pub last_entry_at: Option<OffsetDateTime>,
     pub hidden: bool,
 }
 

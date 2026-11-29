@@ -42,13 +42,14 @@
 
   /** Only the newest request may write; unmount invalidates all of them. */
   let seq = 0;
-  async function load() {
+  async function load(key: string) {
     const mine = ++seq;
     try {
       const d = await agentDetail(sessionId);
       if (mine !== seq) return;
       detail = d;
       error = null;
+      lastKey = key;
     } catch (e) {
       if (mine !== seq) return;
       console.error("agent_detail failed", e);
@@ -58,17 +59,15 @@
 
   /** Cheap key of what the detail depends on; other sessions' changes leave it alone. */
   const infoKey = (a: typeof agent) =>
-    a ? JSON.stringify([a.state, a.stateSince, a.wait, a.cacheExpiresAt, a.closed]) : "";
+    a ? JSON.stringify([a.state, a.stateSince, a.wait, a.cacheExpiresAt, a.closed, a.lastEntryAt]) : "";
   let lastKey = "";
 
   onMount(() => {
-    lastKey = infoKey(agentById(sessionId));
-    void load();
+    void load(infoKey(agentById(sessionId)));
     const off = onAgentsChanged(() => {
       const k = infoKey(agentById(sessionId));
-      if (k === lastKey) return;
-      lastKey = k;
-      void load();
+      // lastKey only moves on a successful load, so a failed one retries on the next event.
+      if (k !== lastKey) void load(k);
     });
     const stopClosing = closeOnOutside(() => (menuOpen = false));
     return () => {
@@ -85,6 +84,7 @@
   };
 
   function copy(text: string) {
+    error = null;
     void navigator.clipboard?.writeText(text).catch((e) => {
       console.error("clipboard write failed", e);
       error = `Could not copy: ${msg(e)}`;
@@ -93,10 +93,12 @@
 
   function openBranch() {
     if (!agent) return;
+    error = null;
     void select({ kind: "branch", repoId: agent.repoId, name: branch ?? "HEAD" });
   }
 
   async function resume() {
+    error = null;
     try {
       const id = await resumeAgent(sessionId);
       await select({ kind: "terminal", repoId, terminalId: id });
@@ -107,6 +109,7 @@
   }
 
   async function hide() {
+    error = null;
     try {
       await hideAgent(sessionId);
       await select({ kind: "repo", repoId });
