@@ -80,7 +80,8 @@ export function stateLabel(a: AgentInfo, now: Date): string {
     case "asksQuestion":
       return t ? `asks a question · ${t}` : "asks a question";
     case "done":
-      return t ? `done · ${t} ago` : "done · no activity";
+      if (a.stale) return "done · no activity";
+      return t ? `done · ${t} ago` : "done";
   }
 }
 

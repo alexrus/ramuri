@@ -85,7 +85,9 @@ describe("labels", () => {
     expect(stateLabel(ag({ state: "needsPermission", stateSince: ago(3) }), NOW)).toBe("needs permission · 3m");
     expect(stateLabel(ag({ state: "asksQuestion", stateSince: ago(9) }), NOW)).toBe("asks a question · 9m");
     expect(stateLabel(ag({ stateSince: ago(12) }), NOW)).toBe("done · 12m ago");
-    expect(stateLabel(ag({ stateSince: "" }), NOW)).toBe("done · no activity");
+    expect(stateLabel(ag({ stale: true, stateSince: ago(2) }), NOW)).toBe("done · no activity");
+    expect(stateLabel(ag({ closed: true, stateSince: ago(12) }), NOW)).toBe("done · 12m ago");
+    expect(stateLabel(ag({ stateSince: "" }), NOW)).toBe("done");
   });
   it("whereLabel", () => {
     expect(whereLabel(ag({ entrypoint: "cli" }), true)).toBe("Ramuri terminal");

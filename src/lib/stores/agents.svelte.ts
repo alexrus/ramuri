@@ -1,3 +1,4 @@
+import { startClock } from "../agents/clock.svelte";
 import { agentHooksStatus, listAgents, on } from "../ipc";
 import type { AgentInfo } from "../generated/AgentInfo";
 import type { AgentList } from "../generated/AgentList";
@@ -22,10 +23,22 @@ function apply(list: AgentList) {
   }
 }
 
-/** Listen first, then fetch: an event landing before `list_agents` resolves wins. */
+let unlisten: (() => void) | null = null;
+
+/**
+ * Listen first, then fetch: an event landing before `list_agents` resolves wins.
+ * Idempotent (a repeat call replaces the listener) and never throws: a failed fetch is
+ * logged and later `agents-changed` events still fill the list.
+ */
 export async function initAgents(): Promise<void> {
-  await on("agents-changed", apply);
-  apply(await listAgents());
+  startClock();
+  unlisten?.();
+  unlisten = await on("agents-changed", apply);
+  try {
+    apply(await listAgents());
+  } catch (e) {
+    console.error("list_agents failed", e);
+  }
 }
 
 export function allAgents(): AgentInfo[] {
