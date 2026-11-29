@@ -30,7 +30,7 @@ import { initCommandStatus } from "./lib/stores/commandStatus.svelte";
   import ContainerPanel from "./lib/docker/ContainerPanel.svelte";
   import ComposeGroupDetail from "./lib/docker/ComposeGroupDetail.svelte";
   import { initContainers } from "./lib/stores/containers.svelte";
-  import { initAgents } from "./lib/stores/agents.svelte";
+  import { initAgents, refreshHooksStatus } from "./lib/stores/agents.svelte";
   import { newBranch } from "./lib/sidebar/newBranchState.svelte";
   import { isNewBranchShortcut, isTypingElsewhere, newBranchShortcutTarget } from "./lib/sidebar/switchFlow";
 
@@ -71,6 +71,7 @@ import { initCommandStatus } from "./lib/stores/commandStatus.svelte";
       await initTerminals();
       await initContainers();
       await initAgents();
+      void refreshHooksStatus().catch((e) => console.error("agent_hooks_status failed", e));
       if (!destroyed) initTerminalPool(realXterm, terminalPoolEl);
       // Activity loads alongside the repo list: sections must not render with unknown activity.
       await Promise.all([initSelection(settings.value?.ui.lastSelection ?? null), initActivity()]);

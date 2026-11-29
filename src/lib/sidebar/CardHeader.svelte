@@ -5,6 +5,8 @@
     name,
     collapsed,
     selected = false,
+    waiting = 0,
+    working = 0,
     onToggleCollapsed,
     onSelect,
     onNewTerminal,
@@ -13,6 +15,9 @@
     name: string;
     collapsed: boolean;
     selected?: boolean;
+    /** Agents waiting for the user / working; shown only while the card is collapsed. */
+    waiting?: number;
+    working?: number;
     onToggleCollapsed: () => void;
     onSelect: () => void;
     onNewTerminal?: () => void;
@@ -37,6 +42,20 @@
   <span class="name" role="link" tabindex="0" title={name} onclick={onSelect} onkeydown={(e) => e.key === "Enter" && onSelect()}
     >{name}</span
   >
+  {#if collapsed && (waiting > 0 || working > 0)}
+    <span class="hcount">
+      {#if waiting > 0}
+        <span class="dot o" title="{waiting} waiting for you"
+          ><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-4 0v1" /><path d="M14 10V4a2 2 0 0 0-4 0v2" /><path d="M10 10.5V6a2 2 0 0 0-4 0v8" /><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" /></svg>{waiting}</span
+        >
+      {/if}
+      {#if working > 0}
+        <span class="dot b" title="{working} working"
+          ><svg class="i spin" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.22-8.56" /></svg>{working}</span
+        >
+      {/if}
+    </span>
+  {/if}
   {#if features.terminals}
     <button class="icon-btn" data-no-drag aria-label="New terminal" title="New terminal" onclick={onNewTerminal}>
       <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m4 17 6-6-6-6" /><path d="M12 19h8" /></svg>
@@ -93,6 +112,36 @@
   .icon-btn:hover {
     background: var(--card-hover);
     color: var(--text);
+  }
+  .hcount {
+    display: inline-flex;
+    gap: 4px;
+    align-items: center;
+  }
+  .dot {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    font-size: 11px;
+    font-weight: 650;
+  }
+  .dot.o {
+    color: var(--orange);
+  }
+  .dot.b {
+    color: var(--blue);
+  }
+  .dot .i {
+    width: 12px;
+    height: 12px;
+  }
+  .spin {
+    animation: hc-spin 1.4s linear infinite;
+  }
+  @keyframes hc-spin {
+    to {
+      transform: rotate(360deg);
+    }
   }
   .i {
     width: 14px;
