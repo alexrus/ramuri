@@ -1,0 +1,138 @@
+import { describe, expect, it } from "vitest";
+import {
+  agentsForCard, cacheLabel, cardCounts, isVisible, isWaiting, ramuriTerminalFor, rowMeta,
+  sortAgents, stateLabel, whereLabel,
+} from "./logic";
+
+const NOW = new Date("2026-01-01T12:00:00Z");
+const ago = (min: number) => new Date(NOW.getTime() - min * 60_000).toISOString();
+const ahead = (min: number) => new Date(NOW.getTime() + min * 60_000).toISOString();
+
+const ag = (o: any = {}): any => ({
+  sessionId: "s", repoId: 1, cwd: "/r", title: "t", state: "done", wait: null, mayNeedYou: false,
+  closed: false, stale: false, entrypoint: null, gitBranch: null, stateSince: ago(5),
+  cacheExpiresAt: ahead(10), cacheTtlSecs: 300, hidden: false, ...o,
+});
+const warm = { keep: "cacheWarm", minutes: 30 } as const;
+
+describe("visibility", () => {
+  it("isWaiting", () => {
+    expect(isWaiting(ag({ state: "needsPermission" }))).toBe(true);
+    expect(isWaiting(ag({ state: "asksQuestion" }))).toBe(true);
+    expect(isWaiting(ag({ state: "working" }))).toBe(false);
+  });
+  it("done agent hides when cache goes cold under cacheWarm", () => {
+    expect(isVisible(ag(), warm, NOW)).toBe(true);
+    expect(isVisible(ag({ cacheExpiresAt: ago(1) }), warm, NOW)).toBe(false);
+    expect(isVisible(ag({ cacheExpiresAt: null }), warm, NOW)).toBe(false);
+  });
+  it("waiting agent visible even with cold cache", () => {
+    expect(isVisible(ag({ state: "needsPermission", cacheExpiresAt: ago(9) }), warm, NOW)).toBe(true);
+    expect(isVisible(ag({ state: "working", cacheExpiresAt: null }), warm, NOW)).toBe(true);
+  });
+  it("minutes rule uses stateSince", () => {
+    const r = { keep: "minutes", minutes: 30 } as const;
+    expect(isVisible(ag({ stateSince: ago(29), cacheExpiresAt: null }), r, NOW)).toBe(true);
+    expect(isVisible(ag({ stateSince: ago(31) }), r, NOW)).toBe(false);
+  });
+  it("untilHidden keeps cold done, hidden always out", () => {
+    const r = { keep: "untilHidden", minutes: 30 } as const;
+    expect(isVisible(ag({ stateSince: ago(999), cacheExpiresAt: null }), r, NOW)).toBe(true);
+    expect(isVisible(ag({ hidden: true }), r, NOW)).toBe(false);
+  });
+});
+
+describe("sort and card", () => {
+  it("sort puts waiting first", () => {
+    const list = [
+      ag({ sessionId: "d-old", stateSince: ago(50) }),
+      ag({ sessionId: "w-new", state: "working", stateSince: ago(1) }),
+      ag({ sessionId: "p-new", state: "needsPermission", stateSince: ago(2) }),
+      ag({ sessionId: "d-new", stateSince: ago(10) }),
+      ag({ sessionId: "w-old", state: "working", stateSince: ago(8) }),
+      ag({ sessionId: "q-old", state: "asksQuestion", stateSince: ago(9) }),
+    ];
+    expect(sortAgents(list).map((a) => a.sessionId)).toEqual([
+      "q-old", "p-new", "w-new", "w-old", "d-new", "d-old",
+    ]);
+  });
+  it("agentsForCard includes children, filters and sorts", () => {
+    const list = [
+      ag({ sessionId: "a", repoId: 1 }),
+      ag({ sessionId: "b", repoId: 2, state: "working" }),
+      ag({ sessionId: "c", repoId: 3 }),
+      ag({ sessionId: "d", repoId: 1, cacheExpiresAt: ago(1) }),
+    ];
+    expect(agentsForCard(list, 1, [2], warm, NOW).map((a) => a.sessionId)).toEqual(["b", "a"]);
+  });
+  it("cardCounts", () => {
+    expect(
+      cardCounts([ag({ state: "working" }), ag({ state: "needsPermission" }), ag({ state: "asksQuestion" }), ag()]),
+    ).toEqual({ waiting: 2, working: 1 });
+  });
+});
+
+describe("labels", () => {
+  it("cacheLabel rounds up and shows <1m", () => {
+    expect(cacheLabel(null, NOW)).toBeNull();
+    expect(cacheLabel(ahead(47.5), NOW)).toBe("48m");
+    expect(cacheLabel(ahead(0.5), NOW)).toBe("<1m");
+    expect(cacheLabel(ago(1), NOW)).toBe("cold");
+    expect(cacheLabel(NOW.toISOString(), NOW)).toBe("cold");
+  });
+  it("stateLabel", () => {
+    expect(stateLabel(ag({ state: "working", stateSince: ago(4) }), NOW)).toBe("working · 4m");
+    expect(stateLabel(ag({ state: "needsPermission", stateSince: ago(3) }), NOW)).toBe("needs permission · 3m");
+    expect(stateLabel(ag({ state: "asksQuestion", stateSince: ago(9) }), NOW)).toBe("asks a question · 9m");
+    expect(stateLabel(ag({ stateSince: ago(12) }), NOW)).toBe("done · 12m ago");
+    expect(stateLabel(ag({ stateSince: "" }), NOW)).toBe("done · no activity");
+  });
+  it("whereLabel", () => {
+    expect(whereLabel(ag({ entrypoint: "cli" }), true)).toBe("Ramuri terminal");
+    expect(whereLabel(ag({ entrypoint: "cli" }), false)).toBe("terminal");
+    expect(whereLabel(ag({ entrypoint: "claude-desktop" }), false)).toBe("Claude desktop");
+    expect(whereLabel(ag({ entrypoint: "sdk-ts" }), false)).toBe("sdk-ts");
+    expect(whereLabel(ag({ entrypoint: null }), false)).toBeNull();
+  });
+});
+
+describe("rowMeta", () => {
+  it("waiting row gives why plus cache", () => {
+    const a = ag({ state: "needsPermission", cacheExpiresAt: ahead(10) });
+    expect(rowMeta(a, null, NOW)).toEqual({ text: "needs permission", kind: "why", cache: "10m" });
+    const q = ag({ state: "asksQuestion", cacheExpiresAt: ago(1) });
+    expect(rowMeta(q, "wt", NOW)).toEqual({ text: "asks a question", kind: "why", cache: "cold" });
+  });
+  it("done in worktree gives where plus cache", () => {
+    expect(rowMeta(ag(), "feat-x", NOW)).toEqual({ text: "feat-x", kind: "where", cache: "10m" });
+  });
+  it("done in main checkout gives cache as main text", () => {
+    expect(rowMeta(ag(), null, NOW)).toEqual({ text: "10m", kind: "cache", cache: null });
+  });
+  it("done with no expiry and no worktree has nothing", () => {
+    expect(rowMeta(ag({ cacheExpiresAt: null }), null, NOW)).toEqual({ text: null, kind: null, cache: null });
+  });
+  it("working shows no cache", () => {
+    expect(rowMeta(ag({ state: "working" }), "wt", NOW)).toEqual({ text: "wt", kind: "where", cache: null });
+    expect(rowMeta(ag({ state: "working" }), null, NOW)).toEqual({ text: null, kind: null, cache: null });
+    expect(rowMeta(ag({ state: "working", mayNeedYou: true }), "wt", NOW)).toEqual({
+      text: "may need you", kind: "hint", cache: null,
+    });
+  });
+});
+
+describe("ramuriTerminalFor", () => {
+  const t = (id: string, o: any = {}): any => ({
+    id, repoId: 1, cwd: "/r", foreground: { pid: 1, label: "claude" }, ...o,
+  });
+  const a = ag();
+  it("single match", () => {
+    expect(ramuriTerminalFor(a, [t("t1"), t("t2", { cwd: "/x" }), t("t3", { foreground: null })])).toBe("t1");
+  });
+  it("two claude terminals in same folder give no match", () => {
+    expect(ramuriTerminalFor(a, [t("t1"), t("t2")])).toBeNull();
+  });
+  it("none", () => {
+    expect(ramuriTerminalFor(a, [t("t1", { repoId: 2 }), t("t2", { foreground: { pid: 2, label: "zsh" } })])).toBeNull();
+  });
+});
