@@ -268,3 +268,19 @@ fn empty_without_hook_is_none() {
     let p = hook(HookKind::PromptSubmit, 1);
     assert!(derive(&v, Some(&p), None, true, at(2)).is_some());
 }
+
+#[test]
+fn tool_done_hook_does_not_hide_question() {
+    let mut v = view(TranscriptState::AsksQuestion, Some(20));
+    v.pending_since = Some(at(18));
+    v.state_since = Some(at(18));
+    v.question = Some(AgentWait::Question {
+        question: "Which?".into(),
+        options: vec!["A".into()],
+    });
+    let h = hook(HookKind::ToolDone, 30);
+    let d = derive(&v, Some(&h), None, true, at(35)).unwrap();
+    assert_eq!(d.state, AgentState::AsksQuestion);
+    assert_eq!(d.wait, v.question);
+    assert_eq!(d.state_since, at(18));
+}

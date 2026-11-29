@@ -87,7 +87,11 @@ pub fn derive(
 ) -> Option<Derived> {
     let newer_than_entry = |t: OffsetDateTime| view.last_entry_at.is_none_or(|e| t > e);
     // A hook counts only while no transcript entry is newer than it.
-    let hook = last_hook.filter(|h| newer_than_entry(h.at));
+    // A tool hook never hides a pending question: the transcript owns that state.
+    let hook = last_hook.filter(|h| {
+        newer_than_entry(h.at)
+            && !(h.kind == HookKind::ToolDone && view.state == TranscriptState::AsksQuestion)
+    });
 
     // closed_at stays sticky until a newer entry or prompt hook.
     let reopened = |c: OffsetDateTime| {
