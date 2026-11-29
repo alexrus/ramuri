@@ -1,0 +1,176 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import { settings } from "../lib/stores/settings.svelte";
+  import { agentHooksPreview, agentHooksStatus, installAgentHooks, removeAgentHooks } from "../lib/ipc";
+  import type { HooksStatus } from "../lib/generated/HooksStatus";
+  import { trySave } from "./save";
+
+  // Display text only: the backend does not expose the real path.
+  const HOOKS_FILE = "~/.claude/settings.json";
+
+  const keep = $derived(settings.value?.agentsKeepFinished ?? "cacheWarm");
+  const minutes = $derived(settings.value?.agentsKeepMinutes ?? 30);
+  const showTimer = $derived(settings.value?.agentsShowCacheTimer ?? true);
+
+  let error = $state<string | null>(null);
+  let hooksError = $state<string | null>(null);
+  let status = $state<HooksStatus | null>(null);
+  let preview = $state<string | null>(null);
+  let busy = $state(false);
+
+  const statusText: Record<HooksStatus, string> = {
+    notInstalled: "Not installed",
+    installed: "Installed",
+    outdated: "Outdated",
+    unreadable: "settings.json is not plain JSON",
+  };
+
+  const msg = (e: unknown) => (e instanceof Error ? e.message : typeof e === "string" ? e : JSON.stringify(e));
+
+  async function refresh() {
+    try {
+      status = await agentHooksStatus();
+    } catch (e) {
+      hooksError = msg(e);
+    }
+  }
+  onMount(refresh);
+
+  async function openPreview() {
+    hooksError = null;
+    try {
+      preview = await agentHooksPreview();
+    } catch (e) {
+      hooksError = msg(e);
+    }
+  }
+
+  async function confirmInstall() {
+    busy = true;
+    try {
+      await installAgentHooks();
+      preview = null;
+      hooksError = null;
+    } catch (e) {
+      preview = null;
+      hooksError = `Couldn't install: ${msg(e)}`;
+    } finally {
+      busy = false;
+    }
+    await refresh();
+  }
+
+  async function remove() {
+    busy = true;
+    hooksError = null;
+    try {
+      await removeAgentHooks();
+    } catch (e) {
+      hooksError = `Couldn't remove: ${msg(e)}`;
+    } finally {
+      busy = false;
+    }
+    await refresh();
+  }
+</script>
+
+<div class="field">
+  <span class="k">Keep finished agents in the list</span>
+  <span class="d">Working agents and agents waiting for you always stay.</span>
+  <span class="v radio">
+    <label>
+      <input type="radio" name="agents-keep" checked={keep === "cacheWarm"}
+        onchange={async () => (error = await trySave({ agentsKeepFinished: "cacheWarm" }))} />
+      While the prompt cache is warm
+    </label>
+    <label>
+      <input type="radio" name="agents-keep" aria-label="For N minutes" checked={keep === "minutes"}
+        onchange={async () => (error = await trySave({ agentsKeepFinished: "minutes" }))} />
+      For
+      <input
+        type="number"
+        class="num"
+        aria-label="Keep minutes"
+        value={minutes}
+        onchange={async (e) => {
+          const input = e.currentTarget;
+          const n = Number(input.value);
+          if (input.value.trim() === "" || !Number.isFinite(n)) {
+            input.value = String(minutes);
+            return;
+          }
+          error = await trySave({ agentsKeepMinutes: n });
+          input.value = String(settings.value?.agentsKeepMinutes ?? minutes);
+        }} />
+      minutes
+    </label>
+    <label>
+      <input type="radio" name="agents-keep" checked={keep === "untilHidden"}
+        onchange={async () => (error = await trySave({ agentsKeepFinished: "untilHidden" }))} />
+      Until I hide them
+    </label>
+  </span>
+</div>
+
+<label class="field">
+  <span class="k">Show cache timer</span>
+  <span class="d">Flame and minutes left until the prompt cache goes cold, on rows and in the panel.</span>
+  <span class="v">
+    <input
+      type="checkbox"
+      aria-label="Show cache timer"
+      checked={showTimer}
+      onchange={async (e) => {
+        const input = e.currentTarget;
+        error = await trySave({ agentsShowCacheTimer: input.checked });
+        if (error) input.checked = showTimer;
+      }} />
+  </span>
+</label>
+{#if error}<div class="err" role="alert">{error}</div>{/if}
+
+<div class="field">
+  <span class="k">Claude Code hooks</span>
+  <span class="d">Exact "needs permission" state. Adds hooks to {HOOKS_FILE}.</span>
+  <span class="v hooks">
+    {#if status}<span class="status" class:warn={status === "unreadable" || status === "outdated"}>{statusText[status]}</span>{/if}
+    {#if status === "notInstalled" || status === "outdated"}
+      <button class="btn" disabled={busy} onclick={openPreview}>{status === "outdated" ? "Update…" : "Install…"}</button>
+    {/if}
+    {#if status === "installed"}
+      <button class="btn" disabled={busy} onclick={remove}>Remove</button>
+    {/if}
+  </span>
+</div>
+{#if hooksError}<div class="err" role="alert">{hooksError}</div>{/if}
+
+{#if preview !== null}
+  <div class="backdrop">
+    <div class="dialog" role="dialog" aria-modal="true" aria-label="Install Claude Code hooks">
+      <div class="k">Add these hooks to <span class="mono">{HOOKS_FILE}</span>?</div>
+      <pre>{preview}</pre>
+      <div class="actions">
+        <button class="btn" onclick={() => (preview = null)}>Cancel</button>
+        <button class="btn primary" disabled={busy} onclick={confirmInstall}>Install</button>
+      </div>
+    </div>
+  </div>
+{/if}
+
+<style>
+  .field { display: grid; grid-template-columns: 1fr auto; gap: 4px 14px; align-items: center; padding: 10px 0; }
+  .k { font-weight: 500; font-size: 12.5px; color: var(--text); }
+  .d { grid-column: 1; font-size: 11.5px; color: var(--muted); }
+  .v { grid-column: 2; grid-row: 1 / span 2; }
+  .radio { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text); }
+  .num { width: 56px; margin: 0 4px; }
+  .hooks { display: flex; align-items: center; gap: 8px; }
+  .status { font-size: 11.5px; color: var(--muted); }
+  .status.warn { color: var(--red); }
+  .err { font-size: 11.5px; color: var(--red); padding-bottom: 6px; }
+  .mono { font-family: var(--mono, monospace); }
+  .backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.4); display: grid; place-items: center; z-index: 10; }
+  .dialog { background: var(--window); border: 1px solid var(--border); border-radius: 8px; padding: 16px; width: min(560px, 90vw); display: flex; flex-direction: column; gap: 10px; }
+  pre { margin: 0; max-height: 50vh; overflow: auto; padding: 8px; font-size: 11px; background: var(--bg, rgba(127, 127, 127, 0.12)); border-radius: 6px; }
+  .actions { display: flex; justify-content: flex-end; gap: 8px; }
+</style>

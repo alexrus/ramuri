@@ -7,11 +7,12 @@
   import ExternalEditor from "./ExternalEditor.svelte";
   import GitHubSection from "./GitHubSection.svelte";
   import DockerSettings from "./DockerSettings.svelte";
+  import AgentsSettings from "./AgentsSettings.svelte";
   import { onMount } from "svelte";
   import { on } from "../lib/ipc";
 
   // Section titles only; Spec 2 and later fill each section.
-  const sections = ["General", "File groups", "Fetch & pull", "GitHub", "Tools", "Docker"];
+  const sections = ["General", "File groups", "Fetch & pull", "GitHub", "Tools", "Docker", "Agents"];
 
   const slug = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
@@ -55,6 +56,8 @@
         <GeneratorTool />
       {:else if title === "Docker"}
         <DockerSettings />
+      {:else if title === "Agents"}
+        <AgentsSettings />
       {/if}
     </section>
   {/each}
