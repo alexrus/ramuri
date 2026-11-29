@@ -3,6 +3,7 @@
 
 pub mod model;
 pub mod state;
+pub mod tail;
 pub mod transcript;
 
 pub use model::{
@@ -22,3 +23,7 @@ pub const DEFAULT_CACHE_TTL_SECS: u32 = 300;
 pub const MAY_NEED_YOU_AFTER: time::Duration = time::Duration::seconds(15);
 /// A working session silent for this long shows as done ("no activity").
 pub const STALE_AFTER: time::Duration = time::Duration::minutes(30);
+/// A transcript over this size is read from its last [`TAIL_WINDOW`] bytes only.
+pub const FULL_READ_LIMIT: u64 = 20 * 1024 * 1024;
+/// Bytes read from the end of a transcript over [`FULL_READ_LIMIT`].
+pub const TAIL_WINDOW: u64 = 5 * 1024 * 1024;
