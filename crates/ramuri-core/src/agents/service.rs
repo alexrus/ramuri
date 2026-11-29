@@ -57,7 +57,7 @@ use tokio::sync::{mpsc, Notify};
 use tokio::task::AbortHandle;
 use tokio::time::Instant;
 
-use super::state::{derive, parse_hook_file, HookEvent, HookKind};
+use super::state::{derive, parse_hook_file, Background, HookEvent, HookKind};
 use super::tail::{TailRead, TailReader};
 use super::transcript::SessionTracker;
 use super::{AgentDetail, AgentInfo, AgentList, AgentState, FULL_READ_LIMIT, TAIL_WINDOW};
@@ -808,6 +808,7 @@ fn derive_all(st: &mut State, now: OffsetDateTime) -> Vec<AgentInfo> {
             s.last_hook.as_ref(),
             s.last_hook_at,
             s.closed_at,
+            Background::default(),
             hooks_active,
             now,
         ) else {

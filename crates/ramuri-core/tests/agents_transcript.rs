@@ -501,7 +501,11 @@ fn whitespace_only_first_prompt_is_no_title() {
 // Background subagents (spec 2026-11-29).
 
 fn bg_ids(t: &SessionTracker) -> Vec<String> {
-    t.view().background.into_iter().map(|b| b.agent_id).collect()
+    t.view()
+        .background
+        .into_iter()
+        .map(|b| b.agent_id)
+        .collect()
 }
 
 const NOTE_A1: &str = "<task-notification>\n<task-id>a1</task-id>\n<tool-use-id>toolu_bg1</tool-use-id>\n<status>completed</status>\n</task-notification>";
@@ -534,7 +538,10 @@ fn notification_user_entry_closes_and_resumes() {
     assert_eq!(d.prompt_at, Some(ts("2026-11-20T10:00:00Z")));
     let texts: Vec<_> = d.activity.iter().map(|e| e.text.as_str()).collect();
     assert_eq!(texts, ["Agent", "Scanning in the background."]);
-    assert_eq!(d.last_message.as_deref(), Some("Scanning in the background."));
+    assert_eq!(
+        d.last_message.as_deref(),
+        Some("Scanning in the background.")
+    );
 }
 
 #[test]
