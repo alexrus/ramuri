@@ -16,6 +16,7 @@ pub enum ActivityReason {
     Recent,
     Terminal,
     Container,
+    Agent,
     Manual,
 }
 
@@ -27,7 +28,7 @@ pub enum ActivityReason {
 pub enum RepoActivity {
     Active {
         reasons: Vec<ActivityReason>,
-        /// Latest expiry of the time-based reasons; `None` while a terminal or container runs.
+        /// Latest expiry of the time-based reasons; `None` while a terminal, container or agent runs.
         #[serde(with = "time::serde::rfc3339::option")]
         #[cfg_attr(feature = "ts", ts(type = "string | null"))]
         until: Option<OffsetDateTime>,
@@ -47,6 +48,8 @@ pub struct ActivityInputs {
     /// Latest container `start` event. Only lifts a manual deactivation; it
     /// does not feed `Recent`.
     pub container_started_at: Option<OffsetDateTime>,
+    /// An agent of the repo is working or waiting.
+    pub agent_active: bool,
 }
 
 /// Computes the activity of a repo at `now` with a window of `window_days`.
@@ -82,6 +85,9 @@ pub fn compute_activity(
     if inputs.container_running {
         reasons.push(ActivityReason::Container);
     }
+    if inputs.agent_active {
+        reasons.push(ActivityReason::Agent);
+    }
     if manual.is_some() {
         reasons.push(ActivityReason::Manual);
     }
@@ -89,7 +95,7 @@ pub fn compute_activity(
         return RepoActivity::Inactive;
     }
 
-    let until = if inputs.terminal_running || inputs.container_running {
+    let until = if inputs.terminal_running || inputs.container_running || inputs.agent_active {
         None
     } else {
         recent.max(manual)

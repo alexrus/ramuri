@@ -1,7 +1,8 @@
 //! Provider interfaces (spec 2: Specs not built yet): terminals (Spec 6,
 //! implemented by `terminals::Terminals`; [`NoTerminals`] is the empty
 //! default) and containers (implemented by `docker::Containers`;
-//! [`NoContainers`] is the empty default). `ChecksState` is shared with
+//! [`NoContainers`] is the empty default) and AI agents ([`AgentProvider`];
+//! [`NoAgents`] is the empty default). `ChecksState` is shared with
 //! Spec 5's GitHub model.
 
 use std::path::PathBuf;
@@ -9,6 +10,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
+use crate::agents::AgentList;
 use crate::docker::ContainerList;
 use crate::ids::{RepoId, TerminalId};
 
@@ -161,6 +163,33 @@ impl ContainerProvider for NoContainers {
     fn stop_running(&self, _repo: RepoId) {}
 
     fn on_changed(&self, _f: Box<dyn Fn(RepoId, ContainerChange) + Send + Sync>) {}
+}
+
+/// AI agents (Claude Code sessions) of every repo.
+///
+/// Methods are called from sync core methods and from the activity task:
+/// they must return quickly and must not call back into the core.
+pub trait AgentProvider: Send + Sync + 'static {
+    fn list(&self) -> AgentList;
+    /// An agent of `repo` (this exact registry entry) is working or waiting.
+    fn active(&self, repo: RepoId) -> bool;
+    /// Registers `f`, called with each repo whose `active` flag may have changed.
+    fn on_active_changed(&self, f: Box<dyn Fn(RepoId) + Send + Sync>);
+}
+
+/// No agents: the default provider (for tests).
+pub struct NoAgents;
+
+impl AgentProvider for NoAgents {
+    fn list(&self) -> AgentList {
+        AgentList::default()
+    }
+
+    fn active(&self, _repo: RepoId) -> bool {
+        false
+    }
+
+    fn on_active_changed(&self, _f: Box<dyn Fn(RepoId) + Send + Sync>) {}
 }
 
 #[cfg(test)]

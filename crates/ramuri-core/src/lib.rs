@@ -1,6 +1,7 @@
 //! Ramuri core: repo registry, snapshots, settings, persistence.
 
 pub mod activity;
+pub mod agents;
 pub mod branch_ops;
 pub mod branch_view;
 pub mod details;
@@ -27,6 +28,10 @@ pub mod terminals;
 pub use activity::{
     compute_activity, ActivityInputs, ActivityReason, RepoActivity, DEACTIVATION_GRACE,
 };
+pub use agents::{
+    AgentDetail, AgentEvent, AgentEventKind, AgentInfo, AgentList, AgentState, AgentWait,
+    FileTouched, HooksStatus, ACTIVITY_LIMIT,
+};
 pub use branch_ops::{
     checkout_remote, create_branch, switch_branch, DeleteImpact, DeleteResult, SwitchError,
     SwitchMode,
@@ -48,8 +53,8 @@ pub use github::{
 pub use ids::{RepoId, TerminalId};
 pub use persist::{quarantine, read_json, write_json_atomic, LoadOutcome};
 pub use providers::{
-    ChecksState, ContainerChange, ContainerProvider, ExitMarker, Foreground, NoContainers,
-    NoTerminals, TerminalInfo, TerminalList, TerminalProvider,
+    AgentProvider, ChecksState, ContainerChange, ContainerProvider, ExitMarker, Foreground,
+    NoAgents, NoContainers, NoTerminals, TerminalInfo, TerminalList, TerminalProvider,
 };
 pub use queries::{
     check_name, worktree_files, FileStatus, LineCounts, NameCheck, WorktreeFile, WorktreeFiles,

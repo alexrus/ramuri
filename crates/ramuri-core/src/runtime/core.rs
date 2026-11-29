@@ -54,7 +54,7 @@ use crate::github::host::{CoreGitHubHost, GitHubTee};
 use crate::github::service::{GitHubConfig, GitHubHandle, GitHubService, PollTarget};
 use crate::ids::{RepoId, TerminalId};
 use crate::providers::{
-    ContainerProvider, NoContainers, NoTerminals, TerminalList, TerminalProvider,
+    ContainerProvider, NoAgents, NoContainers, NoTerminals, TerminalList, TerminalProvider,
 };
 use crate::queries::{check_name, worktree_files, NameCheck, WorktreeFiles};
 use crate::registry::{AddResult, Registry, RegistryError, RepoInfo};
@@ -344,6 +344,7 @@ impl Core {
             sink,
             terminals.clone(),
             containers.clone(),
+            Arc::new(NoAgents),
             states
                 .iter()
                 .map(|(info, state)| (info.id, info.parent, lock(state).clone(), None))

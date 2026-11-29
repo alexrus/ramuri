@@ -6,6 +6,6 @@ import type { ActivityReason } from "./ActivityReason";
  */
 export type RepoActivity = { "kind": "active", reasons: Array<ActivityReason>, 
 /**
- * Latest expiry of the time-based reasons; `None` while a terminal or container runs.
+ * Latest expiry of the time-based reasons; `None` while a terminal, container or agent runs.
  */
 until: string | null, } | { "kind": "inactive" };
