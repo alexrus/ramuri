@@ -1278,11 +1278,17 @@ impl Core {
         Some(service.config().claude_dir.join("settings.json"))
     }
 
+    /// Reads the hooks status and resyncs the service with it, so edits made
+    /// outside Ramuri count.
     pub fn agent_hooks_status(&self) -> HooksStatus {
-        match self.agent_settings_path() {
-            Some(path) => agent_install::status(&path),
-            None => HooksStatus::NotInstalled,
+        let Some(path) = self.agent_settings_path() else {
+            return HooksStatus::NotInstalled;
+        };
+        let status = agent_install::status(&path);
+        if let Some(service) = &self.inner.agent_service {
+            service.set_hooks_installed(status == HooksStatus::Installed);
         }
+        status
     }
 
     /// The hook entries the install would add (JSON text); empty without the service.

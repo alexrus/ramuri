@@ -10,7 +10,12 @@ export type AgentInfo = { sessionId: string,
 /**
  * Registry entry the cwd maps to (may be a linked worktree child).
  */
-repoId: RepoId, cwd: string, title: string, state: AgentState, wait: AgentWait | null, mayNeedYou: boolean, closed: boolean, stale: boolean, entrypoint: string | null, gitBranch: string | null, stateSince: string, cacheExpiresAt: string | null, cacheTtlSecs: number | null, 
+repoId: RepoId, cwd: string, title: string, state: AgentState, wait: AgentWait | null, mayNeedYou: boolean, 
+/**
+ * Hooks are installed and this session sent hook events (Claude Code
+ * reads hooks only at session start), so a permission prompt shows.
+ */
+hooksActive: boolean, closed: boolean, stale: boolean, entrypoint: string | null, gitBranch: string | null, stateSince: string, cacheExpiresAt: string | null, cacheTtlSecs: number | null, 
 /**
  * Time of the newest top-level transcript entry; changes the list on every entry so the
  * UI refetches the detail while an agent works.

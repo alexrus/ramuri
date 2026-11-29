@@ -11,8 +11,9 @@
 //! - Hook drop files `<events dir>/*.json` (names starting with `.` are the
 //!   hook's temp files). Event time is the file's mtime; files older than
 //!   [`HOOK_FILE_MAX_AGE`] are deleted unread, the others are parsed and
-//!   deleted. Per session the newest hook event and the latest `SessionEnd`
-//!   time are kept.
+//!   deleted. Per session the newest state-bearing hook event (never an
+//!   `Other` one), the time of the newest hook of any kind, whether any hook
+//!   was seen and the latest `SessionEnd` time are kept.
 //!
 //! Watching: one recursive `notify` watcher on `projects` and one on the
 //! events dir. The callbacks send [`Msg`]s over a bounded channel; a full
@@ -160,7 +161,12 @@ struct State {
 #[derive(Default)]
 struct Session {
     tracker: SessionTracker,
+    /// Newest hook event that bears state (never [`HookKind::Other`]).
     last_hook: Option<HookEvent>,
+    /// Time of the newest hook event of any kind (stale check).
+    last_hook_at: Option<OffsetDateTime>,
+    /// A hook event of this session was read: its hooks are live.
+    hooks_seen: bool,
     /// Time of the latest `SessionEnd` hook.
     closed_at: Option<OffsetDateTime>,
     hidden: bool,
@@ -461,7 +467,9 @@ impl Agents {
             if ev.kind == HookKind::SessionEnd {
                 s.closed_at = s.closed_at.max(Some(ev.at));
             }
-            if s.last_hook.as_ref().is_none_or(|h| ev.at >= h.at) {
+            s.hooks_seen = true;
+            s.last_hook_at = s.last_hook_at.max(Some(ev.at));
+            if ev.kind != HookKind::Other && s.last_hook.as_ref().is_none_or(|h| ev.at >= h.at) {
                 s.last_hook = Some(ev);
             }
         }
@@ -584,11 +592,13 @@ fn derive_all(st: &mut State, now: OffsetDateTime) -> Vec<AgentInfo> {
     let mut agents = Vec::new();
     for (id, s) in sessions.iter_mut() {
         let view = s.tracker.view();
+        let hooks_active = *hooks_installed && s.hooks_seen;
         let Some(d) = derive(
             &view,
             s.last_hook.as_ref(),
+            s.last_hook_at,
             s.closed_at,
-            *hooks_installed,
+            hooks_active,
             now,
         ) else {
             continue;
@@ -611,6 +621,7 @@ fn derive_all(st: &mut State, now: OffsetDateTime) -> Vec<AgentInfo> {
             state: d.state,
             wait: d.wait,
             may_need_you: d.may_need_you,
+            hooks_active,
             closed: d.closed,
             stale: d.stale,
             entrypoint: view.entrypoint,

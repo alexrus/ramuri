@@ -455,6 +455,105 @@ fn drop_file_permission_sets_needs_permission_and_is_deleted() {
 }
 
 #[test]
+fn other_hook_after_permission_keeps_needs_permission() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(60);
+    let fx = Fx::start(clock, |claude, events| {
+        write_transcript(
+            claude,
+            "-repo",
+            "s1",
+            &[
+                user_line("s1", &repo, t0, "Go"),
+                tool_line(
+                    "s1",
+                    &repo,
+                    t0,
+                    "Bash",
+                    serde_json::json!({"command": "rm -rf build"}),
+                ),
+            ],
+        );
+        let perm = drop_hook(
+            events,
+            "1-1",
+            serde_json::json!({
+                "session_id": "s1", "cwd": repo, "hook_event_name": "Notification",
+                "notification_type": "permission_prompt", "message": "permission"
+            }),
+        );
+        set_mtime(&perm, Duration::from_secs(30));
+        let idle = drop_hook(
+            events,
+            "1-2",
+            serde_json::json!({
+                "session_id": "s1", "cwd": repo, "hook_event_name": "Notification",
+                "notification_type": "idle_prompt", "message": "Claude is waiting"
+            }),
+        );
+        set_mtime(&idle, Duration::from_secs(20));
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    let list = fx.wait_list(|l| agent(l, "s1").is_some());
+    assert_eq!(
+        agent(&list, "s1").unwrap().state,
+        AgentState::NeedsPermission
+    );
+}
+
+#[test]
+fn may_need_you_until_session_sends_hooks() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(60);
+    let fx = Fx::start(clock, |claude, _| {
+        write_transcript(
+            claude,
+            "-repo",
+            "s1",
+            &[
+                user_line("s1", &repo, t0, "Go"),
+                tool_line(
+                    "s1",
+                    &repo,
+                    t0,
+                    "Bash",
+                    serde_json::json!({"command": "sleep 600"}),
+                ),
+            ],
+        );
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    fx.svc.set_hooks_installed(true);
+    // Started before Install: no hook events, so the hint stays.
+    let list = fx.wait_list(|l| has(l, "s1", |a| a.state == AgentState::Working));
+    let a = agent(&list, "s1").unwrap();
+    assert!(a.may_need_you);
+    assert!(!a.hooks_active);
+
+    let start = fx.sink.len();
+    drop_hook(
+        &fx.events,
+        "2-1",
+        serde_json::json!({
+            "session_id": "s1", "cwd": repo, "hook_event_name": "Notification",
+            "notification_type": "idle_prompt", "message": "Claude is waiting"
+        }),
+    );
+    let list = fx.wait_list_after(start, |l| has(l, "s1", |a| a.hooks_active));
+    let a = agent(&list, "s1").unwrap();
+    assert!(!a.may_need_you);
+    assert_eq!(a.state, AgentState::Working);
+
+    // Uninstalled: the session's hooks no longer count.
+    let start = fx.sink.len();
+    fx.svc.set_hooks_installed(false);
+    let list = fx.wait_list_after(start, |l| has(l, "s1", |a| !a.hooks_active));
+    assert!(agent(&list, "s1").unwrap().may_need_you);
+}
+
+#[test]
 fn stale_drop_file_deleted_unread() {
     let (_r, repo) = canon_dir();
     let clock = now_clock();

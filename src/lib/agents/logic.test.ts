@@ -9,7 +9,7 @@ const ago = (min: number) => new Date(NOW.getTime() - min * 60_000).toISOString(
 const ahead = (min: number) => new Date(NOW.getTime() + min * 60_000).toISOString();
 
 const ag = (o: any = {}): any => ({
-  sessionId: "s", repoId: 1, cwd: "/r", title: "t", state: "done", wait: null, mayNeedYou: false,
+  sessionId: "s", repoId: 1, cwd: "/r", title: "t", state: "done", wait: null, mayNeedYou: false, hooksActive: false,
   closed: false, stale: false, entrypoint: null, gitBranch: null, stateSince: ago(5),
   cacheExpiresAt: ahead(10), cacheTtlSecs: 300, lastEntryAt: null, hidden: false, ...o,
 });

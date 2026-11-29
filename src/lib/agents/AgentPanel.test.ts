@@ -53,6 +53,7 @@ const agent = (over: Partial<AgentInfo> = {}): AgentInfo => ({
   state: "done",
   wait: null,
   mayNeedYou: false,
+  hooksActive: true,
   closed: false,
   stale: false,
   entrypoint: "cli",
@@ -205,9 +206,43 @@ describe("AgentPanel", () => {
 
   it("pending tool without hooks reads running, or waiting for permission", async () => {
     h.hooks = "notInstalled";
-    h.agent = agent({ state: "working" });
+    h.agent = agent({ state: "working", hooksActive: false });
     await mount(detail({ activity: [{ at: "2026-11-28T11:59:00Z", kind: "tool", text: "Bash ls", pending: true }] }));
     expect(screen.getByText("running, or waiting for permission")).toBeTruthy();
+  });
+
+  it("hooks installed but not active for the session still reads running, or waiting for permission", async () => {
+    h.hooks = "installed";
+    h.agent = agent({ state: "working", hooksActive: false });
+    await mount(detail({ activity: [{ at: "2026-11-28T11:59:00Z", kind: "tool", text: "Bash ls", pending: true }] }));
+    expect(screen.getByText("running, or waiting for permission")).toBeTruthy();
+  });
+
+  it("hooks active for the session drop the running, or waiting for permission note", async () => {
+    h.hooks = "installed";
+    h.agent = agent({ state: "working", hooksActive: true });
+    await mount(detail({ activity: [{ at: "2026-11-28T11:59:00Z", kind: "tool", text: "Bash ls", pending: true }] }));
+    expect(screen.getByText("Bash ls")).toBeTruthy();
+    expect(screen.queryByText("running, or waiting for permission")).toBeNull();
+  });
+
+  it("non-Bash permission names the tool", async () => {
+    h.agent = agent({ state: "needsPermission", wait: { kind: "permission", tool: "Edit", input: "src/a.ts" } });
+    await mount(detail());
+    expect(screen.getByText("Wants to use Edit")).toBeTruthy();
+    expect(screen.queryByText("Wants to run a command")).toBeNull();
+  });
+
+  it("Show terminal and Resume select the worktree child's terminal row", async () => {
+    h.agent = agent({ repoId: 2, cwd: "/w/shop-wt" });
+    h.terminals = [term({ repoId: 2, cwd: "/w/shop-wt" } as Partial<TerminalInfo>)];
+    await mount();
+    await fireEvent.click(screen.getByText("Show terminal"));
+    expect(sel.select).toHaveBeenCalledWith({ kind: "terminal", repoId: 2, terminalId: "T1" });
+    sel.select.mockClear();
+    await openMenu();
+    await fireEvent.click(screen.getByText("Resume in a Ramuri terminal"));
+    await vi.waitFor(() => expect(sel.select).toHaveBeenCalledWith({ kind: "terminal", repoId: 2, terminalId: "T9" }));
   });
 
   it("out-of-order detail responses: newer wins", async () => {

@@ -3,7 +3,7 @@
   import type { AgentDetail } from "../generated/AgentDetail";
   import type { RepoId } from "../generated/RepoId";
   import { agentDetail, hideAgent, resumeAgent } from "../ipc";
-  import { agentById, hooksStatus, onAgentsChanged } from "../stores/agents.svelte";
+  import { agentById, onAgentsChanged } from "../stores/agents.svelte";
   import { selection, select } from "../stores/selection.svelte";
   import { settings } from "../stores/settings.svelte";
   import { allTerminals } from "../stores/terminals.svelte";
@@ -22,7 +22,8 @@
   const terminalId = $derived(agent ? ramuriTerminalFor(agent, allTerminals()) : null);
   const done = $derived(agent?.state === "done");
   const waiting = $derived(agent ? isWaiting(agent) : false);
-  const hooksOn = $derived(hooksStatus.value === "installed");
+  /** Per session: a session started before Install sends no hook events. */
+  const hooksOn = $derived(agent?.hooksActive ?? false);
   const showCache = $derived(settings.value?.agentsShowCacheTimer ?? true);
   const cache = $derived(agent && (done || waiting) && showCache ? cacheLabel(agent.cacheExpiresAt, clock.now) : null);
   const cachePct = $derived.by(() => {
@@ -103,7 +104,7 @@
     error = null;
     try {
       const id = await resumeAgent(sessionId);
-      await select({ kind: "terminal", repoId, terminalId: id });
+      await select({ kind: "terminal", repoId: agent?.repoId ?? repoId, terminalId: id });
     } catch (e) {
       console.error("resume_agent failed", e);
       error = `Could not resume: ${msg(e)}`;
@@ -166,7 +167,7 @@
       </div>
       <div class="acts">
         {#if terminalId}
-          <button class="btn" onclick={() => { error = null; void select({ kind: "terminal", repoId, terminalId }); }}>Show terminal</button>
+          <button class="btn" onclick={() => { error = null; void select({ kind: "terminal", repoId: agent.repoId, terminalId }); }}>Show terminal</button>
         {/if}
         {#if done}
           <button class="btn" onclick={openBranch}>Review changes</button>
@@ -219,7 +220,7 @@
       {#if agent.wait}
         <div class="box {agent.wait.kind}">
           {#if agent.wait.kind === "permission"}
-            <div class="bh">Wants to run a command</div>
+            <div class="bh">{agent.wait.tool === "Bash" ? "Wants to run a command" : `Wants to use ${agent.wait.tool}`}</div>
             <div class="tool">{agent.wait.tool}</div>
             <pre>{agent.wait.input}</pre>
           {:else}

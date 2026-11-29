@@ -50,6 +50,9 @@ pub struct AgentInfo {
     pub state: AgentState,
     pub wait: Option<AgentWait>,
     pub may_need_you: bool,
+    /// Hooks are installed and this session sent hook events (Claude Code
+    /// reads hooks only at session start), so a permission prompt shows.
+    pub hooks_active: bool,
     pub closed: bool,
     pub stale: bool,
     pub entrypoint: Option<String>,

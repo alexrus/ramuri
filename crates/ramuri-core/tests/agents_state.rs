@@ -94,7 +94,7 @@ fn parse_garbage_is_none() {
 #[test]
 fn transcript_entry_after_permission_clears_it() {
     let v = view(TranscriptState::Working, Some(20));
-    let d = derive(&v, Some(&permission(10)), None, true, at(25)).unwrap();
+    let d = derive(&v, Some(&permission(10)), None, None, true, at(25)).unwrap();
     assert_eq!(d.state, AgentState::Working);
     assert_eq!(d.wait, None);
 }
@@ -107,7 +107,7 @@ fn permission_newer_than_transcript_wins() {
         "stripe listen --forward-to localhost:8080/api/webhooks/stripe".into(),
     ));
     v.pending_since = Some(at(20));
-    let d = derive(&v, Some(&permission(30)), None, true, at(35)).unwrap();
+    let d = derive(&v, Some(&permission(30)), None, None, true, at(35)).unwrap();
     assert_eq!(d.state, AgentState::NeedsPermission);
     assert_eq!(
         d.wait,
@@ -123,7 +123,7 @@ fn permission_newer_than_transcript_wins() {
 #[test]
 fn permission_without_pending_tool_uses_message() {
     let v = view(TranscriptState::Working, Some(20));
-    let d = derive(&v, Some(&permission(30)), None, true, at(35)).unwrap();
+    let d = derive(&v, Some(&permission(30)), None, None, true, at(35)).unwrap();
     assert_eq!(
         d.wait,
         Some(AgentWait::Permission {
@@ -148,7 +148,7 @@ fn old_permission_replayed_on_startup_is_overridden() {
     let mut v = view(TranscriptState::Done, None);
     v.last_entry_at = Some(old + Duration::minutes(5));
     v.state_since = v.last_entry_at;
-    let d = derive(&v, Some(&ev), None, true, now).unwrap();
+    let d = derive(&v, Some(&ev), None, None, true, now).unwrap();
     assert_eq!(d.state, AgentState::Done);
     assert_eq!(d.wait, None);
 }
@@ -157,7 +157,7 @@ fn long_tool(pending_for: i64, hooks: bool) -> bool {
     let mut v = view(TranscriptState::Working, Some(100));
     v.pending_tool = Some(("Bash".into(), "sleep 60".into()));
     v.pending_since = Some(at(100));
-    let d = derive(&v, None, None, hooks, at(100 + pending_for)).unwrap();
+    let d = derive(&v, None, None, None, hooks, at(100 + pending_for)).unwrap();
     assert_eq!(d.state, AgentState::Working);
     d.may_need_you
 }
@@ -176,22 +176,22 @@ fn long_tool_with_hooks_has_no_hint() {
 #[test]
 fn stale_after_30_min() {
     let v = view(TranscriptState::Working, Some(0));
-    let d = derive(&v, None, None, false, at(31 * 60)).unwrap();
+    let d = derive(&v, None, None, None, false, at(31 * 60)).unwrap();
     assert_eq!(d.state, AgentState::Done);
     assert!(d.stale);
-    let d = derive(&v, None, None, false, at(29 * 60)).unwrap();
+    let d = derive(&v, None, None, None, false, at(29 * 60)).unwrap();
     assert_eq!(d.state, AgentState::Working);
     assert!(!d.stale);
     // A recent hook event keeps it alive.
     let h = hook(HookKind::ToolDone, 30 * 60);
-    let d = derive(&v, Some(&h), None, true, at(31 * 60)).unwrap();
+    let d = derive(&v, Some(&h), None, None, true, at(31 * 60)).unwrap();
     assert_eq!(d.state, AgentState::Working);
 }
 
 #[test]
 fn waiting_states_never_go_stale() {
     let v = view(TranscriptState::Working, Some(0));
-    let d = derive(&v, Some(&permission(10)), None, true, at(5 * 3600)).unwrap();
+    let d = derive(&v, Some(&permission(10)), None, None, true, at(5 * 3600)).unwrap();
     assert_eq!(d.state, AgentState::NeedsPermission);
     assert!(!d.stale);
 }
@@ -200,22 +200,22 @@ fn waiting_states_never_go_stale() {
 fn session_end_closes_until_new_prompt() {
     let v = view(TranscriptState::Done, Some(40));
     let end = hook(HookKind::SessionEnd, 50);
-    let d = derive(&v, Some(&end), None, true, at(60)).unwrap();
+    let d = derive(&v, Some(&end), None, None, true, at(60)).unwrap();
     assert_eq!(d.state, AgentState::Done);
     assert!(d.closed);
     assert_eq!(d.state_since, at(50));
     // Sticky via closed_at while nothing newer exists.
-    let d = derive(&v, None, Some(at(50)), true, at(70)).unwrap();
+    let d = derive(&v, None, None, Some(at(50)), true, at(70)).unwrap();
     assert!(d.closed);
     assert_eq!(d.state, AgentState::Done);
     // A newer transcript entry reopens it.
     let v2 = view(TranscriptState::Working, Some(60));
-    let d = derive(&v2, Some(&end), Some(at(50)), true, at(65)).unwrap();
+    let d = derive(&v2, Some(&end), None, Some(at(50)), true, at(65)).unwrap();
     assert!(!d.closed);
     assert_eq!(d.state, AgentState::Working);
     // A newer PromptSubmit hook reopens it too.
     let p = hook(HookKind::PromptSubmit, 55);
-    let d = derive(&v, Some(&p), Some(at(50)), true, at(56)).unwrap();
+    let d = derive(&v, Some(&p), None, Some(at(50)), true, at(56)).unwrap();
     assert!(!d.closed);
     assert_eq!(d.state, AgentState::Working);
 }
@@ -229,7 +229,7 @@ fn asks_question_from_transcript_without_hooks() {
         question: "Which?".into(),
         options: vec!["A".into(), "B".into()],
     });
-    let d = derive(&v, None, None, false, at(30)).unwrap();
+    let d = derive(&v, None, None, None, false, at(30)).unwrap();
     assert_eq!(d.state, AgentState::AsksQuestion);
     assert_eq!(d.wait, v.question);
     assert!(!d.may_need_you);
@@ -240,11 +240,11 @@ fn prompt_hook_keeps_turn_start_when_transcript_working() {
     let mut v = view(TranscriptState::Working, Some(10));
     v.state_since = Some(at(5));
     let h = hook(HookKind::ToolDone, 20);
-    let d = derive(&v, Some(&h), None, true, at(21)).unwrap();
+    let d = derive(&v, Some(&h), None, None, true, at(21)).unwrap();
     assert_eq!(d.state_since, at(5));
     let v = view(TranscriptState::Done, Some(10));
     let h = hook(HookKind::PromptSubmit, 20);
-    let d = derive(&v, Some(&h), None, true, at(21)).unwrap();
+    let d = derive(&v, Some(&h), None, None, true, at(21)).unwrap();
     assert_eq!(d.state, AgentState::Working);
     assert_eq!(d.state_since, at(20));
 }
@@ -253,7 +253,7 @@ fn prompt_hook_keeps_turn_start_when_transcript_working() {
 fn stop_hook_is_done() {
     let v = view(TranscriptState::Working, Some(10));
     let h = hook(HookKind::Stop, 20);
-    let d = derive(&v, Some(&h), None, true, at(21)).unwrap();
+    let d = derive(&v, Some(&h), None, None, true, at(21)).unwrap();
     assert_eq!(d.state, AgentState::Done);
     assert_eq!(d.state_since, at(20));
     assert!(!d.closed);
@@ -262,11 +262,11 @@ fn stop_hook_is_done() {
 #[test]
 fn empty_without_hook_is_none() {
     let v = view(TranscriptState::Empty, None);
-    assert!(derive(&v, None, None, true, at(1)).is_none());
+    assert!(derive(&v, None, None, None, true, at(1)).is_none());
     let other = hook(HookKind::Other, 1);
-    assert!(derive(&v, Some(&other), None, true, at(2)).is_none());
+    assert!(derive(&v, Some(&other), None, None, true, at(2)).is_none());
     let p = hook(HookKind::PromptSubmit, 1);
-    assert!(derive(&v, Some(&p), None, true, at(2)).is_some());
+    assert!(derive(&v, Some(&p), None, None, true, at(2)).is_some());
 }
 
 #[test]
@@ -279,8 +279,29 @@ fn tool_done_hook_does_not_hide_question() {
         options: vec!["A".into()],
     });
     let h = hook(HookKind::ToolDone, 30);
-    let d = derive(&v, Some(&h), None, true, at(35)).unwrap();
+    let d = derive(&v, Some(&h), None, None, true, at(35)).unwrap();
     assert_eq!(d.state, AgentState::AsksQuestion);
     assert_eq!(d.wait, v.question);
     assert_eq!(d.state_since, at(18));
+}
+
+#[test]
+fn other_hook_after_permission_keeps_needs_permission() {
+    let v = view(TranscriptState::Working, Some(5));
+    // Newest hook of any kind is an `Other` at t=20; the state-bearing one
+    // stays the permission prompt at t=10.
+    let d = derive(&v, Some(&permission(10)), Some(at(20)), None, true, at(25)).unwrap();
+    assert_eq!(d.state, AgentState::NeedsPermission);
+    // An `Other` handed in as the state hook never decides the state.
+    let other = hook(HookKind::Other, 20);
+    let d = derive(&v, Some(&other), Some(at(20)), None, true, at(25)).unwrap();
+    assert_eq!(d.state, AgentState::Working);
+}
+
+#[test]
+fn any_hook_activity_keeps_working_agent_alive() {
+    let v = view(TranscriptState::Working, Some(0));
+    let d = derive(&v, None, Some(at(30 * 60)), None, true, at(31 * 60)).unwrap();
+    assert_eq!(d.state, AgentState::Working);
+    assert!(!d.stale);
 }

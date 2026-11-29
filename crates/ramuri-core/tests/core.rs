@@ -799,6 +799,69 @@ fn resume_agent_refuses_working() {
 }
 
 #[test]
+fn agent_hooks_status_resyncs_service_after_external_edit() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let repo = repo_with_commit();
+    let data = tempfile::tempdir().unwrap();
+    let claude = tempfile::tempdir().unwrap();
+    let events = tempfile::tempdir().unwrap();
+    let sink = Arc::new(RecordingSink::new());
+    let opts = CoreOptions {
+        agents_config: Some(AgentsConfig {
+            claude_dir: claude.path().to_path_buf(),
+            events_dir: events.path().to_path_buf(),
+            tick: Duration::from_secs(1),
+            startup_window: Duration::from_secs(24 * 3600),
+        }),
+        ..options()
+    };
+    let core = start_opts(data.path(), &sink, None, opts);
+    let id = add_one(&core, repo.path());
+    let root = core
+        .list_repos()
+        .into_iter()
+        .find(|r| r.id == id)
+        .unwrap()
+        .root;
+    let folder = claude.path().join("projects").join("-repo");
+    fs::create_dir_all(&folder).unwrap();
+    let line = json!({
+        "type": "user", "isSidechain": false, "sessionId": "s1",
+        "cwd": root, "entrypoint": "cli",
+        "timestamp": agent_ts(time::OffsetDateTime::now_utc() - time::Duration::seconds(5)),
+        "message": {"role": "user", "content": "Go"}
+    });
+    fs::write(folder.join("s1.jsonl"), format!("{line}\n")).unwrap();
+    let hook = json!({
+        "session_id": "s1", "cwd": root, "hook_event_name": "Notification",
+        "notification_type": "idle_prompt", "message": "waiting"
+    });
+    let tmp = events.path().join(".h.tmp");
+    fs::write(&tmp, hook.to_string()).unwrap();
+    fs::rename(&tmp, events.path().join("1-1.json")).unwrap();
+    let hooks_active = || {
+        core.list_agents()
+            .agents
+            .iter()
+            .find(|a| a.session_id == "s1")
+            .map(|a| a.hooks_active)
+    };
+    wait_until_core("agent listed", || hooks_active() == Some(false));
+
+    // Installed outside Ramuri: reading the status resyncs the service.
+    let settings = claude.path().join("settings.json");
+    ramuri_core::agents::install::install(&settings, events.path()).unwrap();
+    assert_eq!(core.agent_hooks_status(), HooksStatus::Installed);
+    wait_until_core("hooks active", || hooks_active() == Some(true));
+
+    ramuri_core::agents::install::remove(&settings).unwrap();
+    assert_eq!(core.agent_hooks_status(), HooksStatus::NotInstalled);
+    wait_until_core("hooks inactive", || hooks_active() == Some(false));
+    rt.block_on(core.shutdown());
+}
+
+#[test]
 fn agent_methods_empty_without_service() {
     let rt = runtime();
     let _guard = rt.enter();

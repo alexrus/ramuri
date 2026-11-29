@@ -15,6 +15,7 @@ const agent = (over: Partial<AgentInfo>): AgentInfo => ({
   state: "done",
   wait: null,
   mayNeedYou: false,
+  hooksActive: false,
   closed: false,
   stale: false,
   entrypoint: "cli",

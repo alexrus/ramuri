@@ -76,20 +76,27 @@ pub struct Derived {
     pub state_since: OffsetDateTime,
 }
 
-/// Merges the transcript view with the newest hook event of the session.
-/// `None` when the transcript is empty and no hook counts.
+/// Merges the transcript view with the newest state-bearing hook event of
+/// the session (`last_hook`; an [`HookKind::Other`] there is ignored).
+/// `last_hook_at` is the time of the newest hook of any kind, used only to
+/// keep a working session from going stale. `hooks_active`: hooks are
+/// installed and this session sent at least one hook event (sessions started
+/// before Install never do). `None` when the transcript is empty and no hook
+/// counts.
 pub fn derive(
     view: &TranscriptView,
     last_hook: Option<&HookEvent>,
+    last_hook_at: Option<OffsetDateTime>,
     closed_at: Option<OffsetDateTime>,
-    hooks_installed: bool,
+    hooks_active: bool,
     now: OffsetDateTime,
 ) -> Option<Derived> {
     let newer_than_entry = |t: OffsetDateTime| view.last_entry_at.is_none_or(|e| t > e);
     // A hook counts only while no transcript entry is newer than it.
     // A tool hook never hides a pending question: the transcript owns that state.
     let hook = last_hook.filter(|h| {
-        newer_than_entry(h.at)
+        h.kind != HookKind::Other
+            && newer_than_entry(h.at)
             && !(h.kind == HookKind::ToolDone && view.state == TranscriptState::AsksQuestion)
     });
 
@@ -141,7 +148,7 @@ pub fn derive(
     };
 
     if state == AgentState::Working {
-        let last_activity = [view.last_entry_at, last_hook.map(|h| h.at)]
+        let last_activity = [view.last_entry_at, last_hook.map(|h| h.at), last_hook_at]
             .into_iter()
             .flatten()
             .max()
@@ -154,7 +161,7 @@ pub fn derive(
         }
     }
 
-    let may_need_you = !hooks_installed
+    let may_need_you = !hooks_active
         && state == AgentState::Working
         && view
             .pending_since

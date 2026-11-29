@@ -384,6 +384,7 @@ mod tests {
                     state: AgentState::Working,
                     wait: None,
                     may_need_you: false,
+                    hooks_active: false,
                     closed: false,
                     stale: false,
                     entrypoint: Some("cli".into()),
