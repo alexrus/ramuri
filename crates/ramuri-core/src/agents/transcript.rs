@@ -15,6 +15,11 @@ use super::{
 const ASK_USER_QUESTION: &str = "AskUserQuestion";
 /// Text Claude Code writes as a user entry when the user interrupts.
 const INTERRUPT_MARKER: &str = "[Request interrupted by user";
+/// Output of a local slash command (`/model`, `/cost`): it gets no assistant
+/// reply, so it ends the turn like an interrupt.
+const LOCAL_COMMAND_OUTPUT: [&str; 2] = ["<local-command-stdout>", "<local-command-stderr>"];
+/// Note Claude Code writes before local command output; never a prompt.
+const LOCAL_COMMAND_CAVEAT: &str = "<local-command-caveat>";
 
 /// State derived from the transcript alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -144,6 +149,9 @@ impl SessionTracker {
                 }
             }
             Some(kind @ ("user" | "assistant")) if entry["isSidechain"].as_bool() != Some(true) => {
+                if kind == "user" && is_ignored_user(&entry) {
+                    return;
+                }
                 let before = self.state();
                 self.top_level(kind == "user", &entry);
                 if self.state() != before {
@@ -183,31 +191,24 @@ impl SessionTracker {
     }
 
     fn user_entry(&mut self, content: &Value, at: Option<OffsetDateTime>) {
-        let mut prompt: Option<String> = content.as_str().map(str::to_string);
         if let Some(blocks) = content.as_array() {
-            let mut texts = Vec::new();
             for b in blocks {
-                match b["type"].as_str() {
-                    Some("tool_result") => {
-                        if let Some(id) = b["tool_use_id"].as_str() {
-                            self.close_tool(id);
-                        }
+                if b["type"].as_str() == Some("tool_result") {
+                    if let Some(id) = b["tool_use_id"].as_str() {
+                        self.close_tool(id);
                     }
-                    Some("text") => {
-                        if let Some(t) = b["text"].as_str() {
-                            texts.push(t);
-                        }
-                    }
-                    _ => {}
                 }
             }
-            if !texts.is_empty() {
-                prompt = Some(texts.join("\n"));
-            }
         }
-        let Some(prompt) = prompt else { return };
-        if prompt.trim_start().starts_with(INTERRUPT_MARKER) {
-            // Interrupted by the user: the turn ends, what happened stays.
+        let Some(prompt) = user_text(content) else {
+            return;
+        };
+        let head = prompt.trim_start();
+        if head.starts_with(INTERRUPT_MARKER)
+            || LOCAL_COMMAND_OUTPUT.iter().any(|m| head.starts_with(m))
+        {
+            // Interrupted by the user, or a local command answered: the
+            // turn ends, what happened stays.
             self.pending.clear();
             for a in &mut self.activity {
                 a.event.pending = false;
@@ -226,7 +227,7 @@ impl SessionTracker {
         self.last_prompt = None;
         self.prompt_at = at;
         if self.first_prompt.is_none() {
-            self.first_prompt = Some(first_line(&prompt, TITLE_MAX_CHARS));
+            self.first_prompt = title_of(&prompt);
         }
         self.prompt = Some(prompt);
     }
@@ -431,6 +432,53 @@ impl SessionTracker {
             files_changed: self.files.clone(),
         }
     }
+}
+
+/// Text of a user entry: the string content, else its text blocks joined.
+fn user_text(content: &Value) -> Option<String> {
+    if let Some(s) = content.as_str() {
+        return Some(s.to_string());
+    }
+    let texts: Vec<&str> = content
+        .as_array()?
+        .iter()
+        .filter(|b| b["type"].as_str() == Some("text"))
+        .filter_map(|b| b["text"].as_str())
+        .collect();
+    (!texts.is_empty()).then(|| texts.join("\n"))
+}
+
+/// User entries that are no prompt and never change state or title: meta
+/// entries, compact summaries and local command caveats.
+fn is_ignored_user(entry: &Value) -> bool {
+    entry["isMeta"].as_bool() == Some(true)
+        || entry["isCompactSummary"].as_bool() == Some(true)
+        || user_text(&entry["message"]["content"])
+            .is_some_and(|t| t.trim_start().starts_with(LOCAL_COMMAND_CAVEAT))
+}
+
+/// Title from a prompt: the command name of a slash command prompt
+/// (`<command-name>/review</command-name>`), else its first line. `None`
+/// when that is empty.
+fn title_of(prompt: &str) -> Option<String> {
+    let head = prompt.trim_start();
+    let line = if head.starts_with("<command-") {
+        tag_text(head, "command-name")
+            .unwrap_or_default()
+            .to_string()
+    } else {
+        first_line(prompt, TITLE_MAX_CHARS)
+    };
+    let line: String = line.trim().chars().take(TITLE_MAX_CHARS).collect();
+    (!line.is_empty()).then_some(line)
+}
+
+/// Text inside the first `<tag>…</tag>` of `s`.
+fn tag_text<'a>(s: &'a str, tag: &str) -> Option<&'a str> {
+    let open = format!("<{tag}>");
+    let start = s.find(&open)? + open.len();
+    let end = s[start..].find(&format!("</{tag}>"))? + start;
+    Some(&s[start..end])
 }
 
 fn question_of(input: &Value) -> AgentWait {
