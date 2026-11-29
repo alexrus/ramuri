@@ -125,7 +125,9 @@ struct Fx {
     sink: Arc<RecordingSink>,
     clock: Arc<FakeClock>,
     events: PathBuf,
-    _dirs: (TempDir, TempDir),
+    /// Claude dirs, canonical; the first is the default.
+    claude: Vec<PathBuf>,
+    _dirs: Vec<TempDir>,
     _rt: Runtime,
 }
 
@@ -139,15 +141,33 @@ impl Fx {
     /// `setup` writes files into the Claude dir and the drop folder before
     /// the service starts.
     fn start(clock: Arc<FakeClock>, setup: impl FnOnce(&Path, &Path)) -> Fx {
-        let (claude_dir, claude) = canon_dir();
+        Fx::start_dirs(clock, 1, 1, |dirs, events| setup(&dirs[0], events))
+    }
+
+    /// `total` temp Claude dirs, of which the first `watched` are given to
+    /// the service. `setup` writes into them before the service starts.
+    fn start_dirs(
+        clock: Arc<FakeClock>,
+        total: usize,
+        watched: usize,
+        setup: impl FnOnce(&[PathBuf], &Path),
+    ) -> Fx {
+        let mut temps = Vec::new();
+        let mut claude = Vec::new();
+        for _ in 0..total {
+            let (t, p) = canon_dir();
+            temps.push(t);
+            claude.push(p);
+        }
         let (data_dir, data) = canon_dir();
+        temps.push(data_dir);
         let events = data.join("agent-events");
         fs::create_dir_all(&events).unwrap();
         setup(&claude, &events);
         let rt = runtime();
         let sink = Arc::new(RecordingSink::new());
         let config = AgentsConfig {
-            claude_dir: claude,
+            claude_dirs: claude[..watched].to_vec(),
             events_dir: events.clone(),
             tick: Duration::from_secs(1),
             startup_window: Duration::from_secs(24 * 3600),
@@ -161,9 +181,15 @@ impl Fx {
             sink,
             clock,
             events,
-            _dirs: (claude_dir, data_dir),
+            claude,
+            _dirs: temps,
             _rt: rt,
         }
+    }
+
+    fn hooks_in(&self, dirs: &[usize]) {
+        self.svc
+            .set_hooks_installed_dirs(dirs.iter().map(|&i| self.claude[i].clone()).collect());
     }
 
     /// First `AgentsChanged` list at index >= `start` matching `pred`.
@@ -525,7 +551,7 @@ fn may_need_you_until_session_sends_hooks() {
         );
     });
     fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
-    fx.svc.set_hooks_installed(true);
+    fx.hooks_in(&[0]);
     // Started before Install: no hook events, so the hint stays.
     let list = fx.wait_list(|l| has(l, "s1", |a| a.state == AgentState::Working));
     let a = agent(&list, "s1").unwrap();
@@ -548,7 +574,7 @@ fn may_need_you_until_session_sends_hooks() {
 
     // Uninstalled: the session's hooks no longer count.
     let start = fx.sink.len();
-    fx.svc.set_hooks_installed(false);
+    fx.hooks_in(&[]);
     let list = fx.wait_list_after(start, |l| has(l, "s1", |a| !a.hooks_active));
     assert!(agent(&list, "s1").unwrap().may_need_you);
 }
@@ -733,10 +759,204 @@ fn config_from_env_defaults_to_home_claude() {
     assert_eq!(c.events_dir, Path::new("/data/agent-events"));
     assert_eq!(c.tick, Duration::from_secs(30));
     assert_eq!(c.startup_window, Duration::from_secs(24 * 3600));
-    assert!(c.claude_dir.is_absolute());
+    assert_eq!(c.claude_dirs.len(), 1);
+    assert!(c.default_claude_dir().is_absolute());
 }
 
 fn clock_now(clock: &Arc<FakeClock>) -> OffsetDateTime {
     use ramuri_core::runtime::Clock;
     clock.now()
+}
+
+fn agent_in<'a>(list: &'a AgentList, session: &str, dir: &Path) -> Option<&'a AgentInfo> {
+    list.agents
+        .iter()
+        .find(|a| a.session_id == session && a.claude_dir == dir)
+}
+
+#[test]
+fn sessions_from_every_claude_dir_listed_with_their_dir() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(60);
+    let fx = Fx::start_dirs(clock, 2, 2, |dirs, _| {
+        write_transcript(&dirs[0], "-repo", "s1", &[user_line("s1", &repo, t0, "A")]);
+        write_transcript(&dirs[1], "-repo", "s2", &[user_line("s2", &repo, t0, "B")]);
+        // Same stem in both dirs: two distinct sessions.
+        write_transcript(
+            &dirs[0],
+            "-repo",
+            "dup",
+            &[user_line("dup", &repo, t0, "dA")],
+        );
+        write_transcript(
+            &dirs[1],
+            "-repo",
+            "dup",
+            &[user_line("dup", &repo, t0, "dB")],
+        );
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    let (a, b) = (fx.claude[0].clone(), fx.claude[1].clone());
+    let list = fx.wait_list(|l| l.agents.len() == 4);
+    assert!(agent_in(&list, "s1", &a).is_some());
+    assert!(agent_in(&list, "s2", &b).is_some());
+    assert_eq!(agent_in(&list, "dup", &a).unwrap().title, "dA");
+    assert_eq!(agent_in(&list, "dup", &b).unwrap().title, "dB");
+    assert_eq!(fx.svc.claude_dirs(), vec![a, b]);
+}
+
+#[test]
+fn set_claude_dirs_adds_and_drops_sessions() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(60);
+    let mut second = PathBuf::new();
+    let fx = Fx::start_dirs(clock, 2, 1, |dirs, _| {
+        write_transcript(&dirs[0], "-repo", "s1", &[user_line("s1", &repo, t0, "A")]);
+        second = write_transcript(&dirs[1], "-repo", "s2", &[user_line("s2", &repo, t0, "B")]);
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    let (a, b) = (fx.claude[0].clone(), fx.claude[1].clone());
+    let list = fx.wait_list(|l| agent(l, "s1").is_some());
+    assert!(agent(&list, "s2").is_none());
+
+    // Added: its recent session shows, and it is watched from then on.
+    let start = fx.sink.len();
+    fx.svc.set_claude_dirs(vec![a.clone(), b.clone()]);
+    let list = fx.wait_list_after(start, |l| agent_in(l, "s2", &b).is_some());
+    assert_eq!(agent(&list, "s2").unwrap().state, AgentState::Working);
+    let start = fx.sink.len();
+    append(
+        &second,
+        &end_line("s2", &repo, t0 + time::Duration::seconds(1), "ok"),
+    );
+    fx.wait_list_after(start, |l| has(l, "s2", |x| x.state == AgentState::Done));
+
+    // Removed: its sessions go, the others stay.
+    let start = fx.sink.len();
+    fx.svc.set_claude_dirs(vec![a.clone()]);
+    let list = fx.wait_list_after(start, |l| agent(l, "s2").is_none());
+    assert!(agent_in(&list, "s1", &a).is_some());
+    assert_eq!(fx.svc.claude_dirs(), vec![a]);
+}
+
+#[test]
+fn removed_claude_dir_drops_activity() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let fx = Fx::start_dirs(clock, 2, 2, |dirs, _| {
+        write_transcript(&dirs[1], "-repo", "s2", &[user_line("s2", &repo, t0, "B")]);
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    fx.wait_list(|l| has(l, "s2", |a| a.state == AgentState::Working));
+    assert!(fx.svc.active(RepoId(1)));
+    let start = fx.sink.len();
+    fx.svc.set_claude_dirs(vec![fx.claude[0].clone()]);
+    fx.wait_list_after(start, |l| l.agents.is_empty());
+    assert!(!fx.svc.active(RepoId(1)));
+}
+
+#[test]
+fn hooks_active_only_for_dirs_with_hooks_installed() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(60);
+    let mut paths = Vec::new();
+    let fx = Fx::start_dirs(clock, 2, 2, |dirs, events| {
+        for (i, s) in ["s1", "s2"].iter().enumerate() {
+            let p = write_transcript(&dirs[i], "-repo", s, &[user_line(s, &repo, t0, "Go")]);
+            drop_hook(
+                events,
+                &format!("{i}-1"),
+                serde_json::json!({
+                    "session_id": s, "cwd": repo, "hook_event_name": "UserPromptSubmit",
+                    "transcript_path": p,
+                }),
+            );
+            paths.push(p);
+        }
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    fx.hooks_in(&[0]);
+    let list = fx.wait_list(|l| has(l, "s1", |a| a.hooks_active));
+    assert!(!agent(&list, "s2").unwrap().hooks_active);
+    assert_eq!(agent(&list, "s1").unwrap().claude_dir, fx.claude[0]);
+
+    let start = fx.sink.len();
+    fx.hooks_in(&[1]);
+    let list = fx.wait_list_after(start, |l| has(l, "s2", |a| a.hooks_active));
+    assert!(!agent(&list, "s1").unwrap().hooks_active);
+}
+
+#[test]
+fn hook_with_unwatched_transcript_path_ignored() {
+    let (_r, repo) = canon_dir();
+    let (_o, other) = canon_dir();
+    let clock = now_clock();
+    let fx = Fx::start(clock, |_, events| {
+        drop_hook(
+            events,
+            "1-1",
+            serde_json::json!({
+                "session_id": "x1", "cwd": repo, "hook_event_name": "UserPromptSubmit",
+                "transcript_path": other.join("projects/-repo/x1.jsonl"),
+            }),
+        );
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    // A later session of a watched dir proves the hook was read by then.
+    drop_hook(
+        &fx.events,
+        "2-1",
+        serde_json::json!({
+            "session_id": "y1", "cwd": repo, "hook_event_name": "UserPromptSubmit",
+            "transcript_path": fx.claude[0].join("projects/-repo/y1.jsonl"),
+        }),
+    );
+    let list = fx.wait_list(|l| agent(l, "y1").is_some());
+    assert!(agent(&list, "x1").is_none());
+    assert_eq!(agent(&list, "y1").unwrap().claude_dir, fx.claude[0]);
+}
+
+#[test]
+fn effective_claude_dirs_default_first_then_extras_deduped() {
+    use ramuri_core::agents::effective_claude_dirs;
+    let (_h, home) = canon_dir();
+    let default = home.join(".claude");
+    let two = home.join(".claude-two");
+    fs::create_dir_all(&default).unwrap();
+    fs::create_dir_all(&two).unwrap();
+    // A symlink to the default dir is the same dir.
+    let link = home.join("link");
+    std::os::unix::fs::symlink(&default, &link).unwrap();
+    let extras: Vec<String> = vec![
+        "~/.claude-two".into(),
+        link.to_string_lossy().into_owned(),
+        two.to_string_lossy().into_owned(),
+        "/missing/claude".into(),
+        "/missing/claude/".into(),
+        "relative/dir".into(),
+    ];
+    let dirs = effective_claude_dirs(std::slice::from_ref(&default), &extras, Some(&home));
+    assert_eq!(dirs, vec![default, two, PathBuf::from("/missing/claude")]);
+}
+
+#[test]
+fn resume_command_prefixes_config_dir_off_default() {
+    use ramuri_core::agents::resume_command;
+    let default = Path::new("/h/.claude");
+    assert_eq!(
+        resume_command("s-1", default, default),
+        "claude --resume s-1"
+    );
+    assert_eq!(
+        resume_command("s-1", Path::new("/h/my claude"), default),
+        "CLAUDE_CONFIG_DIR='/h/my claude' claude --resume s-1"
+    );
+    assert_eq!(
+        resume_command("it's", default, default),
+        "claude --resume 'it'\\''s'"
+    );
 }

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use ramuri_core::agents::{AgentDetail, AgentList, HooksStatus};
+use ramuri_core::agents::{AgentDetail, AgentList, HooksDirStatus};
 use ramuri_core::branch_view::commit::CommitInfo;
 use ramuri_core::branch_view::history::BranchHistory;
 use ramuri_core::branch_view::writes::DiscardSide;
@@ -1114,24 +1114,28 @@ pub async fn resume_agent(
     with_core(&state, move |core| core.resume_agent(&session_id)).await
 }
 
+/// Hooks status of every watched Claude Code folder, the default one first.
 #[tauri::command]
-pub async fn agent_hooks_status(state: State<'_, AppState>) -> Result<HooksStatus, String> {
+pub async fn agent_hooks_status(state: State<'_, AppState>) -> Result<Vec<HooksDirStatus>, String> {
     with_core(&state, |core| Ok(core.agent_hooks_status())).await
 }
 
 #[tauri::command]
-pub async fn agent_hooks_preview(state: State<'_, AppState>) -> Result<String, String> {
-    with_core(&state, |core| Ok(core.agent_hooks_preview())).await
+pub async fn agent_hooks_preview(
+    state: State<'_, AppState>,
+    dir: String,
+) -> Result<String, String> {
+    with_core(&state, move |core| core.agent_hooks_preview(&dir)).await
 }
 
 #[tauri::command]
-pub async fn install_agent_hooks(state: State<'_, AppState>) -> Result<(), String> {
-    with_core(&state, |core| core.install_agent_hooks()).await
+pub async fn install_agent_hooks(state: State<'_, AppState>, dir: String) -> Result<(), String> {
+    with_core(&state, move |core| core.install_agent_hooks(&dir)).await
 }
 
 #[tauri::command]
-pub async fn remove_agent_hooks(state: State<'_, AppState>) -> Result<(), String> {
-    with_core(&state, |core| core.remove_agent_hooks()).await
+pub async fn remove_agent_hooks(state: State<'_, AppState>, dir: String) -> Result<(), String> {
+    with_core(&state, move |core| core.remove_agent_hooks(&dir)).await
 }
 
 /// Opens a link clicked in a terminal; only `http://` and `https://` pass.

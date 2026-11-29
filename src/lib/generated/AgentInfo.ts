@@ -20,4 +20,8 @@ hooksActive: boolean, closed: boolean, stale: boolean, entrypoint: string | null
  * Time of the newest top-level transcript entry; changes the list on every entry so the
  * UI refetches the detail while an agent works.
  */
-lastEntryAt: string | null, hidden: boolean, };
+lastEntryAt: string | null, hidden: boolean, 
+/**
+ * Claude Code config dir the session's transcript lives in.
+ */
+claudeDir: string, };

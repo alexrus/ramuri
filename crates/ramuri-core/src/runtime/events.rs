@@ -394,6 +394,7 @@ mod tests {
                     cache_ttl_secs: Some(300),
                     last_entry_at: None,
                     hidden: false,
+                    claude_dir: "/h/.claude".into(),
                 }],
             }),
             CoreEvent::Fatal {

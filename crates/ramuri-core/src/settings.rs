@@ -1,9 +1,10 @@
 //! Typed app settings persisted in `settings.json`, updated via RFC 7386
 //! JSON merge patches.
 
+use std::collections::HashSet;
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -265,6 +266,9 @@ pub struct Settings {
     pub agents_keep_minutes: u32,
     /// Whether agent rows show the prompt-cache timer.
     pub agents_show_cache_timer: bool,
+    /// Extra Claude Code config dirs watched besides the default one, as
+    /// typed (a leading `~/` expands at use, see [`expand_home`]).
+    pub agents_claude_dirs: Vec<String>,
 }
 
 impl Default for Settings {
@@ -285,6 +289,7 @@ impl Default for Settings {
             agents_keep_finished: KeepFinished::default(),
             agents_keep_minutes: AGENTS_KEEP_MINUTES_DEFAULT,
             agents_show_cache_timer: true,
+            agents_claude_dirs: Vec::new(),
         }
     }
 }
@@ -336,6 +341,14 @@ impl Settings {
         self.agents_keep_minutes = self
             .agents_keep_minutes
             .clamp(AGENTS_KEEP_MINUTES_MIN, AGENTS_KEEP_MINUTES_MAX);
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let mut seen = HashSet::new();
+        self.agents_claude_dirs = self
+            .agents_claude_dirs
+            .iter()
+            .map(|d| d.trim().to_string())
+            .filter(|d| !d.is_empty() && seen.insert(expand_home(d, home.as_deref())))
+            .collect();
         if !AUTO_FETCH_INTERVALS.contains(&self.auto_fetch_interval_min) {
             self.auto_fetch_interval_min = AUTO_FETCH_INTERVAL_DEFAULT;
         }
@@ -357,6 +370,16 @@ impl Settings {
             self.file_groups.push(group(SOURCE_GROUP, &[]));
         }
         self
+    }
+}
+
+/// `path` with a leading `~` or `~/` replaced by `home`; unchanged
+/// otherwise (also without a home).
+pub fn expand_home(path: &str, home: Option<&Path>) -> PathBuf {
+    match (home, path.strip_prefix('~')) {
+        (Some(h), Some("")) => h.to_path_buf(),
+        (Some(h), Some(rest)) if rest.starts_with('/') => h.join(rest.trim_start_matches('/')),
+        _ => PathBuf::from(path),
     }
 }
 

@@ -25,6 +25,8 @@ pub enum HookKind {
 pub struct HookEvent {
     pub session_id: String,
     pub cwd: Option<PathBuf>,
+    /// The session's transcript; tells which Claude dir it belongs to.
+    pub transcript_path: Option<PathBuf>,
     pub kind: HookKind,
     /// When the hook ran.
     pub at: OffsetDateTime,
@@ -60,6 +62,9 @@ pub fn parse_hook_file(bytes: &[u8], at: OffsetDateTime) -> Option<HookEvent> {
     Some(HookEvent {
         session_id,
         cwd: str_of("cwd").filter(|s| !s.is_empty()).map(PathBuf::from),
+        transcript_path: str_of("transcript_path")
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from),
         kind,
         at,
     })

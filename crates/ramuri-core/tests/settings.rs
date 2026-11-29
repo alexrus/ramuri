@@ -279,3 +279,40 @@ mod agents {
         );
     }
 }
+
+#[test]
+fn agents_claude_dirs_default_empty_and_old_file_loads() {
+    assert!(Settings::default().agents_claude_dirs.is_empty());
+    let dir = tempfile::tempdir().unwrap();
+    write_data(dir.path(), r#"{"agentsKeepMinutes":10}"#);
+    let s = load_settings(dir.path());
+    assert!(s.agents_claude_dirs.is_empty());
+    assert_eq!(s.agents_keep_minutes, 10);
+}
+
+#[test]
+fn agents_claude_dirs_trimmed_and_deduped() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = std::env::var("HOME").unwrap();
+    let s = update_settings(
+        dir.path(),
+        &Settings::default(),
+        json!({"agentsClaudeDirs": [
+            "  /a/claude2 ", "", "   ", "/a/claude2", "~/x", format!("{home}/x"), "/b"
+        ]}),
+    )
+    .unwrap();
+    assert_eq!(s.agents_claude_dirs, vec!["/a/claude2", "~/x", "/b"]);
+}
+
+#[test]
+fn expand_home_only_expands_leading_tilde_slash() {
+    use ramuri_core::settings::expand_home;
+    use std::path::{Path, PathBuf};
+    let home = Some(Path::new("/h"));
+    assert_eq!(expand_home("~/c", home), PathBuf::from("/h/c"));
+    assert_eq!(expand_home("~", home), PathBuf::from("/h"));
+    assert_eq!(expand_home("/x/~/c", home), PathBuf::from("/x/~/c"));
+    assert_eq!(expand_home("~bob/c", home), PathBuf::from("~bob/c"));
+    assert_eq!(expand_home("~/c", None), PathBuf::from("~/c"));
+}

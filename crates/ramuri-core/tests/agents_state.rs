@@ -33,6 +33,7 @@ fn hook(kind: HookKind, secs: i64) -> HookEvent {
     HookEvent {
         session_id: "s1".into(),
         cwd: None,
+        transcript_path: None,
         kind,
         at: at(secs),
     }
@@ -140,6 +141,7 @@ fn old_permission_replayed_on_startup_is_overridden() {
     let ev = HookEvent {
         session_id: "s1".into(),
         cwd: None,
+        transcript_path: None,
         kind: HookKind::Permission {
             message: "m".into(),
         },

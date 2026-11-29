@@ -25,6 +25,7 @@ const agent = (over: Partial<AgentInfo>): AgentInfo => ({
   cacheTtlSecs: null,
   lastEntryAt: null,
   hidden: false,
+  claudeDir: "/h/.claude",
   ...over,
 });
 

@@ -10,9 +10,9 @@ pub mod transcript;
 
 pub use model::{
     AgentDetail, AgentEvent, AgentEventKind, AgentInfo, AgentList, AgentState, AgentWait,
-    FileTouched, HooksStatus,
+    FileTouched, HooksDirStatus, HooksStatus,
 };
-pub use service::{Agents, AgentsConfig};
+pub use service::{effective_claude_dirs, resume_command, Agents, AgentsConfig};
 
 /// Most events kept in [`AgentDetail::activity`].
 pub const ACTIVITY_LIMIT: usize = 20;

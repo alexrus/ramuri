@@ -63,6 +63,7 @@ const agent = (over: Partial<AgentInfo> = {}): AgentInfo => ({
   cacheTtlSecs: 3600,
   lastEntryAt: "2026-11-28T11:59:00Z",
   hidden: false,
+  claudeDir: "/h/.claude",
   ...over,
 });
 const detail = (over: Partial<AgentDetail> = {}): AgentDetail => ({

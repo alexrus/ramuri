@@ -70,6 +70,9 @@ pub struct AgentInfo {
     #[cfg_attr(feature = "ts", ts(type = "string | null"))]
     pub last_entry_at: Option<OffsetDateTime>,
     pub hidden: bool,
+    /// Claude Code config dir the session's transcript lives in.
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
+    pub claude_dir: PathBuf,
 }
 
 /// Every agent, with a revision that grows on each change.
@@ -147,4 +150,17 @@ pub enum HooksStatus {
     Installed,
     Outdated,
     Unreadable,
+}
+
+/// Hooks state of one watched Claude Code config dir.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
+pub struct HooksDirStatus {
+    /// The dir as watched; pass it back to install, remove or preview.
+    pub dir: String,
+    /// `<dir>/settings.json`, the file Install and Remove edit.
+    pub settings_path: String,
+    pub status: HooksStatus,
 }

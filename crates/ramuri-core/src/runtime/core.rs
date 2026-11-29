@@ -19,7 +19,7 @@
 //! tick reconciles repos whose root came back after `FolderMissing`, and
 //! repos whose root vanished without the watcher reporting it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -36,7 +36,8 @@ use time::OffsetDateTime;
 
 use crate::activity::RepoActivity;
 use crate::agents::{
-    install as agent_install, AgentDetail, AgentList, AgentState, Agents, AgentsConfig, HooksStatus,
+    effective_claude_dirs, install as agent_install, resume_command, AgentDetail, AgentList,
+    AgentState, Agents, AgentsConfig, HooksDirStatus, HooksStatus,
 };
 use crate::branch_ops::{self, SwitchError, SwitchMode};
 use crate::branch_view::groups::FileGroupMatcher;
@@ -363,8 +364,8 @@ impl Core {
         let agent_service = options.agents_config.clone().map(|cfg| {
             let _context = rt.enter();
             let service = Agents::new(cfg, options.clock.clone(), sink.clone());
-            let status = agent_install::status(&service.config().claude_dir.join("settings.json"));
-            service.set_hooks_installed(status == HooksStatus::Installed);
+            service.set_claude_dirs(effective_agent_dirs(&service, &settings.agents_claude_dirs));
+            sync_hooks_status(&service);
             service
         });
         let agents: Arc<dyn AgentProvider> = match &agent_service {
@@ -650,12 +651,20 @@ impl Core {
             let next = update_settings(&self.inner.data_dir, &current, patch)?;
             let discovery_changed =
                 next.docker_show_compose_files != current.docker_show_compose_files;
+            let claude_dirs_changed = next.agents_claude_dirs != current.agents_claude_dirs;
             *current = next.clone();
             // Under the settings lock, so concurrent toggles reach the
             // service in the order they were stored (it never takes this lock).
             if discovery_changed {
                 if let Some(service) = &self.inner.container_service {
                     service.set_discovery(next.docker_show_compose_files);
+                }
+            }
+            if claude_dirs_changed {
+                if let Some(service) = &self.inner.agent_service {
+                    service
+                        .set_claude_dirs(effective_agent_dirs(service, &next.agents_claude_dirs));
+                    sync_hooks_status(service);
                 }
             }
             next
@@ -1251,9 +1260,12 @@ impl Core {
     }
 
     /// Opens a terminal in the agent's registry entry (in its cwd) running
-    /// `claude --resume <id>` (label "claude"). Only for a `Done` agent.
+    /// `claude --resume <id>` (label "claude"), with `CLAUDE_CONFIG_DIR` set
+    /// when the session is not of the default Claude dir (see
+    /// [`resume_command`]). Only for a `Done` agent. The same id in two dirs
+    /// resumes the first in dir order.
     pub fn resume_agent(&self, session_id: &str) -> Result<TerminalId, String> {
-        self.agent_service()?;
+        let service = self.agent_service()?;
         let agent = self
             .inner
             .agents
@@ -1267,53 +1279,59 @@ impl Core {
         }
         let cmd = TerminalCommand {
             label: "claude".to_owned(),
-            command: format!("claude --resume {}", shell_quote(session_id)),
+            command: resume_command(
+                session_id,
+                &agent.claude_dir,
+                service.config().default_claude_dir(),
+            ),
         };
         self.open_terminal_with(agent.repo_id, Some(cmd), Some(agent.cwd))
             .map_err(|e| e.to_string())
     }
 
-    fn agent_settings_path(&self) -> Option<PathBuf> {
-        let service = self.inner.agent_service.as_ref()?;
-        Some(service.config().claude_dir.join("settings.json"))
-    }
-
-    /// Reads the hooks status and resyncs the service with it, so edits made
-    /// outside Ramuri count.
-    pub fn agent_hooks_status(&self) -> HooksStatus {
-        let Some(path) = self.agent_settings_path() else {
-            return HooksStatus::NotInstalled;
-        };
-        let status = agent_install::status(&path);
-        if let Some(service) = &self.inner.agent_service {
-            service.set_hooks_installed(status == HooksStatus::Installed);
-        }
-        status
-    }
-
-    /// The hook entries the install would add (JSON text); empty without the service.
-    pub fn agent_hooks_preview(&self) -> String {
-        match &self.inner.agent_service {
-            Some(a) => agent_install::preview(&a.config().events_dir),
-            None => String::new(),
-        }
-    }
-
-    pub fn install_agent_hooks(&self) -> Result<(), String> {
+    /// A watched Claude dir, given as [`HooksDirStatus::dir`].
+    fn agent_dir(&self, dir: &str) -> Result<(&Arc<Agents>, PathBuf), String> {
         let service = self.agent_service()?;
+        let dir = service
+            .claude_dirs()
+            .into_iter()
+            .find(|d| d.as_path() == Path::new(dir))
+            .ok_or_else(|| format!("{dir} is not a watched Claude Code folder"))?;
+        Ok((service, dir))
+    }
+
+    /// The hooks status of every watched Claude dir, the default one first;
+    /// resyncs the service with it, so edits made outside Ramuri count.
+    /// Empty without the service.
+    pub fn agent_hooks_status(&self) -> Vec<HooksDirStatus> {
+        match &self.inner.agent_service {
+            Some(service) => sync_hooks_status(service),
+            None => Vec::new(),
+        }
+    }
+
+    /// The hook entries the install into `dir` would add (JSON text).
+    pub fn agent_hooks_preview(&self, dir: &str) -> Result<String, String> {
+        let (service, _) = self.agent_dir(dir)?;
+        Ok(agent_install::preview(&service.config().events_dir))
+    }
+
+    /// Adds the hooks to `<dir>/settings.json`; `dir` must be watched.
+    pub fn install_agent_hooks(&self, dir: &str) -> Result<(), String> {
+        let (service, dir) = self.agent_dir(dir)?;
         let _guard = lock(&self.inner.agent_hooks_lock);
-        let path = service.config().claude_dir.join("settings.json");
-        let result = agent_install::install(&path, &service.config().events_dir);
-        service.set_hooks_installed(agent_install::status(&path) == HooksStatus::Installed);
+        let result =
+            agent_install::install(&dir.join("settings.json"), &service.config().events_dir);
+        sync_hooks_status(service);
         result.map_err(|e| e.to_string())
     }
 
-    pub fn remove_agent_hooks(&self) -> Result<(), String> {
-        let service = self.agent_service()?;
+    /// Removes the hooks from `<dir>/settings.json`; `dir` must be watched.
+    pub fn remove_agent_hooks(&self, dir: &str) -> Result<(), String> {
+        let (service, dir) = self.agent_dir(dir)?;
         let _guard = lock(&self.inner.agent_hooks_lock);
-        let path = service.config().claude_dir.join("settings.json");
-        let result = agent_install::remove(&path);
-        service.set_hooks_installed(agent_install::status(&path) == HooksStatus::Installed);
+        let result = agent_install::remove(&dir.join("settings.json"));
+        sync_hooks_status(service);
         result.map_err(|e| e.to_string())
     }
 
@@ -1428,9 +1446,36 @@ impl Drop for Core {
     }
 }
 
-/// Single-quotes `s` for a POSIX shell.
-fn shell_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "'\\''"))
+/// The service's configured Claude dirs (the default first), then the
+/// settings' extra ones.
+fn effective_agent_dirs(service: &Agents, extras: &[String]) -> Vec<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    effective_claude_dirs(&service.config().claude_dirs, extras, home.as_deref())
+}
+
+/// Reads the hooks status of every watched Claude dir and tells the service
+/// which ones have them installed.
+fn sync_hooks_status(service: &Agents) -> Vec<HooksDirStatus> {
+    let mut installed = HashSet::new();
+    let rows = service
+        .claude_dirs()
+        .into_iter()
+        .map(|dir| {
+            let path = dir.join("settings.json");
+            let status = agent_install::status(&path);
+            let row = HooksDirStatus {
+                dir: dir.to_string_lossy().into_owned(),
+                settings_path: path.to_string_lossy().into_owned(),
+                status,
+            };
+            if status == HooksStatus::Installed {
+                installed.insert(dir);
+            }
+            row
+        })
+        .collect();
+    service.set_hooks_installed_dirs(installed);
+    rows
 }
 
 /// RFC 3339 text of `t`, as stored in `RepoState`.

@@ -68,4 +68,9 @@ agentsKeepMinutes: number,
 /**
  * Whether agent rows show the prompt-cache timer.
  */
-agentsShowCacheTimer: boolean, };
+agentsShowCacheTimer: boolean, 
+/**
+ * Extra Claude Code config dirs watched besides the default one, as
+ * typed (a leading `~/` expands at use, see [`expand_home`]).
+ */
+agentsClaudeDirs: Array<string>, };

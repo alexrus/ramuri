@@ -757,7 +757,7 @@ fn resume_agent_refuses_working() {
     let sink = Arc::new(RecordingSink::new());
     let opts = CoreOptions {
         agents_config: Some(AgentsConfig {
-            claude_dir: claude.path().to_path_buf(),
+            claude_dirs: vec![claude.path().to_path_buf()],
             events_dir: events.path().to_path_buf(),
             tick: Duration::from_secs(1),
             startup_window: Duration::from_secs(24 * 3600),
@@ -809,7 +809,7 @@ fn agent_hooks_status_resyncs_service_after_external_edit() {
     let sink = Arc::new(RecordingSink::new());
     let opts = CoreOptions {
         agents_config: Some(AgentsConfig {
-            claude_dir: claude.path().to_path_buf(),
+            claude_dirs: vec![claude.path().to_path_buf()],
             events_dir: events.path().to_path_buf(),
             tick: Duration::from_secs(1),
             startup_window: Duration::from_secs(24 * 3600),
@@ -852,11 +852,14 @@ fn agent_hooks_status_resyncs_service_after_external_edit() {
     // Installed outside Ramuri: reading the status resyncs the service.
     let settings = claude.path().join("settings.json");
     ramuri_core::agents::install::install(&settings, events.path()).unwrap();
-    assert_eq!(core.agent_hooks_status(), HooksStatus::Installed);
+    assert_eq!(core.agent_hooks_status()[0].status, HooksStatus::Installed);
     wait_until_core("hooks active", || hooks_active() == Some(true));
 
     ramuri_core::agents::install::remove(&settings).unwrap();
-    assert_eq!(core.agent_hooks_status(), HooksStatus::NotInstalled);
+    assert_eq!(
+        core.agent_hooks_status()[0].status,
+        HooksStatus::NotInstalled
+    );
     wait_until_core("hooks inactive", || hooks_active() == Some(false));
     rt.block_on(core.shutdown());
 }
@@ -870,9 +873,114 @@ fn agent_methods_empty_without_service() {
     let core = start(data.path(), &sink, None);
     assert!(core.list_agents().agents.is_empty());
     assert!(core.agent_detail("x").is_none());
-    assert_eq!(core.agent_hooks_status(), HooksStatus::NotInstalled);
-    assert!(core.install_agent_hooks().is_err());
-    assert!(core.remove_agent_hooks().is_err());
+    assert!(core.agent_hooks_status().is_empty());
+    assert!(core.agent_hooks_preview("/x").is_err());
+    assert!(core.install_agent_hooks("/x").is_err());
+    assert!(core.remove_agent_hooks("/x").is_err());
     assert!(core.resume_agent("x").is_err());
+    rt.block_on(core.shutdown());
+}
+
+#[test]
+fn agent_hooks_per_claude_dir() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let repo = repo_with_commit();
+    let data = tempfile::tempdir().unwrap();
+    let base = tempfile::tempdir().unwrap();
+    let a = base.path().canonicalize().unwrap().join("claude a");
+    let b = base.path().canonicalize().unwrap().join("claude b");
+    fs::create_dir_all(&a).unwrap();
+    fs::create_dir_all(&b).unwrap();
+    let events = tempfile::tempdir().unwrap();
+    let sink = Arc::new(RecordingSink::new());
+    let opts = CoreOptions {
+        agents_config: Some(AgentsConfig {
+            claude_dirs: vec![a.clone()],
+            events_dir: events.path().to_path_buf(),
+            tick: Duration::from_secs(1),
+            startup_window: Duration::from_secs(24 * 3600),
+        }),
+        ..options()
+    };
+    let core = start_opts(data.path(), &sink, None, opts);
+    let id = add_one(&core, repo.path());
+    let root = core
+        .list_repos()
+        .into_iter()
+        .find(|r| r.id == id)
+        .unwrap()
+        .root;
+    let a_str = a.to_string_lossy().into_owned();
+    let b_str = b.to_string_lossy().into_owned();
+    assert_eq!(core.agent_hooks_status().len(), 1);
+
+    // Extra dir from the settings (the default listed again is dropped).
+    core.update_settings(json!({"agentsClaudeDirs": [b_str, a_str]}))
+        .unwrap();
+    let rows = core.agent_hooks_status();
+    let dirs: Vec<&str> = rows.iter().map(|r| r.dir.as_str()).collect();
+    assert_eq!(dirs, [a_str.as_str(), b_str.as_str()]);
+    assert_eq!(
+        rows[1].settings_path,
+        b.join("settings.json").to_string_lossy()
+    );
+    assert!(rows.iter().all(|r| r.status == HooksStatus::NotInstalled));
+
+    // Sessions of the extra dir show up with their dir.
+    let folder = b.join("projects").join("-repo");
+    fs::create_dir_all(&folder).unwrap();
+    let line = json!({
+        "type": "user", "isSidechain": false, "sessionId": "s2",
+        "cwd": root, "entrypoint": "cli",
+        "timestamp": agent_ts(time::OffsetDateTime::now_utc()),
+        "message": {"role": "user", "content": "Go"}
+    });
+    fs::write(folder.join("s2.jsonl"), format!("{line}\n")).unwrap();
+    wait_until_core("agent of the extra dir", || {
+        core.list_agents()
+            .agents
+            .iter()
+            .any(|x| x.session_id == "s2" && x.claude_dir == b)
+    });
+
+    // Install touches only that dir.
+    assert!(core
+        .agent_hooks_preview(&b_str)
+        .unwrap()
+        .contains("UserPromptSubmit"));
+    core.install_agent_hooks(&b_str).unwrap();
+    assert!(b.join("settings.json").exists());
+    assert!(!a.join("settings.json").exists());
+    let rows = core.agent_hooks_status();
+    assert_eq!(rows[0].status, HooksStatus::NotInstalled);
+    assert_eq!(rows[1].status, HooksStatus::Installed);
+
+    // Only listed dirs.
+    let other = base.path().join("other");
+    fs::create_dir_all(&other).unwrap();
+    let other_str = other.to_string_lossy().into_owned();
+    assert!(core.install_agent_hooks(&other_str).is_err());
+    assert!(core.remove_agent_hooks(&other_str).is_err());
+    assert!(core.agent_hooks_preview(&other_str).is_err());
+    assert!(!other.join("settings.json").exists());
+
+    core.remove_agent_hooks(&b_str).unwrap();
+    assert_eq!(
+        core.agent_hooks_status()[1].status,
+        HooksStatus::NotInstalled
+    );
+
+    // Dropped from the settings: its row and sessions go.
+    core.update_settings(json!({"agentsClaudeDirs": []}))
+        .unwrap();
+    assert_eq!(core.agent_hooks_status().len(), 1);
+    wait_until_core("extra dir sessions dropped", || {
+        !core
+            .list_agents()
+            .agents
+            .iter()
+            .any(|x| x.session_id == "s2")
+    });
     rt.block_on(core.shutdown());
 }
