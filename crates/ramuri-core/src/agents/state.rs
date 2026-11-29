@@ -1,7 +1,7 @@
 //! Hook events and the merge of hooks with the transcript view into an
 //! agent's final state. Pure: the service feeds it files and clock values.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use serde_json::Value;
@@ -96,21 +96,34 @@ pub struct Background {
 }
 
 /// Background subagents of the transcript that still run: not finished
-/// (per their `meta.json`) and, once the session was closed, launched after
-/// that (closing Claude Code ends them). A launch without a time counts only
-/// while the session was never closed.
+/// (per their `meta.json`), once the session was closed launched after that
+/// (closing Claude Code ends them), and with a sign of life (launch or
+/// newest file mtime in `file_at`, by agent id) within [`STALE_AFTER`] of
+/// `now`, so one killed without a notification stops counting. A launch
+/// without a time counts only while the session was never closed and no
+/// file of it is stale.
 pub fn pending_background(
     view: &TranscriptView,
     finished: &HashSet<String>,
     closed_at: Option<OffsetDateTime>,
+    file_at: &HashMap<String, OffsetDateTime>,
+    now: OffsetDateTime,
 ) -> u32 {
-    let alive = |launched: Option<OffsetDateTime>| match closed_at {
+    let after_close = |launched: Option<OffsetDateTime>| match closed_at {
         None => true,
         Some(c) => launched.is_some_and(|l| l > c),
     };
+    let alive = |id: &str, launched: Option<OffsetDateTime>| {
+        let last = launched.max(file_at.get(id).copied());
+        last.is_none_or(|l| l + STALE_AFTER > now)
+    };
     view.background
         .iter()
-        .filter(|b| !finished.contains(&b.agent_id) && alive(b.launched_at))
+        .filter(|b| {
+            !finished.contains(&b.agent_id)
+                && after_close(b.launched_at)
+                && alive(&b.agent_id, b.launched_at)
+        })
         .count() as u32
 }
 

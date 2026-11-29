@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use ramuri_core::agents::state::{
     derive, parse_hook_file, pending_background, Background, HookEvent, HookKind,
@@ -620,11 +620,59 @@ fn pending_background_ignores_finished_and_launches_before_close() {
     v.background = vec![bg("a1", Some(5)), bg("a2", Some(20))];
     let none = HashSet::new();
     let a1: HashSet<String> = ["a1".to_string()].into();
-    assert_eq!(pending_background(&v, &none, None), 2);
-    assert_eq!(pending_background(&v, &a1, None), 1);
-    assert_eq!(pending_background(&v, &none, Some(at(10))), 1);
-    assert_eq!(pending_background(&v, &none, Some(at(30))), 0);
+    assert_eq!(
+        pending_background(&v, &none, None, &HashMap::new(), at(40)),
+        2
+    );
+    assert_eq!(
+        pending_background(&v, &a1, None, &HashMap::new(), at(40)),
+        1
+    );
+    assert_eq!(
+        pending_background(&v, &none, Some(at(10)), &HashMap::new(), at(40)),
+        1
+    );
+    assert_eq!(
+        pending_background(&v, &none, Some(at(30)), &HashMap::new(), at(40)),
+        0
+    );
     v.background.push(bg("a3", None));
-    assert_eq!(pending_background(&v, &none, None), 3);
-    assert_eq!(pending_background(&v, &none, Some(at(30))), 0);
+    assert_eq!(
+        pending_background(&v, &none, None, &HashMap::new(), at(40)),
+        3
+    );
+    assert_eq!(
+        pending_background(&v, &none, Some(at(30)), &HashMap::new(), at(40)),
+        0
+    );
+}
+
+#[test]
+fn pending_background_drops_subagent_silent_for_stale_after() {
+    let mut v = view(TranscriptState::Done, Some(0));
+    v.background = vec![bg("a1", Some(0)), bg("a2", Some(0))];
+    let none = HashSet::new();
+    let late = at(0) + STALE_AFTER;
+    // No file ever seen: launch time is the last sign of life.
+    assert_eq!(
+        pending_background(
+            &v,
+            &none,
+            None,
+            &HashMap::new(),
+            late - Duration::seconds(1)
+        ),
+        2
+    );
+    assert_eq!(
+        pending_background(&v, &none, None, &HashMap::new(), late),
+        0
+    );
+    // A recent file write keeps that subagent alone pending.
+    let files: HashMap<String, OffsetDateTime> = [("a2".to_string(), at(100))].into();
+    assert_eq!(pending_background(&v, &none, None, &files, late), 1);
+    assert_eq!(
+        pending_background(&v, &none, None, &files, at(100) + STALE_AFTER),
+        0
+    );
 }

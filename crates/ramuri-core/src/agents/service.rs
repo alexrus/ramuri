@@ -257,6 +257,8 @@ struct Session {
     hidden_entry: Option<OffsetDateTime>,
     /// Newest mtime of the session's subagent files.
     subagent_at: Option<OffsetDateTime>,
+    /// Newest mtime of each subagent's files, by agent id.
+    subagent_files: HashMap<String, OffsetDateTime>,
     /// Subagents whose `meta.json` says they finished.
     finished: HashSet<String>,
 }
@@ -650,6 +652,10 @@ impl Agents {
             return;
         };
         s.subagent_at = s.subagent_at.max(at);
+        if let Some(at) = at {
+            let newest = s.subagent_files.entry(agent_id.clone()).or_insert(at);
+            *newest = (*newest).max(at);
+        }
         if finished {
             s.finished.insert(agent_id);
         }
@@ -888,7 +894,13 @@ fn derive_all(st: &mut State, now: OffsetDateTime) -> Vec<AgentInfo> {
             s.last_hook_at,
             s.closed_at,
             Background {
-                pending: pending_background(&view, &s.finished, s.closed_at),
+                pending: pending_background(
+                    &view,
+                    &s.finished,
+                    s.closed_at,
+                    &s.subagent_files,
+                    now,
+                ),
                 last_file_at: s.subagent_at,
             },
             hooks_active,

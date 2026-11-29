@@ -1157,8 +1157,9 @@ fn subagent_jsonl_write_counts_as_activity_without_parsing() {
     fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
     let list = fx.wait_list(|l| agent(l, "s1").is_some());
     let a = agent(&list, "s1").unwrap();
+    // Silent for 40 minutes: the subagent no longer counts.
     assert_eq!(a.state, AgentState::Done);
-    assert!(a.stale);
+    assert_eq!(a.background_agents, 0);
     let start = fx.sink.len();
     let line = user_line("agent-a1", &repo, clock_now(&fx.clock), "Subagent prompt");
     write_subagent(&fx.claude[0], "-repo", "s1", "a1", "jsonl", &line);
@@ -1166,6 +1167,7 @@ fn subagent_jsonl_write_counts_as_activity_without_parsing() {
     let a = agent(&list, "s1").unwrap();
     assert!(!a.stale);
     assert!(a.waiting_for_background);
+    assert_eq!(a.background_agents, 1);
     assert!(agent(&list, "agent-a1").is_none(), "{list:#?}");
     assert_eq!(
         fx.svc.detail("s1").unwrap().prompt.as_deref(),
