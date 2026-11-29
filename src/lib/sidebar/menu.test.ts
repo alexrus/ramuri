@@ -79,6 +79,25 @@ describe("menu", () => {
     expect(m.tooltip).toBeTruthy();
   });
 
+  it("rename_item", () => {
+    const r = ids(ctx);
+    expect(r.indexOf("rename")).toBe(r.indexOf("delete") - 1);
+    expect(ids({ ...ctx, isActive: true })).toContain("rename");
+    expect(ids({ ...ctx, isBase: true })).toContain("rename");
+    const label = branchMenuItems(ctx, all).find((i) => i.id === "rename")!.label;
+    expect(label).toBe("Rename…");
+  });
+
+  it("rename_hidden_on_detached_head", () => {
+    expect(ids({ ...ctx, name: "HEAD", isActive: true })).not.toContain("rename");
+  });
+
+  it("rename_busy", () => {
+    const m = branchMenuItems({ ...ctx, operationBusy: true }, all).find((i) => i.id === "rename")!;
+    expect(m.disabled).toBe(true);
+    expect(m.tooltip).toBe("A merge or rebase is in progress");
+  });
+
   it("menu_delete_hidden_on_base_and_active", () => {
     expect(ids({ ...ctx, isBase: true })).not.toContain("delete");
     expect(ids({ ...ctx, isActive: true })).not.toContain("delete");
@@ -128,6 +147,7 @@ describe("menu", () => {
       "Open PR #44 on GitHub",
       "Push",
       "Copy name",
+      "Rename…",
       "Delete…",
     ]);
     expect(ids(ctx).slice(3, 5)).toEqual(["createPr", "copyName"]);

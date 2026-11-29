@@ -3,6 +3,8 @@ import type { RepoId } from "../generated/RepoId";
 import { createPrUrl, openGithubUrl } from "../ipc";
 import { branchGitHub, githubRepo, repoGitHubState } from "../stores/github.svelte";
 import { remoteOps, type Scope } from "../remote/remoteOps.svelte";
+import { select, selection } from "../stores/selection.svelte";
+import { waitForBranch } from "../all-branches/afterSwitch";
 import { folderName } from "../all-branches/rows";
 import { cardRows } from "./cardRows";
 import { branchMenuItems, type MenuCtx, type MenuItem } from "./menu";
@@ -61,6 +63,7 @@ export function runPrItem(ghId: RepoId, name: string, id: "openPr" | "createPr")
 export interface MenuHooks {
   switchTo(name: string): void;
   remove(name: string): void;
+  rename(name: string): void;
   newBranch(name: string): void;
   scope: Scope;
 }
@@ -73,6 +76,33 @@ export function runMenuItem(repoId: RepoId, name: string, id: MenuItem["id"], ho
   else if (id === "pull") void remoteOps.pull(repoId, name, hooks.scope);
   else if (id === "push" || id === "publish") void remoteOps.push(repoId, name, hooks.scope);
   else if (id === "openPr" || id === "createPr") runPrItem(repoId, name, id);
+  else if (id === "rename") hooks.rename(name);
   else if (id === "delete") hooks.remove(name);
   else if (id === "copyName") void navigator.clipboard?.writeText(name);
+}
+
+/** What the rename dialog warns about: the tracking ref (`origin/x`) and the open PR of branch `name`. */
+export function renameInfo(repoId: RepoId, name: string, data: RepoData | null): { upstream: string | null; prNumber: number | null } {
+  const ref = data?.localBranches.find((b) => b.name === name)?.upstream?.refName ?? null;
+  const pr = branchGitHub(repoId, name)?.pr;
+  return {
+    upstream: ref === null ? null : ref.replace(/^refs\/remotes\//, ""),
+    prNumber: pr?.state.kind === "open" ? pr.number : null,
+  };
+}
+
+/**
+ * Keeps the selection on a renamed branch. Waits for a snapshot that lists `newName`: selecting it
+ * earlier would fall back to the repo. That same snapshot makes the selection store drop the old
+ * name first (its listener runs before ours), so the repo fallback still counts as "not moved on".
+ */
+export async function followRename(repoId: RepoId, oldName: string, newName: string): Promise<void> {
+  const unchanged = (repoFallbackOk: boolean) => {
+    const sel = selection.value;
+    if (sel.kind === "branch") return sel.repoId === repoId && sel.name === oldName;
+    return repoFallbackOk && sel.kind === "repo" && sel.repoId === repoId;
+  };
+  if (!unchanged(false)) return;
+  await waitForBranch(repoId, newName);
+  if (unchanged(true)) await select({ kind: "branch", repoId, name: newName });
 }

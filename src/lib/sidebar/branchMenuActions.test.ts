@@ -11,8 +11,19 @@ vi.mock("../stores/github.svelte", () => ({
   githubRepo: () => h.ghRepo,
 }));
 vi.mock("../remote/remoteOps.svelte", () => ({ remoteOps: remote }));
+const sel = vi.hoisted(() => ({ value: { kind: "none" } as any, select: vi.fn(async (_s: unknown) => {}) }));
+vi.mock("../stores/selection.svelte", () => ({
+  selection: {
+    get value() {
+      return sel.value;
+    },
+  },
+  select: (s: unknown) => sel.select(s),
+}));
+const wait = vi.hoisted(() => ({ release: () => {}, waitForBranch: vi.fn() }));
+vi.mock("../all-branches/afterSwitch", () => ({ waitForBranch: (...a: unknown[]) => wait.waitForBranch(...a) }));
 
-import { branchMenuItems, menuCtxFor, runMenuItem } from "./branchMenuActions";
+import { branchMenuItems, followRename, menuCtxFor, renameInfo, runMenuItem } from "./branchMenuActions";
 
 const lb = (name: string, isHead = false, upstream: any = null, upstreamConfigured = upstream != null) => ({
   name,
@@ -75,6 +86,7 @@ describe("branchMenuActions", () => {
       "openPr",
       "push",
       "copyName",
+      "rename",
       "delete",
     ]);
     const base = menuCtxFor(7, "main", data);
@@ -87,9 +99,10 @@ describe("branchMenuActions", () => {
   });
 
   it("run_menu_item_dispatches", () => {
-    const hooks = { switchTo: vi.fn(), remove: vi.fn(), newBranch: vi.fn(), scope: "card:7" as const };
+    const hooks = { switchTo: vi.fn(), remove: vi.fn(), rename: vi.fn(), newBranch: vi.fn(), scope: "card:7" as const };
     runMenuItem(7, "topic", "switch", hooks);
     runMenuItem(7, "topic", "delete", hooks);
+    runMenuItem(7, "topic", "rename", hooks);
     runMenuItem(7, "topic", "newBranch", hooks);
     runMenuItem(7, "topic", "push", hooks);
     runMenuItem(7, "topic", "publish", hooks);
@@ -98,6 +111,7 @@ describe("branchMenuActions", () => {
     runMenuItem(7, "topic", "openPr", hooks);
     expect(hooks.switchTo).toHaveBeenCalledWith("topic");
     expect(hooks.remove).toHaveBeenCalledWith("topic");
+    expect(hooks.rename).toHaveBeenCalledWith("topic");
     expect(hooks.newBranch).toHaveBeenCalledWith("topic");
     expect(remote.push).toHaveBeenCalledTimes(2);
     expect(remote.push).toHaveBeenNthCalledWith(2, 7, "topic", "card:7");
@@ -133,5 +147,52 @@ describe("menuCtxFor isBase", () => {
   it("is_base_when_base_is_not_local", () => {
     const d = { ...data, localBranches: [lb("feat", true)] };
     expect(menuCtxFor(1 as any, "main", d).isBase).toBe(true);
+  });
+
+  it("rename_info", () => {
+    const up = { refName: "refs/remotes/origin/topic", ahead: 0, behind: 0 };
+    const pr = (kind: string) => ({ pr: { number: 9, state: { kind } } });
+    h.gh = { topic: pr("open") };
+    expect(renameInfo(7, "topic", { ...data, localBranches: [lb("topic", false, up)] })).toEqual({ upstream: "origin/topic", prNumber: 9 });
+    h.gh = { topic: pr("merged") };
+    // Upstream configured but its tracking ref pruned: nothing on the remote to warn about.
+    expect(renameInfo(7, "topic", { ...data, localBranches: [lb("topic", false, null, true)] })).toEqual({ upstream: null, prNumber: null });
+    h.gh = {};
+  });
+
+  it("follow_rename_waits_for_snapshot", async () => {
+    wait.waitForBranch.mockReturnValue(new Promise<void>((r) => (wait.release = r)));
+    sel.value = { kind: "branch", repoId: 7, name: "x" };
+    sel.select.mockClear();
+    const p = followRename(7, "x", "y");
+    await Promise.resolve();
+    expect(wait.waitForBranch).toHaveBeenCalledWith(7, "y");
+    expect(sel.select).not.toHaveBeenCalled();
+    wait.release();
+    await p;
+    expect(sel.select).toHaveBeenCalledWith({ kind: "branch", repoId: 7, name: "y" });
+  });
+
+  it("follow_rename_after_repo_fallback", async () => {
+    // The selection store re-resolves first on the new snapshot: the old name is gone, so it falls back to the repo.
+    wait.waitForBranch.mockReturnValue(new Promise<void>((r) => (wait.release = r)));
+    sel.value = { kind: "branch", repoId: 7, name: "x" };
+    sel.select.mockClear();
+    const p = followRename(7, "x", "y");
+    sel.value = { kind: "repo", repoId: 7 };
+    wait.release();
+    await p;
+    expect(sel.select).toHaveBeenCalledWith({ kind: "branch", repoId: 7, name: "y" });
+  });
+
+  it("follow_rename_skips_changed_selection", async () => {
+    wait.waitForBranch.mockReturnValue(new Promise<void>((r) => (wait.release = r)));
+    sel.value = { kind: "branch", repoId: 7, name: "x" };
+    sel.select.mockClear();
+    const p = followRename(7, "x", "y");
+    sel.value = { kind: "branch", repoId: 7, name: "other" };
+    wait.release();
+    await p;
+    expect(sel.select).not.toHaveBeenCalled();
   });
 });

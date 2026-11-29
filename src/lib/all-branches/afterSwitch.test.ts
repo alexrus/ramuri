@@ -11,7 +11,7 @@ vi.mock("../stores/snapshots.svelte", async (orig) => ({
 }));
 
 import { snapshots } from "../stores/snapshots.svelte";
-import { waitForHead } from "./afterSwitch";
+import { waitForBranch, waitForHead } from "./afterSwitch";
 
 const setHead = (head: object) => {
   snapshots.map.set(1, { repoId: 1, version: 1, data: { head } } as never);
@@ -44,6 +44,39 @@ describe("waitForHead", () => {
     await vi.advanceTimersByTimeAsync(4999);
     expect(done).toBe(false);
     await vi.advanceTimersByTimeAsync(2);
+    await p;
+    expect(done).toBe(true);
+    expect(subs.size).toBe(0);
+  });
+});
+
+describe("waitForBranch", () => {
+  const setBranches = (names: string[]) => {
+    snapshots.map.set(1, {
+      repoId: 1,
+      version: 1,
+      data: { head: { kind: "branch", name: "main" }, localBranches: names.map((name) => ({ name })) },
+    } as never);
+    subs.forEach((f) => f());
+  };
+
+  it("resolves_when_branch_listed", async () => {
+    setBranches(["main", "x"]);
+    let done = false;
+    const p = waitForBranch(1, "y").then(() => (done = true));
+    await Promise.resolve();
+    expect(done).toBe(false);
+    setBranches(["main", "y"]);
+    await p;
+    expect(done).toBe(true);
+    expect(subs.size).toBe(0);
+  });
+
+  it("wait_for_branch_times_out", async () => {
+    setBranches(["main"]);
+    let done = false;
+    const p = waitForBranch(1, "y", 5000).then(() => (done = true));
+    await vi.advanceTimersByTimeAsync(5001);
     await p;
     expect(done).toBe(true);
     expect(subs.size).toBe(0);

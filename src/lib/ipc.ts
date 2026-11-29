@@ -345,6 +345,9 @@ export const deleteBranch = (
   branch: string,
   alsoRemote: boolean,
 ) => invoke<DeleteResult>("delete_branch", { repoId, branch, alsoRemote });
+/** Local `git branch -m`. Rejects with an `OpError` object. */
+export const renameBranch = (repoId: RepoId, branch: string, newName: string) =>
+  invoke<void>("rename_branch", { repoId, branch, newName });
 /** Rejects with an `OpError` object. */
 export const applyStash = (repoId: RepoId, index: number, sha: string) =>
   invoke<void>("apply_stash", { repoId, index, sha });
