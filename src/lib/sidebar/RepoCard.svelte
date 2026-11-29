@@ -39,9 +39,10 @@
   import BranchMenu from "./BranchMenu.svelte";
   import CardToast from "./CardToast.svelte";
   import DeleteBranchDialog from "../remote/DeleteBranchDialog.svelte";
+  import RenameBranchDialog from "../remote/RenameBranchDialog.svelte";
   import { remoteOps } from "../remote/remoteOps.svelte";
   import type { MenuItem } from "./menu";
-  import { branchMenuItems, menuCtxFor, runMenuItem } from "./branchMenuActions";
+  import { branchMenuItems, followRename, menuCtxFor, renameInfo, runMenuItem } from "./branchMenuActions";
   import { newBranch } from "./newBranchState.svelte";
   import { confirmSwitch, startCreate, startSwitch, type SwitchRequest, type SwitchUi } from "./switchFlow";
 
@@ -118,6 +119,7 @@
     close: () => (dialog = null),
   };
   let deleting = $state<string | null>(null);
+  let renaming = $state<string | null>(null);
   let menu = $state<{ name: string; x: number; y: number } | null>(null);
   /** Right-click menu of a Docker row; actions run without opening the panel. */
   let dockerMenu = $state<
@@ -189,6 +191,7 @@
       newBranch.open(repo.id, name === activeName ? null : name);
     },
     remove: (name: string) => (deleting = name),
+    rename: (name: string) => (renaming = name),
     scope,
   });
   const pickMenu = (name: string, id: MenuItem["id"]) => runMenuItem(repo.id, name, id, hooks);
@@ -395,6 +398,16 @@
   {/if}
   {#if deleting}
     <DeleteBranchDialog repoId={repo.id} branch={deleting} base={rows?.base?.name ?? null} onClose={() => (deleting = null)} />
+  {/if}
+  {#if renaming}
+    {@const old = renaming}
+    <RenameBranchDialog
+      repoId={repo.id}
+      branch={old}
+      {...renameInfo(repo.id, old, data)}
+      onRenamed={(n) => followRename(repo.id, old, n)}
+      onClose={() => (renaming = null)}
+    />
   {/if}
   {#if dialog}
     <SwitchDialog

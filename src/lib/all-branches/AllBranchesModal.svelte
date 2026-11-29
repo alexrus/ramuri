@@ -7,7 +7,8 @@
   import { jobs } from "../stores/jobs.svelte";
   import { openGithubUrl } from "../ipc";
   import DeleteBranchDialog from "../remote/DeleteBranchDialog.svelte";
-  import { branchMenuItems, menuCtxFor, runMenuItem } from "../sidebar/branchMenuActions";
+  import RenameBranchDialog from "../remote/RenameBranchDialog.svelte";
+  import { branchMenuItems, followRename, menuCtxFor, renameInfo, runMenuItem } from "../sidebar/branchMenuActions";
   import BranchMenu from "../sidebar/BranchMenu.svelte";
   import { newBranch } from "../sidebar/newBranchState.svelte";
   import SwitchDialog from "../sidebar/SwitchDialog.svelte";
@@ -60,6 +61,7 @@
 
   let dialog = $state<SwitchRequest | null>(null);
   let deleting = $state<string | null>(null);
+  let renaming = $state<string | null>(null);
   let menu = $state<{ row: Row; x: number; y: number } | null>(null);
   const ui: SwitchUi = { open: (req) => (dialog = req), close: () => (dialog = null) };
 
@@ -93,6 +95,7 @@
       if (r) doSwitch(r);
     },
     remove: (name: string) => (deleting = name),
+    rename: (name: string) => (renaming = name),
     // The new-branch field lives in the card: close the modal, then open it.
     newBranch: (name: string) => {
       const isHead = repoData?.head.kind === "branch" && repoData.head.name === name;
@@ -146,7 +149,7 @@
   function onKey(e: KeyboardEvent) {
     // A menu or dialog on top handles its own Escape.
     const inOther = e.target instanceof Element && !!e.target.closest('[role="dialog"]:not([aria-label="All branches"])');
-    if (e.key === "Escape" && !e.defaultPrevented && !menu && !dialog && !deleting && !inOther) {
+    if (e.key === "Escape" && !e.defaultPrevented && !menu && !dialog && !deleting && !renaming && !inOther) {
       e.preventDefault();
       void closeAllBranches();
     }
@@ -234,6 +237,16 @@
   {/if}
   {#if deleting}
     <DeleteBranchDialog {repoId} branch={deleting} base={repoData?.base?.name ?? null} onClose={() => (deleting = null)} />
+  {/if}
+  {#if renaming}
+    {@const old = renaming}
+    <RenameBranchDialog
+      {repoId}
+      branch={old}
+      {...renameInfo(repoId, old, repoData)}
+      onRenamed={(n) => followRename(repoId, old, n)}
+      onClose={() => (renaming = null)}
+    />
   {/if}
   {#if dialog}
     <SwitchDialog

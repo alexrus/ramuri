@@ -37,6 +37,8 @@ const ipc = vi.hoisted(() => ({
   containerAction: vi.fn(async (..._a: unknown[]) => {}),
   groupAction: vi.fn(async (..._a: unknown[]) => {}),
   openContainerShell: vi.fn(async (..._a: unknown[]) => "9"),
+  checkBranchName: vi.fn(async (..._a: unknown[]) => ({ kind: "ok" })),
+  renameBranch: vi.fn(async (..._a: unknown[]) => {}),
 }));
 const actions = vi.hoisted(() => ({
   openTerminalFor: vi.fn(async (_id: number) => {}),
@@ -183,6 +185,21 @@ describe("RepoCard", () => {
     expect(screen.queryByText("zsh")).toBeNull();
     expect(screen.queryByText(/In progress/)).toBeNull();
     expect(screen.queryByText("feature/a")).toBeNull();
+  });
+
+  it("rename_follows_selection", async () => {
+    h.sel = { kind: "branch", repoId: 7, name: "feature/a" };
+    render(RepoCard, { repo, onDeactivate });
+    await fireEvent.contextMenu(screen.getByText("feature/a"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Rename…" }));
+    await fireEvent.input(screen.getByLabelText("New name"), { target: { value: "feature/y" } });
+    const btn = screen.getByRole("button", { name: "Rename" }) as HTMLButtonElement;
+    await vi.waitFor(() => expect(btn.disabled).toBe(false));
+    await fireEvent.click(btn);
+    await vi.waitFor(() =>
+      expect(select).toHaveBeenCalledWith({ kind: "branch", repoId: 7, name: "feature/y" }),
+    );
+    expect(ipc.renameBranch).toHaveBeenCalledWith(7, "feature/a", "feature/y");
   });
 
   it("menu_shows_terminals_after_spec_6", async () => {

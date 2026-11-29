@@ -12,7 +12,7 @@ vi.mock("../stores/github.svelte", () => ({
 }));
 vi.mock("../remote/remoteOps.svelte", () => ({ remoteOps: remote }));
 
-import { branchMenuItems, menuCtxFor, runMenuItem } from "./branchMenuActions";
+import { branchMenuItems, menuCtxFor, renameInfo, runMenuItem } from "./branchMenuActions";
 
 const lb = (name: string, isHead = false, upstream: any = null, upstreamConfigured = upstream != null) => ({
   name,
@@ -75,6 +75,7 @@ describe("branchMenuActions", () => {
       "openPr",
       "push",
       "copyName",
+      "rename",
       "delete",
     ]);
     const base = menuCtxFor(7, "main", data);
@@ -87,9 +88,10 @@ describe("branchMenuActions", () => {
   });
 
   it("run_menu_item_dispatches", () => {
-    const hooks = { switchTo: vi.fn(), remove: vi.fn(), newBranch: vi.fn(), scope: "card:7" as const };
+    const hooks = { switchTo: vi.fn(), remove: vi.fn(), rename: vi.fn(), newBranch: vi.fn(), scope: "card:7" as const };
     runMenuItem(7, "topic", "switch", hooks);
     runMenuItem(7, "topic", "delete", hooks);
+    runMenuItem(7, "topic", "rename", hooks);
     runMenuItem(7, "topic", "newBranch", hooks);
     runMenuItem(7, "topic", "push", hooks);
     runMenuItem(7, "topic", "publish", hooks);
@@ -98,6 +100,7 @@ describe("branchMenuActions", () => {
     runMenuItem(7, "topic", "openPr", hooks);
     expect(hooks.switchTo).toHaveBeenCalledWith("topic");
     expect(hooks.remove).toHaveBeenCalledWith("topic");
+    expect(hooks.rename).toHaveBeenCalledWith("topic");
     expect(hooks.newBranch).toHaveBeenCalledWith("topic");
     expect(remote.push).toHaveBeenCalledTimes(2);
     expect(remote.push).toHaveBeenNthCalledWith(2, 7, "topic", "card:7");
@@ -133,5 +136,16 @@ describe("menuCtxFor isBase", () => {
   it("is_base_when_base_is_not_local", () => {
     const d = { ...data, localBranches: [lb("feat", true)] };
     expect(menuCtxFor(1 as any, "main", d).isBase).toBe(true);
+  });
+
+  it("rename_info", () => {
+    const up = { refName: "refs/remotes/origin/topic", ahead: 0, behind: 0 };
+    const pr = (kind: string) => ({ pr: { number: 9, state: { kind } } });
+    h.gh = { topic: pr("open") };
+    expect(renameInfo(7, "topic", { ...data, localBranches: [lb("topic", false, up)] })).toEqual({ upstream: "origin/topic", prNumber: 9 });
+    h.gh = { topic: pr("merged") };
+    // Upstream configured but its tracking ref pruned: nothing on the remote to warn about.
+    expect(renameInfo(7, "topic", { ...data, localBranches: [lb("topic", false, null, true)] })).toEqual({ upstream: null, prNumber: null });
+    h.gh = {};
   });
 });

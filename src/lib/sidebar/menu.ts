@@ -2,7 +2,7 @@ import { features } from "../features";
 import type { BranchGitHub } from "../stores/github.svelte";
 
 export interface MenuItem {
-  id: "switch" | "newBranch" | "merge" | "openPr" | "createPr" | "pull" | "push" | "publish" | "copyName" | "delete";
+  id: "switch" | "newBranch" | "merge" | "openPr" | "createPr" | "pull" | "push" | "publish" | "copyName" | "rename" | "delete";
   label: string;
   disabled?: boolean;
   tooltip?: string;
@@ -63,6 +63,7 @@ export function branchMenuItems(ctx: MenuCtx, f: Pick<typeof features, "remote" 
   if (f.remote && ctx.ahead > 0) items.push({ id: "push", label: "Push" });
   if (f.remote && !ctx.hasUpstream) items.push({ id: "publish", label: "Publish" });
   items.push({ id: "copyName", label: "Copy name" });
+  if (f.remote) items.push({ id: "rename", label: "Rename…", ...busy });
   if (f.remote && !ctx.isBase && !ctx.isActive) items.push({ id: "delete", label: "Delete…", ...(ctx.worktree ? locked : {}) });
   return items;
 }
