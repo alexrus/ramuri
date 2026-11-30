@@ -12,10 +12,10 @@ export function isWaiting(a: AgentInfo): boolean {
   return a.state === "needsPermission" || a.state === "asksQuestion";
 }
 
-/** Working and waiting agents always show; done ones follow the keep rule. */
+/** Hidden done or waiting agents never show; working ones always do; done ones follow the keep rule. */
 export function isVisible(a: AgentInfo, rule: KeepRule, now: Date): boolean {
+  if (a.hidden && a.state !== "working") return false;
   if (a.state !== "done") return true;
-  if (a.hidden) return false;
   switch (rule.keep) {
     case "cacheWarm":
       return a.cacheExpiresAt !== null && ms(a.cacheExpiresAt) > now.getTime();

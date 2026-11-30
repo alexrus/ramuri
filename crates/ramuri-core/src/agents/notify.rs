@@ -1,0 +1,94 @@
+//! Cache-expiry notices: which waiting agents are about to lose a 1 h prompt
+//! cache, once per wait. Pure: the service feeds it the derived list and the
+//! clock.
+
+use std::collections::HashSet;
+
+use serde::{Deserialize, Serialize};
+use time::{Duration, OffsetDateTime};
+
+use super::{AgentInfo, AgentState, AgentWait, SUMMARY_MAX_CHARS};
+
+/// Only sessions with this cache TTL are notified.
+pub const NOTIFY_TTL_SECS: u32 = 3600;
+/// A notice is due once this much cache (or less) is left.
+pub const NOTIFY_CACHE_LEFT: Duration = Duration::minutes(10);
+
+/// One wait of one session: `(session_id, state_since)`.
+pub type WaitKey = (String, OffsetDateTime);
+
+/// A waiting agent whose prompt cache is about to go cold.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CacheNotice {
+    pub session_id: String,
+    pub title: String,
+    pub wait: Option<AgentWait>,
+    /// Cache time left, rounded up to whole minutes.
+    pub minutes_left: u32,
+}
+
+fn is_waiting(a: &AgentInfo) -> bool {
+    !a.closed
+        && !a.hidden
+        && matches!(
+            a.state,
+            AgentState::NeedsPermission | AgentState::AsksQuestion
+        )
+}
+
+fn key(a: &AgentInfo) -> WaitKey {
+    (a.session_id.clone(), a.state_since)
+}
+
+/// Notices due at `now`. Drops from `notified` the waits that ended, then
+/// records each wait it returns a notice for, so a wait is noticed once.
+pub fn due_notices(
+    agents: &[AgentInfo],
+    notified: &mut HashSet<WaitKey>,
+    now: OffsetDateTime,
+) -> Vec<CacheNotice> {
+    let live: HashSet<WaitKey> = agents.iter().filter(|a| is_waiting(a)).map(key).collect();
+    notified.retain(|k| live.contains(k));
+    let mut out = Vec::new();
+    for a in agents.iter().filter(|a| is_waiting(a)) {
+        if a.cache_ttl_secs != Some(NOTIFY_TTL_SECS) {
+            continue;
+        }
+        let Some(expires) = a.cache_expires_at else {
+            continue;
+        };
+        let left = expires - now;
+        if left <= Duration::ZERO || left > NOTIFY_CACHE_LEFT {
+            continue;
+        }
+        if !notified.insert(key(a)) {
+            continue;
+        }
+        let secs = left.whole_seconds();
+        out.push(CacheNotice {
+            session_id: a.session_id.clone(),
+            title: a.title.clone(),
+            wait: a.wait.clone(),
+            minutes_left: ((secs + 59) / 60) as u32,
+        });
+    }
+    out
+}
+
+/// One-line notification body, at most [`SUMMARY_MAX_CHARS`] characters.
+pub fn notice_body(n: &CacheNotice) -> String {
+    let head = format!("Cache expires in {}m", n.minutes_left);
+    let text = match &n.wait {
+        Some(AgentWait::Question { question, .. }) => format!("{head} · asks: {question}"),
+        Some(AgentWait::Permission { tool, .. }) => format!("{head} · needs permission: {tool}"),
+        None => head,
+    };
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= SUMMARY_MAX_CHARS {
+        return line;
+    }
+    let mut cut: String = line.chars().take(SUMMARY_MAX_CHARS - 1).collect();
+    cut.push('…');
+    cut
+}

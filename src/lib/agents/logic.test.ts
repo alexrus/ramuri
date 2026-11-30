@@ -40,6 +40,11 @@ describe("visibility", () => {
     expect(isVisible(ag({ stateSince: ago(999), cacheExpiresAt: null }), r, NOW)).toBe(true);
     expect(isVisible(ag({ hidden: true }), r, NOW)).toBe(false);
   });
+  it("hidden waiting agent is out, a working one stays", () => {
+    expect(isVisible(ag({ state: "asksQuestion", hidden: true }), warm, NOW)).toBe(false);
+    expect(isVisible(ag({ state: "needsPermission", hidden: true }), warm, NOW)).toBe(false);
+    expect(isVisible(ag({ state: "working", hidden: true }), warm, NOW)).toBe(true);
+  });
 });
 
 describe("sort and card", () => {
@@ -69,6 +74,10 @@ describe("sort and card", () => {
     expect(
       cardCounts([ag({ state: "working" }), ag({ state: "needsPermission" }), ag({ state: "asksQuestion" }), ag()]),
     ).toEqual({ waiting: 2, working: 1 });
+  });
+  it("card counts no hidden waiting agent", () => {
+    const list = [ag({ sessionId: "q", state: "asksQuestion", hidden: true })];
+    expect(cardCounts(agentsForCard(list, 1, [], warm, NOW))).toEqual({ waiting: 0, working: 0 });
   });
 });
 

@@ -73,11 +73,14 @@ use tokio::sync::{mpsc, Notify};
 use tokio::task::AbortHandle;
 use tokio::time::Instant;
 
+use super::notify::{due_notices, WaitKey};
 use super::state::{derive, parse_hook_file, pending_background, Background, HookEvent, HookKind};
 use super::subagents::{merge_subagents, parse_meta, SubagentFiles, SubagentMeta, SubagentSummary};
 use super::tail::{TailRead, TailReader};
 use super::transcript::SessionTracker;
-use super::{AgentDetail, AgentInfo, AgentList, AgentState, FULL_READ_LIMIT, TAIL_WINDOW};
+use super::{
+    AgentDetail, AgentInfo, AgentList, AgentState, CacheNotice, FULL_READ_LIMIT, TAIL_WINDOW,
+};
 use crate::env::ProcEnv;
 use crate::ids::RepoId;
 use crate::providers::AgentProvider;
@@ -110,6 +113,9 @@ pub struct AgentsConfig {
     pub events_dir: PathBuf,
     pub tick: Duration,
     pub startup_window: Duration,
+    /// Initial value of [`Agents::set_notify_cache_expiring`], applied
+    /// before the first scan.
+    pub notify_cache_expiring: bool,
 }
 
 impl AgentsConfig {
@@ -138,6 +144,7 @@ impl AgentsConfig {
             events_dir: data_dir.join("agent-events"),
             tick: AGENTS_TICK,
             startup_window: AGENTS_STARTUP_WINDOW,
+            notify_cache_expiring: true,
         }
     }
 }
@@ -220,6 +227,9 @@ pub struct Agents {
     task: Mutex<Option<AbortHandle>>,
     /// Scans per Claude dir, see [`Agents::scan_count`].
     scans: Mutex<HashMap<PathBuf, u64>>,
+    /// Emit [`CoreEvent::AgentCacheExpiring`] (setting
+    /// `agents_notify_cache_expiring`).
+    notify_cache: AtomicBool,
 }
 
 #[derive(Default)]
@@ -248,6 +258,8 @@ struct State {
     hooks_installed: HashSet<PathBuf>,
     /// The last emitted list.
     list: AgentList,
+    /// Waits already given a cache-expiry notice.
+    notified: HashSet<WaitKey>,
 }
 
 #[derive(Default)]
@@ -265,6 +277,9 @@ struct Session {
     /// Last transcript entry when hidden: a newer one means it worked again
     /// (even when the whole turn was read at once, never showing working).
     hidden_entry: Option<OffsetDateTime>,
+    /// Listed `state_since` when hidden: a new wait (a hook-only permission
+    /// request, say) changes it without a new transcript entry.
+    hidden_since: Option<OffsetDateTime>,
     /// Newest mtime of the session's subagent files.
     subagent_at: Option<OffsetDateTime>,
     /// Newest mtime of each subagent's files, by agent id.
@@ -497,6 +512,7 @@ impl Agents {
             dirs: config.claude_dirs.clone(),
             ..State::default()
         };
+        let notify_cache = AtomicBool::new(config.notify_cache_expiring);
         let svc = Arc::new(Agents {
             config,
             clock,
@@ -510,6 +526,7 @@ impl Agents {
             wake: Arc::new(Notify::new()),
             task: Mutex::new(None),
             scans: Mutex::new(HashMap::new()),
+            notify_cache,
         });
         let events = svc.watch(&svc.config.events_dir, RecursiveMode::NonRecursive, None);
         if let Some(w) = svc.watchers.lock().unwrap().as_mut() {
@@ -519,6 +536,12 @@ impl Agents {
         let task = tokio::spawn(svc.clone().run(rx)).abort_handle();
         *svc.task.lock().unwrap() = Some(task);
         svc
+    }
+
+    /// Turns cache-expiry notices on or off. Waits that come due while off
+    /// are still recorded, so turning it on never notices them late.
+    pub fn set_notify_cache_expiring(&self, on: bool) {
+        self.notify_cache.store(on, Ordering::Release);
     }
 
     /// Every registry entry (main repos and linked worktrees), canonical roots.
@@ -603,21 +626,32 @@ impl Agents {
         }
     }
 
-    /// Hides a done agent (the first session with this id, in dir order)
-    /// until it works again; no-op otherwise.
+    /// Hides a done or waiting agent (the first session with this id, in dir
+    /// order) until it shows new activity; no-op for a working one.
     pub fn hide(&self, session_id: &str) {
         let mut st = self.lock_state();
         let Some(key) = first_key(&st, session_id) else {
             return;
         };
-        let done = st.list.agents.iter().any(|a| {
-            a.session_id == session_id && a.claude_dir == key.0 && a.state == AgentState::Done
-        });
-        let Some(s) = st.sessions.get_mut(&key).filter(|_| done) else {
+        let since = st
+            .list
+            .agents
+            .iter()
+            .find(|a| {
+                a.session_id == session_id
+                    && a.claude_dir == key.0
+                    && matches!(
+                        a.state,
+                        AgentState::Done | AgentState::NeedsPermission | AgentState::AsksQuestion
+                    )
+            })
+            .map(|a| a.state_since);
+        let Some((s, since)) = since.and_then(|t| st.sessions.get_mut(&key).map(|s| (s, t))) else {
             return;
         };
         s.hidden = true;
         s.hidden_entry = s.tracker.view().last_entry_at;
+        s.hidden_since = Some(since);
         drop(st);
         self.wake.notify_one();
     }
@@ -1003,8 +1037,12 @@ impl Agents {
     fn emit(&self, force: bool) {
         let flipped: Vec<RepoId> = {
             let mut st = self.lock_state();
-            let agents = derive_all(&mut st, self.clock.now());
+            let now = self.clock.now();
+            let agents = derive_all(&mut st, now);
+            let notices = due_notices(&agents, &mut st.notified, now);
             if !force && agents == st.list.agents {
+                drop(st);
+                self.emit_notices(notices);
                 return;
             }
             let before = active_repos(&st.list.agents);
@@ -1016,6 +1054,7 @@ impl Agents {
             drop(st);
             let after = active_repos(&list.agents);
             self.sink.emit(CoreEvent::AgentsChanged(list));
+            self.emit_notices(notices);
             before.symmetric_difference(&after).copied().collect()
         };
         if flipped.is_empty() {
@@ -1026,6 +1065,15 @@ impl Agents {
             for f in callbacks.iter() {
                 f(repo);
             }
+        }
+    }
+
+    fn emit_notices(&self, notices: Vec<CacheNotice>) {
+        if !self.notify_cache.load(Ordering::Acquire) {
+            return;
+        }
+        for n in notices {
+            self.sink.emit(CoreEvent::AgentCacheExpiring(n));
         }
     }
 
@@ -1123,7 +1171,7 @@ impl AgentProvider for Agents {
             .list
             .agents
             .iter()
-            .any(|a| a.repo_id == repo && is_active(a.state))
+            .any(|a| a.repo_id == repo && is_active(a))
     }
 
     fn on_active_changed(&self, f: Box<dyn Fn(RepoId) + Send + Sync>) {
@@ -1132,7 +1180,8 @@ impl AgentProvider for Agents {
 }
 
 /// Every listed agent: derived, mapped to a repo, sorted by session id.
-/// Clears `hidden` of sessions that worked since they were hidden.
+/// Clears `hidden` of sessions that work or have a newer transcript entry
+/// than when they were hidden.
 fn derive_all(st: &mut State, now: OffsetDateTime) -> Vec<AgentInfo> {
     let State {
         repos,
@@ -1166,7 +1215,9 @@ fn derive_all(st: &mut State, now: OffsetDateTime) -> Vec<AgentInfo> {
         ) else {
             continue;
         };
-        if d.state != AgentState::Done || view.last_entry_at != s.hidden_entry {
+        // Closing changes `state_since` too, but is no new activity.
+        let new_wait = !d.closed && Some(d.state_since) != s.hidden_since;
+        if d.state == AgentState::Working || view.last_entry_at != s.hidden_entry || new_wait {
             s.hidden = false;
         }
         let hook_cwd = || s.last_hook.as_ref().and_then(|h| h.cwd.clone());
@@ -1241,14 +1292,15 @@ fn map_cwd(
         .map(|(id, _)| *id)
 }
 
-fn is_active(state: AgentState) -> bool {
-    state != AgentState::Done
+/// Working or waiting, and not hidden by the user.
+fn is_active(a: &AgentInfo) -> bool {
+    a.state != AgentState::Done && !a.hidden
 }
 
 fn active_repos(agents: &[AgentInfo]) -> BTreeSet<RepoId> {
     agents
         .iter()
-        .filter(|a| is_active(a.state))
+        .filter(|a| is_active(a))
         .map(|a| a.repo_id)
         .collect()
 }

@@ -266,6 +266,9 @@ pub struct Settings {
     pub agents_keep_minutes: u32,
     /// Whether agent rows show the prompt-cache timer.
     pub agents_show_cache_timer: bool,
+    /// Whether a waiting agent with 10 minutes of a 1 h cache left shows a
+    /// notification.
+    pub agents_notify_cache_expiring: bool,
     /// Extra Claude Code config dirs watched besides the default one, as
     /// typed (a leading `~/` expands at use, see [`expand_home`]).
     pub agents_claude_dirs: Vec<String>,
@@ -289,6 +292,7 @@ impl Default for Settings {
             agents_keep_finished: KeepFinished::default(),
             agents_keep_minutes: AGENTS_KEEP_MINUTES_DEFAULT,
             agents_show_cache_timer: true,
+            agents_notify_cache_expiring: true,
             agents_claude_dirs: Vec::new(),
         }
     }

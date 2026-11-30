@@ -8,6 +8,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
         .invoke_handler(ramuri_app::invoke_handler())
         .menu(menu::build)
         .on_menu_event(menu::on_menu_event)

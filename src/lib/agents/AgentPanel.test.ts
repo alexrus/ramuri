@@ -186,6 +186,14 @@ describe("AgentPanel", () => {
     expect(writeText).toHaveBeenCalledWith("cd '/w/shop' && claude --resume 's1'");
   });
 
+  it.each(["asksQuestion", "needsPermission"] as const)("menu for %s agent offers Hide", async (state) => {
+    h.agent = agent({ state });
+    await mount(detail());
+    await openMenu();
+    await fireEvent.click(screen.getByText("Hide from list"));
+    await vi.waitFor(() => expect(ipc.hideAgent).toHaveBeenCalledWith("s1"));
+  });
+
   it("Hide hides then selects the card repo", async () => {
     await mount();
     await openMenu();

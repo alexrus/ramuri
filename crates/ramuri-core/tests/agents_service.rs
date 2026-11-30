@@ -154,6 +154,17 @@ impl Fx {
         watched: usize,
         setup: impl FnOnce(&[PathBuf], &Path),
     ) -> Fx {
+        Fx::start_with(clock, total, watched, true, setup)
+    }
+
+    /// [`Fx::start_dirs`] with the initial cache-expiry notice flag.
+    fn start_with(
+        clock: Arc<FakeClock>,
+        total: usize,
+        watched: usize,
+        notify_cache_expiring: bool,
+        setup: impl FnOnce(&[PathBuf], &Path),
+    ) -> Fx {
         let mut temps = Vec::new();
         let mut claude = Vec::new();
         for _ in 0..total {
@@ -173,6 +184,7 @@ impl Fx {
             events_dir: events.clone(),
             tick: Duration::from_secs(1),
             startup_window: Duration::from_secs(24 * 3600),
+            notify_cache_expiring,
         };
         let svc = {
             let _g = rt.enter();
@@ -691,6 +703,131 @@ fn hidden_agent_shows_again_after_whole_turn_in_one_read() {
     });
 }
 
+/// A session `s1` in `repo` asking a question since `t0 + 1s`.
+fn question_turn(repo: &Path, t0: OffsetDateTime) -> Vec<String> {
+    vec![
+        user_line("s1", repo, t0, "Go"),
+        tool_line(
+            "s1",
+            repo,
+            t0 + time::Duration::seconds(1),
+            "AskUserQuestion",
+            question_input(),
+        ),
+    ]
+}
+
+#[test]
+fn hide_hides_waiting_until_new_entry() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(60);
+    let mut path = PathBuf::new();
+    let fx = Fx::start(clock, |claude, _| {
+        path = write_transcript(claude, "-repo", "s1", &question_turn(&repo, t0));
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    fx.wait_list(|l| {
+        has(l, "s1", |a| {
+            a.state == AgentState::AsksQuestion && !a.hidden
+        })
+    });
+
+    let start = fx.sink.len();
+    fx.svc.hide("s1");
+    fx.wait_list_after(start, |l| {
+        has(l, "s1", |a| a.state == AgentState::AsksQuestion && a.hidden)
+    });
+
+    // The answer is a new transcript entry: the agent shows again.
+    let start = fx.sink.len();
+    append(
+        &path,
+        &user_line("s1", &repo, t0 + time::Duration::seconds(2), "Answer"),
+    );
+    fx.wait_list_after(start, |l| has(l, "s1", |a| !a.hidden));
+}
+
+#[test]
+fn hidden_waiting_agent_stays_hidden_after_session_end() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(60);
+    let fx = Fx::start(clock, |claude, _| {
+        write_transcript(claude, "-repo", "s1", &question_turn(&repo, t0));
+    });
+    fx.hooks_in(&[0]);
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    fx.wait_list(|l| has(l, "s1", |a| a.state == AgentState::AsksQuestion));
+
+    let start = fx.sink.len();
+    fx.svc.hide("s1");
+    fx.wait_list_after(start, |l| has(l, "s1", |a| a.hidden));
+
+    let start = fx.sink.len();
+    drop_hook(
+        &fx.events,
+        "1-end",
+        serde_json::json!({"hook_event_name": "SessionEnd", "session_id": "s1"}),
+    );
+    let list = fx.wait_list_after(start, |l| has(l, "s1", |a| a.closed));
+    let a = agent(&list, "s1").unwrap();
+    assert_eq!(a.state, AgentState::Done);
+    assert!(a.hidden, "closing does not show a hidden agent again");
+}
+
+#[test]
+fn hidden_waiting_agent_shows_again_on_hook_only_permission() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(60);
+    let fx = Fx::start(clock, |claude, _| {
+        write_transcript(claude, "-repo", "s1", &question_turn(&repo, t0));
+    });
+    fx.hooks_in(&[0]);
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    fx.wait_list(|l| has(l, "s1", |a| a.state == AgentState::AsksQuestion));
+
+    let start = fx.sink.len();
+    fx.svc.hide("s1");
+    fx.wait_list_after(start, |l| has(l, "s1", |a| a.hidden));
+
+    // A background subagent asks for permission: a hook, no new transcript entry.
+    let start = fx.sink.len();
+    drop_hook(
+        &fx.events,
+        "2-1800000000",
+        serde_json::json!({
+            "session_id": "s1", "cwd": repo, "hook_event_name": "Notification",
+            "notification_type": "permission_prompt",
+            "message": "Claude needs your permission to use Bash"
+        }),
+    );
+    fx.wait_list_after(start, |l| {
+        has(l, "s1", |a| {
+            a.state == AgentState::NeedsPermission && !a.hidden
+        })
+    });
+}
+
+#[test]
+fn hidden_waiting_agent_keeps_no_repo_active() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(60);
+    let fx = Fx::start(clock, |claude, _| {
+        write_transcript(claude, "-repo", "s1", &question_turn(&repo, t0));
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    fx.wait_list(|l| has(l, "s1", |a| a.state == AgentState::AsksQuestion));
+    assert!(fx.svc.active(RepoId(1)));
+
+    let start = fx.sink.len();
+    fx.svc.hide("s1");
+    fx.wait_list_after(start, |l| has(l, "s1", |a| a.hidden));
+    assert!(!fx.svc.active(RepoId(1)));
+}
+
 #[test]
 fn active_only_for_working_and_waiting() {
     let (_a, r1) = canon_dir();
@@ -1201,6 +1338,119 @@ fn closed_session_does_not_count_background() {
     let a = agent(&list, "s1").unwrap();
     assert_eq!(a.state, AgentState::Done);
     assert_eq!(a.background_agents, 0);
+}
+
+/// `tool_line` whose request wrote a 1 h prompt cache.
+fn tool_line_1h(
+    session: &str,
+    cwd: &Path,
+    at: OffsetDateTime,
+    name: &str,
+    input: serde_json::Value,
+) -> String {
+    let mut v: serde_json::Value =
+        serde_json::from_str(&tool_line(session, cwd, at, name, input)).unwrap();
+    v["message"]["usage"] =
+        serde_json::json!({"cache_creation": {"ephemeral_1h_input_tokens": 100}});
+    v.to_string()
+}
+
+fn expiring_count(fx: &Fx, session: &str) -> usize {
+    fx.sink
+        .events()
+        .iter()
+        .filter(|e| matches!(e, CoreEvent::AgentCacheExpiring(n) if n.session_id == session))
+        .count()
+}
+
+/// Lets the 1 s test tick run `n` times.
+fn ticks(fx: &Fx, n: usize) {
+    for _ in 0..n {
+        fx.clock.advance(time::Duration::seconds(1));
+        thread::sleep(Duration::from_millis(200));
+    }
+}
+
+#[test]
+fn cache_expiring_notice_emitted_once() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    // Cache written 49m30s ago: 10m30s left, not due yet.
+    let t0 = clock_now(&clock) - time::Duration::seconds(49 * 60 + 30);
+    let fx = Fx::start(clock, |claude, _| {
+        write_transcript(
+            claude,
+            "-repo",
+            "q",
+            &[
+                user_line("q", &repo, t0, "Ask"),
+                tool_line_1h("q", &repo, t0, "AskUserQuestion", question_input()),
+            ],
+        );
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    fx.wait_list(|l| has(l, "q", |a| a.state == AgentState::AsksQuestion));
+    assert_eq!(expiring_count(&fx, "q"), 0, "10m30s left is not due");
+    let start = fx.sink.len();
+    fx.clock.advance(time::Duration::minutes(1));
+    let e = fx.sink.wait_for_after(
+        start,
+        |e| matches!(e, CoreEvent::AgentCacheExpiring(n) if n.session_id == "q"),
+        WAIT,
+    );
+    let CoreEvent::AgentCacheExpiring(n) = e else {
+        unreachable!()
+    };
+    assert_eq!(n.minutes_left, 10);
+    ticks(&fx, 3);
+    assert_eq!(expiring_count(&fx, "q"), 1);
+}
+
+#[test]
+fn setting_off_suppresses_and_records() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(50 * 60 + 30);
+    let fx = Fx::start(clock, |_, _| {});
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    fx.svc.set_notify_cache_expiring(false);
+    write_transcript(
+        &fx.claude[0],
+        "-repo",
+        "q",
+        &[
+            user_line("q", &repo, t0, "Ask"),
+            tool_line_1h("q", &repo, t0, "AskUserQuestion", question_input()),
+        ],
+    );
+    fx.wait_list(|l| has(l, "q", |a| a.state == AgentState::AsksQuestion));
+    ticks(&fx, 2);
+    assert_eq!(expiring_count(&fx, "q"), 0);
+    fx.svc.set_notify_cache_expiring(true);
+    ticks(&fx, 2);
+    assert_eq!(expiring_count(&fx, "q"), 0, "same wait stays recorded");
+}
+
+#[test]
+fn setting_off_at_start_never_notifies_startup_wait() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(50 * 60 + 30);
+    let fx = Fx::start_with(clock, 1, 1, false, |dirs, _| {
+        write_transcript(
+            &dirs[0],
+            "-repo",
+            "q",
+            &[
+                user_line("q", &repo, t0, "Ask"),
+                tool_line_1h("q", &repo, t0, "AskUserQuestion", question_input()),
+            ],
+        );
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    fx.wait_list(|l| has(l, "q", |a| a.state == AgentState::AsksQuestion));
+    ticks(&fx, 2);
+    assert_eq!(expiring_count(&fx, "q"), 0);
 }
 
 // Subagent cards (spec 2026-11-30).
