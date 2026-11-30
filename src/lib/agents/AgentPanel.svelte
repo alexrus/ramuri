@@ -10,6 +10,7 @@
   import { allTerminals } from "../stores/terminals.svelte";
   import { closeOnOutside } from "../docker/panelMenu";
   import { clock } from "./clock.svelte";
+  import SubagentCards from "./SubagentCards.svelte";
   import { backgroundLabel, cacheLabel, isWaiting, ramuriTerminalFor, stateLabel, whereLabel } from "./logic";
 
   /** One panel per session: the parent re-creates it when the session changes. */
@@ -64,21 +65,40 @@
 
   /** Cheap key of what the detail depends on; other sessions' changes leave it alone. */
   const infoKey = (a: typeof agent) =>
-    a ? JSON.stringify([a.state, a.stateSince, a.wait, a.cacheExpiresAt, a.closed, a.lastEntryAt]) : "";
+    a ? JSON.stringify([a.state, a.stateSince, a.wait, a.cacheExpiresAt, a.closed, a.lastEntryAt, a.subagentsChangedAt]) : "";
   let lastKey = "";
 
+  const LOAD_GAP_MS = 1000;
+  let lastLoadAt = 0;
+  let trailing: ReturnType<typeof setTimeout> | null = null;
+
+  /** Loads at most once per LOAD_GAP_MS; a change inside the gap is kept as one trailing load. */
+  function maybeLoad() {
+    const k = infoKey(agentById(sessionId));
+    // A failed load resets lastKey, so the next event retries.
+    if (k === lastKey) return;
+    const wait = lastLoadAt + LOAD_GAP_MS - Date.now();
+    if (wait <= 0) {
+      lastLoadAt = Date.now();
+      void load(k);
+    } else if (trailing === null) {
+      trailing = setTimeout(() => {
+        trailing = null;
+        maybeLoad();
+      }, wait);
+    }
+  }
+
   onMount(() => {
+    lastLoadAt = Date.now();
     void load(infoKey(agentById(sessionId)));
-    const off = onAgentsChanged(() => {
-      const k = infoKey(agentById(sessionId));
-      // A failed load resets lastKey, so the next event retries.
-      if (k !== lastKey) void load(k);
-    });
+    const off = onAgentsChanged(maybeLoad);
     const stopClosing = closeOnOutside(() => (menuOpen = false));
     return () => {
       seq++;
       off();
       stopClosing();
+      if (trailing !== null) clearTimeout(trailing);
     };
   });
 
@@ -226,6 +246,9 @@
     <div class="body"><div class="faint">This agent is no longer available.</div></div>
   {:else}
     <div class="body">
+      {#if detail && detail.subagents.length > 0}
+        <SubagentCards subagents={detail.subagents} />
+      {/if}
       {#if agent.wait}
         <div class="box {agent.wait.kind}">
           {#if agent.wait.kind === "permission"}

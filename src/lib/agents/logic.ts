@@ -1,5 +1,6 @@
 import type { AgentInfo } from "../generated/AgentInfo";
 import type { KeepFinished } from "../generated/KeepFinished";
+import type { SubagentInfo } from "../generated/SubagentInfo";
 import type { RepoId } from "../generated/RepoId";
 import type { TerminalInfo } from "../generated/TerminalInfo";
 
@@ -132,4 +133,65 @@ export function whereLabel(a: AgentInfo, inRamuri: boolean): string | null {
   if (a.entrypoint === "cli") return inRamuri ? "Ramuri terminal" : "terminal";
   if (a.entrypoint === "claude-desktop") return "Claude desktop";
   return a.entrypoint;
+}
+
+const isRunning = (s: SubagentInfo) => s.state === "running" || s.state === "needsPermission";
+
+export function subagentHeader(list: SubagentInfo[]): string {
+  const running = list.filter(isRunning).length;
+  const done = list.length - running;
+  const parts = ["Subagents"];
+  if (running > 0) parts.push(`${running} running`);
+  if (done > 0) parts.push(`${done} done`);
+  return parts.join(" · ");
+}
+
+export const secondsAge = (since: string, now: Date): string => {
+  const t = ms(since);
+  if (Number.isNaN(t)) return "";
+  const s = Math.max(0, Math.floor((now.getTime() - t) / 1000));
+  return s < 60 ? `${s}s` : age(since, now);
+};
+
+const clockTime = (iso: string): string => {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "" : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+};
+
+/** Length of a finished subagent's run, "" when a time is missing. */
+function runLength(s: SubagentInfo): string {
+  if (!s.startedAt || !s.finishedAt) return "";
+  return age(s.startedAt, new Date(s.finishedAt));
+}
+
+/** Running uses `now`; finished states use `finishedAt` (never set it for running ones, it is only the last entry). */
+export function subagentLine(s: SubagentInfo, now: Date): string {
+  if (isRunning(s)) {
+    const parts: string[] = [];
+    const dur = s.startedAt ? age(s.startedAt, now) : "";
+    parts.push(dur ? `running ${dur}` : "running");
+    parts.push(plural(s.steps, "step"));
+    const last = s.lastStepAt ? secondsAge(s.lastStepAt, now) : "";
+    if (last) parts.push(`last step ${last} ago`);
+    return parts.join(" · ");
+  }
+  if (s.state === "stopped") return "stopped · no activity";
+  const dur = runLength(s);
+  const at = s.finishedAt ? clockTime(s.finishedAt) : "";
+  const head = s.state === "failed" ? "failed after" : "done in";
+  return [dur ? `${head} ${dur}` : s.state === "failed" ? "failed" : "done", at].filter(Boolean).join(" · ");
+}
+
+export const SPARK_BUCKETS = 8;
+const SPARK_BUCKET_MS = 30_000;
+
+/** Step counts for the last 4 minutes in 30 s buckets, oldest first. */
+export function sparkBuckets(times: string[], now: Date): number[] {
+  const out = new Array<number>(SPARK_BUCKETS).fill(0);
+  for (const iso of times) {
+    const a = now.getTime() - ms(iso);
+    if (Number.isNaN(a) || a < 0 || a >= SPARK_BUCKETS * SPARK_BUCKET_MS) continue;
+    out[SPARK_BUCKETS - 1 - Math.floor(a / SPARK_BUCKET_MS)]++;
+  }
+  return out;
 }

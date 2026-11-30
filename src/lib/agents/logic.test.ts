@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   agentsForCard, backgroundLabel, cacheLabel, cardCounts, isVisible, isWaiting, ramuriTerminalFor,
-  rowMeta, sortAgents, stateLabel, whereLabel,
+  rowMeta, sortAgents, sparkBuckets, stateLabel, subagentHeader, subagentLine, whereLabel,
 } from "./logic";
 
 const NOW = new Date("2026-01-01T12:00:00Z");
@@ -153,5 +153,44 @@ describe("backgroundLabel", () => {
     expect(backgroundLabel(bg(3))).toBe("waiting for 3 background subagents");
     expect(backgroundLabel(bg(1, false))).toBeNull();
     expect(backgroundLabel(bg(0))).toBeNull();
+  });
+});
+
+const sa = (o: any = {}): any => ({
+  agentId: "abcdef1234", description: null, agentType: null, model: null, background: null,
+  state: "running", startedAt: null, finishedAt: null, steps: 0, lastStepAt: null,
+  current: null, recent: [], stepTimes: [], ...o,
+});
+const secAgo = (s: number) => new Date(NOW.getTime() - s * 1000).toISOString();
+
+describe("subagentHeader", () => {
+  it("counts running and finished", () => {
+    const l = [sa(), sa(), sa({ state: "needsPermission" }), sa({ state: "failed" })];
+    expect(subagentHeader(l)).toBe("Subagents · 3 running · 1 done");
+  });
+  it("omits a zero part", () => {
+    expect(subagentHeader([sa({ state: "done" }), sa({ state: "stopped" })])).toBe("Subagents · 2 done");
+    expect(subagentHeader([sa()])).toBe("Subagents · 1 running");
+  });
+});
+
+describe("subagentLine", () => {
+  it("running", () => {
+    const s = sa({ startedAt: ago(4), steps: 31, lastStepAt: secAgo(3) });
+    expect(subagentLine(s, NOW)).toBe("running 4m · 31 steps · last step 3s ago");
+  });
+  it("done, failed, stopped", () => {
+    const t = new Date(2026, 0, 1, 9, 5).toISOString();
+    const started = new Date(new Date(t).getTime() - 3 * 60_000).toISOString();
+    const hm = new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    expect(subagentLine(sa({ state: "done", startedAt: started, finishedAt: t }), NOW)).toBe(`done in 3m · ${hm}`);
+    expect(subagentLine(sa({ state: "failed", startedAt: started, finishedAt: t }), NOW)).toBe(`failed after 3m · ${hm}`);
+    expect(subagentLine(sa({ state: "stopped", startedAt: started, finishedAt: t }), NOW)).toBe("stopped · no activity");
+  });
+});
+
+describe("sparkBuckets", () => {
+  it("buckets 30 s over 4 minutes, oldest first", () => {
+    expect(sparkBuckets([secAgo(10), secAgo(40), secAgo(300)], NOW)).toEqual([0, 0, 0, 0, 0, 0, 1, 1]);
   });
 });
