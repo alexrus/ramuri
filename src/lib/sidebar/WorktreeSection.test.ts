@@ -17,6 +17,7 @@ const ipc = vi.hoisted(() => ({
   openSettings: vi.fn(async (_s?: string) => {}),
   createPrUrl: vi.fn(async (_id: number, _b: string) => "https://github.com/o/r/compare/main...feat/a?expand=1"),
   openGithubUrl: vi.fn(async (_u: string) => {}),
+  checkBranchName: vi.fn(async (..._a: unknown[]) => ({ kind: "ok" })),
 }));
 const actions = vi.hoisted(() => ({
   openTerminalFor: vi.fn(async (_id: number) => {}),
@@ -289,5 +290,26 @@ describe("WorktreeSection", () => {
       await openMenu();
       expect(screen.queryByRole("menuitem", { name: /PR/ })).toBeNull();
     });
+  });
+});
+
+describe("WorktreeSection new worktree field", () => {
+  it("field_shows_header_at_zero_rows", async () => {
+    h.repos = [parent];
+    const onSubmit = vi.fn();
+    const onCancel = vi.fn();
+    render(WorktreeSection, { parent, data: data(), newField: { from: "main", onSubmit, onCancel } });
+    const head = screen.getByText("Worktrees · 0");
+    const input = screen.getByRole("textbox", { name: "New branch name" });
+    expect(head.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect((input as HTMLInputElement).placeholder).toBe("New branch from main");
+    await fireEvent.keyDown(input, { key: "Escape" });
+    expect(onCancel).toHaveBeenCalled();
+  });
+
+  it("no_header_at_zero_rows_without_field", () => {
+    h.repos = [parent];
+    render(WorktreeSection, { parent, data: data() });
+    expect(screen.queryByText(/Worktrees/)).toBeNull();
   });
 });

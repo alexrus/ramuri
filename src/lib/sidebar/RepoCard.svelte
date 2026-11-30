@@ -44,7 +44,7 @@
   import type { MenuItem } from "./menu";
   import { branchMenuItems, followRename, menuCtxFor, renameInfo, runMenuItem } from "./branchMenuActions";
   import { newBranch } from "./newBranchState.svelte";
-  import { createWorktree } from "./newWorktree.svelte";
+  import { createWorktree, worktreeBusy } from "./newWorktree.svelte";
   import { confirmSwitch, startCreate, startSwitch, type SwitchRequest, type SwitchUi } from "./switchFlow";
 
   let { repo, onDeactivate }: { repo: RepoInfo; onDeactivate: () => void } = $props();
@@ -169,7 +169,28 @@
     await attempt(scope, "open_in_editor", () => openInEditor(repo.id, rel));
   }
   const activeName = $derived(rows?.active.selectName ?? null);
-  const fieldOpen = $derived(newBranch.value?.repoId === repo.id);
+  const fieldOpen = $derived(newBranch.value?.repoId === repo.id && newBranch.value.mode === "switch");
+  // Only a main checkout with a commit can add a worktree (git has nothing to check out on an unborn HEAD).
+  const canNewWorktree = $derived(repo.parent === null && !!data && data.head.kind !== "unborn");
+  const worktreeField = $derived.by(() => {
+    const nb = newBranch.value;
+    if (nb?.repoId !== repo.id || nb.mode !== "worktree" || !data) return null;
+    const from = nb.from ?? data.base?.name ?? activeName ?? "HEAD";
+    return {
+      from,
+      onSubmit: (name: string) => {
+        newBranch.close();
+        void createWorktree(repo.id, { kind: "new", name, from }, (text) => remoteOps.reportWorktree(scope, repo.id, name, text));
+      },
+      onCancel: () => newBranch.close(),
+    };
+  });
+  const openNewWorktree = () => {
+    // The field lives in the Worktrees section, which a collapsed card hides.
+    if (rs.cardCollapsed) void patchRepoState(repo.id, { cardCollapsed: false });
+    // A fresh line of work: from the base branch, not the active one.
+    newBranch.open(repo.id, data?.base?.name ?? activeName, "worktree");
+  };
 
   const openSwitch = (name: string) => {
     if (name === activeName || busy || data?.operation.kind !== "none") return;
@@ -240,6 +261,8 @@
     onToggleCollapsed={() => void patchRepoState(repo.id, { cardCollapsed: !rs.cardCollapsed })}
     onSelect={() => void select({ kind: "repo", repoId: repo.id })}
     onNewTerminal={() => void openTerminalFor(repo.id).catch((e) => console.error("open_terminal failed", e))}
+    onNewWorktree={canNewWorktree ? openNewWorktree : undefined}
+    newWorktreeBusy={worktreeBusy.has(repo.id)}
     {onDeactivate}
   />
   {#if showStates && status && (!rs.cardCollapsed || status.kind === "error")}
@@ -337,7 +360,7 @@
         onOpenSettings={() => void openSettings("agents").catch((e) => console.error("open_settings failed", e))}
       />
       {#if data}
-        <WorktreeSection parent={repo} {data} />
+        <WorktreeSection parent={repo} {data} newField={worktreeField} />
       {/if}
       {#if progress && progress.total > 0}
         <InProgress

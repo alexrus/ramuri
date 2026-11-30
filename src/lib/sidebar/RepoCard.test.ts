@@ -39,6 +39,7 @@ const ipc = vi.hoisted(() => ({
   openContainerShell: vi.fn(async (..._a: unknown[]) => "9"),
   checkBranchName: vi.fn(async (..._a: unknown[]) => ({ kind: "ok" })),
   renameBranch: vi.fn(async (..._a: unknown[]) => {}),
+  addWorktree: vi.fn((..._a: unknown[]) => new Promise<string>(() => {})),
 }));
 const actions = vi.hoisted(() => ({
   openTerminalFor: vi.fn(async (_id: number) => {}),
@@ -58,6 +59,7 @@ vi.mock("../stores/selection.svelte", () => ({
     },
   },
   select: (s: unknown) => select(s),
+  onReposChanged: () => () => {},
 }));
 vi.mock("../stores/snapshots.svelte", () => ({
   snapshots: { get: () => (h.data ? { data: h.data, status: h.status } : undefined) },
@@ -97,6 +99,7 @@ vi.mock("../stores/github.svelte", () => ({
 vi.mock("@tauri-apps/api/core", async () => ({ Channel: (await import("../docker/testFakes")).FakeChannel }));
 
 import RepoCard from "./RepoCard.svelte";
+import { newBranch } from "./newBranchState.svelte";
 import { remoteOps } from "../remote/remoteOps.svelte";
 import { actionLog, groupScope } from "../docker/dockerOps.svelte";
 
@@ -138,7 +141,10 @@ beforeEach(() => {
   };
   vi.clearAllMocks();
 });
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  newBranch.close();
+});
 
 describe("RepoCard", () => {
   const linked = (root: string, name: string) => ({ root, head: { kind: "branch", name }, prunable: false, locked: false });
@@ -815,5 +821,103 @@ describe("RepoCard docker", () => {
     h.groups = [group()];
     render(RepoCard, { repo, onDeactivate });
     expect(screen.queryByText("shop")).toBeNull();
+  });
+});
+
+describe("New worktree", () => {
+  const typeName = async (value: string) => {
+    const input = screen.getByRole("textbox", { name: "New branch name" });
+    await fireEvent.input(input, { target: { value } });
+    // The field checks the name after a 150 ms debounce; Enter waits for it.
+    await new Promise((r) => setTimeout(r, 200));
+    return input;
+  };
+
+  it("header_button_hidden_on_unborn", () => {
+    h.data.head = { kind: "unborn", name: "main" };
+    render(RepoCard, { repo, onDeactivate });
+    expect(screen.queryByRole("button", { name: "New worktree" })).toBeNull();
+  });
+
+  it("header_button_hidden_for_child_entry", () => {
+    render(RepoCard, { repo: { ...repo, parent: 3 }, onDeactivate });
+    expect(screen.queryByRole("button", { name: "New worktree" })).toBeNull();
+  });
+
+  it("header_button_before_new_terminal", () => {
+    render(RepoCard, { repo, onDeactivate });
+    const wt = screen.getByRole("button", { name: "New worktree" });
+    expect(wt.title).toBe("New worktree");
+    const term = screen.getByRole("button", { name: "New terminal" });
+    expect(wt.compareDocumentPosition(term) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("header_button_opens_field_in_worktrees_area", async () => {
+    render(RepoCard, { repo, onDeactivate });
+    await fireEvent.click(screen.getByRole("button", { name: "New worktree" }));
+    const head = screen.getByText("Worktrees · 0");
+    const input = screen.getByRole("textbox", { name: "New branch name" });
+    expect(head.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect((input as HTMLInputElement).placeholder).toBe("New branch from main");
+  });
+
+  it("enter_creates_new_branch_from_base", async () => {
+    render(RepoCard, { repo, onDeactivate });
+    await fireEvent.click(screen.getByRole("button", { name: "New worktree" }));
+    const input = await typeName("fix/x");
+    await fireEvent.keyDown(input, { key: "Enter" });
+    expect(ipc.addWorktree).toHaveBeenCalledWith(7, { kind: "new", name: "fix/x", from: "main" });
+    // The field closes; the header button stays disabled while git runs.
+    expect(screen.queryByRole("textbox", { name: "New branch name" })).toBeNull();
+    expect((screen.getByRole("button", { name: "New worktree" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("escape_closes_field", async () => {
+    render(RepoCard, { repo, onDeactivate });
+    await fireEvent.click(screen.getByRole("button", { name: "New worktree" }));
+    await fireEvent.keyDown(screen.getByRole("textbox", { name: "New branch name" }), { key: "Escape" });
+    expect(screen.queryByRole("textbox", { name: "New branch name" })).toBeNull();
+    expect(screen.queryByText(/Worktrees/)).toBeNull();
+    expect(ipc.addWorktree).not.toHaveBeenCalled();
+  });
+
+  it("menu_new_branch_worktree_uses_that_branch", async () => {
+    render(RepoCard, { repo, onDeactivate });
+    await fireEvent.contextMenu(screen.getByText("feature/a"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "New branch from this in new worktree…" }));
+    const input = await typeName("fix/y");
+    expect((input as HTMLInputElement).placeholder).toBe("New branch from feature/a");
+    await fireEvent.keyDown(input, { key: "Enter" });
+    expect(ipc.addWorktree).toHaveBeenCalledWith(7, { kind: "new", name: "fix/y", from: "feature/a" });
+  });
+
+  it("menu_checkout_worktree_creates_existing", async () => {
+    render(RepoCard, { repo, onDeactivate });
+    await fireEvent.contextMenu(screen.getByText("feature/a"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Check out in new worktree" }));
+    expect(ipc.addWorktree).toHaveBeenCalledWith(7, { kind: "existing", name: "feature/a" });
+  });
+
+  it("create_error_shows_card_toast", async () => {
+    ipc.addWorktree.mockRejectedValueOnce("fatal: a branch named 'feature/a' already exists");
+    render(RepoCard, { repo, onDeactivate });
+    await fireEvent.contextMenu(screen.getByText("feature/a"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Check out in new worktree" }));
+    expect(await screen.findByText("fatal: a branch named 'feature/a' already exists")).toBeTruthy();
+    remoteOps.dismiss("card:7", 7);
+  });
+
+  it("header_button_expands_collapsed_card", async () => {
+    h.state.cardCollapsed = true;
+    render(RepoCard, { repo, onDeactivate });
+    await fireEvent.click(screen.getByRole("button", { name: "New worktree" }));
+    expect(patchRepoState).toHaveBeenCalledWith(7, { cardCollapsed: false });
+  });
+
+  it("active_row_new_branch_stays_under_active_row", async () => {
+    render(RepoCard, { repo, onDeactivate });
+    await fireEvent.click(screen.getByRole("button", { name: "New branch" }));
+    expect(screen.getByRole("textbox", { name: "New branch name" })).toBeTruthy();
+    expect(screen.queryByText(/Worktrees/)).toBeNull();
   });
 });

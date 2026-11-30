@@ -10,6 +10,8 @@
     onToggleCollapsed,
     onSelect,
     onNewTerminal,
+    onNewWorktree,
+    newWorktreeBusy = false,
     onDeactivate,
   }: {
     name: string;
@@ -21,6 +23,10 @@
     onToggleCollapsed: () => void;
     onSelect: () => void;
     onNewTerminal?: () => void;
+    /** Set only for a main checkout that can add a worktree (born HEAD); the button is hidden otherwise. */
+    onNewWorktree?: () => void;
+    /** A worktree create is running: the button is disabled. */
+    newWorktreeBusy?: boolean;
     onDeactivate: () => void;
   } = $props();
 </script>
@@ -55,6 +61,13 @@
         >
       {/if}
     </span>
+  {/if}
+  {#if onNewWorktree}
+    <button class="icon-btn wt" data-no-drag aria-label="New worktree" title="New worktree" disabled={newWorktreeBusy} onclick={onNewWorktree}>
+      <svg class="i" viewBox="0 0 24 24" aria-hidden="true"
+        ><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" /><circle cx="9" cy="11" r="1.5" /><circle cx="9" cy="17" r="1.5" /><circle cx="15" cy="12" r="1.5" /><path d="M9 12.5v3" /><path d="M15 13.5c0 2-6 1-6 2" /></svg
+      >
+    </button>
   {/if}
   {#if features.terminals}
     <button class="icon-btn" data-no-drag aria-label="New terminal" title="New terminal" onclick={onNewTerminal}>
@@ -112,6 +125,14 @@
   .icon-btn:hover {
     background: var(--card-hover);
     color: var(--text);
+  }
+  .icon-btn.wt {
+    color: var(--wt);
+  }
+  .icon-btn:disabled {
+    opacity: 0.45;
+    cursor: default;
+    background: none;
   }
   .hcount {
     display: inline-flex;
