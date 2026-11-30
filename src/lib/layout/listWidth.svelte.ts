@@ -22,3 +22,9 @@ export const historyDetailsWidth: ListWidth = $state({ value: 335, default: 335,
 
 /** Changes tab: file lists + commit area next to the diff. min 270: picked by the user after trying 265-320 in the app; keeps the "Amend last commit" row on one line. */
 export const changesListWidth: ListWidth = $state({ value: 340, default: 340, min: 270 });
+
+/** Tree tab: graph list next to commit details. */
+export const treeListWidth: ListWidth = $state({ value: 520, default: 520, min: 320 });
+
+/** Tree tab: commit details + file list next to the diff (middle column). */
+export const treeDetailsWidth: ListWidth = $state({ value: 335, default: 335, min: 335 });

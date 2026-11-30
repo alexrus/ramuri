@@ -45,6 +45,39 @@ describe("VirtualList", () => {
   });
 });
 
+describe("VirtualList scrollToIndex", () => {
+  it("VirtualList scrollToIndex scrolls the row into view", async () => {
+    stubViewport(200);
+    const { container, rerender } = render(VirtualList, {
+      count: 1000,
+      rowHeight: 20,
+      overscan: 5,
+      row,
+      scrollToIndex: null,
+    });
+    await tick();
+    const scroller = container.querySelector(".scroller") as HTMLElement;
+    const ids = () => [...container.querySelectorAll("[data-row]")].map((e) => Number(e.getAttribute("data-row")));
+    expect(scroller.scrollTop).toBe(0);
+    await rerender({ scrollToIndex: 500 });
+    await tick();
+    // centered: 500 * 20 - (200 - 20) / 2
+    expect(scroller.scrollTop).toBe(9910);
+    expect(ids()).toContain(500);
+    // null never scrolls
+    scroller.scrollTop = 0;
+    await fireEvent.scroll(scroller);
+    await rerender({ scrollToIndex: null });
+    await tick();
+    expect(scroller.scrollTop).toBe(0);
+    await rerender({ scrollToIndex: 3 });
+    await tick();
+    // near the top it cannot center: clamps at 0
+    expect(scroller.scrollTop).toBe(0);
+    expect(ids()).toContain(3);
+  });
+});
+
 describe("VirtualList onRange", () => {
   it("onRange_reports_window_and_follows_scroll", async () => {
     stubViewport(200);

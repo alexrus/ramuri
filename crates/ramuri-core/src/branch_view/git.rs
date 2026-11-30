@@ -3,7 +3,7 @@
 //! or magic pathspec.
 
 use std::ffi::OsStr;
-use std::io;
+use std::io::{self, Write};
 use std::process::Stdio;
 
 use crate::runtime::QueryCtx;
@@ -29,6 +29,41 @@ pub(crate) fn read_allow(ctx: &QueryCtx, args: &[&OsStr], ok_codes: &[i32]) -> i
             String::from_utf8_lossy(&out.stderr).trim().to_owned(),
         ))
     }
+}
+
+/// Like [`read`], with `input` written to git's stdin (e.g. revisions for
+/// `--stdin`, which keeps long lists out of argv).
+pub(crate) fn read_stdin(ctx: &QueryCtx, args: &[&OsStr], input: &[u8]) -> io::Result<Vec<u8>> {
+    let mut child = ctx
+        .env
+        .git_read(ctx.root)
+        .arg("--literal-pathspecs")
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let mut stdin = child.stdin.take().expect("piped stdin");
+    // written on its own thread: git may fill stdout before it reads all of stdin
+    let out = std::thread::scope(|s| {
+        let writer = s.spawn(move || {
+            let r = stdin.write_all(input);
+            drop(stdin);
+            r
+        });
+        let out = child.wait_with_output();
+        let written = writer.join().expect("stdin writer");
+        (out, written)
+    });
+    let (out, written) = out;
+    let out = out?;
+    if !out.status.success() {
+        return Err(io::Error::other(
+            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+        ));
+    }
+    written?;
+    Ok(out.stdout)
 }
 
 /// Object id of the empty tree (computed, not written).

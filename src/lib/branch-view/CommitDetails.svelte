@@ -1,11 +1,13 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
-  import { branchView, closeCommit, commitGroups, selectCommitFile, toggleCommitGroup } from "../stores/branchView.svelte";
+  import type { CommitInspector } from "../stores/commitInspector.svelte";
   import GroupHeader from "./GroupHeader.svelte";
   import { formatDate } from "./history";
 
-  const info = $derived(branchView.commitInfo);
-  const groups = $derived(commitGroups());
+  let { inspector }: { inspector: CommitInspector } = $props();
+
+  const info = $derived(inspector.info);
+  const groups = $derived(inspector.groups());
   const split = (p: string) => {
     const i = p.lastIndexOf("/");
     return i < 0 ? { name: p, dir: "" } : { name: p.slice(i + 1), dir: p.slice(0, i) };
@@ -28,9 +30,9 @@
 </script>
 
 <div class="cd" data-testid="commit-details">
-  <button class="close" aria-label="Close details" title="Close details" onclick={closeCommit}>✕</button>
-  {#if branchView.detailsError}
-    <div class="err" role="alert">{branchView.detailsError}</div>
+  <button class="close" aria-label="Close details" title="Close details" onclick={() => inspector.close()}>✕</button>
+  {#if inspector.detailsError}
+    <div class="err" role="alert">{inspector.detailsError}</div>
   {:else if !info}
     <div class="muted pad">Loading…</div>
   {:else}
@@ -49,17 +51,17 @@
     </div>
     <div class="files">
       {#each groups as g (g.key)}
-        <GroupHeader name={g.name} count={g.files.length} collapsed={g.collapsed} onToggle={() => toggleCommitGroup(g.key, g.collapsed)} />
+        <GroupHeader name={g.name} count={g.files.length} collapsed={g.collapsed} onToggle={() => inspector.toggleGroup(g.key, g.collapsed)} />
         {#if !g.collapsed}
           {#each g.files as f (f.path)}
             {@const cur = split(f.path)}
             <button
               class="row"
-              class:on={branchView.selectedCommitFile === f.path}
-              aria-pressed={branchView.selectedCommitFile === f.path}
+              class:on={inspector.selectedFile === f.path}
+              aria-pressed={inspector.selectedFile === f.path}
               data-path={f.path}
               title={f.origPath ? `${f.origPath} → ${f.path}` : f.path}
-              onclick={() => selectCommitFile(f.path)}
+              onclick={() => inspector.selectFile(f.path)}
             >
               <span class="st {f.status}">{f.status}</span>
               <span class="path">

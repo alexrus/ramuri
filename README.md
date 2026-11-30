@@ -78,7 +78,9 @@ Commit the regenerated files; `git status` must stay clean after running it on a
 
 ## Feature status
 
-Features of specs not built yet are hidden behind flags in `src/lib/features.ts` (`remote`, `github`, `terminals`, `allBranchesModal`, `docker`). Each spec flips its own flag when it is wired in; `docker` is on, so Docker containers per repo (Compose groups and standalone containers in the sidebar, with logs, inspect and actions) are visible. They need the `docker` CLI on `PATH`.
+Features of specs not built yet are hidden behind flags in `src/lib/features.ts` (`remote`, `github`, `terminals`, `allBranchesModal`, `docker`, `tree`). Each spec flips its own flag when it is wired in; `docker` is on, so Docker containers per repo (Compose groups and standalone containers in the sidebar, with logs, inspect and actions) are visible. They need the `docker` CLI on `PATH`.
+
+The branch view has a **Tree** tab (`tree` flag, on): the repo's commit graph with lanes, ref pills, CI dots and PR pills. It is read-only.
 
 ## Docs
 

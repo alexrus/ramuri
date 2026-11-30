@@ -4,7 +4,7 @@
   import ResizableSplit from "../layout/ResizableSplit.svelte";
   import { historyDetailsWidth, historyListWidth, MIN_DETAILS_WIDTH } from "../layout/listWidth.svelte";
   import type { RepoId } from "../generated/RepoId";
-  import { branchView, loadMoreHistory, selectCommit } from "../stores/branchView.svelte";
+  import { branchView, historyCommits, loadMoreHistory, selectCommit } from "../stores/branchView.svelte";
   import CommitDetails from "./CommitDetails.svelte";
   import CommitDiff from "./CommitDiff.svelte";
   import CommitRow from "./CommitRow.svelte";
@@ -105,10 +105,10 @@
   {#snippet detail()}
     <ResizableSplit width={historyDetailsWidth} label="Resize commit details" testid="history-detail-body">
       {#snippet list()}
-        <CommitDetails />
+        <CommitDetails inspector={historyCommits} />
       {/snippet}
       {#snippet detail()}
-        <CommitDiff />
+        <CommitDiff inspector={historyCommits} />
       {/snippet}
     </ResizableSplit>
   {/snippet}

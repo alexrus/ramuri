@@ -7,7 +7,6 @@ import {
   generateCommitMessage,
   getBranchHistory,
   getCommit,
-  getCommitFileDiff,
   getFileDiff,
   getWorktreeFiles,
   on,
@@ -16,7 +15,6 @@ import {
 } from "../ipc";
 import type { BranchHistory } from "../generated/BranchHistory";
 import type { CommitFile } from "../generated/CommitFile";
-import type { CommitInfo } from "../generated/CommitInfo";
 import type { DiffSide } from "../generated/DiffSide";
 import type { FileDiff } from "../generated/FileDiff";
 import type { GeneratorAvailability } from "../generated/GeneratorAvailability";
@@ -31,7 +29,6 @@ import {
   amendAllowed,
   displayLists,
   genErrorText,
-  groupFiles,
   headSha,
   isUntracked,
   nextSelected,
@@ -44,6 +41,9 @@ import {
   type Side,
 } from "../branch-view/changes";
 import { mergePage } from "../branch-view/history";
+import { features } from "../features";
+import { closeTree, openTree } from "./tree.svelte";
+import { CommitInspector } from "./commitInspector.svelte";
 import { onSnapshotsChanged, snapshots } from "./snapshots.svelte";
 import { onSettingsChanged, settings } from "./settings.svelte";
 
@@ -68,6 +68,21 @@ let unsubscribe: (() => void) | null = null;
 let seenGroups = "";
 // True until a snapshot with data picked the default tab (or the user picked one).
 let pendingDefault = false;
+/** Repo of the last open: Tree carries over a branch switch only inside it. */
+let tabRepo: RepoId | null = null;
+/** Tree was opened and not closed since: every close path closes it exactly once. */
+let treeOpen = false;
+
+function showTree(repoId: RepoId, name: string): void {
+  openTree(repoId, name);
+  treeOpen = true;
+}
+
+function hideTree(): void {
+  if (!treeOpen) return;
+  treeOpen = false;
+  closeTree();
+}
 
 // --- Changes tab (Task 10) ---
 type Cli = "claude" | "codex";
@@ -103,20 +118,7 @@ let diffGen = 0;
 const commitErrors = new SvelteMap<RepoId, string>();
 const committing = new SvelteSet<RepoId>();
 // History tab: commit details
-let selectedCommit = $state<string | null>(null);
-let commitInfo = $state<CommitInfo | null>(null);
-let detailsError = $state<string | null>(null);
-let selectedCommitFile = $state<string | null>(null);
-/** Group header toggles of the open commit; cleared for every commit opened. */
-let commitToggledGroups = $state(new Map<string, boolean>());
-/** Group names as of the request: `CommitFile.group` indexes this list, not later settings. */
-let commitGroupNames: string[] = [];
-let commitDiff = $state<FileDiff | null>(null);
-let commitDiffError = $state<string | null>(null);
-let loadingCommitDiff = $state(false);
-let commitDiffFull = false;
-let commitGen = 0;
-let commitDiffGen = 0;
+export const historyCommits = new CommitInspector(() => (cur ? { repoId: cur.repoId, key: branchKey } : null));
 let actionError = $state<string | null>(null);
 let generators = $state<GeneratorAvailability | null>(null);
 let genListening: Promise<unknown> | null = null;
@@ -167,25 +169,25 @@ export const branchView = {
     return loadingDiff;
   },
   get selectedCommit() {
-    return selectedCommit;
+    return historyCommits.selectedCommit;
   },
   get commitInfo() {
-    return commitInfo;
+    return historyCommits.info;
   },
   get detailsError() {
-    return detailsError;
+    return historyCommits.detailsError;
   },
   get selectedCommitFile() {
-    return selectedCommitFile;
+    return historyCommits.selectedFile;
   },
   get commitDiff() {
-    return commitDiff;
+    return historyCommits.diff;
   },
   get commitDiffError() {
-    return commitDiffError;
+    return historyCommits.diffError;
   },
   get loadingCommitDiff() {
-    return loadingCommitDiff;
+    return historyCommits.loadingDiff;
   },
   get generation() {
     return curRepoId === null ? null : (generations.get(curRepoId) ?? null);
@@ -314,10 +316,13 @@ export function openBranch(repoId: RepoId, name: string): void {
   diffFull = false;
   diffGen++;
   actionError = null;
-  resetCommit();
+  historyCommits.reset();
   const d = data();
-  pendingDefault = !d;
-  tab = d ? defaultTab(d, name) : "history";
+  // Tree is kept only for a branch switch inside the same repo; any other open uses the default tab
+  const keepTree = features.tree && tab === "tree" && tabRepo === repoId;
+  tabRepo = repoId;
+  pendingDefault = !d && !keepTree;
+  tab = keepTree ? "tree" : d ? defaultTab(d, name) : "history";
   files = null;
   history = null;
   filesError = null;
@@ -331,6 +336,10 @@ export function openBranch(repoId: RepoId, name: string): void {
   pageLoading = false;
   historyGen++;
   if (pendingDefault) return;
+  if (tab === "tree") {
+    showTree(repoId, name);
+    return;
+  }
   if (tab === "changes") void loadFiles();
   else void loadHistory();
 }
@@ -339,21 +348,35 @@ export function openBranch(repoId: RepoId, name: string): void {
 export function closeBranch(): void {
   unsubscribe?.();
   unsubscribe = null;
+  if (features.tree && tab === "tree") hideTree();
   cur = null;
   branchKey = "";
   pendingDefault = false;
   historyGen++;
   diffGen++;
-  commitGen++;
-  commitDiffGen++;
+  historyCommits.invalidate();
+}
+
+/** The branch view unmounted for good (not a branch switch): the next open starts on its default tab. */
+export function resetTab(): void {
+  tabRepo = null;
+  // closes Tree itself: the view's effect cleanup (closeBranch) may not have run yet
+  if (tab === "tree") {
+    hideTree();
+    tab = "history";
+  }
 }
 
 export function setTab(next: Tab): void {
   if (!cur) return;
   pendingDefault = false;
   if (next === tab) return;
+  const prev = tab;
   tab = next;
-  if (next === "changes") {
+  if (prev === "tree") hideTree();
+  if (next === "tree") {
+    showTree(cur.repoId, cur.name);
+  } else if (next === "changes") {
     if (checkedOut()) void loadFiles();
   } else {
     const d = data();
@@ -379,100 +402,33 @@ export async function loadMoreHistory(): Promise<void> {
   }
 }
 
-function resetCommit() {
-  commitGen++;
-  commitDiffGen++;
-  selectedCommit = null;
-  commitInfo = null;
-  detailsError = null;
-  selectedCommitFile = null;
-  commitToggledGroups = new Map();
-  commitGroupNames = [];
-  commitDiff = null;
-  commitDiffError = null;
-  loadingCommitDiff = false;
-  commitDiffFull = false;
-}
-
 /** The open commit's files by settings group, collapsed like the Changes tab. */
 export function commitGroups(): FileGroupView<CommitFile>[] {
-  const vs = viewSettings(settings.value);
-  return groupFiles(commitInfo?.files ?? [], commitGroupNames, vs.threshold, commitToggledGroups, "commit");
+  return historyCommits.groups();
 }
 
 export function toggleCommitGroup(key: string, collapsedNow: boolean): void {
-  const next = new Map(commitToggledGroups);
-  next.set(key, !collapsedNow);
-  commitToggledGroups = next;
+  historyCommits.toggleGroup(key, collapsedNow);
 }
 
 export function closeCommit(): void {
-  resetCommit();
+  historyCommits.close();
 }
 
-export async function selectCommit(sha: string): Promise<void> {
-  if (!cur || selectedCommit === sha) return;
-  resetCommit();
-  selectedCommit = sha;
-  const names = viewSettings(settings.value).groupNames;
-  const gen = commitGen;
-  const key = branchKey;
-  try {
-    const info = await getCommit(cur.repoId, sha);
-    if (gen !== commitGen || key !== branchKey) return;
-    commitGroupNames = names;
-    commitInfo = info;
-    // First file of the first expanded group, else the first file shown.
-    const groups = commitGroups();
-    const first = (groups.find((g) => !g.collapsed) ?? groups[0])?.files[0];
-    if (first) selectCommitFile(first.path);
-  } catch (e) {
-    if (gen === commitGen && key === branchKey) detailsError = msg(e);
-  }
-}
-
-async function loadCommitDiff() {
-  const gen = ++commitDiffGen;
-  const sha = selectedCommit;
-  const f = commitInfo?.files.find((x) => x.path === selectedCommitFile);
-  if (!cur || !sha || !f) {
-    commitDiff = null;
-    commitDiffError = null;
-    loadingCommitDiff = false;
-    return;
-  }
-  const key = branchKey;
-  loadingCommitDiff = true;
-  try {
-    const d = await getCommitFileDiff(cur.repoId, sha, f.path, f.origPath, commitDiffFull);
-    if (gen !== commitDiffGen || key !== branchKey) return;
-    commitDiff = d;
-    commitDiffError = null;
-  } catch (e) {
-    if (gen !== commitDiffGen || key !== branchKey) return;
-    commitDiff = null;
-    commitDiffError = msg(e);
-  } finally {
-    if (gen === commitDiffGen) loadingCommitDiff = false;
-  }
+export function selectCommit(sha: string): Promise<void> {
+  return historyCommits.select(sha);
 }
 
 export function selectCommitFile(path: string): void {
-  if (selectedCommitFile === path) return;
-  selectedCommitFile = path;
-  commitDiff = null;
-  commitDiffFull = false;
-  void loadCommitDiff();
+  historyCommits.selectFile(path);
 }
 
 export function retryCommitDiff(): void {
-  commitDiffError = null;
-  void loadCommitDiff();
+  historyCommits.retryDiff();
 }
 
 export function showFullCommitDiff(): void {
-  commitDiffFull = true;
-  void loadCommitDiff();
+  historyCommits.showFullDiff();
 }
 
 export function retry(): void {

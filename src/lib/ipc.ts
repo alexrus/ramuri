@@ -12,6 +12,8 @@ import type { ContainerDetails } from "./generated/ContainerDetails";
 import type { ContainerKey } from "./generated/ContainerKey";
 import type { ContainerList } from "./generated/ContainerList";
 import type { ContainerStats } from "./generated/ContainerStats";
+import type { GraphScope } from "./generated/GraphScope";
+import type { RepoGraphPage } from "./generated/RepoGraphPage";
 import type { GroupAction } from "./generated/GroupAction";
 import type { LogRange } from "./generated/LogRange";
 import type { LogStreamId } from "./generated/LogStreamId";
@@ -282,6 +284,13 @@ export const getBranchHistory = (
   });
 export const getCommit = (repoId: RepoId, sha: string) =>
   invoke<CommitInfo>("get_commit", { repoId, sha });
+export const getRepoGraph = (
+  repoId: RepoId,
+  scope: GraphScope,
+  tips: string[] | null,
+  offset: number,
+) =>
+  invoke<RepoGraphPage>("get_repo_graph", { repoId, scope, tips, offset });
 export const getCommitFileDiff = (
   repoId: RepoId,
   sha: string,

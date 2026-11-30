@@ -187,6 +187,7 @@ pub fn invoke_handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync 
         commands::commit,
         commands::get_branch_history,
         commands::get_commit,
+        commands::get_repo_graph,
         commands::detect_generators,
         commands::generate_commit_message,
         commands::cancel_generation,

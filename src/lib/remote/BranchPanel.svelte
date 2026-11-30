@@ -13,9 +13,11 @@
   import { branchView } from "../stores/branchView.svelte";
   import { branchGitHub, commitChecks, repoGitHubState } from "../stores/github.svelte";
   import { repoStates } from "../stores/repoStates.svelte";
+  import { tree } from "../stores/tree.svelte";
   import { selection } from "../stores/selection.svelte";
   import { onSnapshotsChanged, snapshots } from "../stores/snapshots.svelte";
   import { ghRepoId } from "../stores/worktrees";
+  import { ciShas } from "../tree/logic";
   import { remoteButtons } from "./availability";
   import CommitCheckDot from "./CommitCheckDot.svelte";
   import FetchBanner from "./FetchBanner.svelte";
@@ -98,9 +100,19 @@
       .filter((g) => g.kind === "notPulled" || g.kind === "pushed")
       .flatMap((g) => g.commits.map((c) => c.sha)),
   );
-  const wantInterest = $derived(branchView.tab === "history" && ghOk);
+  // Tree: rendered window reported by the list; CI only for the visible pushed commits.
+  let treeRange = $state({ start: 0, end: 0 });
+  const treeShas = $derived(ciShas(tree.rows, treeRange.start, treeRange.end, tree.unpushed));
+  function onRange(start: number, end: number) {
+    if (start !== treeRange.start || end !== treeRange.end) treeRange = { start, end };
+  }
+  function prFor(branch: string): number | null {
+    const pr = branchGitHub(ghId, branch)?.pr;
+    return pr?.state.kind === "open" ? pr.number : null;
+  }
+  const wantInterest = $derived((branchView.tab === "history" || branchView.tab === "tree") && ghOk);
   // Owns the clear: runs on repo change, unmount, or when the interest is no longer wanted.
-  // `set` replaces the previous interest, so no clear is needed between two sets.
+  // `set` replaces the previous interest, so no clear is needed between two sets (History <-> Tree).
   let sentKey = "";
   $effect(() => {
     if (!wantInterest) return;
@@ -112,12 +124,15 @@
     };
   });
   $effect(() => {
-    // Wait for the history to load: a null history is a branch switch in flight.
-    if (!wantInterest || !branchView.history) return;
-    const key = `${ghId}\n${name}\n${remoteShas.join(",")}`;
+    if (!wantInterest) return;
+    const history = branchView.tab === "history";
+    // Wait for the data to load: nothing loaded is a branch switch in flight.
+    if (history ? !branchView.history : tree.rows.length === 0) return;
+    const shas = history ? remoteShas : treeShas;
+    const key = `${branchView.tab}\n${ghId}\n${name}\n${shas.join(",")}`;
     if (key === sentKey) return;
     sentKey = key;
-    void setGithubInterest(ghId, { history: { branch: name, shas: remoteShas }, repoDetails: false }).catch(() => {});
+    void setGithubInterest(ghId, { history: { branch: name, shas }, repoDetails: false }).catch(() => {});
   });
 </script>
 
@@ -130,6 +145,8 @@
       {name}
       commitAreaOverride={hasOverride ? commitArea : undefined}
       {commitCheck}
+      {prFor}
+      {onRange}
       prSeparator={openPr ? prSeparator : undefined}
     >
       {#snippet headerActions()}

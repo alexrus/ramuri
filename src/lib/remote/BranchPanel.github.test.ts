@@ -13,6 +13,9 @@ const h = vi.hoisted(() => ({
 }));
 const ipc = vi.hoisted(() => ({
   getWorktreeFiles: vi.fn(),
+  getRepoGraph: vi.fn(),
+  getCommit: vi.fn(),
+  getCommitFileDiff: vi.fn(() => new Promise(() => {})),
   getBranchHistory: vi.fn(),
   getFileDiff: vi.fn(() => new Promise(() => {})),
   detectGenerators: vi.fn(async () => ({ claude: null, codex: null })),
@@ -276,5 +279,64 @@ describe("BranchPanel github", () => {
       await waitFor(() => expect(ipc.clearGithubInterest).toHaveBeenCalledTimes(1));
       expect(ipc.clearGithubInterest).toHaveBeenCalledWith(1);
     });
+  });
+});
+
+describe("tree tab github", () => {
+  const full = (s: string) => sha(s);
+  const tc = (s: string, parents: string[] = []) => ({
+    sha: full(s),
+    parents: parents.map(full),
+    authorName: "A",
+    authorEmail: "a@x",
+    authorTime: 1,
+    subject: `subject ${s}`,
+  });
+  const page = () => ({
+    commits: [tc("a1", ["c1"]), tc("c1", ["d1"]), tc("d1")],
+    tips: ["t"],
+    refs: [{ name: "a", kind: "local", sha: full("a1"), isHead: false, upstream: null }],
+    unpushed: [full("a1")],
+    detachedHead: null,
+    nextOffset: null,
+  });
+  async function mountTree(branch = "a") {
+    ipc.getRepoGraph.mockResolvedValue(page());
+    openBranch(1, branch);
+    setTab("tree");
+    const r = render(BranchPanel, { repoId: 1, name: branch });
+    await waitFor(() => expect(screen.getByText("subject d1")).toBeTruthy());
+    return r;
+  }
+  beforeEach(() => {
+    ipc.getRepoGraph.mockReset();
+    ipc.getCommit.mockImplementation(async (_r: number, s: string) => ({
+      sha: s, parents: [], authorName: "A", authorEmail: "a@x", authorTime: 1, committerTime: 1, subject: "x", body: "", files: [],
+    }));
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+  });
+
+  it("tree tab sets interest for visible remote shas only", async () => {
+    await mountTree();
+    await waitFor(() => expect(lastInterest()?.[1].history.shas.length).toBeGreaterThan(0));
+    expect(lastInterest()![0]).toBe(1);
+    expect(lastInterest()![1]).toEqual({
+      history: { branch: "a", shas: [full("c1"), full("d1")] },
+      repoDetails: false,
+    });
+  });
+
+  it("leaving tree clears the interest", async () => {
+    await mountTree("feat");
+    await waitFor(() => expect(ipc.setGithubInterest).toHaveBeenCalled());
+    ipc.clearGithubInterest.mockClear();
+    setTab("changes");
+    await waitFor(() => expect(ipc.clearGithubInterest).toHaveBeenCalledWith(1));
+  });
+
+  it("prFor returns the open PR number", async () => {
+    h.gh = pr("open");
+    await mountTree();
+    await waitFor(() => expect(screen.getAllByText("#12 open").length).toBeGreaterThan(0));
   });
 });

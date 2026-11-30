@@ -1,17 +1,19 @@
 <script lang="ts">
   import DiffViewer from "../diff/DiffViewer.svelte";
-  import { branchView, retryCommitDiff, showFullCommitDiff } from "../stores/branchView.svelte";
+  import type { CommitInspector } from "../stores/commitInspector.svelte";
+
+  let { inspector }: { inspector: CommitInspector } = $props();
 </script>
 
 <div class="diff" data-testid="commit-diff">
-  {#if branchView.commitInfo && !branchView.detailsError}
-    {#if branchView.commitDiffError}
+  {#if inspector.info && !inspector.detailsError}
+    {#if inspector.diffError}
       <div class="err" role="alert">
-        {branchView.commitDiffError}
-        <button class="retry" onclick={retryCommitDiff}>Retry</button>
+        {inspector.diffError}
+        <button class="retry" onclick={() => inspector.retryDiff()}>Retry</button>
       </div>
     {:else}
-      <DiffViewer diff={branchView.commitDiff} loading={branchView.loadingCommitDiff} onShowFull={showFullCommitDiff} />
+      <DiffViewer diff={inspector.diff} loading={inspector.loadingDiff} onShowFull={() => inspector.showFullDiff()} />
     {/if}
   {/if}
 </div>

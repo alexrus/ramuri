@@ -6,6 +6,7 @@ use crate::runtime::{Core, GitOutput, RunError, Versioned};
 
 use super::commit::{commit_info, CommitInfo};
 use super::diff_query::{commit_file_diff, file_diff};
+use super::graph::{repo_graph, GraphScope, RepoGraphPage, GRAPH_PAGE};
 use super::groups::FileGroupMatcher;
 use super::history::{branch_history, history_input, BranchHistory};
 use super::writes::{self, DiscardSide};
@@ -116,6 +117,22 @@ impl Core {
         let sha = sha.to_owned();
         let groups = FileGroupMatcher::new(&self.settings_now().file_groups);
         let got = self.block_on(h.query(move |ctx| commit_info(ctx, &sha, &groups)))?;
+        got.value.map_err(RunError::Spawn)
+    }
+
+    /// One page of the repository commit graph; see [`repo_graph`].
+    /// `tips == None` asks for the first page.
+    pub fn get_repo_graph(
+        &self,
+        id: RepoId,
+        scope: GraphScope,
+        tips: Option<Vec<String>>,
+        offset: u32,
+    ) -> Result<RepoGraphPage, RunError> {
+        let h = self.handle(id).ok_or(RunError::RepoRemoved)?;
+        let got = self.block_on(
+            h.query(move |ctx| repo_graph(ctx, &scope, tips.as_deref(), offset, GRAPH_PAGE)),
+        )?;
         got.value.map_err(RunError::Spawn)
     }
 }

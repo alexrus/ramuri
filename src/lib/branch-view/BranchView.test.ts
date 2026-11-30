@@ -14,7 +14,19 @@ const ipc = vi.hoisted(() => ({
   getFileDiff: vi.fn(() => new Promise(() => {})),
   detectGenerators: vi.fn(async () => ({ claude: null, codex: null })),
 }));
+const tr = vi.hoisted(() => ({ openTree: vi.fn(), closeTree: vi.fn(), flag: { tree: false } }));
 vi.mock("../ipc", () => ipc);
+vi.mock("../stores/tree.svelte", async (orig) => ({
+  ...(await orig<typeof import("../stores/tree.svelte")>()),
+  openTree: tr.openTree,
+  closeTree: tr.closeTree,
+}));
+vi.mock("../features", async (orig) => {
+  const m = await orig<typeof import("../features")>();
+  return {
+    features: new Proxy(m.features, { get: (t, k) => (k === "tree" ? tr.flag.tree : (t as any)[k]) }),
+  };
+});
 vi.mock("../stores/snapshots.svelte", () => ({
   snapshots: { get: () => h.snap },
   onSnapshotsChanged: (fn: () => void) => {
@@ -33,7 +45,7 @@ vi.mock("../stores/terminals.svelte", () => ({ runningTerminals: () => h.running
 
 import { removeWorktreeRequest } from "../stores/removeWorktree.svelte";
 import BranchView from "./BranchView.svelte";
-import { branchView, loadMoreHistory, openBranch, setTab } from "../stores/branchView.svelte";
+import { branchView, loadMoreHistory, openBranch, resetTab, setTab } from "../stores/branchView.svelte";
 
 const data = (over: any = {}): any => ({
   head: { kind: "branch", name: "feat" },
@@ -60,6 +72,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  tr.flag.tree = false;
   removeWorktreeRequest.value = null;
   h.repos = [{ id: 1, name: "repo", root: "/r/repo", parent: null }];
   h.running = [];
@@ -290,5 +303,98 @@ describe("BranchView", () => {
     resolvePage(paged("stale-page", null));
     await p;
     expect(branchView.history?.groups[0].commits.map((c: any) => c.sha)).toEqual(["fresh"]);
+  });
+});
+
+describe("BranchView tree tab", () => {
+  it("non-checked-out branch shows History and Tree tabs", () => {
+    tr.flag.tree = true;
+    setSnap(data({ worktree: { changedPaths: 3 } }));
+    render(BranchView, { repoId: 1, name: "a" });
+    expect(screen.queryByRole("tab", { name: /Changes/ })).toBeNull();
+    expect(screen.getByRole("tab", { name: "History" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Tree" })).toBeTruthy();
+  });
+
+  it("checked-out branch shows Changes, History and Tree", () => {
+    tr.flag.tree = true;
+    setSnap(data({ worktree: { changedPaths: 3 } }));
+    ipc.getWorktreeFiles.mockReturnValue(new Promise(() => {}));
+    render(BranchView, { repoId: 1, name: "feat" });
+    expect(screen.getAllByRole("tab").map((t) => t.textContent?.trim())).toEqual(["Changes · 3", "History", "Tree"]);
+  });
+
+  it("flag off keeps today's tabs", () => {
+    setSnap(data());
+    render(BranchView, { repoId: 1, name: "a" });
+    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(screen.queryByRole("tab", { name: "Tree" })).toBeNull();
+    expect(tr.openTree).not.toHaveBeenCalled();
+  });
+
+  it("clicking Tree opens it, leaving closes it", async () => {
+    tr.flag.tree = true;
+    setSnap(data());
+    render(BranchView, { repoId: 1, name: "a" });
+    await fireEvent.click(screen.getByRole("tab", { name: "Tree" }));
+    expect(screen.getByTestId("tree-tab")).toBeTruthy();
+    expect(tr.openTree).toHaveBeenCalledWith(1, "a");
+    await fireEvent.click(screen.getByRole("tab", { name: "History" }));
+    expect(tr.closeTree).toHaveBeenCalled();
+  });
+
+  it("tree stays selected when switching branch", async () => {
+    tr.flag.tree = true;
+    setSnap(data());
+    const r = render(BranchView, { repoId: 1, name: "a" });
+    await fireEvent.click(screen.getByRole("tab", { name: "Tree" }));
+    await r.rerender({ repoId: 1, name: "b" });
+    expect(branchView.tab).toBe("tree");
+    expect(screen.getByTestId("tree-tab")).toBeTruthy();
+    expect(tr.openTree).toHaveBeenLastCalledWith(1, "b");
+  });
+
+  it("reopening the branch view after unmount uses the default tab", async () => {
+    tr.flag.tree = true;
+    setSnap(data());
+    const r = render(BranchView, { repoId: 1, name: "a" });
+    await fireEvent.click(screen.getByRole("tab", { name: "Tree" }));
+    r.unmount();
+    render(BranchView, { repoId: 1, name: "a" });
+    expect(branchView.tab).toBe("history");
+    expect(screen.queryByTestId("tree-tab")).toBeNull();
+  });
+
+  it("unmount from the tree tab closes tree once", async () => {
+    tr.flag.tree = true;
+    setSnap(data());
+    const r = render(BranchView, { repoId: 1, name: "a" });
+    await fireEvent.click(screen.getByRole("tab", { name: "Tree" }));
+    tr.closeTree.mockClear();
+    r.unmount();
+    expect(tr.closeTree).toHaveBeenCalledTimes(1);
+    expect(branchView.tab).toBe("history");
+  });
+
+  it("resetTab closes tree itself, whatever the teardown order", async () => {
+    tr.flag.tree = true;
+    setSnap(data());
+    const r = render(BranchView, { repoId: 1, name: "a" });
+    await fireEvent.click(screen.getByRole("tab", { name: "Tree" }));
+    tr.closeTree.mockClear();
+    // onDestroy (resetTab) running before the effect cleanup (closeBranch)
+    resetTab();
+    expect(tr.closeTree).toHaveBeenCalledTimes(1);
+    r.unmount();
+    expect(tr.closeTree).toHaveBeenCalledTimes(1);
+  });
+
+  it("switching repo leaves tree for the default tab", async () => {
+    tr.flag.tree = true;
+    setSnap(data());
+    const r = render(BranchView, { repoId: 1, name: "a" });
+    await fireEvent.click(screen.getByRole("tab", { name: "Tree" }));
+    await r.rerender({ repoId: 2, name: "a" });
+    expect(branchView.tab).toBe("history");
   });
 });
