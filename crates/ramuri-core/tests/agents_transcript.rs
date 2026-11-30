@@ -774,3 +774,50 @@ fn new_prompt_clears_wrap_up_question() {
     assert_eq!(v.state, TranscriptState::Working);
     assert_eq!(v.question, None);
 }
+
+#[test]
+fn ended_background_keeps_status() {
+    let v = fixture("bg_failed.jsonl").view();
+    assert!(v.background.is_empty());
+    assert_eq!(v.ended_background.len(), 1);
+    assert_eq!(v.ended_background[0].agent_id, "a1");
+    assert_eq!(v.ended_background[0].status, "failed");
+    assert!(v.ended_background[0].ended_at.is_some());
+}
+
+#[test]
+fn notified_background_is_completed() {
+    let v = fixture("bg_notified.jsonl").view();
+    assert_eq!(v.ended_background[0].status, "completed");
+}
+
+#[test]
+fn foreground_agent_pending_listed() {
+    let v = fixture("fg_pending.jsonl").view();
+    assert_eq!(v.foreground.len(), 1);
+    let f = &v.foreground[0];
+    assert_eq!(
+        (
+            f.tool_use_id.as_str(),
+            f.description.as_deref(),
+            f.agent_type.as_deref(),
+            f.model.as_deref()
+        ),
+        ("t1", Some("Find call sites"), Some("Explore"), Some("haiku"))
+    );
+}
+
+#[test]
+fn foreground_agent_gone_after_result() {
+    let mut text = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/agents/fg_pending.jsonl"),
+    )
+    .unwrap();
+    text.push_str(&result("2026-11-20T10:00:09.000Z", "t1"));
+    assert!(load(&text).view().foreground.is_empty());
+}
+
+#[test]
+fn async_launch_is_not_foreground() {
+    assert!(fixture("bg_launched.jsonl").view().foreground.is_empty());
+}

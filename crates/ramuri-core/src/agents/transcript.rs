@@ -58,6 +58,10 @@ pub struct TranscriptView {
     pub cache_ttl_secs: Option<u32>,
     /// Background subagents launched and not finished yet, launch order.
     pub background: Vec<BackgroundAgent>,
+    /// Background subagents that ended, end order; kept for the session.
+    pub ended_background: Vec<EndedBackground>,
+    /// Foreground `Agent` tool uses still awaiting a result, start order.
+    pub foreground: Vec<ForegroundAgent>,
 }
 
 /// A subagent launched in the background (`Agent` tool with an async
@@ -70,12 +74,36 @@ pub struct BackgroundAgent {
     pub launched_at: Option<OffsetDateTime>,
 }
 
+/// A background subagent that a `<task-notification>` ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EndedBackground {
+    pub agent_id: String,
+    pub tool_use_id: Option<String>,
+    pub launched_at: Option<OffsetDateTime>,
+    /// Trimmed `<status>` of the notification; `completed` when absent.
+    pub status: String,
+    pub ended_at: Option<OffsetDateTime>,
+}
+
+/// An `Agent` tool use without a result yet. An async launch gets its
+/// result at once, so it only shows up as a [`BackgroundAgent`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForegroundAgent {
+    pub tool_use_id: String,
+    pub description: Option<String>,
+    pub agent_type: Option<String>,
+    pub model: Option<String>,
+    pub started_at: OffsetDateTime,
+}
+
 struct PendingTool {
     id: String,
     name: String,
     input: String,
     at: OffsetDateTime,
     question: Option<AgentWait>,
+    /// Set for `Agent` tool uses.
+    launch: Option<ForegroundAgent>,
 }
 
 struct ActivityEntry {
@@ -114,6 +142,8 @@ pub struct SessionTracker {
     has_entries: bool,
     /// Pending background subagents; never cleared by a prompt or interrupt.
     background: Vec<BackgroundAgent>,
+    /// Ended background subagents; never cleared, like `background`.
+    ended_background: Vec<EndedBackground>,
 }
 
 impl Default for SessionTracker {
@@ -147,6 +177,7 @@ impl SessionTracker {
             handoff: None,
             has_entries: false,
             background: Vec::new(),
+            ended_background: Vec::new(),
         }
     }
 
@@ -175,7 +206,7 @@ impl SessionTracker {
             Some("queue-operation") if !is_sidechain(&entry) => {
                 if entry["operation"].as_str() == Some("enqueue") {
                     if let Some(text) = entry["content"].as_str() {
-                        self.close_background(text);
+                        self.close_background(text, entry_time(&entry));
                     }
                 }
             }
@@ -183,7 +214,7 @@ impl SessionTracker {
                 let a = &entry["attachment"];
                 if a["type"].as_str() == Some("queued_command") {
                     if let Some(text) = a["prompt"].as_str() {
-                        self.close_background(text);
+                        self.close_background(text, entry_time(&entry));
                     }
                 }
             }
@@ -193,7 +224,7 @@ impl SessionTracker {
                     // change: Claude Code may write it after the turn ended
                     // and start no turn for it. A reply makes it working.
                     if let Some(text) = user_text(&entry["message"]["content"]) {
-                        self.close_background(&text);
+                        self.close_background(&text, entry_time(&entry));
                     }
                     return;
                 }
@@ -211,9 +242,7 @@ impl SessionTracker {
     }
 
     fn top_level(&mut self, is_user: bool, entry: &Value) {
-        let at = entry["timestamp"]
-            .as_str()
-            .and_then(|s| OffsetDateTime::parse(s, &Rfc3339).ok());
+        let at = entry_time(entry);
         if at.is_some() {
             self.last_entry_at = at;
         }
@@ -313,16 +342,31 @@ impl SessionTracker {
     /// Ends the background subagent a `<task-notification>` names, by
     /// `<task-id>` (agent id) or `<tool-use-id>`; any other text, or one
     /// naming neither, ends nothing.
-    fn close_background(&mut self, text: &str) {
+    fn close_background(&mut self, text: &str, at: Option<OffsetDateTime>) {
         if !text.contains(TASK_NOTIFICATION) {
             return;
         }
         let task_id = tag_text(text, "task-id").map(str::trim);
         let tool_use_id = tag_text(text, "tool-use-id").map(str::trim);
-        self.background.retain(|b| {
-            Some(b.agent_id.as_str()) != task_id
-                && (b.tool_use_id.is_none() || b.tool_use_id.as_deref() != tool_use_id)
-        });
+        let status = tag_text(text, "status")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("completed");
+        let (ended, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.background)
+            .into_iter()
+            .partition(|b| {
+                Some(b.agent_id.as_str()) == task_id
+                    || (b.tool_use_id.is_some() && b.tool_use_id.as_deref() == tool_use_id)
+            });
+        self.background = kept;
+        self.ended_background
+            .extend(ended.into_iter().map(|b| EndedBackground {
+                agent_id: b.agent_id,
+                tool_use_id: b.tool_use_id,
+                launched_at: b.launched_at,
+                status: status.to_string(),
+                ended_at: at,
+            }));
     }
 
     fn close_tool(&mut self, id: &str) {
@@ -410,6 +454,13 @@ impl SessionTracker {
             input: one_line(&input_summary(name, input), SUMMARY_MAX_CHARS),
             at,
             question,
+            launch: (name == "Agent").then(|| ForegroundAgent {
+                tool_use_id: id.to_string(),
+                description: input["description"].as_str().map(str::to_string),
+                agent_type: input["subagent_type"].as_str().map(str::to_string),
+                model: input["model"].as_str().map(str::to_string),
+                started_at: at,
+            }),
         });
         self.push_activity(ActivityEntry {
             event: AgentEvent {
@@ -525,6 +576,12 @@ impl SessionTracker {
             cache_expires_at: self.cache_expires_at,
             cache_ttl_secs: self.cache_ttl_secs,
             background: self.background.clone(),
+            ended_background: self.ended_background.clone(),
+            foreground: self
+                .pending
+                .iter()
+                .filter_map(|p| p.launch.clone())
+                .collect(),
         }
     }
 
@@ -543,6 +600,12 @@ impl SessionTracker {
             files_changed: self.files.clone(),
         }
     }
+}
+
+fn entry_time(entry: &Value) -> Option<OffsetDateTime> {
+    entry["timestamp"]
+        .as_str()
+        .and_then(|s| OffsetDateTime::parse(s, &Rfc3339).ok())
 }
 
 /// Text of a user entry: the string content, else its text blocks joined.
