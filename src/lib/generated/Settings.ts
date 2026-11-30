@@ -3,7 +3,6 @@ import type { CommitGenerator } from "./CommitGenerator";
 import type { ExternalEditor } from "./ExternalEditor";
 import type { FileGroup } from "./FileGroup";
 import type { GeneratorModel } from "./GeneratorModel";
-import type { KeepFinished } from "./KeepFinished";
 import type { PullMode } from "./PullMode";
 import type { StagedPosition } from "./StagedPosition";
 import type { Theme } from "./Theme";
@@ -58,13 +57,17 @@ externalEditor: ExternalEditor | null,
  */
 dockerShowComposeFiles: boolean, 
 /**
- * How long a finished agent stays listed.
+ * List a not-working agent while its prompt cache is warm.
  */
-agentsKeepFinished: KeepFinished, 
+agentsShowCacheWarm: boolean, 
 /**
- * Minutes for [`KeepFinished::Minutes`], clamped to `1..=240`.
+ * List a not-working agent while its process runs outside Claude Desktop.
  */
-agentsKeepMinutes: number, 
+agentsShowOpen: boolean, 
+/**
+ * List a not-working Claude Desktop agent while its process runs (not archived).
+ */
+agentsShowDesktop: boolean, 
 /**
  * Whether agent rows show the prompt-cache timer.
  */
