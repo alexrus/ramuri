@@ -622,7 +622,10 @@ fn question_of(input: &Value) -> AgentWait {
 /// Question of a `wrap_up` call: its non-empty `ask`, with each action's
 /// label (or app action name) as the options.
 fn handoff_of(input: &Value) -> Option<AgentWait> {
-    let ask = input["ask"].as_str().map(str::trim).filter(|s| !s.is_empty())?;
+    let ask = input["ask"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
     let options = input["actions"]
         .as_array()
         .map(|a| {
