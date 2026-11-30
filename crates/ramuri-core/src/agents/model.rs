@@ -99,7 +99,9 @@ pub struct AgentInfo {
     pub hidden: bool,
     /// Background subagents still running (0 when closed).
     pub background_agents: u32,
-    /// Working only because background subagents run: its own turn ended.
+    /// Background commands still running (0 when closed).
+    pub background_commands: u32,
+    /// Working only because background subagents or commands run: its own turn ended.
     pub waiting_for_background: bool,
     /// Claude Code config dir the session's transcript lives in.
     #[cfg_attr(feature = "ts", ts(type = "string"))]

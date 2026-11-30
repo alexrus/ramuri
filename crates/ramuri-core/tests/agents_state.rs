@@ -1,9 +1,11 @@
 use std::collections::{HashMap, HashSet};
 
 use ramuri_core::agents::state::{
-    derive, parse_hook_file, pending_background, Background, HookEvent, HookKind,
+    derive, parse_hook_file, pending_background, pending_commands, Background, HookEvent, HookKind,
 };
-use ramuri_core::agents::transcript::{BackgroundAgent, TranscriptState, TranscriptView};
+use ramuri_core::agents::transcript::{
+    BackgroundAgent, BackgroundCommand, TranscriptState, TranscriptView,
+};
 use ramuri_core::agents::{AgentState, AgentWait, STALE_AFTER};
 use time::{Duration, OffsetDateTime};
 
@@ -32,6 +34,7 @@ fn view(state: TranscriptState, last_entry: Option<i64>) -> TranscriptView {
         cache_ttl_secs: None,
         background: vec![],
         ended_background: vec![],
+        background_commands: vec![],
         foreground: vec![],
     }
 }
@@ -510,6 +513,7 @@ fn any_hook_activity_keeps_working_agent_alive() {
 fn pending(n: u32) -> Background {
     Background {
         pending: n,
+        commands: 0,
         last_file_at: None,
     }
 }
@@ -588,6 +592,7 @@ fn stale_background_without_activity_is_done_no_activity() {
     let v = view(TranscriptState::Done, Some(0));
     let bg = Background {
         pending: 1,
+        commands: 0,
         last_file_at: Some(at(60)),
     };
     let d = derive(&v, None, None, None, bg, true, at(60) + STALE_AFTER).unwrap();
@@ -601,6 +606,7 @@ fn fresh_subagent_file_keeps_working() {
     let v = view(TranscriptState::Done, Some(0));
     let bg = Background {
         pending: 1,
+        commands: 0,
         last_file_at: Some(at(1900)),
     };
     let d = derive(&v, None, None, None, bg, true, at(2000)).unwrap();
@@ -710,4 +716,47 @@ fn stop_hook_does_not_hide_question() {
     .unwrap();
     assert_eq!(d.state, AgentState::AsksQuestion);
     assert_eq!(d.wait, v.question);
+}
+
+// Background commands.
+
+fn cmd(id: &str, launched: Option<i64>) -> BackgroundCommand {
+    BackgroundCommand {
+        task_id: id.into(),
+        tool_use_id: None,
+        launched_at: launched.map(at),
+        output: None,
+    }
+}
+
+#[test]
+fn done_with_pending_command_is_working() {
+    let v = view(TranscriptState::Done, Some(10));
+    let bg = Background {
+        pending: 0,
+        commands: 1,
+        last_file_at: None,
+    };
+    let d = derive(&v, None, None, None, bg, true, at(20)).unwrap();
+    assert_eq!(d.state, AgentState::Working);
+    assert!(d.waiting_for_background);
+    assert_eq!(d.background_commands, 1);
+    assert_eq!(d.background_agents, 0);
+}
+
+#[test]
+fn pending_commands_follow_close_and_output_activity() {
+    let mut v = view(TranscriptState::Done, Some(25));
+    v.background_commands = vec![cmd("c1", Some(5)), cmd("c2", Some(20))];
+    let none = HashMap::new();
+    assert_eq!(pending_commands(&v, None, &none, at(40)), 2);
+    assert_eq!(pending_commands(&v, Some(at(10)), &none, at(40)), 1);
+    let late = at(5) + STALE_AFTER + Duration::seconds(1);
+    assert_eq!(pending_commands(&v, None, &none, late), 1, "c1 went quiet");
+    let fresh: HashMap<String, OffsetDateTime> = [("c1".to_string(), late)].into();
+    assert_eq!(
+        pending_commands(&v, None, &fresh, late),
+        2,
+        "c1 still writes"
+    );
 }

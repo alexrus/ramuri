@@ -399,6 +399,7 @@ mod tests {
                     last_entry_at: None,
                     hidden: false,
                     background_agents: 0,
+                    background_commands: 0,
                     waiting_for_background: false,
                     claude_dir: "/h/.claude".into(),
                     subagents_changed_at: None,

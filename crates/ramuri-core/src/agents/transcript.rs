@@ -672,6 +672,11 @@ impl SessionTracker {
         }
     }
 
+    /// Pending background commands (as in [`TranscriptView::background_commands`]).
+    pub fn background_commands(&self) -> &[BackgroundCommand] {
+        &self.background_commands
+    }
+
     /// Pending background subagents (as in [`TranscriptView::background`]).
     pub fn background(&self) -> &[BackgroundAgent] {
         &self.background
