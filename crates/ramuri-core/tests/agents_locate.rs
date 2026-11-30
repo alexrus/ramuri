@@ -159,3 +159,70 @@ fn mac_proc_table_sees_self() {
     assert!(info.path.as_ref().is_some_and(|p| p.exists()));
     assert_eq!(MacProcTable.info(u32::MAX - 1), None);
 }
+
+mod focus {
+    use std::path::Path;
+
+    use ramuri_core::agents::focus::{focus_action, FocusAction};
+    use ramuri_core::agents::HostPlace;
+
+    #[test]
+    fn focus_action_desktop() {
+        let place = HostPlace::ClaudeDesktop {
+            local_id: "local_ab-12".into(),
+        };
+        assert_eq!(
+            focus_action(&place, Path::new("/repo")),
+            Some(FocusAction::OpenUrl(
+                "claude://code/continue?session=local_ab-12".into()
+            ))
+        );
+    }
+
+    #[test]
+    fn focus_action_terminal_contains_tty() {
+        let place = HostPlace::TerminalApp {
+            tty: "/dev/ttys004".into(),
+        };
+        match focus_action(&place, Path::new("/repo")) {
+            Some(FocusAction::Osascript {
+                script,
+                fallback_app,
+            }) => {
+                assert!(script.contains("\"/dev/ttys004\""), "{script}");
+                assert!(script.contains("activate"), "{script}");
+                assert_eq!(fallback_app, "Terminal");
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn focus_action_terminal_escapes_tty() {
+        let place = HostPlace::TerminalApp {
+            tty: "a\"b\\c".into(),
+        };
+        match focus_action(&place, Path::new("/repo")) {
+            Some(FocusAction::Osascript { script, .. }) => {
+                assert!(script.contains(r#""a\"b\\c""#), "{script}");
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn focus_action_vscode_uses_repo_root() {
+        assert_eq!(
+            focus_action(&HostPlace::VsCode, Path::new("/repo")),
+            Some(FocusAction::OpenApp {
+                app: "Visual Studio Code",
+                path: Some("/repo".into())
+            })
+        );
+    }
+
+    #[test]
+    fn focus_action_other_is_none() {
+        assert_eq!(focus_action(&HostPlace::Other, Path::new("/repo")), None);
+    }
+}

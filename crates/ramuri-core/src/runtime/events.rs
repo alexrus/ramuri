@@ -359,6 +359,7 @@ mod tests {
                     created_at: OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap(),
                     dead: Some(3),
                     cwd: None,
+                    shell_pid: 4242,
                 }],
             }),
             CoreEvent::ContainersChanged(ContainerList {

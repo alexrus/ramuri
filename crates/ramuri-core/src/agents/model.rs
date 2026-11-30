@@ -37,7 +37,11 @@ pub enum AgentWait {
 
 /// Where a live session's process runs.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
 pub enum HostPlace {
@@ -172,6 +176,8 @@ pub struct AgentDetail {
     pub files_changed: Vec<FileTouched>,
     /// Subagents of the session, running first.
     pub subagents: Vec<SubagentInfo>,
+    /// Where the live session runs; `None` when it is not running.
+    pub host: Option<AgentHost>,
 }
 
 /// Where a subagent stands.

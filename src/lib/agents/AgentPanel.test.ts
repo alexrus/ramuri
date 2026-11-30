@@ -80,6 +80,7 @@ const detail = (over: Partial<AgentDetail> = {}): AgentDetail => ({
   lastMessage: "All fixed.",
   filesChanged: [{ path: "src/a.ts", added: 3, removed: 1 }],
   subagents: [],
+  host: null,
   ...over,
 });
 const term = (over: Partial<TerminalInfo> = {}) =>

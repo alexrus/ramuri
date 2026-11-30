@@ -54,6 +54,8 @@ pub struct TerminalInfo {
     pub dead: Option<i32>,
     #[cfg_attr(feature = "ts", ts(type = "string | null"))]
     pub cwd: Option<PathBuf>,
+    /// Pid of the shell (the session leader of the terminal).
+    pub shell_pid: i32,
 }
 
 /// Every terminal, with a revision that grows on each change.
@@ -211,6 +213,7 @@ mod tests {
             created_at: OffsetDateTime::from_unix_timestamp(0).unwrap(),
             dead: None,
             cwd: None,
+            shell_pid: 123,
         };
         let json = serde_json::to_string(&info).unwrap();
         assert!(json.contains("\"id\":\"7\""), "{json}");

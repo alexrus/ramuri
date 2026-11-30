@@ -221,6 +221,7 @@ pub fn invoke_handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync 
         commands::open_container_shell,
         commands::list_agents,
         commands::agent_detail,
+        commands::focus_agent,
         commands::hide_agent,
         commands::resume_agent,
         commands::agent_hooks_status,
