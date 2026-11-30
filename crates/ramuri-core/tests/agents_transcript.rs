@@ -701,3 +701,76 @@ fn relaunch_line_does_not_duplicate() {
     t.apply_line(launch);
     assert_eq!(bg_ids(&t), ["a1"]);
 }
+
+const WRAP_UP: &str = "mcp__ccd_turn__wrap_up";
+
+fn wrap_up_turn(input: serde_json::Value) -> Vec<String> {
+    vec![
+        user("2026-01-01T00:00:00Z", "do it"),
+        assistant(
+            "2026-01-01T00:00:01Z",
+            "m1",
+            Some("tool_use"),
+            serde_json::json!([tool("w1", WRAP_UP, input)]),
+        ),
+        result("2026-01-01T00:00:02Z", "w1"),
+        assistant(
+            "2026-01-01T00:00:03Z",
+            "m2",
+            Some("end_turn"),
+            serde_json::json!([{"type":"text","text":"Done."}]),
+        ),
+    ]
+}
+
+#[test]
+fn wrap_up_with_ask_is_question() {
+    let lines = wrap_up_turn(serde_json::json!({
+        "recap": "r",
+        "ask": "Approve?",
+        "actions": [{"label": "Yes"}, {"action": "commit"}]
+    }));
+    let v = load(&lines.join("\n")).view();
+    assert_eq!(v.state, TranscriptState::AsksQuestion);
+    assert_eq!(
+        v.question,
+        Some(AgentWait::Question {
+            question: "Approve?".into(),
+            options: vec!["Yes".into(), "commit".into()],
+        })
+    );
+}
+
+#[test]
+fn wrap_up_without_ask_is_done() {
+    let lines = wrap_up_turn(serde_json::json!({"recap": "r"}));
+    let v = load(&lines.join("\n")).view();
+    assert_eq!(v.state, TranscriptState::Done);
+    assert_eq!(v.question, None);
+    let lines = wrap_up_turn(serde_json::json!({"recap": "r", "ask": "  "}));
+    assert_eq!(load(&lines.join("\n")).view().state, TranscriptState::Done);
+}
+
+#[test]
+fn wrap_up_then_more_work_is_working() {
+    let mut lines = wrap_up_turn(serde_json::json!({"recap": "r", "ask": "Approve?"}));
+    lines.truncate(3);
+    lines.push(assistant(
+        "2026-01-01T00:00:03Z",
+        "m2",
+        Some("tool_use"),
+        serde_json::json!([tool("b1", "Bash", serde_json::json!({"command": "ls"}))]),
+    ));
+    let v = load(&lines.join("\n")).view();
+    assert_eq!(v.state, TranscriptState::Working);
+    assert_eq!(v.question, None);
+}
+
+#[test]
+fn new_prompt_clears_wrap_up_question() {
+    let mut lines = wrap_up_turn(serde_json::json!({"recap": "r", "ask": "Approve?"}));
+    lines.push(user("2026-01-01T00:00:10Z", "yes"));
+    let v = load(&lines.join("\n")).view();
+    assert_eq!(v.state, TranscriptState::Working);
+    assert_eq!(v.question, None);
+}

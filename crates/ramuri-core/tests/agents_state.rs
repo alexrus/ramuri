@@ -676,3 +676,25 @@ fn pending_background_drops_subagent_silent_for_stale_after() {
         0
     );
 }
+
+#[test]
+fn stop_hook_does_not_hide_question() {
+    let mut v = view(TranscriptState::AsksQuestion, Some(20));
+    v.question = Some(AgentWait::Question {
+        question: "Approve?".into(),
+        options: vec!["Yes".into()],
+    });
+    let h = hook(HookKind::Stop, 30);
+    let d = derive(
+        &v,
+        Some(&h),
+        None,
+        None,
+        Background::default(),
+        true,
+        at(35),
+    )
+    .unwrap();
+    assert_eq!(d.state, AgentState::AsksQuestion);
+    assert_eq!(d.wait, v.question);
+}

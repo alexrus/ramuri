@@ -13,6 +13,9 @@ use super::{
 };
 
 const ASK_USER_QUESTION: &str = "AskUserQuestion";
+/// Desktop-app tool that ends a turn with a "next step" box; its `ask` is a
+/// question the user still has to answer once the turn is over.
+const WRAP_UP: &str = "mcp__ccd_turn__wrap_up";
 /// Text Claude Code writes as a user entry when the user interrupts.
 const INTERRUPT_MARKER: &str = "[Request interrupted by user";
 /// Output of a local slash command (`/model`, `/cost`): it gets no assistant
@@ -106,6 +109,8 @@ pub struct SessionTracker {
     /// Id of the latest assistant message and its decided stop reason.
     message_id: Option<String>,
     stop_reason: Option<String>,
+    /// Question of a `wrap_up` call in this turn; shown once the turn ends.
+    handoff: Option<AgentWait>,
     has_entries: bool,
     /// Pending background subagents; never cleared by a prompt or interrupt.
     background: Vec<BackgroundAgent>,
@@ -139,6 +144,7 @@ impl SessionTracker {
             last_message: None,
             message_id: None,
             stop_reason: None,
+            handoff: None,
             has_entries: false,
             background: Vec::new(),
         }
@@ -258,6 +264,7 @@ impl SessionTracker {
             }
             self.message_id = None;
             self.stop_reason = Some("end_turn".to_string());
+            self.handoff = None;
             return;
         }
         // A real prompt starts a new turn.
@@ -267,6 +274,7 @@ impl SessionTracker {
         self.last_message = None;
         self.message_id = None;
         self.stop_reason = None;
+        self.handoff = None;
         self.last_prompt = None;
         self.prompt_at = at;
         if self.first_prompt.is_none() {
@@ -390,6 +398,11 @@ impl SessionTracker {
         }
         let input = &block["input"];
         self.track_files(name, input);
+        if name == WRAP_UP {
+            if let Some(q) = handoff_of(input) {
+                self.handoff = Some(q);
+            }
+        }
         let question = (name == ASK_USER_QUESTION).then(|| question_of(input));
         self.pending.push(PendingTool {
             id: id.to_string(),
@@ -473,7 +486,11 @@ impl SessionTracker {
         } else if !self.pending.is_empty() {
             TranscriptState::Working
         } else if self.stop_reason.as_deref() == Some("end_turn") {
-            TranscriptState::Done
+            if self.handoff.is_some() {
+                TranscriptState::AsksQuestion
+            } else {
+                TranscriptState::Done
+            }
         } else {
             TranscriptState::Working
         }
@@ -498,7 +515,10 @@ impl SessionTracker {
             pending_tool: pending.map(|p| (p.name.clone(), p.input.clone())),
             pending_since: pending.map(|p| p.at),
             question: if state == TranscriptState::AsksQuestion {
-                self.pending.iter().find_map(|p| p.question.clone())
+                self.pending
+                    .iter()
+                    .find_map(|p| p.question.clone())
+                    .or_else(|| self.handoff.clone())
             } else {
                 None
             },
@@ -597,6 +617,28 @@ fn question_of(input: &Value) -> AgentWait {
             })
             .unwrap_or_default(),
     }
+}
+
+/// Question of a `wrap_up` call: its non-empty `ask`, with each action's
+/// label (or app action name) as the options.
+fn handoff_of(input: &Value) -> Option<AgentWait> {
+    let ask = input["ask"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    let options = input["actions"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|o| o["label"].as_str().or_else(|| o["action"].as_str()))
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(AgentWait::Question {
+        question: ask.to_string(),
+        options,
+    })
 }
 
 fn edit_counts(input: &Value) -> (u32, u32) {
