@@ -11,11 +11,14 @@ vi.mock("../stores/github.svelte", () => ({
   githubRepo: () => h.ghRepo,
 }));
 vi.mock("../remote/remoteOps.svelte", () => ({ remoteOps: remote }));
-const sel = vi.hoisted(() => ({ value: { kind: "none" } as any, select: vi.fn(async (_s: unknown) => {}) }));
+const sel = vi.hoisted(() => ({ value: { kind: "none" } as any, repos: [] as any[], select: vi.fn(async (_s: unknown) => {}) }));
 vi.mock("../stores/selection.svelte", () => ({
   selection: {
     get value() {
       return sel.value;
+    },
+    get repos() {
+      return sel.repos;
     },
   },
   select: (s: unknown) => sel.select(s),
@@ -72,6 +75,7 @@ describe("branchMenuActions", () => {
       hasUpstream: true,
       canCreatePr: true,
       activeName: "feat",
+      isMainCheckout: true,
     });
     expect(menuCtxFor(7, "feat", data)).toMatchObject({ hasUpstream: false, hasOriginUpstream: false });
     const other = { ...data, localBranches: [lb("topic", false, { refName: "refs/remotes/upstream/topic", ahead: 0, behind: 0 })] };
@@ -82,6 +86,8 @@ describe("branchMenuActions", () => {
     expect(branchMenuItems(menuCtxFor(7, "topic", data)).map((i) => i.id)).toEqual([
       "switch",
       "newBranch",
+      "checkoutWorktree",
+      "newBranchWorktree",
       "merge",
       "openPr",
       "push",
@@ -99,7 +105,15 @@ describe("branchMenuActions", () => {
   });
 
   it("run_menu_item_dispatches", () => {
-    const hooks = { switchTo: vi.fn(), remove: vi.fn(), rename: vi.fn(), newBranch: vi.fn(), scope: "card:7" as const };
+    const hooks = {
+      switchTo: vi.fn(),
+      remove: vi.fn(),
+      rename: vi.fn(),
+      newBranch: vi.fn(),
+      checkoutWorktree: vi.fn(),
+      newBranchWorktree: vi.fn(),
+      scope: "card:7" as const,
+    };
     runMenuItem(7, "topic", "switch", hooks);
     runMenuItem(7, "topic", "delete", hooks);
     runMenuItem(7, "topic", "rename", hooks);
@@ -109,10 +123,14 @@ describe("branchMenuActions", () => {
     runMenuItem(7, "topic", "merge", hooks);
     runMenuItem(7, "topic", "pull", hooks);
     runMenuItem(7, "topic", "openPr", hooks);
+    runMenuItem(7, "topic", "checkoutWorktree", hooks);
+    runMenuItem(7, "topic", "newBranchWorktree", hooks);
     expect(hooks.switchTo).toHaveBeenCalledWith("topic");
     expect(hooks.remove).toHaveBeenCalledWith("topic");
     expect(hooks.rename).toHaveBeenCalledWith("topic");
     expect(hooks.newBranch).toHaveBeenCalledWith("topic");
+    expect(hooks.checkoutWorktree).toHaveBeenCalledWith("topic");
+    expect(hooks.newBranchWorktree).toHaveBeenCalledWith("topic");
     expect(remote.push).toHaveBeenCalledTimes(2);
     expect(remote.push).toHaveBeenNthCalledWith(2, 7, "topic", "card:7");
     expect(remote.merge).toHaveBeenCalledWith(7, "topic", "card:7");
@@ -130,6 +148,15 @@ describe("worktree guard", () => {
       expect(items.find((i) => i.id === id)).toMatchObject({ disabled: true, tooltip: tip });
     }
     expect(items.find((i) => i.id === "newBranch")?.disabled).toBeUndefined();
+  });
+
+  it("menu_ctx_is_not_main_checkout_for_a_child", () => {
+    sel.repos = [{ id: 7, parent: 3 }];
+    try {
+      expect(menuCtxFor(7, "topic", data).isMainCheckout).toBe(false);
+    } finally {
+      sel.repos = [];
+    }
   });
 });
 

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
+  import type { NewWorktree } from "../generated/NewWorktree";
   import type { RepoId } from "../generated/RepoId";
   import { githubStatuses } from "../stores/github.svelte";
   import { closeAllBranches, select, selection } from "../stores/selection.svelte";
@@ -11,6 +12,9 @@
   import { branchMenuItems, followRename, menuCtxFor, renameInfo, runMenuItem } from "../sidebar/branchMenuActions";
   import BranchMenu from "../sidebar/BranchMenu.svelte";
   import { newBranch } from "../sidebar/newBranchState.svelte";
+  import { createWorktree } from "../sidebar/newWorktree.svelte";
+  import { remoteOps } from "../remote/remoteOps.svelte";
+  import { parentOf } from "../stores/worktrees";
   import SwitchDialog from "../sidebar/SwitchDialog.svelte";
   import {
     confirmSwitch,
@@ -89,6 +93,10 @@
     menu = { row: r, x: e.clientX, y: e.clientY };
   };
 
+  const isMainCheckout = $derived(parentOf(selection.repos, repoId) === null);
+  const newWorktree = (spec: NewWorktree) =>
+    createWorktree(repoId, spec, (text) => remoteOps.reportWorktree(`card:${repoId}`, repoId, spec.name, text));
+
   const localHooks = {
     switchTo: (name: string) => {
       const r = rows.find((x) => x.key === `l:${name}`);
@@ -101,6 +109,10 @@
       const isHead = repoData?.head.kind === "branch" && repoData.head.name === name;
       void closeAllBranches().then(() => newBranch.open(repoId, isHead ? null : name));
     },
+    // Like New branch: the modal closes first, so the selection lands on the new worktree and a
+    // failure shows in the card's toast.
+    checkoutWorktree: (name: string) => void closeAllBranches().then(() => newWorktree({ kind: "existing", name })),
+    newBranchWorktree: (name: string) => void closeAllBranches().then(() => newBranch.open(repoId, name, "worktree")),
     get scope() {
       return `card:${repoId}` as const;
     },
@@ -109,12 +121,19 @@
     const items: RemoteMenuItem[] = [
       { id: "checkout", label: "Checkout", ...(operationBusy ? { disabled: true, tooltip: OPERATION_TIP } : {}) },
     ];
+    // Only a main checkout creates worktrees; a local branch of that name would be checked out instead.
+    if (isMainCheckout && r.remote !== null && !localNames.includes(r.name))
+      items.push({ id: "checkoutWorktree", label: "Check out in new worktree" });
     if (r.pr) items.push({ id: "openPr", label: `Open PR #${r.pr.number} on GitHub` });
     items.push({ id: "copyName", label: "Copy name" });
     return items;
   }
   function pickRemote(r: Row, id: RemoteMenuItem["id"]) {
     if (id === "checkout") doCheckout(r);
+    else if (id === "checkoutWorktree" && r.remote !== null) {
+      const remote = r.remote;
+      void closeAllBranches().then(() => newWorktree({ kind: "remote", remote, name: r.name }));
+    }
     else if (id === "openPr" && r.pr) void openGithubUrl(r.pr.url).catch(() => {});
     else if (id === "copyName") void navigator.clipboard?.writeText(r.fullName);
   }

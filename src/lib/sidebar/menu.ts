@@ -2,7 +2,20 @@ import { features } from "../features";
 import type { BranchGitHub } from "../stores/github.svelte";
 
 export interface MenuItem {
-  id: "switch" | "newBranch" | "merge" | "openPr" | "createPr" | "pull" | "push" | "publish" | "copyName" | "rename" | "delete";
+  id:
+    | "switch"
+    | "newBranch"
+    | "checkoutWorktree"
+    | "newBranchWorktree"
+    | "merge"
+    | "openPr"
+    | "createPr"
+    | "pull"
+    | "push"
+    | "publish"
+    | "copyName"
+    | "rename"
+    | "delete";
   label: string;
   disabled?: boolean;
   tooltip?: string;
@@ -26,11 +39,14 @@ export interface MenuCtx {
   canCreatePr: boolean;
   /** Name of the active branch, for the "Merge into <active>" label. */
   activeName?: string;
+  /** Only a main checkout (`RepoInfo.parent === null`) creates worktrees: the worktree items need it. */
+  isMainCheckout: boolean;
   /** Folder of the linked worktree that has the branch checked out: Switch and Delete are blocked. */
   worktree?: string;
 }
 
 const BUSY_TIP = "A merge or rebase is in progress";
+const MAIN_TIP = "Checked out in the main checkout";
 
 /** Tooltip of Switch and Delete for a branch that lives in a worktree. */
 export const worktreeTip = (folder: string): string => `Checked out in worktree ${folder}`;
@@ -46,6 +62,18 @@ export function branchMenuItems(ctx: MenuCtx, f: Pick<typeof features, "remote" 
     label: "New branch from this…",
     ...(ctx.operationBusy && !ctx.isActive ? { disabled: true, tooltip: BUSY_TIP } : {}),
   });
+  if (ctx.isMainCheckout) {
+    // "HEAD" is the detached row: no branch to check out (git refuses a branch checked out elsewhere).
+    if (ctx.name !== "HEAD") {
+      const taken = ctx.isActive
+        ? { disabled: true, tooltip: MAIN_TIP }
+        : ctx.worktree
+          ? { disabled: true, tooltip: worktreeTip(ctx.worktree) }
+          : {};
+      items.push({ id: "checkoutWorktree", label: "Check out in new worktree", ...taken });
+    }
+    items.push({ id: "newBranchWorktree", label: "New branch from this in new worktree…" });
+  }
   if (f.remote && !ctx.isActive) {
     items.push({ id: "merge", label: `Merge into ${ctx.activeName ?? "active branch"}`, ...busy });
   }

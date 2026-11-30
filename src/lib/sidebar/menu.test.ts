@@ -13,6 +13,8 @@ const ctx = {
   hasOriginUpstream: true,
   hasUpstream: true,
   canCreatePr: true,
+  // The worktree items have their own tests; the order tests above them stay unchanged.
+  isMainCheckout: false,
 };
 const prOf = (state: "open" | "merged", number = 44): any => ({
   pr: {
@@ -233,5 +235,43 @@ describe("menu", () => {
   it("create_pr_hidden_when_compare_url_unknown", () => {
     expect(ids({ ...ctx, canCreatePr: false })).not.toContain("createPr");
     expect(ids({ ...ctx, canCreatePr: false, pr: prOf("open") })).toContain("openPr");
+  });
+
+  it("worktree_items_follow_new_branch", () => {
+    const main = { ...ctx, isMainCheckout: true };
+    const r = ids(main);
+    const i = r.indexOf("newBranch");
+    expect(r.slice(i, i + 3)).toEqual(["newBranch", "checkoutWorktree", "newBranchWorktree"]);
+    const labels = branchMenuItems(main, all).map((x) => x.label);
+    expect(labels).toContain("Check out in new worktree");
+    expect(labels).toContain("New branch from this in new worktree…");
+    // Not tied to the remote / GitHub features.
+    expect(ids(main, none)).toEqual(["switch", "newBranch", "checkoutWorktree", "newBranchWorktree", "copyName"]);
+  });
+
+  it("checkout_worktree_disabled_on_active_branch", () => {
+    const m = branchMenuItems({ ...ctx, isMainCheckout: true, isActive: true }, all).find((x) => x.id === "checkoutWorktree")!;
+    expect(m.disabled).toBe(true);
+    expect(m.tooltip).toBe("Checked out in the main checkout");
+    const nb = branchMenuItems({ ...ctx, isMainCheckout: true, isActive: true }, all).find((x) => x.id === "newBranchWorktree")!;
+    expect(nb.disabled).toBeUndefined();
+  });
+
+  it("checkout_worktree_disabled_on_worktree_branch", () => {
+    const m = branchMenuItems({ ...ctx, isMainCheckout: true, worktree: "wt-a" }, all).find((x) => x.id === "checkoutWorktree")!;
+    expect(m.disabled).toBe(true);
+    expect(m.tooltip).toBe("Checked out in worktree wt-a");
+  });
+
+  it("checkout_worktree_absent_for_detached_head", () => {
+    const r = ids({ ...ctx, isMainCheckout: true, name: "HEAD", isActive: true });
+    expect(r).not.toContain("checkoutWorktree");
+    expect(r).toContain("newBranchWorktree");
+  });
+
+  it("worktree_items_absent_outside_main_checkout", () => {
+    const r = ids({ ...ctx, isMainCheckout: false });
+    expect(r).not.toContain("checkoutWorktree");
+    expect(r).not.toContain("newBranchWorktree");
   });
 });

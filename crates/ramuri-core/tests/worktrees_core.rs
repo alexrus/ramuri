@@ -9,7 +9,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ramuri_core::docker::DockerConfig;
-use ramuri_core::runtime::{CoreEvent, RepoSnapshot, SnapshotStatus};
+use ramuri_core::runtime::{CoreEvent, RepoSnapshot, RunError, SnapshotStatus};
+use ramuri_core::snapshot::Head;
+use ramuri_core::worktree_add::NewWorktree;
 use ramuri_core::{repo_dir, Core, CoreOptions, ProcEnv, RepoId, RepoInfo, Tuning, WorktreeError};
 use support::fake_cli::fake_cli_streaming;
 use support::sink::RecordingSink;
@@ -542,5 +544,194 @@ fn refused_remove_keeps_terminals_and_reports_git_error() {
     assert!(err.to_string().contains("lock"), "{err}");
     assert!(child.root.exists());
     assert!(!terminals.closed().contains(&child.id));
+    rt.block_on(core.shutdown());
+}
+
+#[test]
+fn add_new_branch_worktree_becomes_child() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let fx = Fx::new();
+    let data = tempfile::tempdir().unwrap();
+    let sink = Arc::new(RecordingSink::new());
+    let core = start(data.path(), &sink);
+    let main = add_one(&core, fx.main.path());
+
+    let spec = NewWorktree::New {
+        name: "fix/x".into(),
+        from: "main".into(),
+    };
+    let path = core.add_worktree(main, spec).unwrap();
+    assert_eq!(path, fx.main.path().join(".worktrees/x"));
+    let child = wait_child(&core, main, &path);
+    sink.wait_for(|e| is_fresh(e, child.id), WAIT);
+    let head = core
+        .handle(child.id)
+        .and_then(|h| h.current().data)
+        .map(|d| d.head);
+    assert_eq!(
+        head,
+        Some(Head::Branch {
+            name: "fix/x".into()
+        })
+    );
+    let exclude = std::fs::read_to_string(fx.main.path().join(".git/info/exclude")).unwrap();
+    assert!(exclude.lines().any(|l| l == "/.worktrees/"), "{exclude}");
+    // The main checkout does not see the worktree folder as untracked.
+    fx.main.write("touch.txt", "t\n");
+    wait_until("main rescanned with the new file", || {
+        core.handle(main)
+            .and_then(|h| h.current().data)
+            .is_some_and(|d| d.worktree.untracked == 1)
+    });
+    rt.block_on(core.shutdown());
+}
+
+#[test]
+fn add_existing_branch_worktree() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let fx = Fx::new();
+    fx.main.git(&["branch", "feat/y"]);
+    let data = tempfile::tempdir().unwrap();
+    let sink = Arc::new(RecordingSink::new());
+    let core = start(data.path(), &sink);
+    let main = add_one(&core, fx.main.path());
+
+    let spec = NewWorktree::Existing {
+        name: "feat/y".into(),
+    };
+    let path = core.add_worktree(main, spec).unwrap();
+    assert_eq!(path, fx.main.path().join(".worktrees/y"));
+    wait_child(&core, main, &path);
+    rt.block_on(core.shutdown());
+}
+
+#[test]
+fn add_remote_branch_worktree_tracks_it() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let (_origin, local) = TestRepo::with_bare_origin();
+    local.git(&["push", "-q", "origin", "main:feat/r"]);
+    local.git(&["fetch", "-q", "origin"]);
+    let data = tempfile::tempdir().unwrap();
+    let sink = Arc::new(RecordingSink::new());
+    let core = start(data.path(), &sink);
+    let main = add_one(&core, local.path());
+
+    let spec = NewWorktree::Remote {
+        remote: "origin".into(),
+        name: "feat/r".into(),
+    };
+    let path = core.add_worktree(main, spec).unwrap();
+    wait_child(&core, main, &path);
+    let upstream = local.git(&["rev-parse", "--abbrev-ref", "feat/r@{upstream}"]);
+    assert_eq!(upstream.trim(), "origin/feat/r");
+    rt.block_on(core.shutdown());
+}
+
+#[test]
+fn new_with_existing_branch_name_is_refused() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let fx = Fx::new();
+    fx.main.git(&["branch", "dup"]);
+    let data = tempfile::tempdir().unwrap();
+    let sink = Arc::new(RecordingSink::new());
+    let core = start(data.path(), &sink);
+    let main = add_one(&core, fx.main.path());
+
+    let spec = NewWorktree::New {
+        name: "dup".into(),
+        from: "main".into(),
+    };
+    let err = core.add_worktree(main, spec).unwrap_err();
+    assert!(
+        matches!(err, WorktreeError::Git(RunError::Refused(_))),
+        "{err:?}"
+    );
+    assert!(err.to_string().contains("already exists"), "{err}");
+    assert!(!fx.main.path().join(".worktrees/dup").exists());
+    rt.block_on(core.shutdown());
+}
+
+#[test]
+fn add_refused_on_child() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let fx = Fx::new();
+    let data = tempfile::tempdir().unwrap();
+    let sink = Arc::new(RecordingSink::new());
+    let (core, _main, child) = with_child(
+        &fx,
+        data.path(),
+        &sink,
+        Arc::new(FakeTerminals::new()),
+        "kid",
+    );
+
+    let spec = NewWorktree::Existing {
+        name: "main".into(),
+    };
+    let err = core.add_worktree(child.id, spec.clone()).unwrap_err();
+    assert!(matches!(err, WorktreeError::NotMainCheckout), "{err:?}");
+    let err = core.add_worktree(RepoId(9999), spec).unwrap_err();
+    assert!(matches!(err, WorktreeError::UnknownId), "{err:?}");
+    rt.block_on(core.shutdown());
+}
+
+#[test]
+fn add_refused_on_standalone_linked_worktree() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let fx = Fx::new();
+    let linked = fx.sibling("solo");
+    fx.add_worktree(&linked, "solo");
+    let data = tempfile::tempdir().unwrap();
+    let sink = Arc::new(RecordingSink::new());
+    let core = start(data.path(), &sink);
+    // Its main checkout is not registered: a top-level entry (`parent: None`).
+    let solo = add_one(&core, &linked);
+
+    let spec = NewWorktree::New {
+        name: "fix/y".into(),
+        from: "solo".into(),
+    };
+    let err = core.add_worktree(solo, spec).unwrap_err();
+    assert!(matches!(err, WorktreeError::NotMainCheckout), "{err:?}");
+    assert!(!linked.join(".worktrees").exists());
+    rt.block_on(core.shutdown());
+}
+
+#[test]
+fn add_writes_exclude_to_separate_git_dir() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let fx = Fx::new();
+    let gd = tempfile::tempdir().unwrap();
+    let git_dir = gd.path().canonicalize().unwrap().join("repo.git");
+    // Moves the git dir out; `.git` becomes a `gitdir:` file.
+    fx.main.git(&[
+        "init",
+        "-q",
+        "--separate-git-dir",
+        git_dir.to_str().unwrap(),
+    ]);
+    assert!(fx.main.path().join(".git").is_file());
+    let data = tempfile::tempdir().unwrap();
+    let sink = Arc::new(RecordingSink::new());
+    let core = start(data.path(), &sink);
+    let main = add_one(&core, fx.main.path());
+
+    let spec = NewWorktree::New {
+        name: "fix/z".into(),
+        from: "main".into(),
+    };
+    let path = core.add_worktree(main, spec).unwrap();
+    wait_child(&core, main, &path);
+    let exclude = std::fs::read_to_string(git_dir.join("info/exclude")).unwrap();
+    assert!(exclude.lines().any(|l| l == "/.worktrees/"), "{exclude}");
+    let status = fx.main.git(&["status", "--porcelain"]);
+    assert!(!status.contains(".worktrees"), "{status}");
     rt.block_on(core.shutdown());
 }

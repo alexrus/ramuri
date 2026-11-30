@@ -19,6 +19,14 @@ import {
 let current = $state<Selection>(NONE);
 let repoList = $state<RepoInfo[]>([]);
 let reposLoaded = $state(false);
+const reposSubscribers = new Set<() => void>();
+
+/** Called after every `repos-changed` (once `selection.repos` holds the new list); returns the unsubscribe. */
+export function onReposChanged(fn: () => void): () => void {
+  reposSubscribers.add(fn);
+  return () => reposSubscribers.delete(fn);
+}
+
 /** Selection before the All branches modal opened (memory only); null when none remembered. */
 let previous = $state<Selection | null>(null);
 
@@ -130,6 +138,7 @@ export async function initSelection(lastSelection: unknown): Promise<void> {
     repoList = repos;
     reposLoaded = true;
     reresolve();
+    reposSubscribers.forEach((fn) => fn());
   });
   onSnapshotsChanged(() => reresolve());
   onTerminalsChanged(() => reresolve());

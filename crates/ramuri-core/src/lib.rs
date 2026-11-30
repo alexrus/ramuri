@@ -24,6 +24,7 @@ pub mod settings;
 pub mod snapshot;
 pub mod stash;
 pub mod terminals;
+pub mod worktree_add;
 
 pub use activity::{
     compute_activity, ActivityInputs, ActivityReason, RepoActivity, DEACTIVATION_GRACE,

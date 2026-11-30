@@ -16,6 +16,7 @@ use ramuri_core::docker::{
     LogRange, LogStreamId, LogTarget,
 };
 use ramuri_core::merge::{ConflictFile, OperationInfo};
+use ramuri_core::worktree_add::NewWorktree;
 use ramuri_core::{
     AddResult, BranchDetails, ChecksState, Core, CreatePrBlocked, DeleteImpact, DeleteResult,
     GeneratorAvailability, GitHubAuth, GitHubError, GitHubHealth, GitHubInterest, GitHubRepoStatus,
@@ -83,6 +84,18 @@ pub async fn remove_repo(state: State<'_, AppState>, repo_id: RepoId) -> Result<
 pub async fn remove_worktree(state: State<'_, AppState>, repo_id: RepoId) -> Result<(), String> {
     with_core(&state, move |core| {
         core.remove_worktree(repo_id).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn add_worktree(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+    spec: NewWorktree,
+) -> Result<PathBuf, String> {
+    with_core(&state, move |core| {
+        core.add_worktree(repo_id, spec).map_err(|e| e.to_string())
     })
     .await
 }

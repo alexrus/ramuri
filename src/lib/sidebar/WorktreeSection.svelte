@@ -12,13 +12,23 @@
   import { childrenOf } from "../stores/worktrees";
   import { openTerminalFor, requestCloseTerminal } from "../terminals/actions";
   import { prItem, runPrItem } from "./branchMenuActions";
+  import NewBranchField from "./NewBranchField.svelte";
   import TerminalRow from "./TerminalRow.svelte";
   import WorktreeMenu from "./WorktreeMenu.svelte";
   import { openWorktreeInEditor, removeBlockedReason, revealWorktree } from "./worktreeActions";
   import WorktreeRowView from "./WorktreeRow.svelte";
   import { worktreeRows, type WorktreeRow } from "./worktreeRows";
 
-  let { parent, data }: { parent: RepoInfo; data: RepoData } = $props();
+  let {
+    parent,
+    data,
+    newField = null,
+  }: {
+    parent: RepoInfo;
+    data: RepoData;
+    /** The inline field for a new branch in a new worktree; the section shows while it is open, even with no rows. */
+    newField?: { from: string; onSubmit: (name: string) => void; onCancel: () => void } | null;
+  } = $props();
 
   const rows = $derived(
     worktreeRows(
@@ -48,8 +58,11 @@
   }
 </script>
 
-{#if rows.length > 0}
+{#if rows.length > 0 || newField}
   <div class="sub-h"><span>Worktrees &middot; {rows.length}</span></div>
+  {#if newField}
+    <NewBranchField repoId={parent.id} {data} from={newField.from} onSubmit={newField.onSubmit} onCancel={newField.onCancel} />
+  {/if}
   {#each rows as r (r.root)}
     <WorktreeRowView
       row={r}
