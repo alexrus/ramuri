@@ -1366,8 +1366,10 @@ impl Core {
         // Checked under the lock: a settings change swaps the dir list
         // under it too, so a dir being removed is never written.
         let (service, dir) = self.agent_dir(dir)?;
-        let result = agent_install::remove(&dir.join("settings.json"))
-            .and_then(|()| claude_md::remove(&dir.join("CLAUDE.md")));
+        // Both run: CLAUDE.md is cleaned even when settings.json fails.
+        let hooks = agent_install::remove(&dir.join("settings.json"));
+        let section = claude_md::remove(&dir.join("CLAUDE.md"));
+        let result = hooks.and(section);
         sync_hooks_status(service);
         result.map_err(|e| e.to_string())
     }
@@ -1503,10 +1505,12 @@ fn sync_hooks_status(service: &Agents) -> Vec<HooksDirStatus> {
             let hooks = agent_install::status(&path);
             // The hooks work without the section, so they count as active;
             // the row asks for Install until the section is there too.
-            let status = if hooks == HooksStatus::Installed && !claude_md::has_current(&md_path) {
-                HooksStatus::Outdated
-            } else {
-                hooks
+            let has_section = claude_md::has_current(&md_path);
+            let status = match hooks {
+                HooksStatus::Installed if !has_section => HooksStatus::Outdated,
+                // A leftover section: Install, then Remove, takes it out.
+                HooksStatus::NotInstalled if has_section => HooksStatus::Outdated,
+                other => other,
             };
             let row = HooksDirStatus {
                 dir: dir.to_string_lossy().into_owned(),
