@@ -141,6 +141,16 @@ mod branch_view {
         update_settings(dir.path(), current, patch).unwrap()
     }
 
+    #[test]
+    fn notify_cache_expiring_defaults_true() {
+        assert!(Settings::default().agents_notify_cache_expiring);
+        let s = patched(
+            &Settings::default(),
+            json!({ "agentsNotifyCacheExpiring": false }),
+        );
+        assert!(!s.agents_notify_cache_expiring);
+    }
+
     fn names(s: &Settings) -> Vec<&str> {
         s.file_groups.iter().map(|g| g.name.as_str()).collect()
     }

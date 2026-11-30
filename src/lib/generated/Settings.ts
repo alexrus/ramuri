@@ -70,6 +70,11 @@ agentsKeepMinutes: number,
  */
 agentsShowCacheTimer: boolean, 
 /**
+ * Whether a waiting agent with 10 minutes of a 1 h cache left shows a
+ * notification.
+ */
+agentsNotifyCacheExpiring: boolean, 
+/**
  * Extra Claude Code config dirs watched besides the default one, as
  * typed (a leading `~/` expands at use, see [`expand_home`]).
  */

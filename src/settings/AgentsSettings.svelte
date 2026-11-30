@@ -10,6 +10,7 @@
   const keep = $derived(settings.value?.agentsKeepFinished ?? "cacheWarm");
   const minutes = $derived(settings.value?.agentsKeepMinutes ?? 30);
   const showTimer = $derived(settings.value?.agentsShowCacheTimer ?? true);
+  const notifyCache = $derived(settings.value?.agentsNotifyCacheExpiring ?? true);
   const extraDirs = $derived<string[]>(settings.value?.agentsClaudeDirs ?? []);
 
   let error = $state<string | null>(null);
@@ -236,6 +237,22 @@
         const input = e.currentTarget;
         error = await trySave({ agentsShowCacheTimer: input.checked });
         if (error) input.checked = showTimer;
+      }} />
+  </span>
+</label>
+
+<label class="field">
+  <span class="k">Notify when a waiting agent's cache has 10 minutes left</span>
+  <span class="d">One macOS notification per wait, only for sessions with a 1-hour cache.</span>
+  <span class="v">
+    <input
+      type="checkbox"
+      aria-label="Notify when cache is about to expire"
+      checked={notifyCache}
+      onchange={async (e) => {
+        const input = e.currentTarget;
+        error = await trySave({ agentsNotifyCacheExpiring: input.checked });
+        if (error) input.checked = notifyCache;
       }} />
   </span>
 </label>

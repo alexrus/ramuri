@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 
-const BASE = { agentsKeepFinished: "cacheWarm", agentsKeepMinutes: 30, agentsShowCacheTimer: true, agentsClaudeDirs: [] as string[] };
+const BASE = { agentsKeepFinished: "cacheWarm", agentsKeepMinutes: 30, agentsShowCacheTimer: true, agentsNotifyCacheExpiring: true, agentsClaudeDirs: [] as string[] };
 const state = vi.hoisted(() => ({ value: {} as Record<string, unknown> }));
 const patchSettings = vi.fn(async (_patch: unknown) => {});
 vi.mock("../lib/stores/settings.svelte", () => ({
@@ -76,6 +76,12 @@ describe("AgentsSettings", () => {
     render(AgentsSettings);
     await fireEvent.click(screen.getByRole("checkbox", { name: "Show cache timer" }));
     expect(patchSettings).toHaveBeenCalledWith({ agentsShowCacheTimer: false });
+  });
+
+  it("notify_checkbox_saves", async () => {
+    render(AgentsSettings);
+    await fireEvent.click(screen.getByRole("checkbox", { name: "Notify when cache is about to expire" }));
+    expect(patchSettings).toHaveBeenCalledWith({ agentsNotifyCacheExpiring: false });
   });
 
   it("install_calls_ipc_only_after_confirm", async () => {
