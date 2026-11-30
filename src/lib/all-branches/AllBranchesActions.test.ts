@@ -10,6 +10,7 @@ const ipc = vi.hoisted(() => ({
   switchBranch: vi.fn(),
   checkoutRemoteBranch: vi.fn(),
   getWorktreeFiles: vi.fn(),
+  addWorktree: vi.fn(),
 }));
 vi.mock("../ipc", async (orig) => ({ ...(await orig<object>()), ...ipc }));
 const subs = vi.hoisted(() => new Set<() => void>());
@@ -177,6 +178,34 @@ describe("AllBranchesModal actions", () => {
     await fireEvent.contextMenu(row(container, "r:upstream/main"));
     const items = screen.getAllByRole("menuitem").map((i) => i.textContent?.trim());
     expect(items).toEqual(["Checkout", "Open PR #9 on GitHub", "Copy name"]);
+  });
+
+  it("remote_menu_offers_worktree_without_local_branch", async () => {
+    ipc.addWorktree.mockReturnValue(new Promise(() => {}));
+    setSnap({ remotes: [remote("upstream", "fresh")] });
+    const { container } = render(AllBranchesModal, { repoId: 1 });
+    await fireEvent.contextMenu(row(container, "r:upstream/fresh"));
+    const items = screen.getAllByRole("menuitem").map((i) => i.textContent?.trim());
+    expect(items).toEqual(["Checkout", "Check out in new worktree", "Copy name"]);
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Check out in new worktree" }));
+    await waitFor(() => expect(ipc.addWorktree).toHaveBeenCalledWith(1, { kind: "remote", remote: "upstream", name: "fresh" }));
+    expect(selection.value.kind).not.toBe("allBranches");
+  });
+
+  it("remote_menu_hides_worktree_with_local_branch", async () => {
+    setSnap({ remotes: [remote("upstream", "topic")] });
+    const { container } = render(AllBranchesModal, { repoId: 1 });
+    await fireEvent.contextMenu(row(container, "r:upstream/topic"));
+    const items = screen.getAllByRole("menuitem").map((i) => i.textContent?.trim());
+    expect(items).not.toContain("Check out in new worktree");
+  });
+
+  it("local_menu_checkout_worktree_creates_existing", async () => {
+    ipc.addWorktree.mockReturnValue(new Promise(() => {}));
+    const { container } = render(AllBranchesModal, { repoId: 1 });
+    await fireEvent.contextMenu(row(container, "l:topic"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Check out in new worktree" }));
+    await waitFor(() => expect(ipc.addWorktree).toHaveBeenCalledWith(1, { kind: "existing", name: "topic" }));
   });
 
   it("actions_disabled_during_rebase", () => {

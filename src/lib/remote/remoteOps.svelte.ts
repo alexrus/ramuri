@@ -7,7 +7,7 @@ import { errorAction } from "./errorText";
 
 /** Where an error shows: the branch panel, or a sidebar card. */
 export type Scope = "panel" | `card:${RepoId}`;
-export type OpKind = "fetch" | "pull" | "push" | "merge";
+export type OpKind = "fetch" | "pull" | "push" | "merge" | "worktree";
 export type OpEntry = { error: OpError; op: OpKind; branch: string };
 export type StashDialogState = {
   repoId: RepoId;
@@ -29,7 +29,7 @@ function asOpError(e: unknown): OpError {
   return { kind: "other", message: text, stderr: text, remote: null };
 }
 
-async function run(op: OpKind, repoId: RepoId, branch: string, scope: Scope, stashFirst = false) {
+async function run(op: Exclude<OpKind, "worktree">, repoId: RepoId, branch: string, scope: Scope, stashFirst = false) {
   errors.delete(key(scope, repoId));
   try {
     if (op === "fetch") await fetchRepo(repoId);
@@ -67,7 +67,7 @@ export const remoteOps = {
   /** The single action of the current error: Retry repeats the op, Pull pulls the branch. */
   async runAction(scope: Scope, repoId: RepoId): Promise<void> {
     const e = errors.get(key(scope, repoId));
-    if (!e) return;
+    if (!e || e.op === "worktree") return;
     const action = errorAction(e.error);
     if (action === "retry") await run(e.op, repoId, e.branch, scope);
     else if (action === "pull") await run("pull", repoId, e.branch, scope);
@@ -81,6 +81,11 @@ export const remoteOps = {
   },
   cancelStash(): void {
     stashDialog = null;
+  },
+  /** Shows a failed worktree create (git's text) in the toast of `scope`; its action is Details. */
+  reportWorktree(scope: Scope, repoId: RepoId, branch: string, text: string): void {
+    const message = text.split("\n").find((l) => l.trim() !== "")?.trim() ?? text;
+    errors.set(key(scope, repoId), { error: { kind: "other", message, stderr: text, remote: null }, op: "worktree", branch });
   },
   dismiss(scope: Scope, repoId: RepoId): void {
     errors.delete(key(scope, repoId));

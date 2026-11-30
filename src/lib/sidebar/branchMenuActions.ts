@@ -6,6 +6,7 @@ import { remoteOps, type Scope } from "../remote/remoteOps.svelte";
 import { select, selection } from "../stores/selection.svelte";
 import { waitForBranch } from "../all-branches/afterSwitch";
 import { folderName } from "../all-branches/rows";
+import { parentOf } from "../stores/worktrees";
 import { cardRows } from "./cardRows";
 import { branchMenuItems, type MenuCtx, type MenuItem } from "./menu";
 
@@ -32,6 +33,7 @@ export function menuCtxFor(repoId: RepoId, name: string, data: RepoData): MenuCt
     hasOriginUpstream: upstream?.refName.startsWith("refs/remotes/origin/") ?? false,
     hasUpstream: upstream != null || (local?.upstreamConfigured ?? false),
     canCreatePr: !!meta && (meta.parent !== null || !!data.base),
+    isMainCheckout: parentOf(selection.repos, repoId) === null,
     activeName,
     ...(local?.checkedOutIn ? { worktree: folderName(local.checkedOutIn) } : {}),
   };
@@ -65,6 +67,8 @@ export interface MenuHooks {
   remove(name: string): void;
   rename(name: string): void;
   newBranch(name: string): void;
+  checkoutWorktree(name: string): void;
+  newBranchWorktree(name: string): void;
   scope: Scope;
 }
 
@@ -72,6 +76,8 @@ export interface MenuHooks {
 export function runMenuItem(repoId: RepoId, name: string, id: MenuItem["id"], hooks: MenuHooks): void {
   if (id === "switch") hooks.switchTo(name);
   else if (id === "newBranch") hooks.newBranch(name);
+  else if (id === "checkoutWorktree") hooks.checkoutWorktree(name);
+  else if (id === "newBranchWorktree") hooks.newBranchWorktree(name);
   else if (id === "merge") void remoteOps.merge(repoId, name, hooks.scope);
   else if (id === "pull") void remoteOps.pull(repoId, name, hooks.scope);
   else if (id === "push" || id === "publish") void remoteOps.push(repoId, name, hooks.scope);

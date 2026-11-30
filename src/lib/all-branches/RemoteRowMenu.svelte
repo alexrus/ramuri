@@ -1,6 +1,6 @@
 <script lang="ts">
   export interface RemoteMenuItem {
-    id: "checkout" | "openPr" | "copyName";
+    id: "checkout" | "checkoutWorktree" | "openPr" | "copyName";
     label: string;
     disabled?: boolean;
     tooltip?: string;

@@ -44,6 +44,7 @@
   import type { MenuItem } from "./menu";
   import { branchMenuItems, followRename, menuCtxFor, renameInfo, runMenuItem } from "./branchMenuActions";
   import { newBranch } from "./newBranchState.svelte";
+  import { createWorktree } from "./newWorktree.svelte";
   import { confirmSwitch, startCreate, startSwitch, type SwitchRequest, type SwitchUi } from "./switchFlow";
 
   let { repo, onDeactivate }: { repo: RepoInfo; onDeactivate: () => void } = $props();
@@ -190,6 +191,9 @@
       if (name === activeName && !rows?.active.canNewBranch) return;
       newBranch.open(repo.id, name === activeName ? null : name);
     },
+    checkoutWorktree: (name: string) =>
+      void createWorktree(repo.id, { kind: "existing", name }, (text) => remoteOps.reportWorktree(scope, repo.id, name, text)),
+    newBranchWorktree: (name: string) => newBranch.open(repo.id, name, "worktree"),
     remove: (name: string) => (deleting = name),
     rename: (name: string) => (renaming = name),
     scope,
