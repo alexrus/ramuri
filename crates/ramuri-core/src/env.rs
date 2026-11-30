@@ -430,7 +430,11 @@ mod tests {
         let start = Instant::now();
         let got = resolve_path(&sh, None, Some("/proc".into()), Duration::from_millis(300));
         assert_eq!(first_dir(&got), Some(PathBuf::from("/login")));
-        assert!(start.elapsed() < Duration::from_secs(3), "took {:?}", start.elapsed());
+        assert!(
+            start.elapsed() < Duration::from_secs(3),
+            "took {:?}",
+            start.elapsed()
+        );
     }
 
     #[test]
@@ -497,7 +501,8 @@ mod tests {
 
     #[test]
     fn parse_env_output_ignores_escape_sequences() {
-        let out = "\x1b]7;file://host/x\x07\x1b[?2004h__BK__/opt/homebrew/bin:/usr/bin__BK__\x1b[?2004l";
+        let out =
+            "\x1b]7;file://host/x\x07\x1b[?2004h__BK__/opt/homebrew/bin:/usr/bin__BK__\x1b[?2004l";
         assert_eq!(
             parse_env_output(out),
             Some(OsString::from("/opt/homebrew/bin:/usr/bin"))
