@@ -184,7 +184,7 @@ fn is_sha(s: &str) -> bool {
 
 fn parse_commit(rec: &[u8]) -> Option<GraphCommit> {
     let text = String::from_utf8_lossy(rec);
-    let mut f = text.trim_start_matches('\n').split('\x1f');
+    let mut f = text.trim_start_matches('\n').splitn(6, '\x1f');
     Some(GraphCommit {
         sha: f.next()?.to_owned(),
         parents: f.next()?.split_whitespace().map(str::to_owned).collect(),
@@ -256,7 +256,7 @@ pub fn repo_graph(
     }
     let skip = format!("--skip={offset}");
     let max = format!("--max-count={page_size}");
-    let mut args = vec![
+    let args = [
         "log",
         "-z",
         "--topo-order",
@@ -264,16 +264,22 @@ pub fn repo_graph(
         "--no-show-signature",
         &skip,
         &max,
+        // tips go through stdin: thousands of them would overflow argv
+        "--stdin",
+        "--",
     ];
-    args.extend(tips.iter().map(String::as_str));
-    args.push("--");
-    let raw = run(ctx, &args, &[])?;
-    let commits: Vec<GraphCommit> = raw
-        .split('\0')
-        .filter(|r| !r.is_empty())
+    let owned = os(&args);
+    let argv: Vec<&OsStr> = owned.iter().map(|s| s.as_os_str()).collect();
+    let input: String = tips.iter().map(|t| format!("{t}\n")).collect();
+    let raw = git::read_stdin(ctx, &argv, input.as_bytes())?;
+    let raw = String::from_utf8_lossy(&raw);
+    let records: Vec<&str> = raw.split('\0').filter(|r| !r.is_empty()).collect();
+    // an unparseable record is skipped, but still counts for the offset of the next page
+    let commits: Vec<GraphCommit> = records
+        .iter()
         .filter_map(|r| parse_commit(r.as_bytes()))
         .collect();
-    let next_offset = (commits.len() == page_size).then(|| offset + commits.len() as u32);
+    let next_offset = (records.len() == page_size).then(|| offset + records.len() as u32);
     Ok(RepoGraphPage {
         commits,
         tips,

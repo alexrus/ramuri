@@ -45,7 +45,7 @@ vi.mock("../stores/terminals.svelte", () => ({ runningTerminals: () => h.running
 
 import { removeWorktreeRequest } from "../stores/removeWorktree.svelte";
 import BranchView from "./BranchView.svelte";
-import { branchView, loadMoreHistory, openBranch, setTab } from "../stores/branchView.svelte";
+import { branchView, loadMoreHistory, openBranch, resetTab, setTab } from "../stores/branchView.svelte";
 
 const data = (over: any = {}): any => ({
   head: { kind: "branch", name: "feat" },
@@ -363,6 +363,30 @@ describe("BranchView tree tab", () => {
     render(BranchView, { repoId: 1, name: "a" });
     expect(branchView.tab).toBe("history");
     expect(screen.queryByTestId("tree-tab")).toBeNull();
+  });
+
+  it("unmount from the tree tab closes tree once", async () => {
+    tr.flag.tree = true;
+    setSnap(data());
+    const r = render(BranchView, { repoId: 1, name: "a" });
+    await fireEvent.click(screen.getByRole("tab", { name: "Tree" }));
+    tr.closeTree.mockClear();
+    r.unmount();
+    expect(tr.closeTree).toHaveBeenCalledTimes(1);
+    expect(branchView.tab).toBe("history");
+  });
+
+  it("resetTab closes tree itself, whatever the teardown order", async () => {
+    tr.flag.tree = true;
+    setSnap(data());
+    const r = render(BranchView, { repoId: 1, name: "a" });
+    await fireEvent.click(screen.getByRole("tab", { name: "Tree" }));
+    tr.closeTree.mockClear();
+    // onDestroy (resetTab) running before the effect cleanup (closeBranch)
+    resetTab();
+    expect(tr.closeTree).toHaveBeenCalledTimes(1);
+    r.unmount();
+    expect(tr.closeTree).toHaveBeenCalledTimes(1);
   });
 
   it("switching repo leaves tree for the default tab", async () => {

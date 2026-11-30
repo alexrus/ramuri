@@ -62,10 +62,23 @@ export class CommitInspector {
     return this.#scope()?.key ?? "";
   }
 
-  /** Drops every in-flight result without touching the shown state. */
+  /** Drops every in-flight result without touching the shown state; `resume` asks again. */
   invalidate(): void {
     this.#gen++;
     this.#diffGen++;
+    // the dropped diff request can no longer clear it
+    this.#loadingDiff = false;
+  }
+
+  /** Asks again for the details / diff of the kept selection whose result was dropped. */
+  resume(): void {
+    if (!this.#scope()) return;
+    const sha = this.#selectedCommit;
+    if (sha !== null && this.#info === null && this.#detailsError === null) {
+      void this.#loadDetails(sha);
+      return;
+    }
+    if (this.#selectedFile !== null && this.#diff === null && this.#diffError === null) void this.#loadDiff();
   }
 
   reset(): void {
@@ -104,8 +117,14 @@ export class CommitInspector {
     if (!scope || this.#selectedCommit === sha) return;
     this.reset();
     this.#selectedCommit = sha;
+    await this.#loadDetails(sha);
+  }
+
+  async #loadDetails(sha: string): Promise<void> {
+    const scope = this.#scope();
+    if (!scope) return;
     const names = viewSettings(settings.value).groupNames;
-    const gen = this.#gen;
+    const gen = ++this.#gen;
     const key = this.#key();
     try {
       const info = await getCommit(scope.repoId, sha);

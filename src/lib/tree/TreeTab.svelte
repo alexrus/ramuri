@@ -6,7 +6,7 @@
   import type { RepoId } from "../generated/RepoId";
   import CommitDetails from "../branch-view/CommitDetails.svelte";
   import CommitDiff from "../branch-view/CommitDiff.svelte";
-  import { loadMoreTree, retryTree, tree, treeCommits } from "../stores/tree.svelte";
+  import { loadMoreTree, refreshTree, retryTree, tree, treeCommits } from "../stores/tree.svelte";
   import { laneCount } from "./lanes";
   import TreeRow, { LANE_WIDTH, ROW_HEIGHT } from "./TreeRow.svelte";
   import TreeToolbar from "./TreeToolbar.svelte";
@@ -77,6 +77,13 @@
             <span>Date</span>
             <span>Commit</span>
           </div>
+          {#if tree.stale}
+            <div class="stale" data-testid="tree-stale">
+              <span>Graph changed</span>
+              <span class="sep">·</span>
+              <button onclick={refreshTree}>Refresh</button>
+            </div>
+          {/if}
           {#if empty}
             <div class="empty">No commits yet</div>
           {:else}
@@ -137,6 +144,9 @@
   .head { display: grid; column-gap: 8px; flex: none; padding: 4px 12px 4px 0; font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--faint); font-weight: 600; border-bottom: 1px solid var(--border); white-space: nowrap; overflow: hidden; }
   .head .g { padding-left: 8px; }
   .list { flex: 1; min-height: 0; }
+  .stale { display: flex; gap: 6px; align-items: center; flex: none; padding: 3px 12px; font-size: 11.5px; color: var(--muted, #777); border-bottom: 1px solid var(--border); }
+  .stale button { padding: 0; border: 0; background: none; color: var(--blue); font: inherit; cursor: pointer; }
+  .stale button:hover { text-decoration: underline; }
   .loading, .empty { padding: 0 12px; color: var(--muted, #777); font-size: 12px; }
   .loading { display: flex; align-items: center; height: 100%; }
   .empty { padding: 16px; }

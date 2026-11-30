@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { tick } from "svelte";
 
-const h = vi.hoisted(() => ({ snaps: new Map<number, any>() }));
+const h = vi.hoisted(() => ({ snaps: new Map<number, any>(), subs: new Set<() => void>() }));
 const ipc = vi.hoisted(() => ({
   getRepoGraph: vi.fn(),
   getCommit: vi.fn(),
@@ -16,7 +16,10 @@ vi.mock("../stores/settings.svelte", () => ({
 }));
 vi.mock("../stores/snapshots.svelte", () => ({
   snapshots: { get: (id: number) => h.snaps.get(id) },
-  onSnapshotsChanged: () => () => {},
+  onSnapshotsChanged: (fn: () => void) => {
+    h.subs.add(fn);
+    return () => h.subs.delete(fn);
+  },
 }));
 
 import TreeTab from "./TreeTab.svelte";
@@ -220,6 +223,31 @@ describe("TreeTab", () => {
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByText("Loading…")).toBeNull();
     expect(within(rowOf("a")).getByText("subject a")).toBeTruthy();
+  });
+
+  it("stale graph shows a Refresh line that reloads it", async () => {
+    await mount(first([c("a", ["b"]), c("b")], [ref("main", "local", "a")]));
+    expect(screen.queryByTestId("tree-stale")).toBeNull();
+    await fireEvent.click(within(rowOf("b")).getByText("subject b"));
+    await waitFor(() => expect(treeCommits.selectedCommit).toBe(full("b")));
+    h.snaps.set(repo, {
+      repoId: repo,
+      version: 2,
+      data: { head: { kind: "branch", name: "main" }, localBranches: [{ name: "main", tipSha: full("n") }], remoteBranches: [] },
+    });
+    h.subs.forEach((fn) => fn());
+    await tick();
+    const line = screen.getByTestId("tree-stale");
+    expect(line.textContent).toContain("Graph changed");
+    expect(ipc.getRepoGraph).toHaveBeenCalledTimes(1);
+    ipc.getRepoGraph.mockResolvedValueOnce(first([c("n", ["a"]), c("a", ["b"]), c("b")], [ref("main", "local", "n")]));
+    await fireEvent.click(within(line).getByRole("button", { name: "Refresh" }));
+    await flush();
+    await tick();
+    expect(ipc.getRepoGraph).toHaveBeenCalledTimes(2);
+    expect(screen.queryByTestId("tree-stale")).toBeNull();
+    expect(within(rowOf("n")).getByText("subject n")).toBeTruthy();
+    expect(treeCommits.selectedCommit).toBe(full("b"));
   });
 
   it("PR pill shows when prFor returns a number", async () => {

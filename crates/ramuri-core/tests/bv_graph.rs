@@ -220,3 +220,79 @@ fn this_branch_head_on_unborn_repo_is_empty() {
     assert!(page.tips.is_empty());
     assert_eq!(page.next_offset, None);
 }
+
+#[test]
+fn bad_record_does_not_end_paging() {
+    let repo = TestRepo::new();
+    let mut good: Vec<String> = (0..4).map(|i| repo.commit(&format!("c{i}"))).collect();
+    // a \x1f in the author name shifts the fields: the record cannot be parsed
+    repo.git(&[
+        "-c",
+        "user.name=bad\u{1f}name",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "bad",
+    ]);
+    let bad = repo.git(&["rev-parse", "HEAD"]);
+    good.push(repo.commit("c4"));
+    good.reverse();
+    let mut seen = Vec::new();
+    let mut offsets = Vec::new();
+    with_ctx(&repo, |ctx| {
+        let p1 = repo_graph(ctx, &GraphScope::All, None, 0, 2).unwrap();
+        seen.extend(shas(&p1));
+        let mut next = p1.next_offset;
+        while let Some(off) = next {
+            offsets.push(off);
+            let p = repo_graph(ctx, &GraphScope::All, Some(&p1.tips), off, 2).unwrap();
+            seen.extend(shas(&p));
+            next = p.next_offset;
+        }
+    });
+    assert!(!seen.contains(&bad));
+    assert_eq!(seen, good);
+    assert_eq!(offsets, [2, 4, 6]);
+}
+
+#[test]
+fn many_tips_go_through_stdin() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let repo = TestRepo::new();
+    let n = 30_000;
+    let mut script = String::new();
+    for i in 0..n {
+        script.push_str(&format!(
+            "commit refs/heads/main\nmark :{}\ncommitter A <a@x> 1700000000 +0000\ndata 0\n\n",
+            i + 1
+        ));
+    }
+    let mut child = Command::new("git")
+        .current_dir(repo.path())
+        .args(["fast-import", "--quiet"])
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(script.as_bytes())
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+    let tips: Vec<String> = repo
+        .git(&["rev-list", "main"])
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(tips.len(), n);
+    let page = with_ctx(&repo, |ctx| {
+        repo_graph(ctx, &GraphScope::All, Some(&tips), 0, 3).unwrap()
+    });
+    assert_eq!(shas(&page), tips[..3]);
+    assert_eq!(page.next_offset, Some(3));
+}

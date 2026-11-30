@@ -251,6 +251,8 @@ describe("tree store", () => {
     ipc.getRepoGraph.mockResolvedValueOnce(first([c("n", ["b"]), c("b", ["a"]), c("a")], null, [local("main", "n")]));
     setSnap(1, 2, [["main", "n", 1, 0]]);
     fireSnap();
+    // a selection marks the graph stale (D7): Refresh reloads it
+    s.refreshTree();
     await flush();
     expect(ipc.getRepoGraph).toHaveBeenCalledTimes(2);
     expect(ipc.getRepoGraph).toHaveBeenLastCalledWith(1, { kind: "all" }, null, 0);
@@ -307,6 +309,8 @@ describe("tree store", () => {
     ipc.getRepoGraph.mockResolvedValueOnce(first([c("a")], null, [local("main", "a")]));
     setSnap(1, 2, [["main", "a", 0, 0]]);
     fireSnap();
+    // a selection marks the graph stale (D7): Refresh reloads it
+    s.refreshTree();
     await flush();
     expect(s.tree.rows.map((r) => r.sha)).toEqual(["a"]);
     expect(s.treeCommits.selectedCommit).toBeNull();
@@ -414,4 +418,169 @@ describe("tree store", () => {
     expect(s.tree.rows.map((r) => r.sha)).toEqual(["x", "b"]);
   });
 
+  it("details still loading when Tree closes load after reopen", async () => {
+    ipc.getRepoGraph.mockResolvedValueOnce(first([c("b", ["a"]), c("a")], null, [local("main", "b")]));
+    s.openTree(1, "main");
+    await flush();
+    const d = deferred<any>();
+    ipc.getCommit.mockReturnValueOnce(d.promise);
+    const p = s.treeCommits.select("a");
+    s.closeTree();
+    s.openTree(1, "main");
+    d.resolve({ sha: "a", parents: [], authorName: "A", authorEmail: "a@x", authorTime: 1, committerTime: 1, subject: "a", body: "", files: [] });
+    await p;
+    await flush();
+    expect(ipc.getRepoGraph).toHaveBeenCalledTimes(1);
+    expect(s.treeCommits.selectedCommit).toBe("a");
+    expect(s.treeCommits.info?.sha).toBe("a");
+    expect(s.treeCommits.detailsError).toBeNull();
+  });
+
+  it("file diff still loading when Tree closes loads after reopen", async () => {
+    ipc.getRepoGraph.mockResolvedValueOnce(first([c("b", ["a"]), c("a")], null, [local("main", "b")]));
+    s.openTree(1, "main");
+    await flush();
+    ipc.getCommit.mockResolvedValueOnce({
+      sha: "a", parents: [], authorName: "A", authorEmail: "a@x", authorTime: 1, committerTime: 1, subject: "a", body: "",
+      files: [{ path: "f.ts", origPath: null, status: "M", added: 1, removed: 0, binary: false, group: 0 }],
+    });
+    const d = deferred<any>();
+    const diff = (path: string): any => ({
+      oldPath: path, newPath: path, status: "M", binary: false, binarySize: null, submodule: null,
+      modeChange: null, hunks: [], lineCount: 0, tooLarge: false,
+    });
+    ipc.getCommitFileDiff.mockReturnValueOnce(d.promise).mockResolvedValueOnce(diff("f.ts"));
+    await s.treeCommits.select("a");
+    expect(s.treeCommits.selectedFile).toBe("f.ts");
+    expect(s.treeCommits.loadingDiff).toBe(true);
+    s.closeTree();
+    s.openTree(1, "dev");
+    d.resolve(diff("f.ts"));
+    await flush();
+    expect(ipc.getCommitFileDiff).toHaveBeenCalledTimes(2);
+    expect(s.treeCommits.diff?.newPath).toBe("f.ts");
+    expect(s.treeCommits.loadingDiff).toBe(false);
+  });
+
+  it("snapshot change with more than one page loaded marks the graph stale", async () => {
+    ipc.getRepoGraph
+      .mockResolvedValueOnce(first([c("b", ["a"])], 1, [local("main", "b")]))
+      .mockResolvedValueOnce(page([c("a")], null));
+    s.openTree(1, "main");
+    await flush();
+    await s.loadMoreTree();
+    expect(s.tree.stale).toBe(false);
+    setSnap(1, 2, [["main", "n", 0, 0]]);
+    fireSnap();
+    await flush();
+    expect(ipc.getRepoGraph).toHaveBeenCalledTimes(2);
+    expect(s.tree.stale).toBe(true);
+    expect(s.tree.rows.map((r) => r.sha)).toEqual(["b", "a"]);
+  });
+
+  it("snapshot change with a selected commit marks the graph stale", async () => {
+    ipc.getRepoGraph.mockResolvedValueOnce(first([c("b", ["a"]), c("a")], null, [local("main", "b")]));
+    s.openTree(1, "main");
+    await flush();
+    await s.treeCommits.select("a");
+    setSnap(1, 2, [["main", "n", 0, 0]]);
+    fireSnap();
+    await flush();
+    expect(ipc.getRepoGraph).toHaveBeenCalledTimes(1);
+    expect(s.tree.stale).toBe(true);
+    expect(s.treeCommits.selectedCommit).toBe("a");
+  });
+
+  it("snapshot change with one page and no selection reloads", async () => {
+    ipc.getRepoGraph.mockResolvedValueOnce(first([c("b")], null, [local("main", "b")]));
+    s.openTree(1, "main");
+    await flush();
+    ipc.getRepoGraph.mockResolvedValueOnce(first([c("n", ["b"]), c("b")], null, [local("main", "n")]));
+    setSnap(1, 2, [["main", "n", 0, 0]]);
+    fireSnap();
+    await flush();
+    expect(ipc.getRepoGraph).toHaveBeenCalledTimes(2);
+    expect(s.tree.rows.map((r) => r.sha)).toEqual(["n", "b"]);
+    expect(s.tree.stale).toBe(false);
+  });
+
+  it("refreshTree reloads page 1 without seeking and clears stale", async () => {
+    ipc.getRepoGraph
+      .mockResolvedValueOnce(first([c("b", ["a"])], 1, [local("main", "b")]))
+      .mockResolvedValueOnce(page([c("a")], null));
+    s.openTree(1, "main");
+    await flush();
+    await s.loadMoreTree();
+    await s.treeCommits.select("b");
+    setSnap(1, 2, [["main", "n", 0, 0]]);
+    fireSnap();
+    expect(s.tree.stale).toBe(true);
+    ipc.getRepoGraph.mockResolvedValueOnce(first([c("x", ["n"]), c("n", ["b"])], 2, [local("main", "n")]));
+    s.refreshTree();
+    expect(s.tree.stale).toBe(false);
+    await flush();
+    expect(ipc.getRepoGraph).toHaveBeenCalledTimes(3);
+    expect(ipc.getRepoGraph).toHaveBeenLastCalledWith(1, { kind: "all" }, null, 0);
+    expect(s.tree.rows.map((r) => r.sha)).toEqual(["x", "n"]);
+    expect(s.tree.scrollTarget).toBeNull();
+    // the selected commit is not in the reloaded page
+    expect(s.treeCommits.selectedCommit).toBeNull();
+    // the same graph again: nothing to do
+    fireSnap();
+    await flush();
+    expect(ipc.getRepoGraph).toHaveBeenCalledTimes(3);
+    expect(s.tree.stale).toBe(false);
+  });
+
+  it("any reload clears stale", async () => {
+    ipc.getRepoGraph.mockResolvedValueOnce(first([c("b")], null, [local("main", "b")]));
+    s.openTree(1, "main");
+    await flush();
+    await s.treeCommits.select("b");
+    setSnap(1, 2, [["main", "n", 0, 0]]);
+    fireSnap();
+    expect(s.tree.stale).toBe(true);
+    ipc.getRepoGraph.mockResolvedValueOnce(first([c("n")], null, [local("main", "n")]));
+    s.setTreeOption("scope", "local");
+    expect(s.tree.stale).toBe(false);
+    await flush();
+    expect(s.tree.rows.map((r) => r.sha)).toEqual(["n"]);
+  });
+
+  it("focus tip beyond page 1 after a reload dims nothing until its row loads", async () => {
+    ipc.getRepoGraph
+      .mockResolvedValueOnce(first([c("x", ["base"])], 1, [local("main", "x"), local("feat", "f")]))
+      .mockResolvedValueOnce(page([c("f", ["base"]), c("base")], null));
+    s.openTree(1, "main");
+    await flush();
+    s.setTreeOption("focus", "feat");
+    await flush();
+    expect([...s.tree.focusSet!].sort()).toEqual(["base", "f"]);
+    setSnap(1, 2, [["main", "y", 0, 0]]);
+    fireSnap();
+    ipc.getRepoGraph
+      .mockResolvedValueOnce(first([c("y", ["x"]), c("x", ["base"])], 2, [local("main", "y"), local("feat", "f")]))
+      .mockResolvedValueOnce(page([c("f", ["base"]), c("base")], null));
+    s.refreshTree();
+    await flush();
+    expect(s.tree.rows.map((r) => r.sha)).toEqual(["y", "x"]);
+    expect(s.tree.focusSet).toBeNull();
+    await s.loadMoreTree();
+    expect([...s.tree.focusSet!].sort()).toEqual(["base", "f"]);
+  });
+
+  it("closing twice is harmless", async () => {
+    ipc.getRepoGraph.mockResolvedValueOnce(first([c("b")], null, [local("main", "b")]));
+    s.openTree(1, "main");
+    await flush();
+    expect(h.subs.size).toBe(1);
+    s.closeTree();
+    s.closeTree();
+    expect(h.subs.size).toBe(0);
+    s.openTree(1, "main");
+    await flush();
+    expect(h.subs.size).toBe(1);
+    expect(ipc.getRepoGraph).toHaveBeenCalledTimes(1);
+    expect(s.tree.rows.map((r) => r.sha)).toEqual(["b"]);
+  });
 });

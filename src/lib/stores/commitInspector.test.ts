@@ -76,6 +76,71 @@ describe("CommitInspector", () => {
     expect(ipc.getCommitFileDiff).not.toHaveBeenCalled();
   });
 
+  it("resume reloads details dropped by invalidate", async () => {
+    const d = deferred<any>();
+    ipc.getCommit.mockReturnValueOnce(d.promise).mockResolvedValueOnce(info("c1", [["main.ts", 0]]));
+    const insp = new CommitInspector(() => ({ repoId: 1, key: "1:feat" }));
+    const p = insp.select("c1");
+    insp.invalidate();
+    d.resolve(info("c1", [["main.ts", 0]]));
+    await p;
+    expect(insp.info).toBeNull();
+    insp.resume();
+    await flush();
+    expect(ipc.getCommit).toHaveBeenCalledTimes(2);
+    expect(insp.selectedCommit).toBe("c1");
+    expect(insp.info?.sha).toBe("c1");
+    expect(insp.diff?.newPath).toBe("main.ts");
+    expect(insp.loadingDiff).toBe(false);
+  });
+
+  it("diff dropped by invalidate does not stay loading; resume reloads it", async () => {
+    ipc.getCommit.mockResolvedValue(info("c1", [["main.ts", 0]]));
+    const d = deferred<any>();
+    ipc.getCommitFileDiff.mockReturnValueOnce(d.promise);
+    const insp = new CommitInspector(() => ({ repoId: 1, key: "1:feat" }));
+    await insp.select("c1");
+    expect(insp.loadingDiff).toBe(true);
+    insp.invalidate();
+    d.resolve(diffOf("main.ts"));
+    await flush();
+    expect(insp.diff).toBeNull();
+    expect(insp.loadingDiff).toBe(false);
+    insp.resume();
+    await flush();
+    expect(ipc.getCommitFileDiff).toHaveBeenCalledTimes(2);
+    expect(insp.diff?.newPath).toBe("main.ts");
+    expect(insp.loadingDiff).toBe(false);
+  });
+
+  it("diff dropped after a key change does not stay loading; resume reloads it", async () => {
+    ipc.getCommit.mockResolvedValue(info("c1", [["main.ts", 0]]));
+    const d = deferred<any>();
+    ipc.getCommitFileDiff.mockReturnValueOnce(d.promise);
+    let key = "1:feat";
+    const insp = new CommitInspector(() => ({ repoId: 1, key }));
+    await insp.select("c1");
+    key = "1:other";
+    d.resolve(diffOf("main.ts"));
+    await flush();
+    expect(insp.diff).toBeNull();
+    expect(insp.loadingDiff).toBe(false);
+    insp.resume();
+    await flush();
+    expect(insp.diff?.newPath).toBe("main.ts");
+  });
+
+  it("resume does nothing when details and diff are shown", async () => {
+    ipc.getCommit.mockResolvedValue(info("c1", [["main.ts", 0]]));
+    const insp = new CommitInspector(() => ({ repoId: 1, key: "1:feat" }));
+    await insp.select("c1");
+    await flush();
+    insp.resume();
+    await flush();
+    expect(ipc.getCommit).toHaveBeenCalledTimes(1);
+    expect(ipc.getCommitFileDiff).toHaveBeenCalledTimes(1);
+  });
+
   it("two inspectors keep separate selections", async () => {
     ipc.getCommit.mockImplementation(async (_r: number, sha: string) => info(sha, [[`${sha}.ts`, 0]]));
     const a = new CommitInspector(() => ({ repoId: 1, key: "1:a" }));

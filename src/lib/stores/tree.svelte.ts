@@ -52,6 +52,10 @@ let pageLoading = $state(false);
 let error = $state<string | null>(null);
 let done = $state(false);
 let scrollTarget = $state<number | null>(null);
+/** The graph changed while the user was deep in it or had a commit open: Refresh reloads it (D7). */
+let stale = $state(false);
+/** Pages appended since the last clear. */
+let pageCount = 0;
 
 /** Bumped on every reload / close / repo switch: older responses are dropped. */
 let gen = 0;
@@ -126,6 +130,9 @@ export const tree = {
   get scrollTarget() {
     return scrollTarget;
   },
+  get stale() {
+    return stale;
+  },
 };
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : typeof e === "string" ? e : JSON.stringify(e));
@@ -163,6 +170,7 @@ function clearPages() {
   focusTip = null;
   done = false;
   scrollTarget = null;
+  pageCount = 0;
 }
 
 function appendPage(page: RepoGraphPage) {
@@ -174,12 +182,14 @@ function appendPage(page: RepoGraphPage) {
   laid.rows.forEach((r, i) => rowIndex.set(r.sha, from + i));
   commits = nextCommits;
   rows = [...rows, ...laid.rows];
+  pageCount++;
   nextOffset = page.nextOffset;
   done = page.nextOffset === null;
   localBranches = focusChips();
-  if (focusTip !== null && focusSet) {
-    const s = new Set(focusSet);
-    extendAncestors(s, rows, from, focusTip);
+  if (focusTip !== null && (focusSet || rowIndex.has(focusTip))) {
+    // the set starts once the focus tip's row is loaded
+    const s = new Set(focusSet ?? []);
+    extendAncestors(s, rows, focusSet ? from : 0, focusTip);
     focusSet = s;
   }
 }
@@ -196,11 +206,11 @@ function startSeek(kind: "branch" | "focus") {
   seekPages = 0;
 }
 
-/** Recomputes `focusSet` from scratch for the current focus option. */
+/** Recomputes `focusSet` from scratch for the current focus option; null (nothing dimmed) until the tip row is loaded. */
 function applyFocus() {
   const name = options.focus;
   focusTip = name === null ? null : localTip(name);
-  if (focusTip === null) {
+  if (focusTip === null || !rowIndex.has(focusTip)) {
     focusSet = null;
     return;
   }
@@ -255,6 +265,7 @@ async function reload(clear: boolean, seek: boolean) {
   inFlight = null;
   pageLoading = false;
   loaded = { repoId, scope: JSON.stringify(scope), graphKey: currentGraphKey(repoId) };
+  stale = false;
   if (clear) clearPages();
   error = null;
   loading = true;
@@ -334,16 +345,31 @@ function onSnapshot() {
   if (!d) return;
   const k = graphKey(d);
   if (k === loaded.graphKey) return;
+  // a reload keeps only page 1 and may drop the selection: deep in the graph or with
+  // a commit open, wait for Refresh instead (D7)
+  if (pageCount > 1 || treeCommits.selectedCommit !== null) {
+    stale = true;
+    return;
+  }
+  void reload(false, false);
+}
+
+/** Reloads page 1 for the current graph (no seek); the selection stays if its commit is loaded. */
+export function refreshTree(): void {
+  if (curRepoId === null) return;
   void reload(false, false);
 }
 
 export function openTree(repoId: RepoId, branch: string): void {
   unsubscribe ??= onSnapshotsChanged(onSnapshot);
   // Tree's selection survives a close / reopen of the same repo
-  if (selectionRepo !== repoId) treeCommits.reset();
+  const keepSelection = selectionRepo === repoId;
+  if (!keepSelection) treeCommits.reset();
   selectionRepo = repoId;
   curRepoId = repoId;
   curBranch = branch;
+  // a close dropped the details / diff still loading: ask again
+  if (keepSelection) treeCommits.resume();
   options = optionsByRepo.get(repoId) ?? DEFAULT_OPTIONS;
   const scope = scopeOf(options, branch);
   const keep =
@@ -367,6 +393,8 @@ export function openTree(repoId: RepoId, branch: string): void {
 
 /** The view is gone: stop listening and drop every in-flight result. */
 export function closeTree(): void {
+  // already closed: a second close changes nothing
+  if (curRepoId === null && unsubscribe === null) return;
   unsubscribe?.();
   unsubscribe = null;
   gen++;

@@ -70,6 +70,19 @@ let seenGroups = "";
 let pendingDefault = false;
 /** Repo of the last open: Tree carries over a branch switch only inside it. */
 let tabRepo: RepoId | null = null;
+/** Tree was opened and not closed since: every close path closes it exactly once. */
+let treeOpen = false;
+
+function showTree(repoId: RepoId, name: string): void {
+  openTree(repoId, name);
+  treeOpen = true;
+}
+
+function hideTree(): void {
+  if (!treeOpen) return;
+  treeOpen = false;
+  closeTree();
+}
 
 // --- Changes tab (Task 10) ---
 type Cli = "claude" | "codex";
@@ -324,7 +337,7 @@ export function openBranch(repoId: RepoId, name: string): void {
   historyGen++;
   if (pendingDefault) return;
   if (tab === "tree") {
-    openTree(repoId, name);
+    showTree(repoId, name);
     return;
   }
   if (tab === "changes") void loadFiles();
@@ -335,7 +348,7 @@ export function openBranch(repoId: RepoId, name: string): void {
 export function closeBranch(): void {
   unsubscribe?.();
   unsubscribe = null;
-  if (features.tree && tab === "tree") closeTree();
+  if (features.tree && tab === "tree") hideTree();
   cur = null;
   branchKey = "";
   pendingDefault = false;
@@ -347,7 +360,11 @@ export function closeBranch(): void {
 /** The branch view unmounted for good (not a branch switch): the next open starts on its default tab. */
 export function resetTab(): void {
   tabRepo = null;
-  if (tab === "tree") tab = "history";
+  // closes Tree itself: the view's effect cleanup (closeBranch) may not have run yet
+  if (tab === "tree") {
+    hideTree();
+    tab = "history";
+  }
 }
 
 export function setTab(next: Tab): void {
@@ -356,9 +373,9 @@ export function setTab(next: Tab): void {
   if (next === tab) return;
   const prev = tab;
   tab = next;
-  if (prev === "tree") closeTree();
+  if (prev === "tree") hideTree();
   if (next === "tree") {
-    openTree(cur.repoId, cur.name);
+    showTree(cur.repoId, cur.name);
   } else if (next === "changes") {
     if (checkedOut()) void loadFiles();
   } else {
