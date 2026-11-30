@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use ramuri_core::agents::transcript::{
-    BackgroundAgent, SessionTracker, SubagentLaunch, TranscriptState,
+    BackgroundAgent, BackgroundCommand, SessionTracker, SubagentLaunch, TranscriptState,
 };
 use ramuri_core::agents::{AgentEventKind, AgentWait, FileTouched};
 use time::format_description::well_known::Rfc3339;
@@ -909,4 +909,89 @@ fn ended_background_keeps_launch() {
         v.ended_background[0].launch.agent_type.as_deref(),
         Some("general-purpose")
     );
+}
+
+/// A Bash tool use `toolu_c` whose result says it runs in the background as
+/// `bash1`, writing to `/tmp/t/tasks/bash1.output`, then an end turn.
+fn bg_command() -> SessionTracker {
+    let mut t = load("");
+    t.apply_line(&user("2026-11-20T10:00:00Z", "Run the tests"));
+    t.apply_line(&assistant(
+        "2026-11-20T10:00:01Z",
+        "msg_1",
+        Some("tool_use"),
+        serde_json::json!([tool(
+            "toolu_c",
+            "Bash",
+            serde_json::json!({"command":"cargo test","run_in_background":true})
+        )]),
+    ));
+    t.apply_line(
+        &serde_json::json!({"type":"user","timestamp":"2026-11-20T10:00:02Z",
+            "toolUseResult": {"stdout":"","stderr":"","interrupted":false,"backgroundTaskId":"bash1"},
+            "message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_c",
+                "content":"Command running in background with ID: bash1. Output is being written to: /tmp/t/tasks/bash1.output. You will be notified when it completes."}]}})
+        .to_string(),
+    );
+    t.apply_line(&assistant(
+        "2026-11-20T10:00:03Z",
+        "msg_2",
+        Some("end_turn"),
+        serde_json::json!([{"type":"text","text":"Waiting for the tests."}]),
+    ));
+    t
+}
+
+#[test]
+fn background_command_is_pending_after_end_turn() {
+    let v = bg_command().view();
+    assert_eq!(v.state, TranscriptState::Done);
+    assert!(v.background.is_empty(), "not a subagent");
+    assert_eq!(
+        v.background_commands,
+        vec![BackgroundCommand {
+            task_id: "bash1".into(),
+            tool_use_id: Some("toolu_c".into()),
+            launched_at: Some(ts("2026-11-20T10:00:02Z")),
+            output: Some(PathBuf::from("/tmp/t/tasks/bash1.output")),
+        }]
+    );
+}
+
+#[test]
+fn notification_ends_background_command() {
+    let mut t = bg_command();
+    t.apply_line(
+        &serde_json::json!({"type":"queue-operation","operation":"enqueue",
+            "timestamp":"2026-11-20T10:01:00Z",
+            "content":"<task-notification>\n<task-id>bash1</task-id>\n<tool-use-id>toolu_c</tool-use-id>\n<status>completed</status>\n</task-notification>"})
+        .to_string(),
+    );
+    assert!(t.view().background_commands.is_empty());
+}
+
+#[test]
+fn command_moved_to_background_after_timeout_is_pending() {
+    let mut t = load("");
+    t.apply_line(&user("2026-11-20T10:00:00Z", "Build"));
+    t.apply_line(&assistant(
+        "2026-11-20T10:00:01Z",
+        "msg_1",
+        Some("tool_use"),
+        serde_json::json!([tool(
+            "toolu_t",
+            "Bash",
+            serde_json::json!({"command":"cargo build"})
+        )]),
+    ));
+    t.apply_line(
+        &serde_json::json!({"type":"user","timestamp":"2026-11-20T10:02:01Z",
+            "toolUseResult": {"stdout":"partial","backgroundTaskId":"bash2","timedOutAfterMs":120000},
+            "message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_t","content":"partial"}]}})
+        .to_string(),
+    );
+    let v = t.view();
+    assert_eq!(v.background_commands.len(), 1);
+    assert_eq!(v.background_commands[0].task_id, "bash2");
+    assert_eq!(v.background_commands[0].output, None);
 }

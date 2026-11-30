@@ -62,6 +62,9 @@ pub struct TranscriptView {
     pub background: Vec<BackgroundAgent>,
     /// Background subagents that ended, end order; kept for the session.
     pub ended_background: Vec<EndedBackground>,
+    /// Background commands (a `Bash` run in, or moved to, the background)
+    /// not ended yet, launch order.
+    pub background_commands: Vec<BackgroundCommand>,
     /// Foreground `Agent` tool uses still awaiting a result, start order.
     pub foreground: Vec<ForegroundAgent>,
 }
@@ -85,6 +88,20 @@ pub struct BackgroundAgent {
     pub tool_use_id: Option<String>,
     pub launched_at: Option<OffsetDateTime>,
     pub launch: SubagentLaunch,
+}
+
+/// A command running in the background: a tool result whose `toolUseResult`
+/// has a `backgroundTaskId`. Like a background subagent, only a
+/// `<task-notification>` naming it ends it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BackgroundCommand {
+    pub task_id: String,
+    /// The launching `tool_use` id.
+    pub tool_use_id: Option<String>,
+    pub launched_at: Option<OffsetDateTime>,
+    /// File the command's output goes to, from the tool result text; its
+    /// mtime is the command's sign of life.
+    pub output: Option<PathBuf>,
 }
 
 /// A background subagent that a `<task-notification>` ended.
@@ -158,6 +175,8 @@ pub struct SessionTracker {
     background: Vec<BackgroundAgent>,
     /// Ended background subagents; never cleared, like `background`.
     ended_background: Vec<EndedBackground>,
+    /// Pending background commands; never cleared by a prompt or interrupt.
+    background_commands: Vec<BackgroundCommand>,
 }
 
 impl Default for SessionTracker {
@@ -192,6 +211,7 @@ impl SessionTracker {
             has_entries: false,
             background: Vec::new(),
             ended_background: Vec::new(),
+            background_commands: Vec::new(),
         }
     }
 
@@ -330,6 +350,10 @@ impl SessionTracker {
     /// `toolUseResult` is async and names the agent.
     fn launch_background(&mut self, entry: &Value, at: Option<OffsetDateTime>) {
         let result = &entry["toolUseResult"];
+        if let Some(task_id) = result["backgroundTaskId"].as_str() {
+            self.launch_command(entry, task_id, at);
+            return;
+        }
         if result["isAsync"].as_bool() != Some(true) {
             return;
         }
@@ -367,6 +391,35 @@ impl SessionTracker {
         });
     }
 
+    /// Records a background command launch (see [`BackgroundCommand`]).
+    fn launch_command(&mut self, entry: &Value, task_id: &str, at: Option<OffsetDateTime>) {
+        if self
+            .background_commands
+            .iter()
+            .any(|c| c.task_id == task_id)
+        {
+            return;
+        }
+        let result = entry["message"]["content"].as_array().and_then(|blocks| {
+            blocks
+                .iter()
+                .find(|b| b["type"].as_str() == Some("tool_result"))
+        });
+        let tool_use_id = result
+            .and_then(|b| b["tool_use_id"].as_str())
+            .map(str::to_string);
+        let output = result
+            .and_then(|b| user_text(&b["content"]))
+            .as_deref()
+            .and_then(output_path);
+        self.background_commands.push(BackgroundCommand {
+            task_id: task_id.to_string(),
+            tool_use_id,
+            launched_at: at,
+            output,
+        });
+    }
+
     /// Ends the background subagent a `<task-notification>` names, by
     /// `<task-id>` (agent id) or `<tool-use-id>`; any other text, or one
     /// naming neither, ends nothing.
@@ -387,6 +440,10 @@ impl SessionTracker {
                     || (b.tool_use_id.is_some() && b.tool_use_id.as_deref() == tool_use_id)
             });
         self.background = kept;
+        self.background_commands.retain(|c| {
+            Some(c.task_id.as_str()) != task_id
+                && !(c.tool_use_id.is_some() && c.tool_use_id.as_deref() == tool_use_id)
+        });
         self.ended_background
             .extend(ended.into_iter().map(|b| EndedBackground {
                 agent_id: b.agent_id,
@@ -606,6 +663,7 @@ impl SessionTracker {
             cache_ttl_secs: self.cache_ttl_secs,
             background: self.background.clone(),
             ended_background: self.ended_background.clone(),
+            background_commands: self.background_commands.clone(),
             foreground: self
                 .pending
                 .iter()
@@ -631,6 +689,15 @@ impl SessionTracker {
             host: None,
         }
     }
+}
+
+/// The path after "Output is being written to: " up to its `.output`.
+fn output_path(text: &str) -> Option<PathBuf> {
+    const MARK: &str = "Output is being written to: ";
+    const EXT: &str = ".output";
+    let rest = &text[text.find(MARK)? + MARK.len()..];
+    let end = rest.find(EXT)? + EXT.len();
+    Some(PathBuf::from(&rest[..end]))
 }
 
 fn entry_time(entry: &Value) -> Option<OffsetDateTime> {
