@@ -226,3 +226,39 @@ mod focus {
         assert_eq!(focus_action(&HostPlace::Other, Path::new("/repo")), None);
     }
 }
+
+#[test]
+fn two_sessions_same_dir_each_get_own_host() {
+    let dir = setup(&cli());
+    std::fs::write(
+        dir.path().join("sessions/43.json"),
+        r#"{"pid":43,"sessionId":"s2","entrypoint":"cli","startedAt":1000000}"#,
+    )
+    .unwrap();
+    let t = "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal";
+    let v = "/Applications/Visual Studio Code.app/Contents/MacOS/Electron";
+    let with_sid = |sid: i32, p: ProcInfo| ProcInfo { sid, ..p };
+    let procs = fake(vec![
+        (42, with_sid(42, pi(41, Some("/usr/local/bin/claude")))),
+        (41, anc(1, Some(t))),
+        (
+            43,
+            ProcInfo {
+                tty: Some("/dev/ttys009".into()),
+                ..with_sid(43, pi(44, Some("/usr/local/bin/claude")))
+            },
+        ),
+        (44, anc(1, Some(v))),
+    ]);
+    let a = locate(dir.path(), "s1", &procs).unwrap();
+    assert_eq!(a.sid, 42);
+    assert_eq!(
+        a.place,
+        HostPlace::TerminalApp {
+            tty: "/dev/ttys004".into()
+        }
+    );
+    let b = locate(dir.path(), "s2", &procs).unwrap();
+    assert_eq!(b.sid, 43);
+    assert_eq!(b.place, HostPlace::VsCode);
+}
