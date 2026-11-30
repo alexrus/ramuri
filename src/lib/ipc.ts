@@ -35,6 +35,7 @@ import type { GitJobEvent } from "./generated/GitJobEvent";
 import type { JobId } from "./generated/JobId";
 import type { KnownEditor } from "./generated/KnownEditor";
 import type { NameCheck } from "./generated/NameCheck";
+import type { NewWorktree } from "./generated/NewWorktree";
 import type { OpError } from "./generated/OpError";
 import type { OperationInfo } from "./generated/OperationInfo";
 import type { RepoStats } from "./generated/RepoStats";
@@ -100,6 +101,8 @@ export const addRepos = (paths: string[]) =>
   invoke<AddResult>("add_repos", { paths });
 export const removeRepo = (repoId: RepoId) =>
   invoke<void>("remove_repo", { repoId });
+export const addWorktree = (repoId: RepoId, spec: NewWorktree) =>
+  invoke<string>("add_worktree", { repoId, spec });
 export const removeWorktree = (repoId: RepoId) =>
   invoke<void>("remove_worktree", { repoId });
 export const pruneWorktrees = (repoId: RepoId) =>
