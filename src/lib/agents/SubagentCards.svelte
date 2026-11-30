@@ -8,14 +8,22 @@
   const FINISHED_SHOWN = 10;
 
   let showAll = $state(false);
+  /** Own 1 s clock, only while something runs; the shared clock ticks every 30 s. */
+  let now = $state(clock.now);
 
   const isRunning = (s: SubagentInfo) => s.state === "running" || s.state === "needsPermission";
   const running = $derived(subagents.filter(isRunning));
   const finished = $derived(subagents.filter((s) => !isRunning(s)));
   const shownFinished = $derived(showAll ? finished : finished.slice(0, FINISHED_SHOWN));
+  const anyRunning = $derived(running.length > 0);
+  $effect(() => {
+    if (!anyRunning) return;
+    const id = setInterval(() => (now = new Date()), 1000);
+    return () => clearInterval(id);
+  });
   const title = (s: SubagentInfo) => s.description ?? `Subagent ${s.agentId.slice(0, 7)}`;
   const bars = (s: SubagentInfo) => {
-    const b = sparkBuckets(s.stepTimes, clock.now);
+    const b = sparkBuckets(s.stepTimes, now);
     const max = Math.max(1, ...b);
     return b.map((n) => (n === 0 ? 2 : 3 + Math.round((n / max) * 11)));
   };
@@ -38,7 +46,7 @@
         <div class="sa {s.state === 'needsPermission' ? 'wait' : 'running'}">
           {@render head(s)}
           <div class="sa-m">
-            <span>{subagentLine(s, clock.now)}</span>
+            <span>{subagentLine(s, now)}</span>
             <span class="spark" aria-hidden="true">
               {#each bars(s) as h, i (i)}<i style="height: {h}px"></i>{/each}
             </span>
@@ -47,7 +55,7 @@
             <div class="sa-now">
               <svg class="i spin" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.22-8.56" /></svg>
               <span class="txt mono">{s.current.text}</span>
-              <span class="faint">{secondsAge(s.current.at, clock.now)}</span>
+              <span class="faint">{secondsAge(s.current.at, now)}</span>
             </div>
           {/if}
           {#if s.recent.length > 0}
@@ -60,7 +68,7 @@
       {#each shownFinished as s (s.agentId)}
         <div class="sa {s.state === 'failed' ? 'failed' : s.state === 'stopped' ? 'stopped' : 'finished'}">
           {@render head(s)}
-          <div class="sa-m"><span>{subagentLine(s, clock.now)}</span></div>
+          <div class="sa-m"><span>{subagentLine(s, now)}</span></div>
         </div>
       {/each}
       {#if !showAll && finished.length > FINISHED_SHOWN}

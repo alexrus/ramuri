@@ -193,4 +193,7 @@ describe("sparkBuckets", () => {
   it("buckets 30 s over 4 minutes, oldest first", () => {
     expect(sparkBuckets([secAgo(10), secAgo(40), secAgo(300)], NOW)).toEqual([0, 0, 0, 0, 0, 0, 1, 1]);
   });
+  it("puts a slightly future time in the last bucket", () => {
+    expect(sparkBuckets([secAgo(-2)], NOW)).toEqual([0, 0, 0, 0, 0, 0, 0, 1]);
+  });
 });

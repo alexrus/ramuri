@@ -190,8 +190,9 @@ export function sparkBuckets(times: string[], now: Date): number[] {
   const out = new Array<number>(SPARK_BUCKETS).fill(0);
   for (const iso of times) {
     const a = now.getTime() - ms(iso);
-    if (Number.isNaN(a) || a < 0 || a >= SPARK_BUCKETS * SPARK_BUCKET_MS) continue;
-    out[SPARK_BUCKETS - 1 - Math.floor(a / SPARK_BUCKET_MS)]++;
+    if (Number.isNaN(a) || a >= SPARK_BUCKETS * SPARK_BUCKET_MS) continue;
+    // A slightly future time (clock skew, stale now) still counts as the newest step.
+    out[SPARK_BUCKETS - 1 - Math.max(0, Math.floor(a / SPARK_BUCKET_MS))]++;
   }
   return out;
 }

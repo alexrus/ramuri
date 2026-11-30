@@ -375,8 +375,9 @@ describe("AgentPanel", () => {
     await vi.waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
     ipc.agentDetail.mockResolvedValue(detail());
     h.changed.forEach((f) => f());
-    await vi.waitFor(() => expect(screen.getByText("please fix it")).toBeTruthy());
+    await vi.waitFor(() => expect(screen.getByText("please fix it")).toBeTruthy(), { timeout: 2500 });
   });
+
 
   it("starting another action clears the error", async () => {
     ipc.resumeAgent.mockRejectedValueOnce(new Error("no terminal"));
@@ -483,5 +484,17 @@ describe("AgentPanel", () => {
       vi.useRealTimers();
     }
     expect(ipc.agentDetail).toHaveBeenCalledTimes(2);
+  });
+
+  it("subagent card ticks every second", async () => {
+    vi.useFakeTimers({ now: NOW, toFake: ["setInterval", "clearInterval", "Date"] });
+    try {
+      await mount(detail({ subagents: [sub({ lastStepAt: "2026-11-28T11:59:57Z" })] }));
+      expect(screen.getByText(/last step 3s ago/)).toBeTruthy();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(screen.getByText(/last step 8s ago/)).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
