@@ -87,6 +87,8 @@ pub struct Derived {
     pub state_since: OffsetDateTime,
     /// Pending background subagents; 0 when closed.
     pub background_agents: u32,
+    /// Pending background commands; 0 when closed.
+    pub background_commands: u32,
     /// Working only because background subagents still run (its own turn ended).
     pub waiting_for_background: bool,
 }
@@ -96,6 +98,8 @@ pub struct Derived {
 pub struct Background {
     /// Still running (see [`pending_background`]).
     pub pending: u32,
+    /// Background commands still running (see [`pending_commands`]).
+    pub commands: u32,
     /// Newest mtime of the session's subagent files.
     pub last_file_at: Option<OffsetDateTime>,
 }
@@ -128,6 +132,29 @@ pub fn pending_background(
             !finished.contains(&b.agent_id)
                 && after_close(b.launched_at)
                 && alive(&b.agent_id, b.launched_at)
+        })
+        .count() as u32
+}
+
+/// Background commands of the transcript that still run: once the session
+/// was closed launched after that, and with a sign of life (launch or newest
+/// output file mtime in `file_at`, by task id) within [`STALE_AFTER`] of
+/// `now`, like [`pending_background`].
+pub fn pending_commands(
+    view: &TranscriptView,
+    closed_at: Option<OffsetDateTime>,
+    file_at: &HashMap<String, OffsetDateTime>,
+    now: OffsetDateTime,
+) -> u32 {
+    view.background_commands
+        .iter()
+        .filter(|c| match closed_at {
+            None => true,
+            Some(closed) => c.launched_at.is_some_and(|l| l > closed),
+        })
+        .filter(|c| {
+            let last = c.launched_at.max(file_at.get(&c.task_id).copied());
+            last.is_none_or(|l| l + STALE_AFTER > now)
         })
         .count() as u32
 }
@@ -208,7 +235,8 @@ pub fn derive(
         },
     };
 
-    let waiting_for_background = state == AgentState::Done && background.pending > 0;
+    let waiting_for_background =
+        state == AgentState::Done && background.pending + background.commands > 0;
     if waiting_for_background {
         state = AgentState::Working;
     }
@@ -228,6 +256,7 @@ pub fn derive(
             return Some(Derived {
                 stale: true,
                 background_agents: background.pending,
+                background_commands: background.commands,
                 ..done(last_activity, false)
             });
         }
@@ -246,6 +275,7 @@ pub fn derive(
         stale: false,
         state_since: since,
         background_agents: background.pending,
+        background_commands: background.commands,
         waiting_for_background,
     })
 }
@@ -259,6 +289,7 @@ fn done(since: OffsetDateTime, closed: bool) -> Derived {
         stale: false,
         state_since: since,
         background_agents: 0,
+        background_commands: 0,
         waiting_for_background: false,
     }
 }

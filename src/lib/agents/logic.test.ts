@@ -218,6 +218,13 @@ describe("backgroundLabel", () => {
     expect(backgroundLabel(bg(1, false))).toBeNull();
     expect(backgroundLabel(bg(0))).toBeNull();
   });
+  it("names background commands too", () => {
+    const w = (agents: number, commands: number) =>
+      ag({ state: "working", waitingForBackground: true, backgroundAgents: agents, backgroundCommands: commands });
+    expect(backgroundLabel(w(0, 1))).toBe("waiting for 1 background command");
+    expect(backgroundLabel(w(0, 2))).toBe("waiting for 2 background commands");
+    expect(backgroundLabel(w(1, 1))).toBe("waiting for 1 background subagent, 1 background command");
+  });
 });
 
 const sa = (o: any = {}): any => ({

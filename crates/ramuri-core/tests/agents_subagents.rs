@@ -116,6 +116,7 @@ fn empty_view() -> TranscriptView {
         cache_ttl_secs: None,
         background: vec![],
         ended_background: vec![],
+        background_commands: vec![],
         foreground: vec![],
     }
 }

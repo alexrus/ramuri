@@ -92,8 +92,12 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /** Panel text when only background subagents keep the agent working, else null. */
 export function backgroundLabel(a: AgentInfo): string | null {
-  if (!a.waitingForBackground || a.backgroundAgents <= 0) return null;
-  return `waiting for ${plural(a.backgroundAgents, "background subagent")}`;
+  if (!a.waitingForBackground) return null;
+  const parts = [
+    a.backgroundAgents > 0 ? plural(a.backgroundAgents, "background subagent") : null,
+    a.backgroundCommands > 0 ? plural(a.backgroundCommands, "background command") : null,
+  ].filter((p) => p !== null);
+  return parts.length > 0 ? `waiting for ${parts.join(", ")}` : null;
 }
 
 export type RowMeta = {

@@ -69,6 +69,7 @@ const agent = (over: Partial<AgentInfo> = {}): AgentInfo => ({
   lastEntryAt: "2026-11-28T11:59:00Z",
   hidden: false,
   backgroundAgents: 0,
+  backgroundCommands: 0,
   waitingForBackground: false,
   claudeDir: "/h/.claude",
   subagentsChangedAt: null,

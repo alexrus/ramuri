@@ -1953,3 +1953,97 @@ fn unreadable_meta_retried_on_next_detail() {
         Some("Explore")
     );
 }
+
+// Background commands.
+
+/// The prompt, a `Bash` moved to the background as `task` (output in
+/// `output`) and the end of the turn.
+fn command_turn(
+    session: &str,
+    cwd: &Path,
+    at: OffsetDateTime,
+    task: &str,
+    output: &Path,
+) -> Vec<String> {
+    let s = time::Duration::seconds;
+    vec![
+        user_line(session, cwd, at, "Run the tests"),
+        tool_line(session, cwd, at + s(1), "Bash", serde_json::json!({"command": "cargo test", "run_in_background": true})),
+        serde_json::json!({
+            "type": "user", "isSidechain": false, "sessionId": session,
+            "cwd": cwd, "timestamp": ts(at + s(2)),
+            "toolUseResult": {"stdout": "", "stderr": "", "interrupted": false, "backgroundTaskId": task},
+            "message": {"role": "user",
+                "content": [{"type": "tool_result", "tool_use_id": "toolu_Bash",
+                    "content": format!("Command running in background with ID: {task}. Output is being written to: {}. You will be notified when it completes.", output.display())}]}
+        })
+        .to_string(),
+        end_line(session, cwd, at + s(3), "Waiting for the tests."),
+    ]
+}
+
+#[test]
+fn background_command_keeps_agent_working_until_notification() {
+    let (_r, repo) = canon_dir();
+    let (_o, out) = canon_dir();
+    let output = out.join("bash1.output");
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let fx = Fx::start(clock, |claude, _| {
+        write_transcript(
+            claude,
+            "-repo",
+            "s1",
+            &command_turn("s1", &repo, t0, "bash1", &output),
+        );
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    let list = fx.wait_list(|l| agent(l, "s1").is_some());
+    let a = agent(&list, "s1").unwrap();
+    assert_eq!(a.state, AgentState::Working);
+    assert!(a.waiting_for_background);
+    assert_eq!(a.background_commands, 1);
+    assert_eq!(a.background_agents, 0);
+    let start = fx.sink.len();
+    let path = fx.claude[0].join("projects/-repo/s1.jsonl");
+    append(
+        &path,
+        &serde_json::json!({"type": "queue-operation", "operation": "enqueue", "sessionId": "s1",
+            "timestamp": ts(t0 + time::Duration::seconds(20)),
+            "content": "<task-notification>\n<task-id>bash1</task-id>\n<tool-use-id>toolu_Bash</tool-use-id>\n<status>completed</status>\n</task-notification>"})
+        .to_string(),
+    );
+    let list = fx.wait_list_after(start, |l| has(l, "s1", |a| a.state == AgentState::Done));
+    assert_eq!(agent(&list, "s1").unwrap().background_commands, 0);
+}
+
+#[test]
+fn quiet_old_command_counts_only_while_output_changes() {
+    let (_r, repo) = canon_dir();
+    let (_o, out) = canon_dir();
+    let writing = out.join("w.output");
+    let silent = out.join("s.output");
+    fs::write(&writing, "still going").unwrap();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::minutes(40);
+    let fx = Fx::start(clock, |claude, _| {
+        write_transcript(
+            claude,
+            "-repo",
+            "w",
+            &command_turn("w", &repo, t0, "bw", &writing),
+        );
+        write_transcript(
+            claude,
+            "-repo",
+            "s",
+            &command_turn("s", &repo, t0, "bs", &silent),
+        );
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    let list = fx
+        .wait_list(|l| has(l, "w", |a| a.state == AgentState::Working) && agent(l, "s").is_some());
+    let s = agent(&list, "s").unwrap();
+    assert_eq!(s.state, AgentState::Done, "{list:#?}");
+    assert_eq!(agent(&list, "w").unwrap().background_commands, 1);
+}

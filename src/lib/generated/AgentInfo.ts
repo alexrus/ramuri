@@ -30,7 +30,11 @@ lastEntryAt: string | null, hidden: boolean,
  */
 backgroundAgents: number, 
 /**
- * Working only because background subagents run: its own turn ended.
+ * Background commands still running (0 when closed).
+ */
+backgroundCommands: number, 
+/**
+ * Working only because background subagents or commands run: its own turn ended.
  */
 waitingForBackground: boolean, 
 /**

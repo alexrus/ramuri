@@ -80,7 +80,9 @@ use tokio::time::Instant;
 
 use super::locate::{live_session_ids, locate, MacProcTable, ProcTable};
 use super::notify::{due_notices, waiting_count, WaitKey};
-use super::state::{derive, parse_hook_file, pending_background, Background, HookEvent, HookKind};
+use super::state::{
+    derive, parse_hook_file, pending_background, pending_commands, Background, HookEvent, HookKind,
+};
 use super::subagents::{merge_subagents, parse_meta, SubagentFiles, SubagentMeta, SubagentSummary};
 use super::tail::{TailRead, TailReader};
 use super::transcript::SessionTracker;
@@ -297,6 +299,8 @@ struct Session {
     subagent_at: Option<OffsetDateTime>,
     /// Newest mtime of each subagent's files, by agent id.
     subagent_files: HashMap<String, OffsetDateTime>,
+    /// Newest output file mtime of each pending background command, by task id.
+    command_files: HashMap<String, OffsetDateTime>,
     /// Subagents whose `meta.json` says they finished.
     finished: HashSet<String>,
     /// The transcript last read for this session.
@@ -488,6 +492,8 @@ struct Work {
     hooks: bool,
     /// Tick: re-check which sessions have a live process.
     live: bool,
+    /// Tick: stat the output files of pending background commands.
+    commands: bool,
     /// (Claude dir, transcript path).
     transcripts: BTreeSet<(PathBuf, PathBuf)>,
     /// (Claude dir, subagent file path).
@@ -787,6 +793,7 @@ impl Agents {
                     let work = Work {
                         retry: !self.projects_watched(),
                         live: true,
+                        commands: true,
                         ..Work::default()
                     };
                     self.clone().process(work).await;
@@ -829,6 +836,49 @@ impl Agents {
         }
         if work.rescan || work.hooks {
             self.read_hooks();
+        }
+        if work.rescan || work.commands {
+            self.refresh_command_files();
+        }
+    }
+
+    /// Stats the output file of every pending background command (its sign
+    /// of life). The state lock is not held during the I/O.
+    fn refresh_command_files(&self) {
+        let wanted: Vec<(Key, String, PathBuf)> = self
+            .lock_state()
+            .sessions
+            .iter()
+            .flat_map(|(key, s)| {
+                s.tracker.background_commands().iter().filter_map(|c| {
+                    c.output
+                        .clone()
+                        .map(|p| (key.clone(), c.task_id.clone(), p))
+                })
+            })
+            .collect();
+        let seen: Vec<(Key, String, OffsetDateTime)> = wanted
+            .into_iter()
+            .filter_map(|(key, id, path)| {
+                let m = fs::metadata(&path).and_then(|m| m.modified()).ok()?;
+                Some((key, id, OffsetDateTime::from(m)))
+            })
+            .collect();
+        let mut st = self.lock_state();
+        for s in st.sessions.values_mut() {
+            let pending: HashSet<&str> = s
+                .tracker
+                .background_commands()
+                .iter()
+                .map(|c| c.task_id.as_str())
+                .collect();
+            s.command_files
+                .retain(|id, _| pending.contains(id.as_str()));
+        }
+        for (key, id, at) in seen {
+            if let Some(s) = st.sessions.get_mut(&key) {
+                s.command_files.insert(id, at);
+            }
         }
     }
 
@@ -1271,7 +1321,8 @@ fn derive_all(st: &mut State, now: OffsetDateTime) -> Vec<AgentInfo> {
                     &s.subagent_files,
                     now,
                 ),
-                last_file_at: s.subagent_at,
+                commands: pending_commands(&view, s.closed_at, &s.command_files, now),
+                last_file_at: s.subagent_at.max(s.command_files.values().max().copied()),
             },
             hooks_active,
             now,
@@ -1310,6 +1361,7 @@ fn derive_all(st: &mut State, now: OffsetDateTime) -> Vec<AgentInfo> {
             last_entry_at: view.last_entry_at,
             hidden: s.hidden,
             background_agents: d.background_agents,
+            background_commands: d.background_commands,
             waiting_for_background: d.waiting_for_background,
             claude_dir: dir.clone(),
             // Whole seconds: subagent writes change the list at most once a second.
