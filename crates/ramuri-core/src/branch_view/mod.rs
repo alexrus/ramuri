@@ -5,6 +5,7 @@ pub mod api;
 pub mod commit;
 pub mod diff_query;
 pub(crate) mod git;
+pub mod graph;
 pub mod groups;
 pub mod history;
 pub mod writes;
