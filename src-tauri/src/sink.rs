@@ -1,8 +1,10 @@
 //! Forwards core events to every window.
 
+use ramuri_core::agents::notify::notice_body;
 use ramuri_core::{CoreEvent, EventSink};
 use serde_json::json;
 use tauri::{AppHandle, Emitter, Runtime};
+use tauri_plugin_notification::NotificationExt;
 
 /// [`EventSink`] that emits each [`CoreEvent`] variant's payload under its own
 /// event name, to every window.
@@ -40,7 +42,18 @@ impl<R: Runtime> EventSink for TauriSink<R> {
             CoreEvent::TerminalsChanged(list) => app.emit("terminals-changed", list),
             CoreEvent::ContainersChanged(list) => app.emit("containers-changed", list),
             CoreEvent::AgentsChanged(list) => app.emit("agents-changed", list),
-            CoreEvent::AgentCacheExpiring(_) => Ok(()),
+            CoreEvent::AgentCacheExpiring(n) => {
+                let shown = app
+                    .notification()
+                    .builder()
+                    .title(&n.title)
+                    .body(notice_body(&n))
+                    .show();
+                if let Err(err) = shown {
+                    eprintln!("Ramuri: notification failed: {err}");
+                }
+                Ok(())
+            }
             CoreEvent::Fatal { message } => app.emit("fatal-error", json!({ "message": message })),
         };
         if let Err(err) = result {
