@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use ramuri_core::agents::notify::{due_notices, notice_body, CacheNotice, WaitKey};
+use ramuri_core::agents::notify::{due_notices, notice_body, waiting_count, CacheNotice, WaitKey};
 use ramuri_core::agents::{AgentInfo, AgentState, AgentWait};
 use ramuri_core::RepoId;
 use time::{Duration, OffsetDateTime};
@@ -194,4 +194,30 @@ fn body_one_line_truncated() {
     let long = notice_body(&notice(Some(question(&"x".repeat(500)))));
     assert_eq!(long.chars().count(), 160);
     assert!(long.ends_with('…'));
+}
+
+#[test]
+fn waiting_count_counts_only_blocked_visible_open() {
+    let since = now() - Duration::minutes(40);
+    let left = Duration::minutes(30);
+    let perm = ag(AgentState::NeedsPermission, Some(3600), left, since);
+    let question = waiting(left);
+    let working = AgentInfo {
+        may_need_you: true,
+        ..ag(AgentState::Working, Some(3600), left, since)
+    };
+    let done = ag(AgentState::Done, Some(3600), left, since);
+    let closed = AgentInfo {
+        closed: true,
+        ..waiting(left)
+    };
+    let hidden = AgentInfo {
+        hidden: true,
+        ..waiting(left)
+    };
+    assert_eq!(
+        waiting_count(&[perm, question, working, done, closed, hidden]),
+        2
+    );
+    assert_eq!(waiting_count(&[]), 0);
 }
