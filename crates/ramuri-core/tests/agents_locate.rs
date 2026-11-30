@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use ramuri_core::agents::locate::{locate, read_session_procs, ProcInfo, ProcTable};
+use ramuri_core::agents::locate::{
+    live_session_ids, locate, read_session_procs, ProcInfo, ProcTable,
+};
 use ramuri_core::agents::HostPlace;
 
 struct FakeProcs(HashMap<u32, ProcInfo>);
@@ -75,6 +77,35 @@ fn unknown_start_is_rejected() {
     let mut p = pi(1, None);
     p.start_secs = None;
     assert_eq!(locate(dir.path(), "s1", &fake(vec![(42, p)])), None);
+}
+
+#[test]
+fn live_session_ids_lists_alive() {
+    let dir = setup(&cli());
+    let ids = live_session_ids(dir.path(), &fake(vec![(42, pi(1, None))]));
+    assert_eq!(ids.into_iter().collect::<Vec<_>>(), vec!["s1".to_string()]);
+}
+
+#[test]
+fn dead_pid_is_not_live() {
+    let dir = setup(&cli());
+    assert!(live_session_ids(dir.path(), &fake(vec![])).is_empty());
+}
+
+#[test]
+fn reused_pid_is_not_live() {
+    let dir = setup(&cli());
+    let p = ProcInfo {
+        start_secs: Some(5000),
+        ..pi(1, None)
+    };
+    assert!(live_session_ids(dir.path(), &fake(vec![(42, p)])).is_empty());
+}
+
+#[test]
+fn missing_sessions_dir_gives_empty_set() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(live_session_ids(dir.path(), &fake(vec![(42, pi(1, None))])).is_empty());
 }
 
 #[test]

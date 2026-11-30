@@ -7,8 +7,9 @@
   import type { HooksStatus } from "../lib/generated/HooksStatus";
   import { trySave } from "./save";
 
-  const keep = $derived(settings.value?.agentsKeepFinished ?? "cacheWarm");
-  const minutes = $derived(settings.value?.agentsKeepMinutes ?? 30);
+  const showWarm = $derived(settings.value?.agentsShowCacheWarm ?? true);
+  const showOpen = $derived(settings.value?.agentsShowOpen ?? true);
+  const showDesktop = $derived(settings.value?.agentsShowDesktop ?? false);
   const showTimer = $derived(settings.value?.agentsShowCacheTimer ?? true);
   const notifyCache = $derived(settings.value?.agentsNotifyCacheExpiring ?? true);
   const extraDirs = $derived<string[]>(settings.value?.agentsClaudeDirs ?? []);
@@ -28,7 +29,6 @@
   let dialogEl = $state<HTMLDivElement>();
   let cancelBtn = $state<HTMLButtonElement>();
   let installBtn = $state<HTMLButtonElement>();
-  let minutesRadio = $state<HTMLInputElement>();
 
   $effect(() => cancelBtn?.focus());
 
@@ -181,47 +181,26 @@
 </script>
 
 <div class="field">
-  <span class="k">Keep finished agents in the list</span>
-  <span class="d">Working agents and agents waiting for you always stay.</span>
+  <span class="k">Show finished and waiting agents</span>
+  <span class="d">Working agents always stay.</span>
   <span class="v radio">
-    <label>
-      <input type="radio" name="agents-keep" checked={keep === "cacheWarm"}
-        onchange={async () => (error = await trySave({ agentsKeepFinished: "cacheWarm" }))} />
-      While the prompt cache is warm
-    </label>
-    <label>
-      <input type="radio" name="agents-keep" aria-label="For N minutes" bind:this={minutesRadio} checked={keep === "minutes"}
-        onchange={async () => (error = await trySave({ agentsKeepFinished: "minutes" }))} />
-      For
-      <input
-        type="number"
-        class="num"
-        aria-label="Keep minutes"
-        value={minutes}
-        oninput={() => {
-          // Typing a number picks this option; the change below saves both.
-          if (minutesRadio) minutesRadio.checked = true;
-        }}
-        onchange={async (e) => {
-          const input = e.currentTarget;
-          const n = Number(input.value);
-          if (input.value.trim() === "" || !Number.isFinite(n)) {
-            input.value = String(minutes);
-            if (minutesRadio) minutesRadio.checked = keep === "minutes";
-            return;
-          }
-          if (minutesRadio) minutesRadio.checked = true;
-          error = await trySave({ agentsKeepFinished: "minutes", agentsKeepMinutes: n });
-          input.value = String(settings.value?.agentsKeepMinutes ?? minutes);
-          if (error && minutesRadio) minutesRadio.checked = keep === "minutes";
-        }} />
-      minutes
-    </label>
-    <label>
-      <input type="radio" name="agents-keep" checked={keep === "untilHidden"}
-        onchange={async () => (error = await trySave({ agentsKeepFinished: "untilHidden" }))} />
-      Until I hide them
-    </label>
+    {#each [
+      { key: "agentsShowCacheWarm", on: showWarm, label: "While the prompt cache is warm" },
+      { key: "agentsShowOpen", on: showOpen, label: "While still open in a terminal or editor" },
+      { key: "agentsShowDesktop", on: showDesktop, label: "While active in Claude Desktop (not archived)" },
+    ] as opt (opt.key)}
+      <label>
+        <input
+          type="checkbox"
+          checked={opt.on}
+          onchange={async (e) => {
+            const input = e.currentTarget;
+            error = await trySave({ [opt.key]: input.checked });
+            if (error) input.checked = opt.on;
+          }} />
+        {opt.label}
+      </label>
+    {/each}
   </span>
 </div>
 
@@ -321,7 +300,6 @@
   .d { grid-column: 1; font-size: 11.5px; color: var(--muted); }
   .v { grid-column: 2; grid-row: 1 / span 2; }
   .radio { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text); }
-  .num { width: 56px; margin: 0 4px; }
   .hooks { display: flex; align-items: center; gap: 8px; }
   .block { display: flex; flex-direction: column; gap: 6px; padding: 10px 0; }
   .dirs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }

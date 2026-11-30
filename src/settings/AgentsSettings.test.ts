@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 
-const BASE = { agentsKeepFinished: "cacheWarm", agentsKeepMinutes: 30, agentsShowCacheTimer: true, agentsNotifyCacheExpiring: true, agentsClaudeDirs: [] as string[] };
+const BASE = { agentsShowCacheWarm: true, agentsShowOpen: true, agentsShowDesktop: false, agentsShowCacheTimer: true, agentsNotifyCacheExpiring: true, agentsClaudeDirs: [] as string[] };
 const state = vi.hoisted(() => ({ value: {} as Record<string, unknown> }));
 const patchSettings = vi.fn(async (_patch: unknown) => {});
 vi.mock("../lib/stores/settings.svelte", () => ({
@@ -45,31 +45,16 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("AgentsSettings", () => {
-  it("radio_saves_keep_finished_patch", async () => {
+  it("show_rule_checkboxes_save", async () => {
     render(AgentsSettings);
-    await fireEvent.click(screen.getByRole("radio", { name: "Until I hide them" }));
-    expect(patchSettings).toHaveBeenCalledWith({ agentsKeepFinished: "untilHidden" });
-    await fireEvent.click(screen.getByRole("radio", { name: "For N minutes" }));
-    expect(patchSettings).toHaveBeenLastCalledWith({ agentsKeepFinished: "minutes" });
-  });
-
-  it("minutes_input_shows_clamped_value_from_core", async () => {
-    patchSettings.mockImplementationOnce(async () => {
-      state.value = { ...state.value, agentsKeepMinutes: 240 };
-    });
-    render(AgentsSettings);
-    const input = screen.getByLabelText("Keep minutes") as HTMLInputElement;
-    await fireEvent.change(input, { target: { value: "500" } });
-    expect(patchSettings).toHaveBeenCalledWith({ agentsKeepFinished: "minutes", agentsKeepMinutes: 500 });
-    await waitFor(() => expect(input.value).toBe("240"));
-  });
-
-  it("minutes_input_selects_for_n_minutes", async () => {
-    render(AgentsSettings);
-    const input = screen.getByLabelText("Keep minutes") as HTMLInputElement;
-    await fireEvent.change(input, { target: { value: "45" } });
-    expect(patchSettings).toHaveBeenCalledWith({ agentsKeepFinished: "minutes", agentsKeepMinutes: 45 });
-    expect((screen.getByRole("radio", { name: "For N minutes" }) as HTMLInputElement).checked).toBe(true);
+    await fireEvent.click(screen.getByRole("checkbox", { name: "While active in Claude Desktop (not archived)" }));
+    expect(patchSettings).toHaveBeenCalledWith({ agentsShowDesktop: true });
+    await fireEvent.click(screen.getByRole("checkbox", { name: "While the prompt cache is warm" }));
+    expect(patchSettings).toHaveBeenLastCalledWith({ agentsShowCacheWarm: false });
+    await fireEvent.click(screen.getByRole("checkbox", { name: "While still open in a terminal or editor" }));
+    expect(patchSettings).toHaveBeenLastCalledWith({ agentsShowOpen: false });
+    expect(screen.queryByLabelText("Keep minutes")).toBeNull();
+    expect(screen.getByText("Show finished and waiting agents")).toBeTruthy();
   });
 
   it("cache_timer_checkbox_saves", async () => {

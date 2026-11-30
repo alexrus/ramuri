@@ -2,7 +2,7 @@
 
 use std::sync::Mutex;
 
-use ramuri_core::agents::notify::{notice_body, waiting_count};
+use ramuri_core::agents::notify::notice_body;
 use ramuri_core::{CoreEvent, EventSink};
 use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
@@ -88,7 +88,7 @@ impl<R: Runtime> EventSink for TauriSink<R> {
             CoreEvent::TerminalsChanged(list) => app.emit("terminals-changed", list),
             CoreEvent::ContainersChanged(list) => app.emit("containers-changed", list),
             CoreEvent::AgentsChanged(list) => {
-                self.update_badge(waiting_count(&list.agents));
+                self.update_badge(list.waiting as usize);
                 app.emit("agents-changed", list)
             }
             CoreEvent::AgentCacheExpiring(n) => {
@@ -217,6 +217,7 @@ mod tests {
         sink.emit(CoreEvent::AgentsChanged(ramuri_core::agents::AgentList {
             rev: 5,
             agents: Vec::new(),
+            waiting: 0,
         }));
         let seen = seen.lock().unwrap();
         assert_eq!(seen.len(), 1);

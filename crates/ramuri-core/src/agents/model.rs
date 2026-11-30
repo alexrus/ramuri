@@ -81,6 +81,8 @@ pub struct AgentInfo {
     /// reads hooks only at session start), so a permission prompt shows.
     pub hooks_active: bool,
     pub closed: bool,
+    /// Its `claude` process is running (any host, Claude Desktop included).
+    pub open: bool,
     pub stale: bool,
     pub entrypoint: Option<String>,
     pub git_branch: Option<String>,
@@ -122,6 +124,8 @@ pub struct AgentList {
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub rev: u64,
     pub agents: Vec<AgentInfo>,
+    /// Dock badge count, see [`super::notify::waiting_count`].
+    pub waiting: u32,
 }
 
 /// Kind of an activity line.

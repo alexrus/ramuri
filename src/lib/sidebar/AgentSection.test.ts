@@ -17,6 +17,7 @@ const agent = (over: Partial<AgentInfo>): AgentInfo => ({
   mayNeedYou: false,
   hooksActive: false,
   closed: false,
+  open: false,
   stale: false,
   entrypoint: "cli",
   gitBranch: null,

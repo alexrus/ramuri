@@ -1,11 +1,11 @@
 import type { AgentInfo } from "../generated/AgentInfo";
-import type { KeepFinished } from "../generated/KeepFinished";
 import type { SubagentInfo } from "../generated/SubagentInfo";
 import type { RepoId } from "../generated/RepoId";
 import type { AgentHost } from "../generated/AgentHost";
 import type { TerminalInfo } from "../generated/TerminalInfo";
 
-export type KeepRule = { keep: KeepFinished; minutes: number };
+/** Which not-working agents the list keeps (Agents settings checkboxes). */
+export type ShowRule = { cacheWarm: boolean; open: boolean; desktop: boolean };
 
 const ms = (iso: string) => new Date(iso).getTime();
 
@@ -13,18 +13,19 @@ export function isWaiting(a: AgentInfo): boolean {
   return a.state === "needsPermission" || a.state === "asksQuestion";
 }
 
-/** Hidden done or waiting agents never show; working ones always do; done ones follow the keep rule. */
-export function isVisible(a: AgentInfo, rule: KeepRule, now: Date): boolean {
-  if (a.hidden && a.state !== "working") return false;
-  if (a.state !== "done") return true;
-  switch (rule.keep) {
-    case "cacheWarm":
-      return a.cacheExpiresAt !== null && ms(a.cacheExpiresAt) > now.getTime();
-    case "minutes":
-      return ms(a.stateSince) + rule.minutes * 60_000 > now.getTime();
-    case "untilHidden":
-      return true;
-  }
+/**
+ * Working agents always show. Others, unless hidden, show while the cache is warm,
+ * or while their process runs (outside Claude Desktop, or in it), as each box allows.
+ */
+export function isVisible(a: AgentInfo, rule: ShowRule, now: Date): boolean {
+  if (a.state === "working") return true;
+  if (a.hidden) return false;
+  const desktop = a.entrypoint === "claude-desktop";
+  return (
+    (rule.cacheWarm && a.cacheExpiresAt !== null && ms(a.cacheExpiresAt) > now.getTime()) ||
+    (rule.open && a.open && !desktop) ||
+    (rule.desktop && a.open && desktop)
+  );
 }
 
 const group = (a: AgentInfo) => (isWaiting(a) ? 0 : a.state === "working" ? 1 : 2);
@@ -43,7 +44,7 @@ export function agentsForCard(
   list: AgentInfo[],
   cardId: RepoId,
   childIds: RepoId[],
-  rule: KeepRule,
+  rule: ShowRule,
   now: Date,
 ): AgentInfo[] {
   const ids = new Set<RepoId>([cardId, ...childIds]);

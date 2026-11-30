@@ -390,6 +390,7 @@ mod tests {
                     may_need_you: false,
                     hooks_active: false,
                     closed: false,
+                    open: false,
                     stale: false,
                     entrypoint: Some("cli".into()),
                     git_branch: None,
@@ -404,6 +405,7 @@ mod tests {
                     claude_dir: "/h/.claude".into(),
                     subagents_changed_at: None,
                 }],
+                waiting: 0,
             }),
             CoreEvent::Fatal {
                 message: "boom".into(),

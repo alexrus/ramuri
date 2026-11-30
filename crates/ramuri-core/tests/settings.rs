@@ -250,7 +250,7 @@ fn docker_show_compose_files_patch_persists() {
 }
 
 mod agents {
-    use ramuri_core::settings::{update_settings, KeepFinished, Settings};
+    use ramuri_core::settings::{update_settings, Settings};
     use serde_json::json;
 
     fn patched(patch: serde_json::Value) -> Settings {
@@ -261,32 +261,28 @@ mod agents {
     #[test]
     fn agents_defaults() {
         let s = Settings::default();
-        assert_eq!(s.agents_keep_finished, KeepFinished::CacheWarm);
-        assert_eq!(s.agents_keep_minutes, 30);
         assert!(s.agents_show_cache_timer);
         assert!(!s.ui.agents_hint_dismissed);
-        let json = serde_json::to_value(&s).unwrap();
-        assert_eq!(json["agentsKeepFinished"], "cacheWarm");
-        assert_eq!(
-            serde_json::to_value(KeepFinished::UntilHidden).unwrap(),
-            "untilHidden"
-        );
     }
 
     #[test]
-    fn agents_keep_minutes_clamped() {
-        assert_eq!(
-            patched(json!({"agentsKeepMinutes": 0})).agents_keep_minutes,
-            1
-        );
-        assert_eq!(
-            patched(json!({"agentsKeepMinutes": 999})).agents_keep_minutes,
-            240
-        );
-        assert_eq!(
-            patched(json!({"agentsKeepFinished": "minutes"})).agents_keep_finished,
-            KeepFinished::Minutes
-        );
+    fn agents_show_defaults() {
+        let s = Settings::default();
+        assert!(s.agents_show_cache_warm);
+        assert!(s.agents_show_open);
+        assert!(!s.agents_show_desktop);
+        let json = serde_json::to_value(&s).unwrap();
+        assert_eq!(json["agentsShowCacheWarm"], true);
+        assert_eq!(json["agentsShowOpen"], true);
+        assert_eq!(json["agentsShowDesktop"], false);
+        assert!(json.get("agentsKeepFinished").is_none());
+        assert!(json.get("agentsKeepMinutes").is_none());
+    }
+
+    #[test]
+    fn agents_show_patch() {
+        assert!(patched(json!({"agentsShowDesktop": true})).agents_show_desktop);
+        assert!(!patched(json!({"agentsShowCacheWarm": false})).agents_show_cache_warm);
     }
 }
 
@@ -294,10 +290,13 @@ mod agents {
 fn agents_claude_dirs_default_empty_and_old_file_loads() {
     assert!(Settings::default().agents_claude_dirs.is_empty());
     let dir = tempfile::tempdir().unwrap();
-    write_data(dir.path(), r#"{"agentsKeepMinutes":10}"#);
+    write_data(
+        dir.path(),
+        r#"{"agentsKeepFinished":"minutes","agentsKeepMinutes":10}"#,
+    );
     let s = load_settings(dir.path());
     assert!(s.agents_claude_dirs.is_empty());
-    assert_eq!(s.agents_keep_minutes, 10);
+    assert!(s.agents_show_cache_warm && s.agents_show_open && !s.agents_show_desktop);
 }
 
 #[test]
