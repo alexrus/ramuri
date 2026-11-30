@@ -623,6 +623,7 @@ fn bg(id: &str, launched: Option<i64>) -> BackgroundAgent {
         agent_id: id.into(),
         tool_use_id: None,
         launched_at: launched.map(at),
+        launch: Default::default(),
     }
 }
 

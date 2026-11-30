@@ -26,6 +26,8 @@ const LOCAL_COMMAND_CAVEAT: &str = "<local-command-caveat>";
 /// Message Claude Code sends when a background task (a subagent, a command)
 /// ends; it wakes the agent but is no prompt.
 const TASK_NOTIFICATION: &str = "<task-notification>";
+/// Tool that launches a subagent: `Agent`, called `Task` by older Claude Code.
+const AGENT_TOOLS: [&str; 2] = ["Agent", "Task"];
 
 /// State derived from the transcript alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,6 +66,16 @@ pub struct TranscriptView {
     pub foreground: Vec<ForegroundAgent>,
 }
 
+/// What the parent transcript says about a subagent at its launch: the
+/// `Agent` tool use input and its async `toolUseResult`. Used when the
+/// subagent has no `meta.json`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SubagentLaunch {
+    pub description: Option<String>,
+    pub agent_type: Option<String>,
+    pub model: Option<String>,
+}
+
 /// A subagent launched in the background (`Agent` tool with an async
 /// result). It outlives turns: only a `<task-notification>` naming it ends it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,6 +84,7 @@ pub struct BackgroundAgent {
     /// The launching `tool_use` id.
     pub tool_use_id: Option<String>,
     pub launched_at: Option<OffsetDateTime>,
+    pub launch: SubagentLaunch,
 }
 
 /// A background subagent that a `<task-notification>` ended.
@@ -83,6 +96,7 @@ pub struct EndedBackground {
     /// Trimmed `<status>` of the notification; `completed` when absent.
     pub status: String,
     pub ended_at: Option<OffsetDateTime>,
+    pub launch: SubagentLaunch,
 }
 
 /// An `Agent` tool use without a result yet. An async launch gets its
@@ -332,10 +346,24 @@ impl SessionTracker {
                 .and_then(|b| b["tool_use_id"].as_str())
                 .map(str::to_string)
         });
+        // The tool use is still pending here: its result is this entry.
+        let input = tool_use_id
+            .as_deref()
+            .and_then(|id| self.pending.iter().find(|p| p.id == id))
+            .and_then(|p| p.launch.as_ref());
+        let text = |k: &str| result[k].as_str().map(str::to_string);
+        let launch = SubagentLaunch {
+            description: input
+                .and_then(|l| l.description.clone())
+                .or_else(|| text("description")),
+            agent_type: input.and_then(|l| l.agent_type.clone()),
+            model: text("resolvedModel").or_else(|| input.and_then(|l| l.model.clone())),
+        };
         self.background.push(BackgroundAgent {
             agent_id: agent_id.to_string(),
             tool_use_id,
             launched_at: at,
+            launch,
         });
     }
 
@@ -366,6 +394,7 @@ impl SessionTracker {
                 launched_at: b.launched_at,
                 status: status.to_string(),
                 ended_at: at,
+                launch: b.launch,
             }));
     }
 
@@ -454,7 +483,7 @@ impl SessionTracker {
             input: one_line(&input_summary(name, input), SUMMARY_MAX_CHARS),
             at,
             question,
-            launch: (name == "Agent").then(|| ForegroundAgent {
+            launch: AGENT_TOOLS.contains(&name).then(|| ForegroundAgent {
                 tool_use_id: id.to_string(),
                 description: input["description"].as_str().map(str::to_string),
                 agent_type: input["subagent_type"].as_str().map(str::to_string),

@@ -7,7 +7,7 @@ use serde_json::Value;
 use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
 
-use super::transcript::{tool_text, TranscriptView};
+use super::transcript::{tool_text, SubagentLaunch, TranscriptView};
 use super::{AgentEvent, AgentEventKind, SubagentInfo, SubagentState, STALE_AFTER};
 
 /// Finished steps kept in [`SubagentSummary::recent`].
@@ -178,6 +178,12 @@ pub fn merge_subagents(
             let launched = bg
                 .and_then(|b| b.launched_at)
                 .or_else(|| ended.and_then(|e| e.launched_at));
+            // What the parent transcript knew at launch; `meta.json` wins.
+            let launch = bg.map(|b| &b.launch).or(ended.map(|e| &e.launch));
+            // A foreground launch still awaiting its result is never silent.
+            let fg_pending = meta
+                .and_then(|m| m.tool_use_id.as_deref())
+                .is_some_and(|t| view.foreground.iter().any(|fg| fg.tool_use_id == t));
             let summary = f.map(|f| &f.summary);
             let first_at = summary.and_then(|s| s.first_at);
             let last_at = summary.and_then(|s| s.last_at);
@@ -195,21 +201,28 @@ pub fn merge_subagents(
                 }),
                 closed_at,
                 started_at,
-                newest,
+                newest.filter(|_| !fg_pending),
                 permission_agent == Some(id),
                 now,
             );
+            let field = |m: fn(&SubagentMeta) -> &Option<String>,
+                         l: fn(&SubagentLaunch) -> &Option<String>| {
+                meta.and_then(|x| m(x).clone())
+                    .or_else(|| launch.and_then(|x| l(x).clone()))
+            };
             SubagentInfo {
                 agent_id: id.to_string(),
-                description: meta.and_then(|m| m.description.clone()),
-                agent_type: meta.and_then(|m| m.agent_type.clone()),
-                model: meta.and_then(|m| m.model.clone()),
+                description: field(|m| &m.description, |l| &l.description),
+                agent_type: field(|m| &m.agent_type, |l| &l.agent_type),
+                model: field(|m| &m.model, |l| &l.model),
                 background: meta
                     .and_then(|m| m.background)
                     .or((bg.is_some() || ended.is_some()).then_some(true)),
                 state,
                 started_at,
-                finished_at: ended.and_then(|e| e.ended_at).or(last_at),
+                finished_at: (!live_state(state))
+                    .then(|| ended.and_then(|e| e.ended_at).or(last_at))
+                    .flatten(),
                 steps: summary.map_or(0, |s| s.steps),
                 last_step_at: summary.and_then(|s| s.step_times.last().copied()),
                 current: summary.and_then(|s| s.current.clone()),
@@ -228,12 +241,13 @@ pub fn merge_subagents(
         .iter()
         .filter(|fg| !claimed.contains(fg.tool_use_id.as_str()))
     {
+        // Pending by definition: only a session close stops it, never silence.
         let state = state_of(
             None,
             false,
             closed_at,
             Some(fg.started_at),
-            Some(fg.started_at),
+            None,
             permission_agent == Some(fg.tool_use_id.as_str()),
             now,
         );
@@ -254,19 +268,25 @@ pub fn merge_subagents(
         });
     }
 
-    let live = |s: &SubagentInfo| {
-        matches!(
-            s.state,
-            SubagentState::Running | SubagentState::NeedsPermission
-        )
-    };
-    out.sort_by(|a, b| match (live(a), live(b)) {
-        (true, true) => b.started_at.cmp(&a.started_at),
-        (true, false) => std::cmp::Ordering::Less,
-        (false, true) => std::cmp::Ordering::Greater,
-        (false, false) => b.finished_at.cmp(&a.finished_at),
+    let live = |s: &SubagentInfo| live_state(s.state);
+    out.sort_by(|a, b| {
+        match (live(a), live(b)) {
+            (true, true) => b.started_at.cmp(&a.started_at),
+            (true, false) => std::cmp::Ordering::Less,
+            (false, true) => std::cmp::Ordering::Greater,
+            (false, false) => b.finished_at.cmp(&a.finished_at),
+        }
+        .then_with(|| a.agent_id.cmp(&b.agent_id))
     });
     out
+}
+
+/// Running or waiting for permission: still shown as a live card.
+fn live_state(state: SubagentState) -> bool {
+    matches!(
+        state,
+        SubagentState::Running | SubagentState::NeedsPermission
+    )
 }
 
 fn state_of(
@@ -278,19 +298,25 @@ fn state_of(
     needs_permission: bool,
     now: OffsetDateTime,
 ) -> SubagentState {
-    if ended_status.is_some_and(|s| s != "completed") {
-        return SubagentState::Failed;
+    // The notification status: `completed`, `failed` / `error`, else it was
+    // stopped (killed, cancelled, ...).
+    match ended_status {
+        Some("completed") => return SubagentState::Done,
+        Some("failed" | "error") => return SubagentState::Failed,
+        Some(_) => return SubagentState::Stopped,
+        None => {}
     }
-    if ended_status.is_some() || meta_finished {
+    if meta_finished {
         return SubagentState::Done;
+    }
+    // Waiting for permission may last any time: never stopped by silence.
+    if needs_permission {
+        return SubagentState::NeedsPermission;
     }
     let closed = closed_at.is_some_and(|c| started_at.is_none_or(|s| c > s));
     let silent = newest.is_some_and(|n| n + STALE_AFTER <= now);
     if closed || silent {
-        return SubagentState::Stopped;
-    }
-    if needs_permission {
-        SubagentState::NeedsPermission
+        SubagentState::Stopped
     } else {
         SubagentState::Running
     }

@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 
-use ramuri_core::agents::transcript::{BackgroundAgent, SessionTracker, TranscriptState};
+use ramuri_core::agents::transcript::{
+    BackgroundAgent, SessionTracker, SubagentLaunch, TranscriptState,
+};
 use ramuri_core::agents::{AgentEventKind, AgentWait, FileTouched};
 use time::format_description::well_known::Rfc3339;
 use time::{Duration, OffsetDateTime};
@@ -521,6 +523,11 @@ fn background_launch_then_end_turn_is_done_with_one_pending() {
             agent_id: "a1".into(),
             tool_use_id: Some("toolu_bg1".into()),
             launched_at: Some(ts("2026-11-20T10:00:03Z")),
+            launch: SubagentLaunch {
+                description: Some("Scan".into()),
+                agent_type: Some("general-purpose".into()),
+                model: None,
+            },
         }]
     );
 }
@@ -803,7 +810,12 @@ fn foreground_agent_pending_listed() {
             f.agent_type.as_deref(),
             f.model.as_deref()
         ),
-        ("t1", Some("Find call sites"), Some("Explore"), Some("haiku"))
+        (
+            "t1",
+            Some("Find call sites"),
+            Some("Explore"),
+            Some("haiku")
+        )
     );
 }
 
@@ -820,4 +832,81 @@ fn foreground_agent_gone_after_result() {
 #[test]
 fn async_launch_is_not_foreground() {
     assert!(fixture("bg_launched.jsonl").view().foreground.is_empty());
+}
+
+#[test]
+fn task_tool_is_foreground_agent() {
+    // Older Claude Code names the subagent tool `Task`.
+    let v = fixture("fg_pending_task.jsonl").view();
+    assert_eq!(v.foreground.len(), 1);
+    let f = &v.foreground[0];
+    assert_eq!(f.tool_use_id, "t1");
+    assert_eq!(f.description.as_deref(), Some("Find call sites"));
+    assert_eq!(f.agent_type.as_deref(), Some("Explore"));
+}
+
+/// An async launch of `a1` from tool use `toolu_l` with `input`, whose
+/// `toolUseResult` carries `extra`.
+fn launch_lines(input: serde_json::Value, extra: serde_json::Value) -> SessionTracker {
+    let mut t = load("");
+    t.apply_line(&user("2026-11-20T10:00:00Z", "Go"));
+    t.apply_line(&assistant(
+        "2026-11-20T10:00:01Z",
+        "msg_1",
+        Some("tool_use"),
+        serde_json::json!([tool("toolu_l", "Agent", input)]),
+    ));
+    let mut result = serde_json::json!({"isAsync":true,"status":"async_launched","agentId":"a1"});
+    for (k, v) in extra.as_object().unwrap() {
+        result[k] = v.clone();
+    }
+    t.apply_line(
+        &serde_json::json!({"type":"user","timestamp":"2026-11-20T10:00:02Z",
+            "toolUseResult": result,
+            "message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_l","content":"ok"}]}})
+        .to_string(),
+    );
+    t
+}
+
+#[test]
+fn background_launch_keeps_tool_input() {
+    let t = launch_lines(
+        serde_json::json!({"description":"Scan","subagent_type":"Explore","model":"haiku","prompt":"x"}),
+        serde_json::json!({}),
+    );
+    assert_eq!(
+        t.view().background[0].launch,
+        SubagentLaunch {
+            description: Some("Scan".into()),
+            agent_type: Some("Explore".into()),
+            model: Some("haiku".into()),
+        }
+    );
+}
+
+#[test]
+fn background_launch_falls_back_to_tool_use_result() {
+    // No input fields: the async result's description and resolved model.
+    let t = launch_lines(
+        serde_json::json!({"prompt":"x"}),
+        serde_json::json!({"description":"From result","resolvedModel":"claude-haiku"}),
+    );
+    let l = &t.view().background[0].launch;
+    assert_eq!(l.description.as_deref(), Some("From result"));
+    assert_eq!(l.agent_type, None);
+    assert_eq!(l.model.as_deref(), Some("claude-haiku"));
+}
+
+#[test]
+fn ended_background_keeps_launch() {
+    let v = fixture("bg_notified.jsonl").view();
+    assert_eq!(
+        v.ended_background[0].launch.description.as_deref(),
+        Some("Scan")
+    );
+    assert_eq!(
+        v.ended_background[0].launch.agent_type.as_deref(),
+        Some("general-purpose")
+    );
 }
