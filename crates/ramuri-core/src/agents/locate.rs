@@ -1,6 +1,7 @@
 //! Find the process hosting a live session: read `sessions/<pid>.json`,
 //! check the pid still is that session, then classify its host app.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use super::model::{AgentHost, HostPlace};
@@ -195,17 +196,32 @@ pub fn locate(claude_dir: &Path, session_id: &str, procs: &dyn ProcTable) -> Opt
         .into_iter()
         .filter(|s| s.session_id == session_id)
         .max_by_key(|s| s.started_at_ms)?;
-    let info = procs.info(session.pid)?;
-    // A start after the session's (or an unknown one) means a reused pid.
-    if info.start_secs? > session.started_at_ms / 1000 + START_SLACK_SECS {
-        return None;
-    }
+    let info = live_info(&session, procs)?;
     let place = classify(&session, &info, procs);
     Some(AgentHost {
         pid: session.pid,
         sid: info.sid,
         place,
     })
+}
+
+/// Ids of the sessions in `<claude_dir>/sessions` whose process still runs.
+pub fn live_session_ids(claude_dir: &Path, procs: &dyn ProcTable) -> HashSet<String> {
+    read_session_procs(&claude_dir.join("sessions"))
+        .into_iter()
+        .filter(|s| live_info(s, procs).is_some())
+        .map(|s| s.session_id)
+        .collect()
+}
+
+/// The session's process, when its pid is alive and still that session.
+fn live_info(session: &SessionProc, procs: &dyn ProcTable) -> Option<ProcInfo> {
+    let info = procs.info(session.pid)?;
+    // A start after the session's (or an unknown one) means a reused pid.
+    if info.start_secs? > session.started_at_ms / 1000 + START_SLACK_SECS {
+        return None;
+    }
+    Some(info)
 }
 
 fn classify(session: &SessionProc, info: &ProcInfo, procs: &dyn ProcTable) -> HostPlace {
