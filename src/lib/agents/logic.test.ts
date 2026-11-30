@@ -99,7 +99,7 @@ describe("labels", () => {
     expect(stateLabel(ag({ stateSince: "" }), NOW)).toBe("done");
   });
   it("whereLabel", () => {
-    const ramuri = { kind: "ramuri", terminalId: "t", label: "Show terminal" } as const;
+    const ramuri = { kind: "ramuri", terminalId: "t", repoId: 1, label: "Show terminal" } as const;
     const host = (place: any): any => ({ pid: 1, sid: 2, place });
     expect(whereLabel(ag({ entrypoint: "cli" }), ramuri, null)).toBe("Ramuri terminal");
     expect(whereLabel(ag({ entrypoint: "cli" }), null, null)).toBe("terminal");
