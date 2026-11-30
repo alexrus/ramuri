@@ -97,7 +97,11 @@
       allAgents(),
       repo.id,
       children.map((c) => c.id),
-      { keep: cfg?.agentsKeepFinished ?? "cacheWarm", minutes: cfg?.agentsKeepMinutes ?? 30 },
+      {
+        cacheWarm: cfg?.agentsShowCacheWarm ?? true,
+        open: cfg?.agentsShowOpen ?? true,
+        desktop: cfg?.agentsShowDesktop ?? false,
+      },
       clock.now,
     ),
   );

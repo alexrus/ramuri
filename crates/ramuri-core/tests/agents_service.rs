@@ -4,6 +4,7 @@
 
 mod support;
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -11,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
+use ramuri_core::agents::locate::{ProcInfo, ProcTable};
 use ramuri_core::agents::{
     AgentInfo, AgentList, AgentState, Agents, AgentsConfig, SubagentInfo, SubagentState,
 };
@@ -122,8 +124,52 @@ fn poll(what: &str, cond: impl Fn() -> bool) {
     }
 }
 
+/// Process table the test changes at runtime.
+#[derive(Default)]
+struct FakeProcs(Mutex<HashMap<u32, ProcInfo>>);
+
+impl ProcTable for FakeProcs {
+    fn info(&self, pid: u32) -> Option<ProcInfo> {
+        self.0.lock().unwrap().get(&pid).cloned()
+    }
+}
+
+impl FakeProcs {
+    fn set_alive(&self, pid: u32, alive: bool) {
+        let mut m = self.0.lock().unwrap();
+        if alive {
+            m.insert(
+                pid,
+                ProcInfo {
+                    ppid: 1,
+                    sid: 1,
+                    start_secs: Some(1000),
+                    tty: None,
+                    path: None,
+                },
+            );
+        } else {
+            m.remove(&pid);
+        }
+    }
+}
+
+/// Writes `sessions/<pid>.json` for `session` (started at 1000 s).
+fn write_session_proc(claude: &Path, pid: u32, session: &str, entrypoint: &str) {
+    let dir = claude.join("sessions");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join(format!("{pid}.json")),
+        serde_json::json!({"pid": pid, "sessionId": session, "entrypoint": entrypoint,
+            "startedAt": 1_000_000})
+        .to_string(),
+    )
+    .unwrap();
+}
+
 struct Fx {
     svc: Arc<Agents>,
+    procs: Arc<FakeProcs>,
     sink: Arc<RecordingSink>,
     clock: Arc<FakeClock>,
     events: PathBuf,
@@ -176,6 +222,30 @@ impl Fx {
         temps.push(data_dir);
         let events = data.join("agent-events");
         fs::create_dir_all(&events).unwrap();
+        Fx::start_procs(
+            clock,
+            claude,
+            temps,
+            events,
+            watched,
+            notify_cache_expiring,
+            Arc::default(),
+            setup,
+        )
+    }
+
+    /// Starts the service on prepared dirs with a given process table.
+    #[allow(clippy::too_many_arguments)]
+    fn start_procs(
+        clock: Arc<FakeClock>,
+        claude: Vec<PathBuf>,
+        temps: Vec<TempDir>,
+        events: PathBuf,
+        watched: usize,
+        notify_cache_expiring: bool,
+        procs: Arc<FakeProcs>,
+        setup: impl FnOnce(&[PathBuf], &Path),
+    ) -> Fx {
         setup(&claude, &events);
         let rt = runtime();
         let sink = Arc::new(RecordingSink::new());
@@ -188,10 +258,11 @@ impl Fx {
         };
         let svc = {
             let _g = rt.enter();
-            Agents::new(config, clock.clone(), sink.clone())
+            Agents::with_procs(config, clock.clone(), sink.clone(), procs.clone())
         };
         Fx {
             svc,
+            procs,
             sink,
             clock,
             events,
@@ -256,6 +327,142 @@ fn startup_lists_recent_session_in_repo() {
     assert_eq!(a.title, "Fix the bug");
     assert_eq!(fx.svc.list(), list);
     assert!(fx.svc.detail("s1").is_some());
+}
+
+/// One Claude dir, the given live pids, and `setup` run before start.
+fn start_live(clock: Arc<FakeClock>, alive: &[u32], setup: impl FnOnce(&Path)) -> Fx {
+    let (t, claude) = canon_dir();
+    let (data_dir, data) = canon_dir();
+    let events = data.join("agent-events");
+    fs::create_dir_all(&events).unwrap();
+    let procs = Arc::new(FakeProcs::default());
+    for &pid in alive {
+        procs.set_alive(pid, true);
+    }
+    Fx::start_procs(
+        clock,
+        vec![claude],
+        vec![t, data_dir],
+        events,
+        1,
+        true,
+        procs,
+        |dirs, _| setup(&dirs[0]),
+    )
+}
+
+#[test]
+fn open_set_from_live_process() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let fx = start_live(clock, &[42], |claude| {
+        write_transcript(
+            claude,
+            "-tmp-repo",
+            "s1",
+            &[user_line("s1", &repo, t0, "One")],
+        );
+        write_transcript(
+            claude,
+            "-tmp-repo",
+            "s2",
+            &[user_line("s2", &repo, t0, "Two")],
+        );
+        write_session_proc(claude, 42, "s1", "cli");
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    let list = fx.wait_list(|l| agent(l, "s1").is_some() && agent(l, "s2").is_some());
+    assert!(agent(&list, "s1").unwrap().open, "{list:#?}");
+    assert!(!agent(&list, "s2").unwrap().open, "{list:#?}");
+}
+
+#[test]
+fn open_flips_on_tick() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let fx = start_live(clock, &[42], |claude| {
+        write_transcript(
+            claude,
+            "-tmp-repo",
+            "s1",
+            &[user_line("s1", &repo, t0, "One")],
+        );
+        write_session_proc(claude, 42, "s1", "cli");
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    fx.wait_list(|l| has(l, "s1", |a| a.open));
+    let start = fx.sink.len();
+    fx.procs.set_alive(42, false);
+    ticks(&fx, 3);
+    fx.wait_list_after(start, |l| has(l, "s1", |a| !a.open));
+}
+
+#[test]
+fn live_old_session_loaded_at_startup() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let fx = start_live(clock, &[42], |claude| {
+        for id in ["live", "dead"] {
+            let p = write_transcript(claude, "-tmp-repo", id, &[user_line(id, &repo, t0, id)]);
+            set_mtime(&p, Duration::from_secs(25 * 3600));
+        }
+        write_transcript(
+            claude,
+            "-tmp-repo",
+            "new",
+            &[user_line("new", &repo, t0, "New")],
+        );
+        write_session_proc(claude, 42, "live", "claude-desktop");
+        write_session_proc(claude, 43, "dead", "cli");
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    let list = fx.wait_list(|l| agent(l, "new").is_some() && agent(l, "live").is_some());
+    assert!(agent(&list, "live").unwrap().open);
+    assert!(agent(&list, "dead").is_none(), "{list:#?}");
+}
+
+#[test]
+fn badge_count_follows_show_desktop() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let fx = start_live(clock, &[42, 43], |claude| {
+        for id in ["d", "c"] {
+            write_transcript(
+                claude,
+                "-tmp-repo",
+                id,
+                &[
+                    // The transcript's entrypoint tells Desktop from CLI.
+                    user_line(id, &repo, t0, "Ask").replace(
+                        "\"entrypoint\":\"cli\"",
+                        if id == "d" {
+                            "\"entrypoint\":\"claude-desktop\""
+                        } else {
+                            "\"entrypoint\":\"cli\""
+                        },
+                    ),
+                    tool_line(id, &repo, t0, "AskUserQuestion", question_input()),
+                ],
+            );
+        }
+        write_session_proc(claude, 42, "d", "claude-desktop");
+        write_session_proc(claude, 43, "c", "cli");
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    let both_waiting = |l: &AgentList| {
+        ["d", "c"]
+            .iter()
+            .all(|id| has(l, id, |a| a.state == AgentState::AsksQuestion && a.open))
+    };
+    let list = fx.wait_list(|l| both_waiting(l));
+    assert_eq!(list.waiting, 1, "desktop skipped while off: {list:#?}");
+    let start = fx.sink.len();
+    fx.svc.set_show_desktop(true);
+    fx.wait_list_after(start, |l| both_waiting(l) && l.waiting == 2);
 }
 
 #[test]
@@ -1387,7 +1594,9 @@ fn cache_expiring_notice_emitted_once() {
                 tool_line_1h("q", &repo, t0, "AskUserQuestion", question_input()),
             ],
         );
+        write_session_proc(claude, 42, "q", "cli");
     });
+    fx.procs.set_alive(42, true);
     fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
     fx.wait_list(|l| has(l, "q", |a| a.state == AgentState::AsksQuestion));
     assert_eq!(expiring_count(&fx, "q"), 0, "10m30s left is not due");
@@ -1411,7 +1620,10 @@ fn setting_off_suppresses_and_records() {
     let (_r, repo) = canon_dir();
     let clock = now_clock();
     let t0 = clock_now(&clock) - time::Duration::seconds(50 * 60 + 30);
-    let fx = Fx::start(clock, |_, _| {});
+    let fx = Fx::start(clock, |claude, _| {
+        write_session_proc(claude, 42, "q", "cli")
+    });
+    fx.procs.set_alive(42, true);
     fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
     fx.svc.set_notify_cache_expiring(false);
     write_transcript(
@@ -1446,7 +1658,9 @@ fn setting_off_at_start_never_notifies_startup_wait() {
                 tool_line_1h("q", &repo, t0, "AskUserQuestion", question_input()),
             ],
         );
+        write_session_proc(&dirs[0], 42, "q", "cli");
     });
+    fx.procs.set_alive(42, true);
     fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
     fx.wait_list(|l| has(l, "q", |a| a.state == AgentState::AsksQuestion));
     ticks(&fx, 2);

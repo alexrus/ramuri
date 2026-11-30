@@ -15,7 +15,11 @@ repoId: RepoId, cwd: string, title: string, state: AgentState, wait: AgentWait |
  * Hooks are installed and this session sent hook events (Claude Code
  * reads hooks only at session start), so a permission prompt shows.
  */
-hooksActive: boolean, closed: boolean, stale: boolean, entrypoint: string | null, gitBranch: string | null, stateSince: string, cacheExpiresAt: string | null, cacheTtlSecs: number | null, 
+hooksActive: boolean, closed: boolean, 
+/**
+ * Its `claude` process is running (any host, Claude Desktop included).
+ */
+open: boolean, stale: boolean, entrypoint: string | null, gitBranch: string | null, stateSince: string, cacheExpiresAt: string | null, cacheTtlSecs: number | null, 
 /**
  * Time of the newest top-level transcript entry; changes the list on every entry so the
  * UI refetches the detail while an agent works.
