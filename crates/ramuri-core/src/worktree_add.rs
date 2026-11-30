@@ -16,7 +16,11 @@ const EXCLUDE_LINE: &str = "/.worktrees/";
 
 /// What a new linked worktree checks out.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
 pub enum NewWorktree {
@@ -148,7 +152,10 @@ mod tests {
         std::fs::write(&file, "foo").unwrap();
         ensure_excluded(d.path()).unwrap();
         ensure_excluded(d.path()).unwrap();
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), "foo\n/.worktrees/\n");
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "foo\n/.worktrees/\n"
+        );
     }
 
     #[test]

@@ -84,6 +84,7 @@ use crate::terminals::{
     OutputSink, RunningProcess, TerminalBuffer, TerminalCommand, TerminalError, Terminals,
     TerminalsConfig,
 };
+use crate::worktree_add::{add_args, ensure_excluded, worktree_folder, NewWorktree};
 
 /// Capacity of the wake broadcast; a lagging subscriber only misses wakes.
 const WAKE_CHANNEL_CAPACITY: usize = 16;
@@ -182,19 +183,23 @@ pub enum RepoStateError {
     Update(#[from] SettingsError),
 }
 
-/// Errors from [`Core::remove_worktree`].
+/// Errors from [`Core::remove_worktree`] and [`Core::add_worktree`].
 #[derive(Debug, thiserror::Error)]
 pub enum WorktreeError {
     #[error("unknown repo id")]
     UnknownId,
     #[error("this entry is not a linked worktree")]
     NotAWorktree,
+    #[error("worktrees can only be created from a main checkout")]
+    NotMainCheckout,
     #[error("the worktree has uncommitted changes")]
     HasChanges,
     #[error("a terminal of the worktree is running a process")]
     TerminalRunning,
     #[error(transparent)]
     Git(#[from] RunError),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
 }
 
 /// One running repo.
@@ -1013,6 +1018,28 @@ impl Core {
         // Only after git removed it: a refused remove keeps the terminals.
         self.inner.terminals.close_idle_terminals(child);
         Ok(())
+    }
+
+    /// Creates a linked worktree of main checkout `id` in
+    /// `<root>/.worktrees/<folder>` with `git worktree add` on its write
+    /// runner, after adding `/.worktrees/` to `.git/info/exclude`. Returns the
+    /// folder; the child entry appears when the parent rescans.
+    pub fn add_worktree(&self, id: RepoId, spec: NewWorktree) -> Result<PathBuf, WorktreeError> {
+        let info = lock(&self.inner.registry)
+            .get(id)
+            .cloned()
+            .ok_or(WorktreeError::UnknownId)?;
+        if info.parent.is_some() {
+            return Err(WorktreeError::NotMainCheckout);
+        }
+        let handle = self
+            .handle(id)
+            .ok_or(WorktreeError::Git(RunError::RepoRemoved))?;
+        ensure_excluded(&info.root)?;
+        // Built from the canonical root, so it equals the child's future root.
+        let path = worktree_folder(&info.root, spec.branch());
+        self.run_parent_write(&handle, add_args(&spec, &path))?;
+        Ok(path)
     }
 
     /// Runs `git worktree prune` on `parent`: drops the records of worktrees
