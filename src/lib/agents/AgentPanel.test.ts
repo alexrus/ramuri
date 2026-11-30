@@ -434,11 +434,71 @@ describe("AgentPanel", () => {
     expect(screen.getByText("Explore auth")).toBeTruthy();
     expect(screen.getByText("background")).toBeTruthy();
     expect(screen.getByText("Explore")).toBeTruthy();
-    expect(screen.getByText(/^done in 2m/)).toBeTruthy();
+    expect(screen.getByText(/^done in 2m · .* · 3 steps$/)).toBeTruthy();
     expect(screen.getByText(/^failed after 2m/)).toBeTruthy();
-    expect(screen.getByText("stopped · no activity")).toBeTruthy();
+    expect(screen.getByText("stopped · no activity · 3 steps")).toBeTruthy();
     expect(screen.getByText("Subagent s1xxxxx")).toBeTruthy();
     expect(screen.getByText(/^running 4m · 3 steps · last step 10s ago/)).toBeTruthy();
+  });
+
+  it("each subagent card shows its state icon", async () => {
+    await mount(detail({
+      subagents: [
+        sub({ agentId: "r1", description: "Run" }),
+        sub({ agentId: "p1", description: "Perm", state: "needsPermission" }),
+        sub({ agentId: "d1", description: "Done", state: "done", finishedAt: "2026-11-28T11:58:00Z" }),
+        sub({ agentId: "f1", description: "Fail", state: "failed", finishedAt: "2026-11-28T11:58:00Z" }),
+        sub({ agentId: "s1", description: "Stop", state: "stopped", finishedAt: "2026-11-28T11:58:00Z" }),
+      ],
+    }));
+    const icon = (desc: string) => screen.getByText(desc).closest(".sa")?.querySelector("svg.si");
+    expect(icon("Run")?.getAttribute("aria-label")).toBe("running");
+    expect(icon("Run")?.classList.contains("spin")).toBe(true);
+    expect(icon("Perm")?.getAttribute("aria-label")).toBe("needs permission");
+    expect(icon("Done")?.getAttribute("aria-label")).toBe("done");
+    expect(icon("Fail")?.getAttribute("aria-label")).toBe("failed");
+    expect(icon("Stop")?.getAttribute("aria-label")).toBe("stopped");
+    expect(screen.getByText(/^needs permission · 3 steps · last step 10s ago/)).toBeTruthy();
+  });
+
+  it("wait box comes before Subagents, Subagents before Last message and Prompt", async () => {
+    h.agent = agent({ state: "needsPermission", wait: { kind: "permission", tool: "Bash", input: "ls" } });
+    await mount(detail({ lastMessage: "Msg", subagents: [sub({ description: "Sub one" })] }));
+    const order = (a: Element, b: Element) =>
+      Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const wait = screen.getByText("Wants to run a command");
+    const subs = screen.getByText(/^Subagents/);
+    const prompt = screen.getByText(/^Prompt/);
+    expect(order(wait, subs)).toBe(true);
+    expect(order(subs, prompt)).toBe(true);
+  });
+
+  it("reloads on each clock tick while a subagent is live", async () => {
+    await mount(detail({ subagents: [sub()] }));
+    expect(ipc.agentDetail).toHaveBeenCalledTimes(1);
+    vi.useFakeTimers();
+    try {
+      clock.now = new Date(NOW.getTime() + 30_000);
+      await vi.advanceTimersByTimeAsync(1100);
+      expect(ipc.agentDetail).toHaveBeenCalledTimes(2);
+      clock.now = new Date(NOW.getTime() + 60_000);
+      await vi.advanceTimersByTimeAsync(1100);
+      expect(ipc.agentDetail).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("clock tick does not reload without a live subagent", async () => {
+    await mount(detail({ subagents: [sub({ state: "done", finishedAt: "2026-11-28T11:58:00Z" })] }));
+    vi.useFakeTimers();
+    try {
+      clock.now = new Date(NOW.getTime() + 30_000);
+      await vi.advanceTimersByTimeAsync(1100);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(ipc.agentDetail).toHaveBeenCalledTimes(1);
   });
 
   it("hides the subagents section when there are none", async () => {

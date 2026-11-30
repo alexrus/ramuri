@@ -183,9 +183,14 @@ describe("subagentLine", () => {
     const t = new Date(2026, 0, 1, 9, 5).toISOString();
     const started = new Date(new Date(t).getTime() - 3 * 60_000).toISOString();
     const hm = new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    expect(subagentLine(sa({ state: "done", startedAt: started, finishedAt: t }), NOW)).toBe(`done in 3m · ${hm}`);
-    expect(subagentLine(sa({ state: "failed", startedAt: started, finishedAt: t }), NOW)).toBe(`failed after 3m · ${hm}`);
-    expect(subagentLine(sa({ state: "stopped", startedAt: started, finishedAt: t }), NOW)).toBe("stopped · no activity");
+    const fin = (state: string, steps: number) => sa({ state, startedAt: started, finishedAt: t, steps });
+    expect(subagentLine(fin("done", 10), NOW)).toBe(`done in 3m · ${hm} · 10 steps`);
+    expect(subagentLine(fin("failed", 1), NOW)).toBe(`failed after 3m · ${hm} · 1 step`);
+    expect(subagentLine(fin("stopped", 4), NOW)).toBe("stopped · no activity · 4 steps");
+  });
+  it("needs permission replaces the running part", () => {
+    const s = sa({ state: "needsPermission", startedAt: ago(4), steps: 31, lastStepAt: secAgo(3) });
+    expect(subagentLine(s, NOW)).toBe("needs permission · 31 steps · last step 3s ago");
   });
 });
 

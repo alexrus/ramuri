@@ -164,22 +164,27 @@ function runLength(s: SubagentInfo): string {
   return age(s.startedAt, new Date(s.finishedAt));
 }
 
-/** Running uses `now`; finished states use `finishedAt` (never set it for running ones, it is only the last entry). */
+/** Running uses `now`; finished states use `finishedAt` (the backend leaves it null for live ones). */
 export function subagentLine(s: SubagentInfo, now: Date): string {
+  const steps = plural(s.steps, "step");
   if (isRunning(s)) {
     const parts: string[] = [];
-    const dur = s.startedAt ? age(s.startedAt, now) : "";
-    parts.push(dur ? `running ${dur}` : "running");
-    parts.push(plural(s.steps, "step"));
+    if (s.state === "needsPermission") {
+      parts.push("needs permission");
+    } else {
+      const dur = s.startedAt ? age(s.startedAt, now) : "";
+      parts.push(dur ? `running ${dur}` : "running");
+    }
+    parts.push(steps);
     const last = s.lastStepAt ? secondsAge(s.lastStepAt, now) : "";
     if (last) parts.push(`last step ${last} ago`);
     return parts.join(" · ");
   }
-  if (s.state === "stopped") return "stopped · no activity";
+  if (s.state === "stopped") return `stopped · no activity · ${steps}`;
   const dur = runLength(s);
   const at = s.finishedAt ? clockTime(s.finishedAt) : "";
   const head = s.state === "failed" ? "failed after" : "done in";
-  return [dur ? `${head} ${dur}` : s.state === "failed" ? "failed" : "done", at].filter(Boolean).join(" · ");
+  return [dur ? `${head} ${dur}` : s.state === "failed" ? "failed" : "done", at, steps].filter(Boolean).join(" · ");
 }
 
 export const SPARK_BUCKETS = 8;
