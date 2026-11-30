@@ -1,0 +1,118 @@
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use ramuri_core::agents::locate::{locate, read_session_procs, ProcInfo, ProcTable};
+use ramuri_core::agents::HostPlace;
+
+struct FakeProcs(HashMap<u32, ProcInfo>);
+
+impl ProcTable for FakeProcs {
+    fn info(&self, pid: u32) -> Option<ProcInfo> {
+        self.0.get(&pid).cloned()
+    }
+}
+
+fn pi(ppid: u32, path: Option<&str>) -> ProcInfo {
+    ProcInfo {
+        ppid,
+        sid: 7,
+        start_secs: 900,
+        tty: Some("/dev/ttys004".into()),
+        path: path.map(PathBuf::from),
+    }
+}
+
+fn setup(json: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let s = dir.path().join("sessions");
+    std::fs::create_dir_all(&s).unwrap();
+    std::fs::write(s.join("42.json"), json).unwrap();
+    dir
+}
+
+fn cli() -> String {
+    r#"{"pid":42,"sessionId":"s1","entrypoint":"cli","startedAt":1000000}"#.into()
+}
+
+fn fake(entries: Vec<(u32, ProcInfo)>) -> FakeProcs {
+    FakeProcs(entries.into_iter().collect())
+}
+
+#[test]
+fn reads_session_file() {
+    let dir = setup(&cli());
+    std::fs::write(dir.path().join("sessions/garbage.json"), "nope").unwrap();
+    let v = read_session_procs(&dir.path().join("sessions"));
+    assert_eq!(v.len(), 1);
+    assert_eq!(v[0].pid, 42);
+    assert_eq!(v[0].session_id, "s1");
+}
+
+#[test]
+fn dead_pid_gives_none() {
+    let dir = setup(&cli());
+    assert_eq!(locate(dir.path(), "s1", &fake(vec![])), None);
+}
+
+#[test]
+fn reused_pid_is_rejected() {
+    let dir = setup(&cli());
+    let mut p = pi(1, None);
+    p.start_secs = 1000 + 60;
+    assert_eq!(locate(dir.path(), "s1", &fake(vec![(42, p)])), None);
+}
+
+#[test]
+fn classify_desktop() {
+    let dir = setup(
+        r#"{"pid":42,"sessionId":"s1","entrypoint":"claude-desktop","hostSessionId":"local_ab-12","startedAt":1000000}"#,
+    );
+    let h = locate(dir.path(), "s1", &fake(vec![(42, pi(1, None))])).unwrap();
+    assert_eq!(h.place, HostPlace::ClaudeDesktop { local_id: "local_ab-12".into() });
+}
+
+#[test]
+fn desktop_without_local_id_walks_chain() {
+    let dir = setup(r#"{"pid":42,"sessionId":"s1","entrypoint":"claude-desktop","startedAt":1000000}"#);
+    let t = "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal";
+    let h = locate(dir.path(), "s1", &fake(vec![(42, pi(39, None)), (39, pi(1, Some(t)))])).unwrap();
+    assert!(matches!(h.place, HostPlace::TerminalApp { .. }));
+}
+
+#[test]
+fn classify_terminal_app() {
+    let dir = setup(&cli());
+    let t = "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal";
+    let procs = fake(vec![
+        (42, pi(41, Some("/usr/local/bin/claude"))),
+        (41, pi(40, Some("/bin/zsh"))),
+        (40, pi(39, Some("/usr/bin/login"))),
+        (39, pi(1, Some(t))),
+    ]);
+    let h = locate(dir.path(), "s1", &procs).unwrap();
+    assert_eq!(h.pid, 42);
+    assert_eq!(h.sid, 7);
+    assert_eq!(h.place, HostPlace::TerminalApp { tty: "/dev/ttys004".into() });
+}
+
+#[test]
+fn classify_vscode() {
+    let dir = setup(&cli());
+    let v = "/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper";
+    let procs = fake(vec![(42, pi(41, None)), (41, pi(1, Some(v)))]);
+    assert_eq!(locate(dir.path(), "s1", &procs).unwrap().place, HostPlace::VsCode);
+}
+
+#[test]
+fn unknown_chain_is_other() {
+    let dir = setup(&cli());
+    let procs = fake(vec![(42, pi(41, None)), (41, pi(1, Some("/bin/zsh")))]);
+    assert_eq!(locate(dir.path(), "s1", &procs).unwrap().place, HostPlace::Other);
+}
+
+#[test]
+fn cyclic_ppid_terminates() {
+    let dir = setup(r#"{"pid":5,"sessionId":"s1","entrypoint":"cli","startedAt":1000000}"#);
+    let procs = fake(vec![(5, pi(6, None)), (6, pi(5, None))]);
+    assert_eq!(locate(dir.path(), "s1", &procs).unwrap().place, HostPlace::Other);
+}
