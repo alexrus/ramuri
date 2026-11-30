@@ -210,7 +210,7 @@
             }}>Copy resume command</button
           >
           <button role="menuitem" class="item" onclick={() => { menuOpen = false; openBranch(); }}>Open branch view</button>
-          {#if done}
+          {#if done || waiting}
             <div class="sep" role="separator"></div>
             <button role="menuitem" class="item" onclick={() => { menuOpen = false; void hide(); }}>Hide from list</button>
           {/if}
