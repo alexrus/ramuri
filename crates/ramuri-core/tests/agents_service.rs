@@ -1356,6 +1356,8 @@ fn no_subagent_reads_without_detail() {
     let start = fx.sink.len();
     let path = subagent_path(&fx.claude[0], "s1", "a1", "jsonl");
     append(&path, &sub_step(t0, 2));
+    // `subagents_changed_at` has whole seconds: move to a later one.
+    mtime_later(&path);
     fx.wait_list_after(start, |l| {
         has(l, "s1", |a| a.subagents_changed_at.is_some())
     });
@@ -1431,4 +1433,59 @@ fn idle_subagent_cache_evicted_after_ten_minutes() {
     assert_eq!(fx.svc.open_subagent_readers(), 1);
     fx.clock.advance(time::Duration::minutes(11));
     poll("cache evicted", || fx.svc.open_subagent_readers() == 0);
+}
+
+#[test]
+fn subagents_changed_at_is_whole_seconds() {
+    let (_r, fx, t0) = subagent_fx(|claude, t0| {
+        write_subagent(claude, "-repo", "s1", "a1", "jsonl", &sub_steps(t0, 1));
+    });
+    let start = fx.sink.len();
+    let path = subagent_path(&fx.claude[0], "s1", "a1", "jsonl");
+    append(&path, &sub_step(t0, 2));
+    let later = OffsetDateTime::from(mtime_later(&path));
+    let second = later.replace_nanosecond(0).unwrap();
+    let list = fx.wait_list_after(start, |l| {
+        has(l, "s1", |a| {
+            a.subagents_changed_at.is_some_and(|t| t >= second)
+        })
+    });
+    let at = agent(&list, "s1").unwrap().subagents_changed_at.unwrap();
+    assert_eq!(at, second, "mtime {later}");
+}
+
+/// Sets the mtime of `path` 2.5 s ahead, so a write lands in a later second
+/// than the one before.
+fn mtime_later(path: &Path) -> std::time::SystemTime {
+    let later = std::time::SystemTime::now() + std::time::Duration::from_millis(2500);
+    fs::File::options()
+        .append(true)
+        .open(path)
+        .unwrap()
+        .set_modified(later)
+        .unwrap();
+    later
+}
+
+#[cfg(unix)]
+#[test]
+fn unreadable_meta_retried_on_next_detail() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_r, fx, _) = subagent_fx(|claude, t0| {
+        write_subagent(claude, "-repo", "s1", "a1", "meta.json", EXPLORE_META);
+        write_subagent(claude, "-repo", "s1", "a1", "jsonl", &sub_steps(t0, 1));
+    });
+    let meta = subagent_path(&fx.claude[0], "s1", "a1", "meta.json");
+    // A read error (mode 000) leaves the mtime and size unchanged.
+    fs::set_permissions(&meta, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read(&meta).is_ok() {
+        // Running as root: the read cannot fail, nothing to check.
+        return;
+    }
+    assert_eq!(only_subagent(&fx, "s1").agent_type, None);
+    fs::set_permissions(&meta, fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(
+        only_subagent(&fx, "s1").agent_type.as_deref(),
+        Some("Explore")
+    );
 }

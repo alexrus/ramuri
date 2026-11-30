@@ -375,7 +375,8 @@ impl SubagentCache {
 }
 
 impl CachedSubagent {
-    /// Re-reads the `meta.json` when its mtime or size changed.
+    /// Re-reads the `meta.json` when its mtime or size changed. The stamp is
+    /// kept only once the file was read, so a failed read is retried.
     fn refresh_meta(&mut self, file: Option<&(PathBuf, fs::Metadata)>) {
         let Some((path, m)) = file else {
             self.meta = None;
@@ -386,15 +387,24 @@ impl CachedSubagent {
         if stamp.is_some() && stamp == self.meta_stamp {
             return;
         }
-        self.meta_stamp = stamp;
         if m.len() > META_MAX_BYTES {
             self.meta = None;
+            self.meta_stamp = stamp;
             return;
         }
         match fs::read(path) {
-            Ok(bytes) => self.meta = parse_meta(&bytes),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => self.meta = None,
-            Err(e) => log_io("read", path, &e),
+            Ok(bytes) => {
+                self.meta = parse_meta(&bytes);
+                self.meta_stamp = stamp;
+            }
+            Err(e) => {
+                if e.kind() == io::ErrorKind::NotFound {
+                    self.meta = None;
+                } else {
+                    log_io("read", path, &e);
+                }
+                self.meta_stamp = None;
+            }
         }
     }
 
@@ -1187,7 +1197,8 @@ fn derive_all(st: &mut State, now: OffsetDateTime) -> Vec<AgentInfo> {
             background_agents: d.background_agents,
             waiting_for_background: d.waiting_for_background,
             claude_dir: dir.clone(),
-            subagents_changed_at: s.subagent_at,
+            // Whole seconds: subagent writes change the list at most once a second.
+            subagents_changed_at: s.subagent_at.and_then(|t| t.replace_nanosecond(0).ok()),
         });
     }
     let order = |d: &Path| dirs.iter().position(|x| x == d);
