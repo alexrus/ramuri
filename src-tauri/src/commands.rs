@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use ramuri_core::agents::{AgentDetail, AgentList, HooksDirStatus};
 use ramuri_core::branch_view::commit::CommitInfo;
+use ramuri_core::branch_view::graph::{GraphScope, RepoGraphPage};
 use ramuri_core::branch_view::history::BranchHistory;
 use ramuri_core::branch_view::writes::DiscardSide;
 use ramuri_core::diff::{DiffSide, FileDiff, FileDiffResult};
@@ -332,6 +333,21 @@ pub async fn get_commit(
 ) -> Result<CommitInfo, String> {
     with_core(&state, move |core| {
         core.get_commit(repo_id, &sha).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn get_repo_graph(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+    scope: GraphScope,
+    tips: Option<Vec<String>>,
+    offset: u32,
+) -> Result<RepoGraphPage, String> {
+    with_core(&state, move |core| {
+        core.get_repo_graph(repo_id, scope, tips, offset)
+            .map_err(|e| e.to_string())
     })
     .await
 }

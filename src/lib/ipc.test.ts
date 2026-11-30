@@ -5,7 +5,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
 
-import { getBranchDetails, revealRepo } from "./ipc";
+import { getBranchDetails, getRepoGraph, revealRepo } from "./ipc";
 
 describe("ipc", () => {
   beforeEach(() => invoke.mockReset());
@@ -23,5 +23,16 @@ describe("ipc", () => {
     invoke.mockResolvedValue(undefined);
     await revealRepo(7);
     expect(invoke).toHaveBeenCalledWith("reveal_repo", { repoId: 7 });
+  });
+
+  it("get_repo_graph_passes_scope_tips_offset", async () => {
+    invoke.mockResolvedValue({ commits: [] });
+    await getRepoGraph(3, { kind: "local" }, null, 0);
+    expect(invoke).toHaveBeenCalledWith("get_repo_graph", {
+      repoId: 3,
+      scope: { kind: "local" },
+      tips: null,
+      offset: 0,
+    });
   });
 });
