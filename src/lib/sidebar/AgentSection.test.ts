@@ -28,6 +28,7 @@ const agent = (over: Partial<AgentInfo>): AgentInfo => ({
   backgroundAgents: 0,
   waitingForBackground: false,
   claudeDir: "/h/.claude",
+  subagentsChangedAt: null,
   ...over,
 });
 
@@ -77,6 +78,7 @@ describe("AgentSection", () => {
     const a = agent({ repoId: 2, state: "working", waitingForBackground: true, backgroundAgents: 2 });
     const { container } = render(AgentSection, props([a], { worktreeNames: new Map([[2, "wt-x"]]) }));
     expect(container.querySelector(".ag .meta .background")?.textContent).toBe("2 subagents");
+    expect(container.querySelector(".ag .meta .chipn.background svg.spin")).toBeTruthy();
     expect(screen.queryByText("wt-x")).toBeNull();
   });
 

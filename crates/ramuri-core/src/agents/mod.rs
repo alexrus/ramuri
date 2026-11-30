@@ -7,12 +7,13 @@ pub mod model;
 pub mod notify;
 pub mod service;
 pub mod state;
+pub mod subagents;
 pub mod tail;
 pub mod transcript;
 
 pub use model::{
     AgentDetail, AgentEvent, AgentEventKind, AgentInfo, AgentList, AgentState, AgentWait,
-    FileTouched, HooksDirStatus, HooksPreview, HooksStatus,
+    FileTouched, HooksDirStatus, HooksPreview, HooksStatus, SubagentInfo, SubagentState,
 };
 pub use notify::CacheNotice;
 pub use service::{effective_claude_dirs, resume_command, Agents, AgentsConfig};

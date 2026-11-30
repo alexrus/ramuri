@@ -400,6 +400,7 @@ mod tests {
                     background_agents: 0,
                     waiting_for_background: false,
                     claude_dir: "/h/.claude".into(),
+                    subagents_changed_at: None,
                 }],
             }),
             CoreEvent::Fatal {

@@ -32,4 +32,9 @@ waitingForBackground: boolean,
 /**
  * Claude Code config dir the session's transcript lives in.
  */
-claudeDir: string, };
+claudeDir: string, 
+/**
+ * Newest mtime of the session's subagent files; changes on every subagent file event so
+ * the UI refetches the detail (its subagents).
+ */
+subagentsChangedAt: string | null, };
