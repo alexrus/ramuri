@@ -4,4 +4,8 @@ import type { AgentInfo } from "./AgentInfo";
 /**
  * Every agent, with a revision that grows on each change.
  */
-export type AgentList = { rev: number, agents: Array<AgentInfo>, };
+export type AgentList = { rev: number, agents: Array<AgentInfo>, 
+/**
+ * Dock badge count, see [`super::notify::waiting_count`].
+ */
+waiting: number, };

@@ -425,6 +425,47 @@ fn live_old_session_loaded_at_startup() {
 }
 
 #[test]
+fn badge_count_follows_show_desktop() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let fx = start_live(clock, &[42, 43], |claude| {
+        for id in ["d", "c"] {
+            write_transcript(
+                claude,
+                "-tmp-repo",
+                id,
+                &[
+                    // The transcript's entrypoint tells Desktop from CLI.
+                    user_line(id, &repo, t0, "Ask").replace(
+                        "\"entrypoint\":\"cli\"",
+                        if id == "d" {
+                            "\"entrypoint\":\"claude-desktop\""
+                        } else {
+                            "\"entrypoint\":\"cli\""
+                        },
+                    ),
+                    tool_line(id, &repo, t0, "AskUserQuestion", question_input()),
+                ],
+            );
+        }
+        write_session_proc(claude, 42, "d", "claude-desktop");
+        write_session_proc(claude, 43, "c", "cli");
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    let both_waiting = |l: &AgentList| {
+        ["d", "c"]
+            .iter()
+            .all(|id| has(l, id, |a| a.state == AgentState::AsksQuestion && a.open))
+    };
+    let list = fx.wait_list(|l| both_waiting(l));
+    assert_eq!(list.waiting, 1, "desktop skipped while off: {list:#?}");
+    let start = fx.sink.len();
+    fx.svc.set_show_desktop(true);
+    fx.wait_list_after(start, |l| both_waiting(l) && l.waiting == 2);
+}
+
+#[test]
 fn old_transcript_ignored_on_startup() {
     let (_r, repo) = canon_dir();
     let clock = now_clock();

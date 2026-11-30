@@ -217,10 +217,10 @@ fn waiting_count_counts_only_blocked_visible_open() {
         ..waiting(left)
     };
     assert_eq!(
-        waiting_count(&[perm, question, working, done, closed, hidden]),
+        waiting_count(&[perm, question, working, done, closed, hidden], true),
         2
     );
-    assert_eq!(waiting_count(&[]), 0);
+    assert_eq!(waiting_count(&[], true), 0);
 }
 
 #[test]
@@ -229,7 +229,21 @@ fn waiting_count_skips_dead_process() {
         open: false,
         ..waiting(Duration::minutes(5))
     };
-    assert_eq!(waiting_count(std::slice::from_ref(&dead)), 0);
+    assert_eq!(waiting_count(std::slice::from_ref(&dead), true), 0);
     assert!(run(&[dead], &mut HashSet::new()).is_empty());
-    assert_eq!(waiting_count(&[waiting(Duration::minutes(5))]), 1);
+    assert_eq!(waiting_count(&[waiting(Duration::minutes(5))], true), 1);
+}
+
+#[test]
+fn waiting_count_skips_desktop_unless_included() {
+    let desktop = AgentInfo {
+        entrypoint: Some("claude-desktop".into()),
+        ..waiting(Duration::minutes(30))
+    };
+    let cli = AgentInfo {
+        entrypoint: Some("cli".into()),
+        ..waiting(Duration::minutes(30))
+    };
+    assert_eq!(waiting_count(&[desktop.clone(), cli.clone()], false), 1);
+    assert_eq!(waiting_count(&[desktop, cli], true), 2);
 }

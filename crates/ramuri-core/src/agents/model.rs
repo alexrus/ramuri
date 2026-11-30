@@ -122,6 +122,8 @@ pub struct AgentList {
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub rev: u64,
     pub agents: Vec<AgentInfo>,
+    /// Dock badge count, see [`super::notify::waiting_count`].
+    pub waiting: u32,
 }
 
 /// Kind of an activity line.

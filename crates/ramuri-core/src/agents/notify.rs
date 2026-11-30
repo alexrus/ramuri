@@ -39,10 +39,15 @@ fn is_waiting(a: &AgentInfo) -> bool {
 }
 
 /// Agents blocked on the user (permission or question, process alive, not
-/// closed, not hidden):
-/// the number on the Dock badge.
-pub fn waiting_count(agents: &[AgentInfo]) -> usize {
-    agents.iter().filter(|a| is_waiting(a)).count()
+/// closed, not hidden): the number on the Dock badge. Claude Desktop ones
+/// count only with `include_desktop` (setting `agents_show_desktop`), so the
+/// badge never counts a row the list hides by that box.
+pub fn waiting_count(agents: &[AgentInfo], include_desktop: bool) -> usize {
+    agents
+        .iter()
+        .filter(|a| is_waiting(a))
+        .filter(|a| include_desktop || a.entrypoint.as_deref() != Some("claude-desktop"))
+        .count()
 }
 
 fn key(a: &AgentInfo) -> WaitKey {

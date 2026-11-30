@@ -4,7 +4,7 @@ import type { AgentInfo } from "../generated/AgentInfo";
 import type { AgentList } from "../generated/AgentList";
 import type { HooksDirStatus } from "../generated/HooksDirStatus";
 
-let current = $state<AgentList>({ rev: 0, agents: [] });
+let current = $state<AgentList>({ rev: 0, agents: [], waiting: 0 });
 
 /** Hooks state per watched Claude Code folder (the default one first); null until first refresh. */
 export const hooksStatus = $state<{ value: HooksDirStatus[] | null }>({ value: null });
