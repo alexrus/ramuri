@@ -904,7 +904,7 @@ impl AgentProvider for Agents {
             .list
             .agents
             .iter()
-            .any(|a| a.repo_id == repo && is_active(a.state))
+            .any(|a| a.repo_id == repo && is_active(a))
     }
 
     fn on_active_changed(&self, f: Box<dyn Fn(RepoId) + Send + Sync>) {
@@ -1021,14 +1021,15 @@ fn map_cwd(
         .map(|(id, _)| *id)
 }
 
-fn is_active(state: AgentState) -> bool {
-    state != AgentState::Done
+/// Working or waiting, and not hidden by the user.
+fn is_active(a: &AgentInfo) -> bool {
+    a.state != AgentState::Done && !a.hidden
 }
 
 fn active_repos(agents: &[AgentInfo]) -> BTreeSet<RepoId> {
     agents
         .iter()
-        .filter(|a| is_active(a.state))
+        .filter(|a| is_active(a))
         .map(|a| a.repo_id)
         .collect()
 }

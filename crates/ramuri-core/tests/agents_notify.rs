@@ -68,6 +68,15 @@ fn due_when_ttl_1h_waiting_and_10m_left() {
 }
 
 #[test]
+fn no_notice_when_hidden() {
+    let mut set = HashSet::new();
+    let mut a = waiting(Duration::minutes(8));
+    a.hidden = true;
+    assert!(run(&[a], &mut set).is_empty());
+    assert!(set.is_empty());
+}
+
+#[test]
 fn not_due_above_threshold() {
     let mut set = HashSet::new();
     let a = waiting(Duration::minutes(10) + Duration::seconds(1));

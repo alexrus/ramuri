@@ -771,6 +771,24 @@ fn hidden_waiting_agent_stays_hidden_after_session_end() {
 }
 
 #[test]
+fn hidden_waiting_agent_keeps_no_repo_active() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(60);
+    let fx = Fx::start(clock, |claude, _| {
+        write_transcript(claude, "-repo", "s1", &question_turn(&repo, t0));
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    fx.wait_list(|l| has(l, "s1", |a| a.state == AgentState::AsksQuestion));
+    assert!(fx.svc.active(RepoId(1)));
+
+    let start = fx.sink.len();
+    fx.svc.hide("s1");
+    fx.wait_list_after(start, |l| has(l, "s1", |a| a.hidden));
+    assert!(!fx.svc.active(RepoId(1)));
+}
+
+#[test]
 fn active_only_for_working_and_waiting() {
     let (_a, r1) = canon_dir();
     let (_b, r2) = canon_dir();
