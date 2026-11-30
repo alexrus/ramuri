@@ -186,7 +186,13 @@ pub fn merge_subagents(
             let newest = [launched, file_at, last_at].into_iter().flatten().max();
             let state = state_of(
                 ended.map(|e| e.status.as_str()),
-                meta.is_some_and(|m| m.finished),
+                meta.is_some_and(|m| {
+                    m.finished
+                        || (m.background == Some(false)
+                            && m.tool_use_id.as_deref().is_some_and(|t| {
+                                !view.foreground.iter().any(|fg| fg.tool_use_id == t)
+                            }))
+                }),
                 closed_at,
                 started_at,
                 newest,

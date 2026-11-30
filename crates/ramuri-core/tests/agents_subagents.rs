@@ -307,3 +307,35 @@ fn merge_permission_agent() {
     assert_eq!(find(&out, "a1").state, SubagentState::NeedsPermission);
     assert_eq!(find(&out, "a2").state, SubagentState::Running);
 }
+
+#[test]
+fn merge_foreground_done_when_not_pending() {
+    let mut m = meta(false);
+    m.background = Some(false);
+    m.tool_use_id = Some("toolu_fg".into());
+    let f: HashMap<_, _> = [(
+        "a9".to_string(),
+        files(
+            Some(m),
+            Some(mins_ago(5)),
+            Some(mins_ago(1)),
+            Some(mins_ago(1)),
+        ),
+    )]
+    .into();
+    // Tool use closed: no longer pending in the parent transcript.
+    let out = merge_subagents(&empty_view(), &f, None, None, now());
+    assert_eq!(out[0].state, SubagentState::Done);
+
+    // Still pending: stays running.
+    let mut view = empty_view();
+    view.foreground.push(ForegroundAgent {
+        tool_use_id: "toolu_fg".into(),
+        description: None,
+        agent_type: None,
+        model: None,
+        started_at: mins_ago(5),
+    });
+    let out = merge_subagents(&view, &f, None, None, now());
+    assert_eq!(out[0].state, SubagentState::Running);
+}
