@@ -30,6 +30,7 @@ pub struct CacheNotice {
 
 fn is_waiting(a: &AgentInfo) -> bool {
     !a.closed
+        && !a.hidden
         && matches!(
             a.state,
             AgentState::NeedsPermission | AgentState::AsksQuestion
