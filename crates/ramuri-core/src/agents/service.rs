@@ -5,7 +5,16 @@
 //! - Transcripts `<claude dir>/projects/<dir>/<session id>.jsonl` of every
 //!   watched Claude dir (the default one first, then the extra ones from the
 //!   settings; [`Agents::set_claude_dirs`] changes the list at runtime).
-//!   Only one level deep; deeper files belong to subagents and are ignored.
+//!   Only one level deep; deeper files belong to subagents and are never
+//!   parsed as transcripts.
+//! - Subagent files `<projects>/<dir>/<session id>/subagents/agent-<agent
+//!   id>.jsonl` and `.meta.json`: per session, the newest mtime (activity
+//!   for the stale rule) and the agents whose `meta.json` says `finished`
+//!   (no longer pending). Only stat'd, except `meta.json` (read, at most
+//!   [`META_MAX_BYTES`]). Startup, every full rescan and every fresh open of
+//!   a transcript stat the files of that session's pending background
+//!   subagents; a watcher event updates the file it names (for a session
+//!   already known).
 //!   Startup (and every full rescan) opens the untracked ones modified
 //!   within `startup_window`; a change to any transcript opens it (an old
 //!   session that resumes) or reads what was appended. A truncated file
@@ -57,7 +66,7 @@ use tokio::sync::{mpsc, Notify};
 use tokio::task::AbortHandle;
 use tokio::time::Instant;
 
-use super::state::{derive, parse_hook_file, HookEvent, HookKind};
+use super::state::{derive, parse_hook_file, pending_background, Background, HookEvent, HookKind};
 use super::tail::{TailRead, TailReader};
 use super::transcript::SessionTracker;
 use super::{AgentDetail, AgentInfo, AgentList, AgentState, FULL_READ_LIMIT, TAIL_WINDOW};
@@ -78,6 +87,8 @@ pub const HOOK_FILE_MAX_AGE: time::Duration = time::Duration::hours(1);
 const EMIT_DEBOUNCE: Duration = Duration::from_millis(150);
 /// Capacity of the watcher-to-task channel; overflow means a full rescan.
 const CHANNEL_CAPACITY: usize = 256;
+/// A subagent `meta.json` larger than this is not read.
+const META_MAX_BYTES: u64 = 64 * 1024;
 
 /// Folders and timings of the service.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -174,6 +185,8 @@ type Callback = Box<dyn Fn(RepoId) + Send + Sync>;
 enum Msg {
     /// A transcript of the given Claude dir.
     Transcript(PathBuf, PathBuf),
+    /// A subagent file of the given Claude dir.
+    Subagent(PathBuf, PathBuf),
     Hooks,
     Rescan,
 }
@@ -242,6 +255,12 @@ struct Session {
     /// Last transcript entry when hidden: a newer one means it worked again
     /// (even when the whole turn was read at once, never showing working).
     hidden_entry: Option<OffsetDateTime>,
+    /// Newest mtime of the session's subagent files.
+    subagent_at: Option<OffsetDateTime>,
+    /// Newest mtime of each subagent's files, by agent id.
+    subagent_files: HashMap<String, OffsetDateTime>,
+    /// Subagents whose `meta.json` says they finished.
+    finished: HashSet<String>,
 }
 
 /// I/O the task runs on `spawn_blocking`.
@@ -254,6 +273,8 @@ struct Work {
     hooks: bool,
     /// (Claude dir, transcript path).
     transcripts: BTreeSet<(PathBuf, PathBuf)>,
+    /// (Claude dir, subagent file path).
+    subagents: BTreeSet<(PathBuf, PathBuf)>,
 }
 
 impl Work {
@@ -261,6 +282,9 @@ impl Work {
         match msg {
             Msg::Transcript(dir, p) => {
                 self.transcripts.insert((dir, p));
+            }
+            Msg::Subagent(dir, p) => {
+                self.subagents.insert((dir, p));
             }
             Msg::Hooks => self.hooks = true,
             Msg::Rescan => self.rescan = true,
@@ -466,7 +490,10 @@ impl Agents {
             }
         }
         for (dir, path) in &work.transcripts {
-            self.read_transcript(dir, path);
+            self.read_transcript(dir, path, false);
+        }
+        for (dir, path) in &work.subagents {
+            self.read_subagent(dir, path);
         }
         if work.rescan || work.hooks {
             self.read_hooks();
@@ -510,7 +537,7 @@ impl Agents {
                         .is_ok_and(|t| OffsetDateTime::from(t) >= oldest)
                 };
                 if tracked || recent() {
-                    self.read_transcript(claude_dir, &path);
+                    self.read_transcript(claude_dir, &path, true);
                 }
             }
         }
@@ -528,8 +555,10 @@ impl Agents {
     }
 
     /// Opens or tails one transcript of `claude_dir` and feeds its new lines
-    /// to the session. Skipped once the dir is no longer watched.
-    fn read_transcript(&self, claude_dir: &Path, path: &Path) {
+    /// to the session. Skipped once the dir is no longer watched. When
+    /// `check_subagents` (or the transcript was opened afresh), the files of
+    /// its pending background subagents are read too.
+    fn read_transcript(&self, claude_dir: &Path, path: &Path, check_subagents: bool) {
         let Some(id) = session_key(path) else {
             return;
         };
@@ -573,6 +602,62 @@ impl Agents {
         }
         for line in &lines {
             session.tracker.apply_line(line);
+        }
+        if !(check_subagents || fresh) {
+            return;
+        }
+        let pending: Vec<String> = session
+            .tracker
+            .background()
+            .iter()
+            .filter(|b| !session.finished.contains(&b.agent_id))
+            .map(|b| b.agent_id.clone())
+            .collect();
+        drop(st);
+        let folder = path.with_extension("").join("subagents");
+        for id in pending {
+            for ext in ["jsonl", "meta.json"] {
+                self.read_subagent(claude_dir, &folder.join(format!("agent-{id}.{ext}")));
+            }
+        }
+    }
+
+    /// Records one subagent file of a known session: its mtime and, for a
+    /// `meta.json`, whether the subagent finished. Never reads a subagent
+    /// transcript; a missing file is skipped silently.
+    fn read_subagent(&self, claude_dir: &Path, path: &Path) {
+        let Some((session_id, agent_id, kind)) = subagent_file(path) else {
+            return;
+        };
+        let meta = match fs::metadata(path) {
+            Ok(m) => m,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return,
+            Err(e) => return log_io("stat", path, &e),
+        };
+        let at = meta.modified().ok().map(OffsetDateTime::from);
+        let finished = kind == SubagentFile::Meta
+            && meta.len() <= META_MAX_BYTES
+            && match fs::read(path) {
+                Ok(bytes) => meta_finished(&bytes) == Some(true),
+                Err(e) => {
+                    if e.kind() != io::ErrorKind::NotFound {
+                        log_io("read", path, &e);
+                    }
+                    false
+                }
+            };
+        let mut st = self.lock_state();
+        let key = (claude_dir.to_path_buf(), session_id);
+        let Some(s) = st.sessions.get_mut(&key) else {
+            return;
+        };
+        s.subagent_at = s.subagent_at.max(at);
+        if let Some(at) = at {
+            let newest = s.subagent_files.entry(agent_id.clone()).or_insert(at);
+            *newest = (*newest).max(at);
+        }
+        if finished {
+            s.finished.insert(agent_id);
         }
     }
 
@@ -808,6 +893,16 @@ fn derive_all(st: &mut State, now: OffsetDateTime) -> Vec<AgentInfo> {
             s.last_hook.as_ref(),
             s.last_hook_at,
             s.closed_at,
+            Background {
+                pending: pending_background(
+                    &view,
+                    &s.finished,
+                    s.closed_at,
+                    &s.subagent_files,
+                    now,
+                ),
+                last_file_at: s.subagent_at,
+            },
             hooks_active,
             now,
         ) else {
@@ -841,6 +936,8 @@ fn derive_all(st: &mut State, now: OffsetDateTime) -> Vec<AgentInfo> {
             cache_ttl_secs: view.cache_ttl_secs,
             last_entry_at: view.last_entry_at,
             hidden: s.hidden,
+            background_agents: d.background_agents,
+            waiting_for_background: d.waiting_for_background,
             claude_dir: dir.clone(),
         });
     }
@@ -894,6 +991,40 @@ fn active_repos(agents: &[AgentInfo]) -> BTreeSet<RepoId> {
         .filter(|a| is_active(a.state))
         .map(|a| a.repo_id)
         .collect()
+}
+
+/// Kind of a subagent file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SubagentFile {
+    Transcript,
+    Meta,
+}
+
+/// (session id, agent id, kind) of `<session id>/subagents/agent-<agent
+/// id>.jsonl` or `.meta.json`; `None` for any other path.
+fn subagent_file(path: &Path) -> Option<(String, String, SubagentFile)> {
+    let folder = path.parent()?;
+    if folder.file_name()? != "subagents" {
+        return None;
+    }
+    let session = folder.parent()?.file_name()?.to_str()?.to_string();
+    let name = path.file_name()?.to_str()?.strip_prefix("agent-")?;
+    let (agent, kind) = if let Some(a) = name.strip_suffix(".meta.json") {
+        (a, SubagentFile::Meta)
+    } else {
+        (name.strip_suffix(".jsonl")?, SubagentFile::Transcript)
+    };
+    if agent.is_empty() || agent.contains('.') {
+        return None;
+    }
+    Some((session, agent.to_string(), kind))
+}
+
+/// `finished` of a subagent `meta.json` (false when absent); `None` when it
+/// is no JSON object (for example written only in part).
+fn meta_finished(bytes: &[u8]) -> Option<bool> {
+    let v: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    Some(v.as_object()?.get("finished").and_then(|f| f.as_bool()) == Some(true))
 }
 
 /// Session id of a `.jsonl` transcript: its file stem.
@@ -956,6 +1087,14 @@ impl PathFilter {
                         .is_some_and(|d| self.projects.iter().any(|p| p == d))
             }) {
                 out.push(Msg::Transcript(dir.clone(), path));
+            } else if let Some(dir) = self.claude_dir.as_ref().filter(|_| {
+                subagent_file(&path).is_some()
+                    && path
+                        .ancestors()
+                        .nth(4)
+                        .is_some_and(|d| self.projects.iter().any(|p| p == d))
+            }) {
+                out.push(Msg::Subagent(dir.clone(), path));
             } else if self.projects.contains(&path) {
                 out.push(Msg::Rescan);
             }
@@ -1031,6 +1170,17 @@ mod tests {
             ["Transcript(\"/nowhere/claude\", \"/nowhere/claude/projects/-r/s1.jsonl\")"]
         );
         assert!(kinds("/nowhere/claude/projects/-r/s1/subagents/a.jsonl").is_empty());
+        assert_eq!(
+            kinds("/nowhere/claude/projects/-r/s1/subagents/agent-a1.jsonl"),
+            ["Subagent(\"/nowhere/claude\", \"/nowhere/claude/projects/-r/s1/subagents/agent-a1.jsonl\")"]
+        );
+        assert_eq!(
+            kinds("/nowhere/claude/projects/-r/s1/subagents/agent-a1.meta.json"),
+            ["Subagent(\"/nowhere/claude\", \"/nowhere/claude/projects/-r/s1/subagents/agent-a1.meta.json\")"]
+        );
+        assert!(kinds("/nowhere/claude/projects/-r/s1/subagents/agent-a1.prefix.json").is_empty());
+        assert!(kinds("/nowhere/claude/projects/-r/s1/other/agent-a1.jsonl").is_empty());
+        assert!(kinds("/nowhere/claude/projects/s1/subagents/agent-a1.jsonl").is_empty());
         assert!(kinds("/nowhere/claude/projects/-r/notes.txt").is_empty());
         assert_eq!(kinds("/nowhere/events/1-2.json"), ["Hooks"]);
         assert_eq!(kinds("/nowhere/claude/projects"), ["Rescan"]);
@@ -1040,5 +1190,34 @@ mod tests {
         assert!(events_only
             .classify(event("/nowhere/claude/projects/-r/s1.jsonl"))
             .is_empty());
+    }
+
+    #[test]
+    fn subagent_file_names() {
+        let p = |s: &str| subagent_file(Path::new(s));
+        assert_eq!(
+            p("/c/projects/-r/s1/subagents/agent-a1.jsonl"),
+            Some(("s1".into(), "a1".into(), SubagentFile::Transcript))
+        );
+        assert_eq!(
+            p("/c/projects/-r/s1/subagents/agent-a1.meta.json"),
+            Some(("s1".into(), "a1".into(), SubagentFile::Meta))
+        );
+        assert_eq!(p("/c/projects/-r/s1/subagents/agent-a1.prefix.json"), None);
+        assert_eq!(p("/c/projects/-r/s1/subagents/agent-.jsonl"), None);
+        assert_eq!(p("/c/projects/-r/s1/subagents/notes.jsonl"), None);
+        assert_eq!(p("/c/projects/-r/s1/agent-a1.jsonl"), None);
+    }
+
+    #[test]
+    fn parse_meta_finished() {
+        assert_eq!(
+            meta_finished(br#"{"toolUseId":"t","finished":true}"#),
+            Some(true)
+        );
+        assert_eq!(meta_finished(br#"{"toolUseId":"t"}"#), Some(false));
+        assert_eq!(meta_finished(br#"{"finished":"yes"}"#), Some(false));
+        assert_eq!(meta_finished(br#"{"fini"#), None);
+        assert_eq!(meta_finished(b"[]"), None);
     }
 }

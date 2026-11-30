@@ -1,6 +1,7 @@
 //! Hook events and the merge of hooks with the transcript view into an
 //! agent's final state. Pure: the service feeds it files and clock values.
 
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use serde_json::Value;
@@ -79,6 +80,51 @@ pub struct Derived {
     pub closed: bool,
     pub stale: bool,
     pub state_since: OffsetDateTime,
+    /// Pending background subagents; 0 when closed.
+    pub background_agents: u32,
+    /// Working only because background subagents still run (its own turn ended).
+    pub waiting_for_background: bool,
+}
+
+/// What the service knows of a session's background subagents.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Background {
+    /// Still running (see [`pending_background`]).
+    pub pending: u32,
+    /// Newest mtime of the session's subagent files.
+    pub last_file_at: Option<OffsetDateTime>,
+}
+
+/// Background subagents of the transcript that still run: not finished
+/// (per their `meta.json`), once the session was closed launched after that
+/// (closing Claude Code ends them), and with a sign of life (launch or
+/// newest file mtime in `file_at`, by agent id) within [`STALE_AFTER`] of
+/// `now`, so one killed without a notification stops counting. A launch
+/// without a time counts only while the session was never closed and no
+/// file of it is stale.
+pub fn pending_background(
+    view: &TranscriptView,
+    finished: &HashSet<String>,
+    closed_at: Option<OffsetDateTime>,
+    file_at: &HashMap<String, OffsetDateTime>,
+    now: OffsetDateTime,
+) -> u32 {
+    let after_close = |launched: Option<OffsetDateTime>| match closed_at {
+        None => true,
+        Some(c) => launched.is_some_and(|l| l > c),
+    };
+    let alive = |id: &str, launched: Option<OffsetDateTime>| {
+        let last = launched.max(file_at.get(id).copied());
+        last.is_none_or(|l| l + STALE_AFTER > now)
+    };
+    view.background
+        .iter()
+        .filter(|b| {
+            !finished.contains(&b.agent_id)
+                && after_close(b.launched_at)
+                && alive(&b.agent_id, b.launched_at)
+        })
+        .count() as u32
 }
 
 /// Merges the transcript view with the newest state-bearing hook event of
@@ -86,13 +132,16 @@ pub struct Derived {
 /// `last_hook_at` is the time of the newest hook of any kind, used only to
 /// keep a working session from going stale. `hooks_active`: hooks are
 /// installed and this session sent at least one hook event (sessions started
-/// before Install never do). `None` when the transcript is empty and no hook
+/// before Install never do). A done session with pending `background`
+/// subagents is working (since its turn ended); their files count as activity
+/// for the stale rule. `None` when the transcript is empty and no hook
 /// counts.
 pub fn derive(
     view: &TranscriptView,
     last_hook: Option<&HookEvent>,
     last_hook_at: Option<OffsetDateTime>,
     closed_at: Option<OffsetDateTime>,
+    background: Background,
     hooks_active: bool,
     now: OffsetDateTime,
 ) -> Option<Derived> {
@@ -118,7 +167,7 @@ pub fn derive(
     let transcript_since = || view.state_since.or(view.last_entry_at).unwrap_or(now);
     let transcript_working = view.state == TranscriptState::Working;
 
-    let (state, wait, since) = match hook.map(|h| (&h.kind, h.at)) {
+    let (mut state, wait, since) = match hook.map(|h| (&h.kind, h.at)) {
         Some((HookKind::Permission { message }, at)) => {
             let (tool, input) = view
                 .pending_tool
@@ -152,15 +201,26 @@ pub fn derive(
         },
     };
 
+    let waiting_for_background = state == AgentState::Done && background.pending > 0;
+    if waiting_for_background {
+        state = AgentState::Working;
+    }
+
     if state == AgentState::Working {
-        let last_activity = [view.last_entry_at, last_hook.map(|h| h.at), last_hook_at]
-            .into_iter()
-            .flatten()
-            .max()
-            .unwrap_or(since);
+        let last_activity = [
+            view.last_entry_at,
+            last_hook.map(|h| h.at),
+            last_hook_at,
+            background.last_file_at,
+        ]
+        .into_iter()
+        .flatten()
+        .max()
+        .unwrap_or(since);
         if last_activity + STALE_AFTER <= now {
             return Some(Derived {
                 stale: true,
+                background_agents: background.pending,
                 ..done(last_activity, false)
             });
         }
@@ -178,6 +238,8 @@ pub fn derive(
         closed: false,
         stale: false,
         state_since: since,
+        background_agents: background.pending,
+        waiting_for_background,
     })
 }
 
@@ -189,5 +251,7 @@ fn done(since: OffsetDateTime, closed: bool) -> Derived {
         closed,
         stale: false,
         state_since: since,
+        background_agents: 0,
+        waiting_for_background: false,
     }
 }

@@ -22,6 +22,14 @@ hooksActive: boolean, closed: boolean, stale: boolean, entrypoint: string | null
  */
 lastEntryAt: string | null, hidden: boolean, 
 /**
+ * Background subagents still running (0 when closed).
+ */
+backgroundAgents: number, 
+/**
+ * Working only because background subagents run: its own turn ended.
+ */
+waitingForBackground: boolean, 
+/**
  * Claude Code config dir the session's transcript lives in.
  */
 claudeDir: string, };

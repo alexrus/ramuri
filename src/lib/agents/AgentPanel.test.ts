@@ -65,6 +65,8 @@ const agent = (over: Partial<AgentInfo> = {}): AgentInfo => ({
   cacheTtlSecs: 3600,
   lastEntryAt: "2026-11-28T11:59:00Z",
   hidden: false,
+  backgroundAgents: 0,
+  waitingForBackground: false,
   claudeDir: "/h/.claude",
   ...over,
 });
@@ -146,6 +148,19 @@ describe("AgentPanel", () => {
     await fireEvent.click(screen.getByText("Resume in a Ramuri terminal"));
     await vi.waitFor(() => expect(sel.select).toHaveBeenCalledWith({ kind: "terminal", repoId: 1, terminalId: "T9" }));
     expect(ipc.resumeAgent).toHaveBeenCalledWith("s1");
+  });
+
+  it("working for background subagents says it waits for them", async () => {
+    h.agent = agent({ state: "working", waitingForBackground: true, backgroundAgents: 1 });
+    await mount(detail());
+    expect(screen.getByText("working · 10m")).toBeTruthy();
+    expect(screen.getByText("waiting for 1 background subagent")).toBeTruthy();
+  });
+
+  it("working on its own turn shows no background text", async () => {
+    h.agent = agent({ state: "working", waitingForBackground: false, backgroundAgents: 1 });
+    await mount(detail());
+    expect(screen.queryByText(/background subagent/)).toBeNull();
   });
 
   it("menu for working agent: no Resume, no Hide, no full transcript", async () => {

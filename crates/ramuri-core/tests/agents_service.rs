@@ -1018,3 +1018,185 @@ fn tick_scans_only_dirs_without_projects_watcher() {
     assert_eq!(fx.svc.scan_count(&populated), a);
     assert_eq!(fx.svc.scan_count(&missing), b);
 }
+
+// Background subagents (spec 2026-11-29).
+
+/// The prompt, an async `Agent` launch of `agent_id` and the end of the turn.
+fn background_turn(session: &str, cwd: &Path, at: OffsetDateTime, agent_id: &str) -> Vec<String> {
+    let s = time::Duration::seconds;
+    vec![
+        user_line(session, cwd, at, "Scan the repo"),
+        tool_line(session, cwd, at + s(1), "Agent", serde_json::json!({"prompt": "x"})),
+        serde_json::json!({
+            "type": "user", "isSidechain": false, "sessionId": session,
+            "cwd": cwd, "timestamp": ts(at + s(2)),
+            "toolUseResult": {"isAsync": true, "status": "async_launched", "agentId": agent_id},
+            "message": {"role": "user",
+                "content": [{"type": "tool_result", "tool_use_id": "toolu_Agent", "content": "launched"}]}
+        })
+        .to_string(),
+        end_line(session, cwd, at + s(3), "Running in the background."),
+    ]
+}
+
+/// Writes `projects/<dir>/<session>/subagents/agent-<agent>.<ext>`.
+fn write_subagent(claude: &Path, dir: &str, session: &str, agent: &str, ext: &str, text: &str) {
+    let folder = claude
+        .join("projects")
+        .join(dir)
+        .join(session)
+        .join("subagents");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join(format!("agent-{agent}.{ext}")), text).unwrap();
+}
+
+#[test]
+fn background_subagent_keeps_agent_working_until_meta_finished() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let fx = Fx::start(clock, |claude, _| {
+        write_transcript(
+            claude,
+            "-repo",
+            "s1",
+            &background_turn("s1", &repo, t0, "a1"),
+        );
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    let list = fx.wait_list(|l| agent(l, "s1").is_some());
+    let a = agent(&list, "s1").unwrap();
+    assert_eq!(a.state, AgentState::Working);
+    assert_eq!(a.background_agents, 1);
+    assert!(a.waiting_for_background);
+    assert!(fx.svc.active(RepoId(1)));
+    let start = fx.sink.len();
+    write_subagent(
+        &fx.claude[0],
+        "-repo",
+        "s1",
+        "a1",
+        "meta.json",
+        r#"{"toolUseId":"toolu_Agent","requestShape":"background","finished":true}"#,
+    );
+    let list = fx.wait_list_after(start, |l| has(l, "s1", |a| a.state == AgentState::Done));
+    let a = agent(&list, "s1").unwrap();
+    assert_eq!(a.background_agents, 0);
+    assert!(!a.waiting_for_background);
+}
+
+#[test]
+fn finished_meta_present_at_startup_is_not_pending() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let fx = Fx::start(clock, |claude, _| {
+        write_transcript(
+            claude,
+            "-repo",
+            "s1",
+            &background_turn("s1", &repo, t0, "a1"),
+        );
+        write_subagent(
+            claude,
+            "-repo",
+            "s1",
+            "a1",
+            "meta.json",
+            r#"{"finished":true}"#,
+        );
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    let list = fx.wait_list(|l| agent(l, "s1").is_some());
+    let a = agent(&list, "s1").unwrap();
+    assert_eq!(a.state, AgentState::Done);
+    assert_eq!(a.background_agents, 0);
+}
+
+#[test]
+fn unfinished_meta_at_startup_keeps_pending() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let fx = Fx::start(clock, |claude, _| {
+        write_transcript(
+            claude,
+            "-repo",
+            "s1",
+            &background_turn("s1", &repo, t0, "a1"),
+        );
+        write_subagent(
+            claude,
+            "-repo",
+            "s1",
+            "a1",
+            "meta.json",
+            r#"{"finished":false}"#,
+        );
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    let list = fx.wait_list(|l| agent(l, "s1").is_some());
+    let a = agent(&list, "s1").unwrap();
+    assert_eq!(a.state, AgentState::Working);
+    assert_eq!(a.background_agents, 1);
+}
+
+#[test]
+fn subagent_jsonl_write_counts_as_activity_without_parsing() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::minutes(40);
+    let fx = Fx::start(clock, |claude, _| {
+        write_transcript(
+            claude,
+            "-repo",
+            "s1",
+            &background_turn("s1", &repo, t0, "a1"),
+        );
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    let list = fx.wait_list(|l| agent(l, "s1").is_some());
+    let a = agent(&list, "s1").unwrap();
+    // Silent for 40 minutes: the subagent no longer counts.
+    assert_eq!(a.state, AgentState::Done);
+    assert_eq!(a.background_agents, 0);
+    let start = fx.sink.len();
+    let line = user_line("agent-a1", &repo, clock_now(&fx.clock), "Subagent prompt");
+    write_subagent(&fx.claude[0], "-repo", "s1", "a1", "jsonl", &line);
+    let list = fx.wait_list_after(start, |l| has(l, "s1", |a| a.state == AgentState::Working));
+    let a = agent(&list, "s1").unwrap();
+    assert!(!a.stale);
+    assert!(a.waiting_for_background);
+    assert_eq!(a.background_agents, 1);
+    assert!(agent(&list, "agent-a1").is_none(), "{list:#?}");
+    assert_eq!(
+        fx.svc.detail("s1").unwrap().prompt.as_deref(),
+        Some("Scan the repo")
+    );
+}
+
+#[test]
+fn closed_session_does_not_count_background() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let fx = Fx::start(clock, |claude, events| {
+        write_transcript(
+            claude,
+            "-repo",
+            "s1",
+            &background_turn("s1", &repo, t0, "a1"),
+        );
+        drop_hook(
+            events,
+            "1-end",
+            serde_json::json!({"hook_event_name": "SessionEnd", "session_id": "s1"}),
+        );
+    });
+    fx.hooks_in(&[0]);
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    let list = fx.wait_list(|l| has(l, "s1", |a| a.closed));
+    let a = agent(&list, "s1").unwrap();
+    assert_eq!(a.state, AgentState::Done);
+    assert_eq!(a.background_agents, 0);
+}

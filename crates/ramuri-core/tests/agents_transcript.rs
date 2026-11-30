@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use ramuri_core::agents::transcript::{SessionTracker, TranscriptState};
+use ramuri_core::agents::transcript::{BackgroundAgent, SessionTracker, TranscriptState};
 use ramuri_core::agents::{AgentEventKind, AgentWait, FileTouched};
 use time::format_description::well_known::Rfc3339;
 use time::{Duration, OffsetDateTime};
@@ -496,4 +496,208 @@ fn whitespace_only_first_prompt_is_no_title() {
     assert_eq!(t.view().title, None);
     t.apply_line(&user("2026-11-20T10:00:05Z", "Actual task"));
     assert_eq!(t.view().title.as_deref(), Some("Actual task"));
+}
+
+// Background subagents (spec 2026-11-29).
+
+fn bg_ids(t: &SessionTracker) -> Vec<String> {
+    t.view()
+        .background
+        .into_iter()
+        .map(|b| b.agent_id)
+        .collect()
+}
+
+const NOTE_A1: &str = "<task-notification>\n<task-id>a1</task-id>\n<tool-use-id>toolu_bg1</tool-use-id>\n<status>completed</status>\n</task-notification>";
+
+#[test]
+fn background_launch_then_end_turn_is_done_with_one_pending() {
+    let v = fixture("bg_launched.jsonl").view();
+    assert_eq!(v.state, TranscriptState::Done);
+    assert_eq!(v.pending_tool, None);
+    assert_eq!(
+        v.background,
+        vec![BackgroundAgent {
+            agent_id: "a1".into(),
+            tool_use_id: Some("toolu_bg1".into()),
+            launched_at: Some(ts("2026-11-20T10:00:03Z")),
+        }]
+    );
+}
+
+#[test]
+fn notification_user_entry_closes_without_waking() {
+    // Claude Code may write the notification after the turn ended and start
+    // no turn for it: it changes no state, only the assistant reply does.
+    let t = fixture("bg_notified.jsonl");
+    let v = t.view();
+    assert!(v.background.is_empty());
+    assert_eq!(v.state, TranscriptState::Done);
+    assert_eq!(v.state_since, Some(ts("2026-11-20T10:00:05Z")));
+    assert_eq!(v.last_entry_at, Some(ts("2026-11-20T10:00:05Z")));
+    assert_eq!(v.title.as_deref(), Some("Scan the repo"));
+    let d = t.detail("s-bg");
+    assert_eq!(d.prompt.as_deref(), Some("Scan the repo"));
+    assert_eq!(d.prompt_at, Some(ts("2026-11-20T10:00:00Z")));
+    let texts: Vec<_> = d.activity.iter().map(|e| e.text.as_str()).collect();
+    assert_eq!(texts, ["Agent", "Scanning in the background."]);
+    assert_eq!(
+        d.last_message.as_deref(),
+        Some("Scanning in the background.")
+    );
+}
+
+#[test]
+fn assistant_reply_after_notification_resumes_same_turn() {
+    let mut t = fixture("bg_notified.jsonl");
+    t.apply_line(&assistant(
+        "2026-11-20T10:00:23Z",
+        "msg_3",
+        Some("tool_use"),
+        serde_json::json!([tool(
+            "toolu_r",
+            "Read",
+            serde_json::json!({"file_path":"out.md"})
+        )]),
+    ));
+    let v = t.view();
+    assert_eq!(v.state, TranscriptState::Working);
+    assert_eq!(v.state_since, Some(ts("2026-11-20T10:00:23Z")));
+    let d = t.detail("s-bg");
+    assert_eq!(d.prompt.as_deref(), Some("Scan the repo"));
+    let texts: Vec<_> = d.activity.iter().map(|e| e.text.as_str()).collect();
+    assert_eq!(
+        texts,
+        ["Agent", "Scanning in the background.", "Read out.md"]
+    );
+}
+
+#[test]
+fn queue_enqueue_closes_pending() {
+    let t = fixture("bg_queue_enqueue.jsonl");
+    assert!(bg_ids(&t).is_empty());
+    assert_eq!(t.view().state, TranscriptState::Done);
+    assert_eq!(t.view().last_entry_at, Some(ts("2026-11-20T10:00:05Z")));
+}
+
+#[test]
+fn queued_command_attachment_closes_pending() {
+    let t = fixture("bg_queued_attachment.jsonl");
+    assert!(bg_ids(&t).is_empty());
+    assert_eq!(t.view().state, TranscriptState::Working);
+}
+
+#[test]
+fn two_launches_one_finished_by_tool_use_id() {
+    let t = fixture("bg_two_one_done.jsonl");
+    assert_eq!(bg_ids(&t), ["a2"]);
+    assert_eq!(t.view().state, TranscriptState::Done);
+}
+
+#[test]
+fn notification_without_ids_closes_nothing() {
+    let t = fixture("bg_notice_no_ids.jsonl");
+    assert_eq!(bg_ids(&t), ["a1"]);
+    assert_eq!(t.view().state, TranscriptState::Done);
+    assert_eq!(t.detail("s-bg").prompt.as_deref(), Some("Scan the repo"));
+}
+
+#[test]
+fn new_prompt_keeps_background_pending() {
+    let t = fixture("bg_new_prompt.jsonl");
+    assert_eq!(bg_ids(&t), ["a1"]);
+    assert_eq!(
+        t.detail("s-bg").prompt.as_deref(),
+        Some("Also check the docs")
+    );
+}
+
+#[test]
+fn notification_closes_even_when_meta() {
+    let mut t = fixture("bg_launched.jsonl");
+    t.apply_line(
+        &serde_json::json!({"type":"user","isMeta":true,"timestamp":"2026-11-20T10:00:30Z",
+            "origin":{"kind":"task-notification"},"message":{"role":"user","content":NOTE_A1}})
+        .to_string(),
+    );
+    assert!(bg_ids(&t).is_empty());
+    assert_eq!(t.detail("s-bg").prompt.as_deref(), Some("Scan the repo"));
+}
+
+#[test]
+fn notification_text_without_origin_is_no_prompt() {
+    let mut t = fixture("bg_launched.jsonl");
+    t.apply_line(&user("2026-11-20T10:00:30Z", NOTE_A1));
+    assert!(bg_ids(&t).is_empty());
+    assert_eq!(t.view().state, TranscriptState::Done);
+    assert_eq!(t.view().title.as_deref(), Some("Scan the repo"));
+    assert_eq!(t.detail("s-bg").prompt.as_deref(), Some("Scan the repo"));
+}
+
+#[test]
+fn sidechain_notification_closes_nothing() {
+    let mut t = fixture("bg_launched.jsonl");
+    t.apply_line(
+        &serde_json::json!({"type":"queue-operation","operation":"enqueue","isSidechain":true,
+            "timestamp":"2026-11-20T10:00:30Z","content":NOTE_A1})
+        .to_string(),
+    );
+    t.apply_line(
+        &serde_json::json!({"type":"attachment","isSidechain":true,"timestamp":"2026-11-20T10:00:31Z",
+            "attachment":{"type":"queued_command","prompt":NOTE_A1}})
+        .to_string(),
+    );
+    assert_eq!(bg_ids(&t), ["a1"]);
+}
+
+#[test]
+fn queue_operation_other_than_enqueue_closes_nothing() {
+    let mut t = fixture("bg_launched.jsonl");
+    t.apply_line(
+        &serde_json::json!({"type":"queue-operation","operation":"remove",
+            "timestamp":"2026-11-20T10:00:30Z","content":NOTE_A1})
+        .to_string(),
+    );
+    assert_eq!(bg_ids(&t), ["a1"]);
+}
+
+#[test]
+fn sync_agent_result_is_not_background() {
+    let mut t = load("");
+    t.apply_line(&user("2026-11-20T10:00:00Z", "Go"));
+    t.apply_line(&assistant(
+        "2026-11-20T10:00:01Z",
+        "msg_1",
+        Some("tool_use"),
+        serde_json::json!([tool("toolu_s", "Agent", serde_json::json!({"prompt":"x"}))]),
+    ));
+    t.apply_line(
+        &serde_json::json!({"type":"user","timestamp":"2026-11-20T10:00:09Z",
+            "toolUseResult":{"status":"completed","agentId":"s1"},
+            "message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_s","content":"ok"}]}})
+        .to_string(),
+    );
+    assert!(bg_ids(&t).is_empty());
+}
+
+#[test]
+fn interrupt_keeps_background_pending() {
+    let mut t = fixture("bg_launched.jsonl");
+    t.apply_line(&user(
+        "2026-11-20T10:00:30Z",
+        "[Request interrupted by user]",
+    ));
+    assert_eq!(bg_ids(&t), ["a1"]);
+}
+
+#[test]
+fn relaunch_line_does_not_duplicate() {
+    let text = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/agents/bg_launched.jsonl"),
+    )
+    .unwrap();
+    let launch = text.lines().nth(2).unwrap();
+    let mut t = load(&text);
+    t.apply_line(launch);
+    assert_eq!(bg_ids(&t), ["a1"]);
 }

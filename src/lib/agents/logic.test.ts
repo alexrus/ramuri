@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  agentsForCard, cacheLabel, cardCounts, isVisible, isWaiting, ramuriTerminalFor, rowMeta,
-  sortAgents, stateLabel, whereLabel,
+  agentsForCard, backgroundLabel, cacheLabel, cardCounts, isVisible, isWaiting, ramuriTerminalFor,
+  rowMeta, sortAgents, stateLabel, whereLabel,
 } from "./logic";
 
 const NOW = new Date("2026-01-01T12:00:00Z");
@@ -11,7 +11,7 @@ const ahead = (min: number) => new Date(NOW.getTime() + min * 60_000).toISOStrin
 const ag = (o: any = {}): any => ({
   sessionId: "s", repoId: 1, cwd: "/r", title: "t", state: "done", wait: null, mayNeedYou: false, hooksActive: false,
   closed: false, stale: false, entrypoint: null, gitBranch: null, stateSince: ago(5),
-  cacheExpiresAt: ahead(10), cacheTtlSecs: 300, lastEntryAt: null, hidden: false, ...o,
+  cacheExpiresAt: ahead(10), cacheTtlSecs: 300, lastEntryAt: null, hidden: false, backgroundAgents: 0, waitingForBackground: false, ...o,
 });
 const warm = { keep: "cacheWarm", minutes: 30 } as const;
 
@@ -114,6 +114,13 @@ describe("rowMeta", () => {
   it("done with no expiry and no worktree has nothing", () => {
     expect(rowMeta(ag({ cacheExpiresAt: null }), null, NOW)).toEqual({ text: null, kind: null, cache: null });
   });
+  it("working only for background subagents shows their count", () => {
+    const bg = (n: number) => ag({ state: "working", waitingForBackground: true, backgroundAgents: n });
+    expect(rowMeta(bg(1), "wt", NOW)).toEqual({ text: "1 subagent", kind: "background", cache: null });
+    expect(rowMeta(bg(2), null, NOW)).toEqual({ text: "2 subagents", kind: "background", cache: null });
+    const own = ag({ state: "working", waitingForBackground: false, backgroundAgents: 1 });
+    expect(rowMeta(own, "wt", NOW)).toEqual({ text: "wt", kind: "where", cache: null });
+  });
   it("working shows no cache", () => {
     expect(rowMeta(ag({ state: "working" }), "wt", NOW)).toEqual({ text: "wt", kind: "where", cache: null });
     expect(rowMeta(ag({ state: "working" }), null, NOW)).toEqual({ text: null, kind: null, cache: null });
@@ -136,5 +143,15 @@ describe("ramuriTerminalFor", () => {
   });
   it("none", () => {
     expect(ramuriTerminalFor(a, [t("t1", { repoId: 2 }), t("t2", { foreground: { pid: 2, label: "zsh" } })])).toBeNull();
+  });
+});
+
+describe("backgroundLabel", () => {
+  it("says how many background subagents it waits for", () => {
+    const bg = (n: number, w = true) => ag({ state: "working", waitingForBackground: w, backgroundAgents: n });
+    expect(backgroundLabel(bg(1))).toBe("waiting for 1 background subagent");
+    expect(backgroundLabel(bg(3))).toBe("waiting for 3 background subagents");
+    expect(backgroundLabel(bg(1, false))).toBeNull();
+    expect(backgroundLabel(bg(0))).toBeNull();
   });
 });
