@@ -852,8 +852,11 @@ fn agent_hooks_status_resyncs_service_after_external_edit() {
     // Installed outside Ramuri: reading the status resyncs the service.
     let settings = claude.path().join("settings.json");
     ramuri_core::agents::install::install(&settings, events.path()).unwrap();
-    assert_eq!(core.agent_hooks_status()[0].status, HooksStatus::Installed);
+    // Hooks without the CLAUDE.md section: they work, but Install is offered.
+    assert_eq!(core.agent_hooks_status()[0].status, HooksStatus::Outdated);
     wait_until_core("hooks active", || hooks_active() == Some(true));
+    ramuri_core::agents::claude_md::install(&claude.path().join("CLAUDE.md")).unwrap();
+    assert_eq!(core.agent_hooks_status()[0].status, HooksStatus::Installed);
 
     ramuri_core::agents::install::remove(&settings).unwrap();
     assert_eq!(
@@ -950,16 +953,24 @@ fn agent_hooks_per_claude_dir() {
     assert!(core.agent_hooks_status()[1].has_projects);
 
     // Install touches only that dir.
-    assert!(core
-        .agent_hooks_preview(&b_str)
-        .unwrap()
-        .contains("UserPromptSubmit"));
+    let preview = core.agent_hooks_preview(&b_str).unwrap();
+    assert!(preview.settings.contains("UserPromptSubmit"));
+    assert_eq!(preview.claude_md, ramuri_core::agents::claude_md::BLOCK);
+    fs::write(b.join("CLAUDE.md"), "# Mine\n").unwrap();
     core.install_agent_hooks(&b_str).unwrap();
     assert!(b.join("settings.json").exists());
     assert!(!a.join("settings.json").exists());
+    assert!(!a.join("CLAUDE.md").exists());
+    assert!(fs::read_to_string(b.join("CLAUDE.md"))
+        .unwrap()
+        .starts_with("# Mine\n\n<!-- ramuri:begin v1"));
     let rows = core.agent_hooks_status();
     assert_eq!(rows[0].status, HooksStatus::NotInstalled);
     assert_eq!(rows[1].status, HooksStatus::Installed);
+    assert_eq!(
+        rows[1].claude_md_path,
+        b.join("CLAUDE.md").to_string_lossy()
+    );
 
     // Only listed dirs.
     let other = base.path().join("other");
@@ -975,6 +986,7 @@ fn agent_hooks_per_claude_dir() {
         core.agent_hooks_status()[1].status,
         HooksStatus::NotInstalled
     );
+    assert_eq!(fs::read_to_string(b.join("CLAUDE.md")).unwrap(), "# Mine\n");
 
     // Dropped from the settings: its row and sessions go.
     core.update_settings(json!({"agentsClaudeDirs": []}))

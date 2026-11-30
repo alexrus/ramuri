@@ -12,7 +12,11 @@ dir: string,
 /**
  * `<dir>/settings.json`, the file Install and Remove edit.
  */
-settingsPath: string, status: HooksStatus, 
+settingsPath: string, 
+/**
+ * `<dir>/CLAUDE.md`, where Install adds the "Asking the user" section.
+ */
+claudeMdPath: string, status: HooksStatus, 
 /**
  * `<dir>/projects` exists: Claude Code has stored sessions there.
  */
