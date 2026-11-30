@@ -19,6 +19,7 @@ const ipc = vi.hoisted(() => ({
   agentDetail: vi.fn(async (): Promise<AgentDetail | null> => null),
   hideAgent: vi.fn(async () => {}),
   resumeAgent: vi.fn(async () => "T9"),
+  focusAgent: vi.fn(async (_id: string) => {}),
 }));
 const sel = vi.hoisted(() => ({ select: vi.fn(async () => {}) }));
 vi.mock("../ipc", () => ipc);
@@ -143,6 +144,19 @@ describe("AgentPanel", () => {
     await mount();
     await fireEvent.click(screen.getByText("Show terminal"));
     expect(sel.select).toHaveBeenCalledWith({ kind: "terminal", repoId: 1, terminalId: "T1" });
+  });
+
+  it("external host shows its button and focuses the session", async () => {
+    await mount(detail({ host: { pid: 1, sid: 2, place: { kind: "claudeDesktop", localId: "local_a" } } }));
+    await fireEvent.click(screen.getByText("Open in Claude"));
+    expect(ipc.focusAgent).toHaveBeenCalledWith("s1");
+  });
+
+  it("focusAgent error shows in the error slot", async () => {
+    ipc.focusAgent.mockRejectedValueOnce(new Error("Session is no longer running"));
+    await mount(detail({ host: { pid: 1, sid: 2, place: { kind: "vsCode" } } }));
+    await fireEvent.click(screen.getByText("Open VS Code"));
+    await vi.waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Session is no longer running"));
   });
 
   it("Resume only in the menu for done, and selects the new terminal", async () => {

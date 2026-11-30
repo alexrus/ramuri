@@ -2,6 +2,7 @@ import type { AgentInfo } from "../generated/AgentInfo";
 import type { KeepFinished } from "../generated/KeepFinished";
 import type { SubagentInfo } from "../generated/SubagentInfo";
 import type { RepoId } from "../generated/RepoId";
+import type { AgentHost } from "../generated/AgentHost";
 import type { TerminalInfo } from "../generated/TerminalInfo";
 
 export type KeepRule = { keep: KeepFinished; minutes: number };
@@ -121,16 +122,53 @@ export function rowMeta(a: AgentInfo, worktreeName: string | null, now: Date): R
   return { text: null, kind: null, cache: null };
 }
 
-/** The one Ramuri terminal running `claude` in the agent's folder, else null. */
+/** The one live Ramuri terminal running `claude` in the agent's folder, else null. */
 export function ramuriTerminalFor(a: AgentInfo, terminals: TerminalInfo[]): string | null {
   const m = terminals.filter(
-    (t) => t.repoId === a.repoId && t.cwd === a.cwd && t.foreground?.label === "claude",
+    (t) => t.repoId === a.repoId && t.cwd === a.cwd && t.foreground?.label === "claude" && t.dead == null,
   );
   return m.length === 1 ? m[0].id : null;
 }
 
-export function whereLabel(a: AgentInfo, inRamuri: boolean): string | null {
-  if (a.entrypoint === "cli") return inRamuri ? "Ramuri terminal" : "terminal";
+export type GoTarget =
+  | { kind: "ramuri"; terminalId: string; label: "Show terminal" }
+  | { kind: "external"; label: string }
+  | null;
+
+const ramuriTarget = (terminalId: string | null): GoTarget =>
+  terminalId === null ? null : { kind: "ramuri", terminalId, label: "Show terminal" };
+
+/** Where "Go to session" leads: a Ramuri terminal, another app, or nowhere (never a guess). */
+export function goTarget(a: AgentInfo, host: AgentHost | null, terminals: TerminalInfo[]): GoTarget {
+  if (a.closed) return null;
+  if (host) {
+    const t = terminals.find((x) => x.shellPid === host.sid && x.dead == null);
+    if (t) return ramuriTarget(t.id);
+    switch (host.place.kind) {
+      case "claudeDesktop":
+        return { kind: "external", label: "Open in Claude" };
+      case "terminalApp":
+        return { kind: "external", label: "Show in Terminal" };
+      case "vsCode":
+        return { kind: "external", label: "Open VS Code" };
+      case "other":
+        break;
+    }
+  }
+  return ramuriTarget(ramuriTerminalFor(a, terminals));
+}
+
+export function whereLabel(a: AgentInfo, target: GoTarget, host: AgentHost | null): string | null {
+  if (target?.kind === "ramuri") return "Ramuri terminal";
+  switch (host?.place.kind) {
+    case "terminalApp":
+      return "Terminal.app";
+    case "vsCode":
+      return "VS Code";
+    case "claudeDesktop":
+      return "Claude desktop";
+  }
+  if (a.entrypoint === "cli") return "terminal";
   if (a.entrypoint === "claude-desktop") return "Claude desktop";
   return a.entrypoint;
 }
