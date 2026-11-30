@@ -77,19 +77,47 @@ pub fn run_focus(action: &FocusAction) -> Result<(), String> {
             if let Some(p) = path {
                 cmd.arg(p);
             }
-            finish(cmd.output())
+            finish("/usr/bin/open", cmd.output())
         }
     }
 }
 
 fn run(program: &str, args: &[&str]) -> Result<(), String> {
-    finish(Command::new(program).args(args).output())
+    finish(program, Command::new(program).args(args).output())
 }
 
-fn finish(out: std::io::Result<std::process::Output>) -> Result<(), String> {
+fn finish(program: &str, out: std::io::Result<std::process::Output>) -> Result<(), String> {
     match out {
         Ok(o) if o.status.success() => Ok(()),
-        Ok(o) => Err(String::from_utf8_lossy(&o.stderr).trim().to_owned()),
+        Ok(o) => Err(failure_message(
+            program,
+            &o.status.to_string(),
+            &String::from_utf8_lossy(&o.stderr),
+        )),
         Err(e) => Err(e.to_string()),
+    }
+}
+
+/// Trimmed stderr, or a generic "<program> failed (<status>)" when it is empty.
+fn failure_message(program: &str, status: &str, stderr: &str) -> String {
+    let stderr = stderr.trim();
+    if stderr.is_empty() {
+        format!("{program} failed ({status})")
+    } else {
+        stderr.to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::failure_message;
+
+    #[test]
+    fn empty_stderr_gets_generic_message() {
+        assert_eq!(
+            failure_message("/usr/bin/open", "exit status: 1", "  \n"),
+            "/usr/bin/open failed (exit status: 1)"
+        );
+        assert_eq!(failure_message("x", "s", " boom\n"), "boom");
     }
 }
