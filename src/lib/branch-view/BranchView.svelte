@@ -10,6 +10,7 @@
   import { isCheckedOut, headerTitle } from "./logic";
   import ChangesTab from "./ChangesTab.svelte";
   import HistoryTab from "./HistoryTab.svelte";
+  import TreeTab from "../tree/TreeTab.svelte";
   import WorktreeHeader from "./WorktreeHeader.svelte";
 
   let {
@@ -100,7 +101,7 @@
     {#if tab === "changes"}
       <ChangesTab {repoId} {changesBanner} {commitAreaOverride} {conflictRowActions} {conflictDiff} />
     {:else if tab === "tree"}
-      <div data-testid="tree-tab"></div>
+      <TreeTab {repoId} {name} />
     {:else}
       <HistoryTab {repoId} {name} {notPulledAction} {commitCheck} {prSeparator} />
     {/if}

@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { changesListWidth, clampListWidth, historyDetailsWidth, historyListWidth } from "./listWidth.svelte";
+import {
+  changesListWidth,
+  clampListWidth,
+  historyDetailsWidth,
+  historyListWidth,
+  treeDetailsWidth,
+  treeListWidth,
+} from "./listWidth.svelte";
 
 describe("clampListWidth", () => {
   it("clamps_to_min", () => expect(clampListWidth(150, 1000, 200)).toBe(200));
@@ -15,4 +22,6 @@ describe("list width defaults", () => {
   it("history_details_335_min_335", () =>
     expect([historyDetailsWidth.default, historyDetailsWidth.min]).toEqual([335, 335]));
   it("changes_340_min_270", () => expect([changesListWidth.default, changesListWidth.min]).toEqual([340, 270]));
+  it("tree_520_min_320", () => expect([treeListWidth.default, treeListWidth.min]).toEqual([520, 320]));
+  it("tree_details_335_min_335", () => expect([treeDetailsWidth.default, treeDetailsWidth.min]).toEqual([335, 335]));
 });

@@ -9,6 +9,7 @@
     row,
     onEnd,
     onRange,
+    scrollToIndex = null,
   }: {
     count: number;
     rowHeight: number;
@@ -17,6 +18,8 @@
     onEnd?: () => void;
     /** Called with the rendered window `[start, end)` whenever it changes. */
     onRange?: (start: number, end: number) => void;
+    /** When it changes to a number, scrolls that row into view (centered when possible); null never scrolls. */
+    scrollToIndex?: number | null;
   } = $props();
 
   let scroller: HTMLElement | undefined = $state();
@@ -51,6 +54,17 @@
 
   $effect(() => {
     if (count > 0 && end >= count) onEnd?.();
+  });
+
+  $effect(() => {
+    const i = scrollToIndex;
+    if (i === null || !scroller) return;
+    untrack(() => {
+      const el = scroller!;
+      const h = el.clientHeight;
+      el.scrollTop = Math.max(0, i * rowHeight - (h - rowHeight) / 2);
+      measure();
+    });
   });
 </script>
 

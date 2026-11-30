@@ -16,7 +16,11 @@ const ipc = vi.hoisted(() => ({
 }));
 const tr = vi.hoisted(() => ({ openTree: vi.fn(), closeTree: vi.fn(), flag: { tree: false } }));
 vi.mock("../ipc", () => ipc);
-vi.mock("../stores/tree.svelte", () => ({ openTree: tr.openTree, closeTree: tr.closeTree }));
+vi.mock("../stores/tree.svelte", async (orig) => ({
+  ...(await orig<typeof import("../stores/tree.svelte")>()),
+  openTree: tr.openTree,
+  closeTree: tr.closeTree,
+}));
 vi.mock("../features", async (orig) => {
   const m = await orig<typeof import("../features")>();
   return {

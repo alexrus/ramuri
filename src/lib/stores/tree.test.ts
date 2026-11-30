@@ -392,4 +392,26 @@ describe("tree store", () => {
     expect(s.tree.error).toBeNull();
     expect(s.tree.scrollTarget).toBe(1);
   });
+
+  it("page error: loadMoreTree does not retry until retryTree", async () => {
+    ipc.getRepoGraph
+      .mockResolvedValueOnce(first([c("x", ["b"])], 1, [local("main", "x")]))
+      .mockRejectedValueOnce(new Error("page"));
+    s.openTree(1, "main");
+    await flush();
+    await s.loadMoreTree();
+    await flush();
+    expect(s.tree.error).toBe("page");
+    const calls = ipc.getRepoGraph.mock.calls.length;
+    await s.loadMoreTree();
+    await s.loadMoreTree();
+    expect(ipc.getRepoGraph.mock.calls.length).toBe(calls);
+    ipc.getRepoGraph.mockResolvedValueOnce(page([c("b")], null));
+    s.retryTree();
+    await flush();
+    expect(ipc.getRepoGraph.mock.calls.length).toBe(calls + 1);
+    expect(s.tree.error).toBeNull();
+    expect(s.tree.rows.map((r) => r.sha)).toEqual(["x", "b"]);
+  });
+
 });

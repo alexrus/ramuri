@@ -227,7 +227,11 @@ function advance() {
   }
   const sha = targetSha(pending);
   const i = sha === null ? undefined : rowIndex.get(sha);
-  if (i !== undefined) scrollTarget = i;
+  if (i !== undefined) {
+    // every found target is a new scroll: passing through null lets the view scroll to the same row again
+    scrollTarget = null;
+    scrollTarget = i;
+  }
   if (i !== undefined || sha === null || done || seekPages >= SEEK_PAGE_LIMIT) {
     // a focus tip that was not found dims nothing
     if (i === undefined && pending === "focus") focusSet = null;
@@ -286,7 +290,10 @@ async function reload(clear: boolean, seek: boolean) {
 /** Loads the page after the loaded ones; concurrent callers share the request in flight. */
 function nextPage(): Promise<void> {
   if (inFlight) return inFlight;
-  if (curRepoId === null || loading || done || tips === null || nextOffset === null) return Promise.resolve();
+  // after a failed page only Retry loads again (no request on every scroll near the end)
+  if (curRepoId === null || loading || error !== null || done || tips === null || nextOffset === null) {
+    return Promise.resolve();
+  }
   const repoId = curRepoId;
   const g = gen;
   const offset = nextOffset;
