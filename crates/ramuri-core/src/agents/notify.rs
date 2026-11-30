@@ -29,7 +29,8 @@ pub struct CacheNotice {
 }
 
 fn is_waiting(a: &AgentInfo) -> bool {
-    !a.closed
+    a.open
+        && !a.closed
         && !a.hidden
         && matches!(
             a.state,
@@ -37,7 +38,8 @@ fn is_waiting(a: &AgentInfo) -> bool {
         )
 }
 
-/// Agents blocked on the user (permission or question, open, not hidden):
+/// Agents blocked on the user (permission or question, process alive, not
+/// closed, not hidden):
 /// the number on the Dock badge.
 pub fn waiting_count(agents: &[AgentInfo]) -> usize {
     agents.iter().filter(|a| is_waiting(a)).count()

@@ -40,6 +40,10 @@
 //!   whether any hook was seen and the latest `SessionEnd` time are kept.
 //!   A session's hooks count only while its dir has them installed
 //!   ([`Agents::set_hooks_installed_dirs`]).
+//! - Session files `<claude dir>/sessions/<pid>.json`: on every rescan and
+//!   tick, the sessions whose pid still runs as that session
+//!   ([`live_session_ids`]) give [`AgentInfo::open`]; startup also opens a
+//!   transcript older than `startup_window` when its session is live.
 //!
 //! Watching: per Claude dir one recursive `notify` watcher on `projects`,
 //! and one on the events dir. The callbacks send [`Msg`]s over a bounded
@@ -54,7 +58,8 @@
 //! session with `clock.now()` and emits `CoreEvent::AgentsChanged` (agents
 //! sorted by session id) only when the list changed, then fires
 //! `on_active_changed` for each repo whose active flag flipped. The tick
-//! (`config.tick`) re-derives the same way (may need you, stale). File I/O
+//! (`config.tick`) re-reads the live sessions and re-derives the same way
+//! (may need you, stale, open). File I/O
 //! runs on `spawn_blocking`; errors are logged and skipped.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -73,7 +78,7 @@ use tokio::sync::{mpsc, Notify};
 use tokio::task::AbortHandle;
 use tokio::time::Instant;
 
-use super::locate::{locate, MacProcTable};
+use super::locate::{live_session_ids, locate, MacProcTable, ProcTable};
 use super::notify::{due_notices, WaitKey};
 use super::state::{derive, parse_hook_file, pending_background, Background, HookEvent, HookKind};
 use super::subagents::{merge_subagents, parse_meta, SubagentFiles, SubagentMeta, SubagentSummary};
@@ -214,6 +219,8 @@ pub struct Agents {
     config: AgentsConfig,
     clock: Arc<dyn Clock>,
     sink: Arc<dyn EventSink>,
+    /// Process lookup for [`AgentInfo::open`]; faked in tests.
+    procs: Arc<dyn ProcTable + Send + Sync>,
     state: Mutex<State>,
     /// Open transcripts by session. Used only by the task's I/O.
     readers: Mutex<HashMap<Key, TailReader>>,
@@ -261,6 +268,8 @@ struct State {
     list: AgentList,
     /// Waits already given a cache-expiry notice.
     notified: HashSet<WaitKey>,
+    /// Sessions whose `claude` process runs (from each dir's `sessions`).
+    live: HashSet<Key>,
 }
 
 #[derive(Default)]
@@ -474,6 +483,8 @@ struct Work {
     /// and scan only those dirs.
     retry: bool,
     hooks: bool,
+    /// Tick: re-check which sessions have a live process.
+    live: bool,
     /// (Claude dir, transcript path).
     transcripts: BTreeSet<(PathBuf, PathBuf)>,
     /// (Claude dir, subagent file path).
@@ -502,6 +513,16 @@ impl Agents {
         clock: Arc<dyn Clock>,
         sink: Arc<dyn EventSink>,
     ) -> Arc<Agents> {
+        Agents::with_procs(config, clock, sink, Arc::new(MacProcTable))
+    }
+
+    /// [`Agents::new`] with a given process table.
+    pub fn with_procs(
+        config: AgentsConfig,
+        clock: Arc<dyn Clock>,
+        sink: Arc<dyn EventSink>,
+        procs: Arc<dyn ProcTable + Send + Sync>,
+    ) -> Arc<Agents> {
         if let Err(e) = fs::create_dir_all(&config.events_dir) {
             eprintln!(
                 "Ramuri: agents: could not create {}: {e}",
@@ -518,6 +539,7 @@ impl Agents {
             config,
             clock,
             sink,
+            procs,
             state: Mutex::new(state),
             readers: Mutex::new(HashMap::new()),
             callbacks: Mutex::new(Vec::new()),
@@ -751,10 +773,12 @@ impl Agents {
                 _ = &mut tick => {
                     tick = self.clock.sleep_until(self.next_tick());
                     self.evict_subagent_caches();
-                    if !self.projects_watched() {
-                        let work = Work { retry: true, ..Work::default() };
-                        self.clone().process(work).await;
-                    }
+                    let work = Work {
+                        retry: !self.projects_watched(),
+                        live: true,
+                        ..Work::default()
+                    };
+                    self.clone().process(work).await;
                     self.emit(false);
                 }
             }
@@ -773,6 +797,9 @@ impl Agents {
     }
 
     fn process_blocking(&self, work: Work) {
+        if work.rescan || work.live {
+            self.refresh_live();
+        }
         if work.rescan {
             self.ensure_watchers();
             self.scan_projects();
@@ -794,8 +821,19 @@ impl Agents {
         }
     }
 
-    /// Reads every tracked transcript and opens the untracked recent ones,
-    /// in every Claude dir.
+    /// Re-reads which sessions of every watched dir have a live process.
+    fn refresh_live(&self) {
+        let mut live = HashSet::new();
+        for dir in self.claude_dirs() {
+            for id in live_session_ids(&dir, self.procs.as_ref()) {
+                live.insert((dir.clone(), id));
+            }
+        }
+        self.lock_state().live = live;
+    }
+
+    /// Reads every tracked transcript and opens the untracked recent ones
+    /// (or older ones whose process still runs), in every Claude dir.
     fn scan_projects(&self) {
         for claude_dir in self.claude_dirs() {
             self.scan_dir(&claude_dir);
@@ -814,6 +852,13 @@ impl Agents {
             return;
         };
         let oldest = self.clock.now() - self.config.startup_window;
+        let live: HashSet<String> = self
+            .lock_state()
+            .live
+            .iter()
+            .filter(|(d, _)| d == claude_dir)
+            .map(|(_, id)| id.clone())
+            .collect();
         for dir in dirs.flatten() {
             let Ok(files) = fs::read_dir(dir.path()) else {
                 continue;
@@ -830,7 +875,7 @@ impl Agents {
                         .and_then(|m| m.modified())
                         .is_ok_and(|t| OffsetDateTime::from(t) >= oldest)
                 };
-                if tracked || recent() {
+                if tracked || live.contains(&key.1) || recent() {
                     self.read_transcript(claude_dir, &path, true);
                 }
             }
@@ -1192,6 +1237,7 @@ fn derive_all(st: &mut State, now: OffsetDateTime) -> Vec<AgentInfo> {
         sessions,
         canon,
         hooks_installed,
+        live,
         ..
     } = st;
     let mut agents = Vec::new();
@@ -1240,6 +1286,7 @@ fn derive_all(st: &mut State, now: OffsetDateTime) -> Vec<AgentInfo> {
             may_need_you: d.may_need_you,
             hooks_active,
             closed: d.closed,
+            open: live.contains(&(dir.clone(), id.clone())),
             stale: d.stale,
             entrypoint: view.entrypoint,
             git_branch: view.git_branch,

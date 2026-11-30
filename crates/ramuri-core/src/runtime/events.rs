@@ -390,6 +390,7 @@ mod tests {
                     may_need_you: false,
                     hooks_active: false,
                     closed: false,
+                    open: false,
                     stale: false,
                     entrypoint: Some("cli".into()),
                     git_branch: None,

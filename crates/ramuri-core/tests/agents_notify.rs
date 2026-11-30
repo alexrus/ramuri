@@ -29,6 +29,7 @@ fn ag(state: AgentState, ttl: Option<u32>, left: Duration, since: OffsetDateTime
         may_need_you: false,
         hooks_active: true,
         closed: false,
+        open: true,
         stale: false,
         entrypoint: None,
         git_branch: None,
@@ -220,4 +221,15 @@ fn waiting_count_counts_only_blocked_visible_open() {
         2
     );
     assert_eq!(waiting_count(&[]), 0);
+}
+
+#[test]
+fn waiting_count_skips_dead_process() {
+    let dead = AgentInfo {
+        open: false,
+        ..waiting(Duration::minutes(5))
+    };
+    assert_eq!(waiting_count(std::slice::from_ref(&dead)), 0);
+    assert!(run(&[dead], &mut HashSet::new()).is_empty());
+    assert_eq!(waiting_count(&[waiting(Duration::minutes(5))]), 1);
 }
