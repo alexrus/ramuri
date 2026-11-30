@@ -367,17 +367,22 @@ impl Agents {
         st.sessions.get(&key).map(|s| s.tracker.detail(session_id))
     }
 
-    /// Hides a done agent (the first session with this id, in dir order)
-    /// until it works again; no-op otherwise.
+    /// Hides a done or waiting agent (the first session with this id, in dir
+    /// order) until it shows new activity; no-op for a working one.
     pub fn hide(&self, session_id: &str) {
         let mut st = self.lock_state();
         let Some(key) = first_key(&st, session_id) else {
             return;
         };
-        let done = st.list.agents.iter().any(|a| {
-            a.session_id == session_id && a.claude_dir == key.0 && a.state == AgentState::Done
+        let hideable = st.list.agents.iter().any(|a| {
+            a.session_id == session_id
+                && a.claude_dir == key.0
+                && matches!(
+                    a.state,
+                    AgentState::Done | AgentState::NeedsPermission | AgentState::AsksQuestion
+                )
         });
-        let Some(s) = st.sessions.get_mut(&key).filter(|_| done) else {
+        let Some(s) = st.sessions.get_mut(&key).filter(|_| hideable) else {
             return;
         };
         s.hidden = true;
@@ -908,7 +913,8 @@ impl AgentProvider for Agents {
 }
 
 /// Every listed agent: derived, mapped to a repo, sorted by session id.
-/// Clears `hidden` of sessions that worked since they were hidden.
+/// Clears `hidden` of sessions that work or have a newer transcript entry
+/// than when they were hidden.
 fn derive_all(st: &mut State, now: OffsetDateTime) -> Vec<AgentInfo> {
     let State {
         repos,
@@ -942,7 +948,7 @@ fn derive_all(st: &mut State, now: OffsetDateTime) -> Vec<AgentInfo> {
         ) else {
             continue;
         };
-        if d.state != AgentState::Done || view.last_entry_at != s.hidden_entry {
+        if d.state == AgentState::Working || view.last_entry_at != s.hidden_entry {
             s.hidden = false;
         }
         let hook_cwd = || s.last_hook.as_ref().and_then(|h| h.cwd.clone());
