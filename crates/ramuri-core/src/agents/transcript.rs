@@ -660,7 +660,7 @@ fn title_of(prompt: &str) -> Option<String> {
 }
 
 /// Text inside the first `<tag>…</tag>` of `s`.
-fn tag_text<'a>(s: &'a str, tag: &str) -> Option<&'a str> {
+pub(crate) fn tag_text<'a>(s: &'a str, tag: &str) -> Option<&'a str> {
     let open = format!("<{tag}>");
     let start = s.find(&open)? + open.len();
     let end = s[start..].find(&format!("</{tag}>"))? + start;
@@ -725,7 +725,7 @@ fn input_summary(name: &str, input: &Value) -> String {
     input[key].as_str().unwrap_or_default().to_string()
 }
 
-fn tool_text(name: &str, input: &Value) -> String {
+pub(crate) fn tool_text(name: &str, input: &Value) -> String {
     let arg = input_summary(name, input);
     let text = match name {
         "Bash" => format!("Running {arg}"),

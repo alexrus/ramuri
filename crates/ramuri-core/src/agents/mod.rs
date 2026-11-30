@@ -6,6 +6,7 @@ pub mod install;
 pub mod model;
 pub mod service;
 pub mod state;
+pub mod subagents;
 pub mod tail;
 pub mod transcript;
 
