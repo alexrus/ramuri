@@ -598,6 +598,7 @@ impl SessionTracker {
             activity: self.activity.iter().map(|a| a.event.clone()).collect(),
             last_message: self.last_message.clone(),
             files_changed: self.files.clone(),
+            subagents: Vec::new(),
         }
     }
 }

@@ -142,6 +142,74 @@ pub struct AgentDetail {
     pub last_message: Option<String>,
     /// Edit / Write / MultiEdit of the turn, by path.
     pub files_changed: Vec<FileTouched>,
+    /// Subagents of the session, running first.
+    pub subagents: Vec<SubagentInfo>,
+}
+
+/// Where a subagent stands.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
+pub enum SubagentState {
+    Running,
+    Done,
+    Failed,
+    NeedsPermission,
+    Stopped,
+}
+
+fn rfc3339_vec<S: serde::Serializer>(v: &[OffsetDateTime], s: S) -> Result<S::Ok, S::Error> {
+    use serde::ser::{Error, SerializeSeq};
+    let mut seq = s.serialize_seq(Some(v.len()))?;
+    for t in v {
+        let text = t
+            .format(&time::format_description::well_known::Rfc3339)
+            .map_err(S::Error::custom)?;
+        seq.serialize_element(&text)?;
+    }
+    seq.end()
+}
+
+fn rfc3339_vec_de<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<OffsetDateTime>, D::Error> {
+    use serde::de::Error;
+    Vec::<String>::deserialize(d)?
+        .iter()
+        .map(|s| {
+            OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339)
+                .map_err(D::Error::custom)
+        })
+        .collect()
+}
+
+/// One subagent of a session.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
+pub struct SubagentInfo {
+    pub agent_id: String,
+    pub description: Option<String>,
+    pub agent_type: Option<String>,
+    pub model: Option<String>,
+    pub background: Option<bool>,
+    pub state: SubagentState,
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[cfg_attr(feature = "ts", ts(type = "string | null"))]
+    pub started_at: Option<OffsetDateTime>,
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[cfg_attr(feature = "ts", ts(type = "string | null"))]
+    pub finished_at: Option<OffsetDateTime>,
+    pub steps: u32,
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[cfg_attr(feature = "ts", ts(type = "string | null"))]
+    pub last_step_at: Option<OffsetDateTime>,
+    pub current: Option<AgentEvent>,
+    pub recent: Vec<AgentEvent>,
+    /// Start of every step, oldest first.
+    #[serde(serialize_with = "rfc3339_vec", deserialize_with = "rfc3339_vec_de")]
+    #[cfg_attr(feature = "ts", ts(type = "string[]"))]
+    pub step_times: Vec<OffsetDateTime>,
 }
 
 /// State of the hooks Ramuri installs for Claude Code.

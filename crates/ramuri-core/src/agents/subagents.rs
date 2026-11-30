@@ -1,12 +1,14 @@
 //! Subagent files Claude Code writes next to a session: `agent-<id>.meta.json`
 //! and the `agent-<id>.jsonl` transcript. Pure parsing, no I/O.
 
+use std::collections::{HashMap, HashSet};
+
 use serde_json::Value;
 use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
 
-use super::transcript::tool_text;
-use super::{AgentEvent, AgentEventKind};
+use super::transcript::{tool_text, TranscriptView};
+use super::{AgentEvent, AgentEventKind, SubagentInfo, SubagentState, STALE_AFTER};
 
 /// Finished steps kept in [`SubagentSummary::recent`].
 pub const RECENT_STEPS: usize = 3;
@@ -131,5 +133,159 @@ impl SubagentSummary {
         event.pending = false;
         self.recent.insert(0, event);
         self.recent.truncate(RECENT_STEPS);
+    }
+}
+
+/// What the subagent files of one agent id say.
+#[derive(Clone)]
+pub struct SubagentFiles {
+    pub meta: Option<SubagentMeta>,
+    pub summary: SubagentSummary,
+    /// Newest mtime of its meta and transcript files.
+    pub file_at: Option<OffsetDateTime>,
+}
+
+/// Joins the subagent files with what the parent transcript knows into one
+/// entry per subagent: running and needs-permission first (newest start
+/// first), then the rest by finish time, newest first.
+pub fn merge_subagents(
+    view: &TranscriptView,
+    files: &HashMap<String, SubagentFiles>,
+    closed_at: Option<OffsetDateTime>,
+    permission_agent: Option<&str>,
+    now: OffsetDateTime,
+) -> Vec<SubagentInfo> {
+    let mut ids: Vec<&str> = Vec::new();
+    let mut seen: HashSet<&str> = HashSet::new();
+    let all = files
+        .keys()
+        .map(String::as_str)
+        .chain(view.background.iter().map(|b| b.agent_id.as_str()))
+        .chain(view.ended_background.iter().map(|e| e.agent_id.as_str()));
+    for id in all {
+        if seen.insert(id) {
+            ids.push(id);
+        }
+    }
+
+    let mut out: Vec<SubagentInfo> = ids
+        .into_iter()
+        .map(|id| {
+            let f = files.get(id);
+            let bg = view.background.iter().find(|b| b.agent_id == id);
+            let ended = view.ended_background.iter().find(|e| e.agent_id == id);
+            let meta = f.and_then(|f| f.meta.as_ref());
+            let launched = bg
+                .and_then(|b| b.launched_at)
+                .or_else(|| ended.and_then(|e| e.launched_at));
+            let summary = f.map(|f| &f.summary);
+            let first_at = summary.and_then(|s| s.first_at);
+            let last_at = summary.and_then(|s| s.last_at);
+            let file_at = f.and_then(|f| f.file_at);
+            let started_at = first_at.or(launched);
+            let newest = [launched, file_at, last_at].into_iter().flatten().max();
+            let state = state_of(
+                ended.map(|e| e.status.as_str()),
+                meta.is_some_and(|m| m.finished),
+                closed_at,
+                started_at,
+                newest,
+                permission_agent == Some(id),
+                now,
+            );
+            SubagentInfo {
+                agent_id: id.to_string(),
+                description: meta.and_then(|m| m.description.clone()),
+                agent_type: meta.and_then(|m| m.agent_type.clone()),
+                model: meta.and_then(|m| m.model.clone()),
+                background: meta
+                    .and_then(|m| m.background)
+                    .or((bg.is_some() || ended.is_some()).then_some(true)),
+                state,
+                started_at,
+                finished_at: ended.and_then(|e| e.ended_at).or(last_at),
+                steps: summary.map_or(0, |s| s.steps),
+                last_step_at: summary.and_then(|s| s.step_times.last().copied()),
+                current: summary.and_then(|s| s.current.clone()),
+                recent: summary.map_or_else(Vec::new, |s| s.recent.clone()),
+                step_times: summary.map_or_else(Vec::new, |s| s.step_times.clone()),
+            }
+        })
+        .collect();
+
+    let claimed: HashSet<&str> = files
+        .values()
+        .filter_map(|f| f.meta.as_ref()?.tool_use_id.as_deref())
+        .collect();
+    for fg in view
+        .foreground
+        .iter()
+        .filter(|fg| !claimed.contains(fg.tool_use_id.as_str()))
+    {
+        let state = state_of(
+            None,
+            false,
+            closed_at,
+            Some(fg.started_at),
+            Some(fg.started_at),
+            permission_agent == Some(fg.tool_use_id.as_str()),
+            now,
+        );
+        out.push(SubagentInfo {
+            agent_id: fg.tool_use_id.clone(),
+            description: fg.description.clone(),
+            agent_type: fg.agent_type.clone(),
+            model: fg.model.clone(),
+            background: Some(false),
+            state,
+            started_at: Some(fg.started_at),
+            finished_at: None,
+            steps: 0,
+            last_step_at: None,
+            current: None,
+            recent: Vec::new(),
+            step_times: Vec::new(),
+        });
+    }
+
+    let live = |s: &SubagentInfo| {
+        matches!(
+            s.state,
+            SubagentState::Running | SubagentState::NeedsPermission
+        )
+    };
+    out.sort_by(|a, b| match (live(a), live(b)) {
+        (true, true) => b.started_at.cmp(&a.started_at),
+        (true, false) => std::cmp::Ordering::Less,
+        (false, true) => std::cmp::Ordering::Greater,
+        (false, false) => b.finished_at.cmp(&a.finished_at),
+    });
+    out
+}
+
+fn state_of(
+    ended_status: Option<&str>,
+    meta_finished: bool,
+    closed_at: Option<OffsetDateTime>,
+    started_at: Option<OffsetDateTime>,
+    newest: Option<OffsetDateTime>,
+    needs_permission: bool,
+    now: OffsetDateTime,
+) -> SubagentState {
+    if ended_status.is_some_and(|s| s != "completed") {
+        return SubagentState::Failed;
+    }
+    if ended_status.is_some() || meta_finished {
+        return SubagentState::Done;
+    }
+    let closed = closed_at.is_some_and(|c| started_at.is_none_or(|s| c > s));
+    let silent = newest.is_some_and(|n| n + STALE_AFTER <= now);
+    if closed || silent {
+        return SubagentState::Stopped;
+    }
+    if needs_permission {
+        SubagentState::NeedsPermission
+    } else {
+        SubagentState::Running
     }
 }
