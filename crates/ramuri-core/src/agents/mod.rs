@@ -1,6 +1,7 @@
 //! AI agents (Claude Code sessions): model types shown in the UI, the
 //! transcript parser, hook events and the service that watches them.
 
+pub mod claude_md;
 pub mod install;
 pub mod model;
 pub mod service;
@@ -10,7 +11,7 @@ pub mod transcript;
 
 pub use model::{
     AgentDetail, AgentEvent, AgentEventKind, AgentInfo, AgentList, AgentState, AgentWait,
-    FileTouched, HooksDirStatus, HooksStatus,
+    FileTouched, HooksDirStatus, HooksPreview, HooksStatus,
 };
 pub use service::{effective_claude_dirs, resume_command, Agents, AgentsConfig};
 

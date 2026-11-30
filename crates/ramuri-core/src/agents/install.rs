@@ -141,7 +141,7 @@ fn strip_ours(root: &mut Map<String, Value>) -> bool {
 
 /// Follows symlinks by hand (also dangling ones) to the file to write.
 /// The bool says whether a symlink was crossed.
-fn resolve(settings_path: &Path) -> Result<(PathBuf, bool), InstallError> {
+pub(crate) fn resolve(settings_path: &Path) -> Result<(PathBuf, bool), InstallError> {
     const MAX_HOPS: usize = 40;
     let mut path = settings_path.to_path_buf();
     for hop in 0..=MAX_HOPS {
@@ -175,6 +175,12 @@ fn write_back(target: &Path, had_file: bool, root: Map<String, Value>) -> Result
     let mut text = serde_json::to_string_pretty(&Value::Object(root))
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     text.push('\n');
+    write_text(target, had_file, &text)
+}
+
+/// Writes `text` to `target` atomically, keeping its permissions; when
+/// `had_file`, copies the old file to `<target>.bak` first.
+pub(crate) fn write_text(target: &Path, had_file: bool, text: &str) -> Result<(), InstallError> {
     let dir = target.parent().unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(dir)?;
     if had_file {

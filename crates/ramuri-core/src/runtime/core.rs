@@ -36,8 +36,8 @@ use time::OffsetDateTime;
 
 use crate::activity::RepoActivity;
 use crate::agents::{
-    effective_claude_dirs, install as agent_install, resume_command, AgentDetail, AgentList,
-    AgentState, Agents, AgentsConfig, HooksDirStatus, HooksStatus,
+    claude_md, effective_claude_dirs, install as agent_install, resume_command, AgentDetail,
+    AgentList, AgentState, Agents, AgentsConfig, HooksDirStatus, HooksPreview, HooksStatus,
 };
 use crate::branch_ops::{self, SwitchError, SwitchMode};
 use crate::branch_view::groups::FileGroupMatcher;
@@ -1336,31 +1336,40 @@ impl Core {
         }
     }
 
-    /// The hook entries the install into `dir` would add (JSON text).
-    pub fn agent_hooks_preview(&self, dir: &str) -> Result<String, String> {
+    /// What the install into `dir` would add: hook entries and CLAUDE.md section.
+    pub fn agent_hooks_preview(&self, dir: &str) -> Result<HooksPreview, String> {
         let (service, _) = self.agent_dir(dir)?;
-        Ok(agent_install::preview(&service.config().events_dir))
+        Ok(HooksPreview {
+            settings: agent_install::preview(&service.config().events_dir),
+            claude_md: claude_md::BLOCK.to_string(),
+        })
     }
 
-    /// Adds the hooks to `<dir>/settings.json`; `dir` must be watched.
+    /// Adds the hooks to `<dir>/settings.json` and the section to
+    /// `<dir>/CLAUDE.md`; `dir` must be watched.
     pub fn install_agent_hooks(&self, dir: &str) -> Result<(), String> {
         let _guard = lock(&self.inner.agent_hooks_lock);
         // Checked under the lock: a settings change swaps the dir list
         // under it too, so a dir being removed is never written.
         let (service, dir) = self.agent_dir(dir)?;
         let result =
-            agent_install::install(&dir.join("settings.json"), &service.config().events_dir);
+            agent_install::install(&dir.join("settings.json"), &service.config().events_dir)
+                .and_then(|()| claude_md::install(&dir.join("CLAUDE.md")));
         sync_hooks_status(service);
         result.map_err(|e| e.to_string())
     }
 
-    /// Removes the hooks from `<dir>/settings.json`; `dir` must be watched.
+    /// Removes the hooks from `<dir>/settings.json` and the section from
+    /// `<dir>/CLAUDE.md`; `dir` must be watched.
     pub fn remove_agent_hooks(&self, dir: &str) -> Result<(), String> {
         let _guard = lock(&self.inner.agent_hooks_lock);
         // Checked under the lock: a settings change swaps the dir list
         // under it too, so a dir being removed is never written.
         let (service, dir) = self.agent_dir(dir)?;
-        let result = agent_install::remove(&dir.join("settings.json"));
+        // Both run: CLAUDE.md is cleaned even when settings.json fails.
+        let hooks = agent_install::remove(&dir.join("settings.json"));
+        let section = claude_md::remove(&dir.join("CLAUDE.md"));
+        let result = hooks.and(section);
         sync_hooks_status(service);
         result.map_err(|e| e.to_string())
     }
@@ -1492,14 +1501,25 @@ fn sync_hooks_status(service: &Agents) -> Vec<HooksDirStatus> {
         .into_iter()
         .map(|dir| {
             let path = dir.join("settings.json");
-            let status = agent_install::status(&path);
+            let md_path = dir.join("CLAUDE.md");
+            let hooks = agent_install::status(&path);
+            // The hooks work without the section, so they count as active;
+            // the row asks for Install until the section is there too.
+            let has_section = claude_md::has_current(&md_path);
+            let status = match hooks {
+                HooksStatus::Installed if !has_section => HooksStatus::Outdated,
+                // A leftover section: Install, then Remove, takes it out.
+                HooksStatus::NotInstalled if has_section => HooksStatus::Outdated,
+                other => other,
+            };
             let row = HooksDirStatus {
                 dir: dir.to_string_lossy().into_owned(),
                 settings_path: path.to_string_lossy().into_owned(),
+                claude_md_path: md_path.to_string_lossy().into_owned(),
                 status,
                 has_projects: dir.join("projects").is_dir(),
             };
-            if status == HooksStatus::Installed {
+            if hooks == HooksStatus::Installed {
                 installed.insert(dir);
             }
             row

@@ -10,17 +10,18 @@ vi.mock("../lib/stores/settings.svelte", () => ({
   patchSettings: (p: unknown) => patchSettings(p),
 }));
 
-type Row = { dir: string; settingsPath: string; status: string; hasProjects: boolean };
+type Row = { dir: string; settingsPath: string; claudeMdPath: string; status: string; hasProjects: boolean };
 const row = (dir: string, status = "notInstalled", hasProjects = true): Row => ({
   dir,
   settingsPath: `${dir}/settings.json`,
+  claudeMdPath: `${dir}/CLAUDE.md`,
   status,
   hasProjects,
 });
 /** Rows of the default dir only, with this status. */
 const only = (status: string) => [row("/h/.claude", status)];
 const agentHooksStatus = vi.fn(async (): Promise<Row[]> => only("notInstalled"));
-const agentHooksPreview = vi.fn(async (_dir: string) => "PREVIEW-JSON");
+const agentHooksPreview = vi.fn(async (_dir: string) => ({ settings: "PREVIEW-JSON", claudeMd: "PREVIEW-MD" }));
 const installAgentHooks = vi.fn(async (_dir: string) => {});
 const removeAgentHooks = vi.fn(async (_dir: string) => {});
 vi.mock("../lib/ipc", () => ({
@@ -36,7 +37,7 @@ beforeEach(() => {
   state.value = { ...BASE };
   for (const m of [patchSettings, agentHooksStatus, agentHooksPreview, installAgentHooks, removeAgentHooks]) m.mockReset();
   agentHooksStatus.mockResolvedValue(only("notInstalled"));
-  agentHooksPreview.mockResolvedValue("PREVIEW-JSON");
+  agentHooksPreview.mockResolvedValue({ settings: "PREVIEW-JSON", claudeMd: "PREVIEW-MD" });
   patchSettings.mockImplementation(async (p: unknown) => {
     state.value = { ...state.value, ...(p as Record<string, unknown>) };
   });
@@ -81,6 +82,8 @@ describe("AgentsSettings", () => {
     render(AgentsSettings);
     await fireEvent.click(await screen.findByRole("button", { name: "Install…" }));
     expect(await screen.findByText("PREVIEW-JSON")).toBeTruthy();
+    expect(screen.getByText("PREVIEW-MD")).toBeTruthy();
+    expect(screen.getByText("/h/.claude/CLAUDE.md")).toBeTruthy();
     expect(screen.getByText("/h/.claude/settings.json", { selector: "[role=dialog] *" })).toBeTruthy();
     expect(agentHooksPreview).toHaveBeenCalledWith("/h/.claude");
     expect(installAgentHooks).not.toHaveBeenCalled();

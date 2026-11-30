@@ -3,6 +3,7 @@
   import { settings } from "../lib/stores/settings.svelte";
   import { agentHooksPreview, agentHooksStatus, installAgentHooks, removeAgentHooks } from "../lib/ipc";
   import type { HooksDirStatus } from "../lib/generated/HooksDirStatus";
+  import type { HooksPreview } from "../lib/generated/HooksPreview";
   import type { HooksStatus } from "../lib/generated/HooksStatus";
   import { trySave } from "./save";
 
@@ -15,7 +16,7 @@
   let hooksError = $state<string | null>(null);
   /** One row per watched Claude Code folder, the default one first. */
   let rows = $state<HooksDirStatus[] | null>(null);
-  let preview = $state<string | null>(null);
+  let preview = $state<HooksPreview | null>(null);
   /** The row whose Install… opened the dialog. */
   let previewRow = $state<HooksDirStatus | null>(null);
   let busy = $state(false);
@@ -286,7 +287,9 @@
   <div class="backdrop">
     <div class="dialog" bind:this={dialogEl} role="dialog" aria-modal="true" aria-label="Install Claude Code hooks">
       <div class="k">Add these hooks to <span class="mono">{previewRow.settingsPath}</span>?</div>
-      <pre>{preview}</pre>
+      <pre>{preview.settings}</pre>
+      <div class="k">And this section to <span class="mono">{previewRow.claudeMdPath}</span>?</div>
+      <pre>{preview.claudeMd}</pre>
       <div class="actions">
         <button class="btn" bind:this={cancelBtn} onclick={closePreview}>Cancel</button>
         <button class="btn primary" bind:this={installBtn} disabled={busy} onclick={confirmInstall}>Install</button>

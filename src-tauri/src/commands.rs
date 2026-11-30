@@ -1153,7 +1153,7 @@ pub async fn agent_hooks_status(state: State<'_, AppState>) -> Result<Vec<HooksD
 pub async fn agent_hooks_preview(
     state: State<'_, AppState>,
     dir: String,
-) -> Result<String, String> {
+) -> Result<ramuri_core::agents::HooksPreview, String> {
     with_core(&state, move |core| core.agent_hooks_preview(&dir)).await
 }
 

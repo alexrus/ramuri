@@ -166,7 +166,21 @@ pub struct HooksDirStatus {
     pub dir: String,
     /// `<dir>/settings.json`, the file Install and Remove edit.
     pub settings_path: String,
+    /// `<dir>/CLAUDE.md`, where Install adds the "Asking the user" section.
+    pub claude_md_path: String,
     pub status: HooksStatus,
     /// `<dir>/projects` exists: Claude Code has stored sessions there.
     pub has_projects: bool,
+}
+
+/// What Install adds to one Claude dir.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
+pub struct HooksPreview {
+    /// Hook entries for `settings.json` (pretty JSON).
+    pub settings: String,
+    /// Section for `CLAUDE.md`.
+    pub claude_md: String,
 }
