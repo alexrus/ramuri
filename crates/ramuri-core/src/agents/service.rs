@@ -267,6 +267,9 @@ struct Session {
     /// Last transcript entry when hidden: a newer one means it worked again
     /// (even when the whole turn was read at once, never showing working).
     hidden_entry: Option<OffsetDateTime>,
+    /// Listed `state_since` when hidden: a new wait (a hook-only permission
+    /// request, say) changes it without a new transcript entry.
+    hidden_since: Option<OffsetDateTime>,
     /// Newest mtime of the session's subagent files.
     subagent_at: Option<OffsetDateTime>,
     /// Newest mtime of each subagent's files, by agent id.
@@ -374,19 +377,25 @@ impl Agents {
         let Some(key) = first_key(&st, session_id) else {
             return;
         };
-        let hideable = st.list.agents.iter().any(|a| {
-            a.session_id == session_id
-                && a.claude_dir == key.0
-                && matches!(
-                    a.state,
-                    AgentState::Done | AgentState::NeedsPermission | AgentState::AsksQuestion
-                )
-        });
-        let Some(s) = st.sessions.get_mut(&key).filter(|_| hideable) else {
+        let since = st
+            .list
+            .agents
+            .iter()
+            .find(|a| {
+                a.session_id == session_id
+                    && a.claude_dir == key.0
+                    && matches!(
+                        a.state,
+                        AgentState::Done | AgentState::NeedsPermission | AgentState::AsksQuestion
+                    )
+            })
+            .map(|a| a.state_since);
+        let Some((s, since)) = since.and_then(|t| st.sessions.get_mut(&key).map(|s| (s, t))) else {
             return;
         };
         s.hidden = true;
         s.hidden_entry = s.tracker.view().last_entry_at;
+        s.hidden_since = Some(since);
         drop(st);
         self.wake.notify_one();
     }
@@ -948,7 +957,9 @@ fn derive_all(st: &mut State, now: OffsetDateTime) -> Vec<AgentInfo> {
         ) else {
             continue;
         };
-        if d.state == AgentState::Working || view.last_entry_at != s.hidden_entry {
+        // Closing changes `state_since` too, but is no new activity.
+        let new_wait = !d.closed && Some(d.state_since) != s.hidden_since;
+        if d.state == AgentState::Working || view.last_entry_at != s.hidden_entry || new_wait {
             s.hidden = false;
         }
         let hook_cwd = || s.last_hook.as_ref().and_then(|h| h.cwd.clone());

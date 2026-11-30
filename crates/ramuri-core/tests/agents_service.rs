@@ -725,7 +725,11 @@ fn hide_hides_waiting_until_new_entry() {
         path = write_transcript(claude, "-repo", "s1", &question_turn(&repo, t0));
     });
     fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
-    fx.wait_list(|l| has(l, "s1", |a| a.state == AgentState::AsksQuestion && !a.hidden));
+    fx.wait_list(|l| {
+        has(l, "s1", |a| {
+            a.state == AgentState::AsksQuestion && !a.hidden
+        })
+    });
 
     let start = fx.sink.len();
     fx.svc.hide("s1");
@@ -768,6 +772,40 @@ fn hidden_waiting_agent_stays_hidden_after_session_end() {
     let a = agent(&list, "s1").unwrap();
     assert_eq!(a.state, AgentState::Done);
     assert!(a.hidden, "closing does not show a hidden agent again");
+}
+
+#[test]
+fn hidden_waiting_agent_shows_again_on_hook_only_permission() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(60);
+    let fx = Fx::start(clock, |claude, _| {
+        write_transcript(claude, "-repo", "s1", &question_turn(&repo, t0));
+    });
+    fx.hooks_in(&[0]);
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    fx.wait_list(|l| has(l, "s1", |a| a.state == AgentState::AsksQuestion));
+
+    let start = fx.sink.len();
+    fx.svc.hide("s1");
+    fx.wait_list_after(start, |l| has(l, "s1", |a| a.hidden));
+
+    // A background subagent asks for permission: a hook, no new transcript entry.
+    let start = fx.sink.len();
+    drop_hook(
+        &fx.events,
+        "2-1800000000",
+        serde_json::json!({
+            "session_id": "s1", "cwd": repo, "hook_event_name": "Notification",
+            "notification_type": "permission_prompt",
+            "message": "Claude needs your permission to use Bash"
+        }),
+    );
+    fx.wait_list_after(start, |l| {
+        has(l, "s1", |a| {
+            a.state == AgentState::NeedsPermission && !a.hidden
+        })
+    });
 }
 
 #[test]
