@@ -16,7 +16,7 @@ fn pi(ppid: u32, path: Option<&str>) -> ProcInfo {
     ProcInfo {
         ppid,
         sid: 7,
-        start_secs: 900,
+        start_secs: Some(900),
         tty: Some("/dev/ttys004".into()),
         path: path.map(PathBuf::from),
     }
@@ -65,7 +65,15 @@ fn dead_pid_gives_none() {
 fn reused_pid_is_rejected() {
     let dir = setup(&cli());
     let mut p = pi(1, None);
-    p.start_secs = 1000 + 60;
+    p.start_secs = Some(1000 + 60);
+    assert_eq!(locate(dir.path(), "s1", &fake(vec![(42, p)])), None);
+}
+
+#[test]
+fn unknown_start_is_rejected() {
+    let dir = setup(&cli());
+    let mut p = pi(1, None);
+    p.start_secs = None;
     assert_eq!(locate(dir.path(), "s1", &fake(vec![(42, p)])), None);
 }
 
@@ -155,9 +163,19 @@ fn mac_proc_table_sees_self() {
     use ramuri_core::agents::locate::MacProcTable;
     let info = MacProcTable.info(std::process::id()).expect("self visible");
     assert!(info.ppid > 0);
-    assert!(info.start_secs > 0);
+    assert!(info.start_secs.is_some_and(|s| s > 0));
     assert!(info.path.as_ref().is_some_and(|p| p.exists()));
     assert_eq!(MacProcTable.info(u32::MAX - 1), None);
+}
+
+/// Terminal.app puts a root-owned `login` between itself and the shell; the
+/// chain walk must still see processes of other users.
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_proc_table_sees_root_process() {
+    use ramuri_core::agents::locate::MacProcTable;
+    let info = MacProcTable.info(1).expect("launchd visible");
+    assert_eq!(info.ppid, 0);
 }
 
 mod focus {

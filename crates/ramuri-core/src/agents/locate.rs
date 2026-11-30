@@ -15,7 +15,8 @@ const START_SLACK_SECS: i64 = 5;
 pub struct ProcInfo {
     pub ppid: u32,
     pub sid: i32,
-    pub start_secs: i64,
+    /// `None` when the OS won't tell (another user's process).
+    pub start_secs: Option<i64>,
     pub tty: Option<String>,
     pub path: Option<PathBuf>,
 }
@@ -32,7 +33,6 @@ pub struct MacProcTable;
 impl ProcTable for MacProcTable {
     fn info(&self, pid: u32) -> Option<ProcInfo> {
         use std::ffi::{c_void, CStr};
-        use std::os::unix::ffi::OsStrExt;
 
         let raw_pid = libc::c_int::try_from(pid).ok()?;
         // SAFETY: proc_bsdinfo is plain data; zeroed is a valid value.
@@ -49,7 +49,15 @@ impl ProcTable for MacProcTable {
             )
         };
         if got != size {
-            return None;
+            // Another user's process (e.g. Terminal.app's root `login`): the
+            // full info is denied, the short one only gives the parent.
+            return short_info(raw_pid).map(|ppid| ProcInfo {
+                ppid,
+                sid: session_id_of(raw_pid),
+                start_secs: None,
+                tty: None,
+                path: pid_path(raw_pid),
+            });
         }
 
         // e_tdev is NODEV (all ones) when the process has no controlling tty.
@@ -69,23 +77,54 @@ impl ProcTable for MacProcTable {
             }
         };
 
-        let mut buf = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
-        // SAFETY: buf is writable for buf.len() bytes.
-        let n = unsafe {
-            libc::proc_pidpath(raw_pid, buf.as_mut_ptr() as *mut c_void, buf.len() as u32)
-        };
-        let path = (n > 0).then(|| PathBuf::from(std::ffi::OsStr::from_bytes(&buf[..n as usize])));
-
-        // SAFETY: getsid has no memory-safety preconditions.
-        let sid = unsafe { libc::getsid(raw_pid) };
         Some(ProcInfo {
             ppid: bsd.pbi_ppid,
-            sid,
-            start_secs: i64::try_from(bsd.pbi_start_tvsec).ok()?,
+            sid: session_id_of(raw_pid),
+            start_secs: i64::try_from(bsd.pbi_start_tvsec).ok(),
             tty,
-            path,
+            path: pid_path(raw_pid),
         })
     }
+}
+
+/// Parent pid from the short BSD info, readable for any user's process.
+#[cfg(target_os = "macos")]
+fn short_info(pid: libc::c_int) -> Option<u32> {
+    // SAFETY: proc_bsdshortinfo is plain data; zeroed is a valid value.
+    let mut info: libc::proc_bsdshortinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdshortinfo>() as libc::c_int;
+    // SAFETY: buffer is a valid proc_bsdshortinfo of `size` bytes.
+    let got = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDT_SHORTBSDINFO,
+            0,
+            &mut info as *mut _ as *mut std::ffi::c_void,
+            size,
+        )
+    };
+    (got == size).then_some(info.pbsi_ppid)
+}
+
+#[cfg(target_os = "macos")]
+fn pid_path(pid: libc::c_int) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    let mut buf = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    // SAFETY: buf is writable for buf.len() bytes.
+    let n = unsafe {
+        libc::proc_pidpath(
+            pid,
+            buf.as_mut_ptr() as *mut std::ffi::c_void,
+            buf.len() as u32,
+        )
+    };
+    (n > 0).then(|| PathBuf::from(std::ffi::OsStr::from_bytes(&buf[..n as usize])))
+}
+
+#[cfg(target_os = "macos")]
+fn session_id_of(pid: libc::c_int) -> i32 {
+    // SAFETY: getsid has no memory-safety preconditions.
+    unsafe { libc::getsid(pid) }
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -157,7 +196,8 @@ pub fn locate(claude_dir: &Path, session_id: &str, procs: &dyn ProcTable) -> Opt
         .filter(|s| s.session_id == session_id)
         .max_by_key(|s| s.started_at_ms)?;
     let info = procs.info(session.pid)?;
-    if info.start_secs > session.started_at_ms / 1000 + START_SLACK_SECS {
+    // A start after the session's (or an unknown one) means a reused pid.
+    if info.start_secs? > session.started_at_ms / 1000 + START_SLACK_SECS {
         return None;
     }
     let place = classify(&session, &info, procs);
