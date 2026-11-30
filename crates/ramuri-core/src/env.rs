@@ -3,6 +3,7 @@
 use std::ffi::{OsStr, OsString};
 use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::mpsc;
@@ -100,6 +101,16 @@ fn login_shell_path(shell: &Path, interactive: bool, timeout: Duration) -> Optio
         cmd.args(["-l", "-i", "-c", &script]);
     } else {
         cmd.args(["-l", "-c", &script]);
+    }
+    // A new session has no controlling tty: an interactive zsh would otherwise open the
+    // terminal the app was started from (`cargo tauri dev`, `cargo test`), make itself the
+    // foreground process group and, killed at the marker, never hand it back.
+    // SAFETY: `setsid` is async-signal-safe and touches no memory of the parent.
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
     }
     read_marked_output(cmd, timeout)
 }
@@ -467,6 +478,21 @@ mod tests {
         let got = append_standard_dirs(OsStr::new("/a"), None);
         assert_eq!(first_dir(&got), Some(PathBuf::from("/a")));
         assert!(std::env::split_paths(&got).all(|p| !p.ends_with(".local/bin")));
+    }
+
+    #[test]
+    fn login_shell_runs_in_own_session() {
+        // An interactive zsh with a controlling tty takes over the terminal's foreground
+        // group; in its own session (pgid == pid) it has no controlling tty to take.
+        let dir = tempfile::tempdir().unwrap();
+        let sh = fake_shell(
+            dir.path(),
+            r#"printf '__BK__%s:%s__BK__' "$$" "$(ps -o pgid= -p $$ | tr -d ' ')""#,
+        );
+        let got = login_shell_path(&sh, true, Duration::from_secs(5)).expect("marked output");
+        let got = got.to_str().unwrap();
+        let (pid, pgid) = got.split_once(':').unwrap();
+        assert_eq!(pid, pgid, "shell shares the parent's process group: {got}");
     }
 
     #[test]
