@@ -152,7 +152,7 @@ export function goTarget(a: AgentInfo, host: AgentHost | null, terminals: Termin
       case "vsCode":
         return { kind: "external", label: "Open VS Code" };
       case "other":
-        break;
+        return null;
     }
   }
   return ramuriTarget(ramuriTerminalFor(a, terminals));

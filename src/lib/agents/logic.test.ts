@@ -142,10 +142,8 @@ describe("goTarget", () => {
   it("other_place_without_terminal_is_null", () => {
     expect(goTarget(ag(), host({ kind: "other" }), [])).toBeNull();
   });
-  it("other_place_uses_heuristic", () => {
-    expect(goTarget(ag(), host({ kind: "other" }), [t("t1")])).toEqual({
-      kind: "ramuri", terminalId: "t1", label: "Show terminal",
-    });
+  it("other_place_ignores_heuristic", () => {
+    expect(goTarget(ag(), host({ kind: "other" }), [t("t1")])).toBeNull();
   });
   it("closed_agent_is_null", () => {
     expect(goTarget(ag({ closed: true }), host(term), [t("t1", { shellPid: 77 })])).toBeNull();
