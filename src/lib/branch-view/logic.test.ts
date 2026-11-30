@@ -99,3 +99,11 @@ describe("emptyHistoryNote", () => {
     expect(emptyHistoryNote(null, "feat", empty, false, null)).toBeNull();
   });
 });
+
+describe("defaultTab", () => {
+  it("never returns tree", () => {
+    const base: any = { head: { kind: "branch", name: "m" }, worktree: { changedPaths: 2 } };
+    for (const name of ["m", "x"]) expect(defaultTab(base, name)).not.toBe("tree");
+    expect(defaultTab({ ...base, head: { kind: "detached", sha: "a" } }, "HEAD")).not.toBe("tree");
+  });
+});

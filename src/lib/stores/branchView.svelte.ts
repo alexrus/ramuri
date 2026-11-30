@@ -41,6 +41,8 @@ import {
   type Side,
 } from "../branch-view/changes";
 import { mergePage } from "../branch-view/history";
+import { features } from "../features";
+import { closeTree, openTree } from "./tree.svelte";
 import { CommitInspector } from "./commitInspector.svelte";
 import { onSnapshotsChanged, snapshots } from "./snapshots.svelte";
 import { onSettingsChanged, settings } from "./settings.svelte";
@@ -66,6 +68,8 @@ let unsubscribe: (() => void) | null = null;
 let seenGroups = "";
 // True until a snapshot with data picked the default tab (or the user picked one).
 let pendingDefault = false;
+/** Repo of the last open: Tree carries over a branch switch only inside it. */
+let tabRepo: RepoId | null = null;
 
 // --- Changes tab (Task 10) ---
 type Cli = "claude" | "codex";
@@ -301,8 +305,11 @@ export function openBranch(repoId: RepoId, name: string): void {
   actionError = null;
   historyCommits.reset();
   const d = data();
-  pendingDefault = !d;
-  tab = d ? defaultTab(d, name) : "history";
+  // Tree is kept only for a branch switch inside the same repo; any other open uses the default tab
+  const keepTree = features.tree && tab === "tree" && tabRepo === repoId;
+  tabRepo = repoId;
+  pendingDefault = !d && !keepTree;
+  tab = keepTree ? "tree" : d ? defaultTab(d, name) : "history";
   files = null;
   history = null;
   filesError = null;
@@ -316,6 +323,10 @@ export function openBranch(repoId: RepoId, name: string): void {
   pageLoading = false;
   historyGen++;
   if (pendingDefault) return;
+  if (tab === "tree") {
+    openTree(repoId, name);
+    return;
+  }
   if (tab === "changes") void loadFiles();
   else void loadHistory();
 }
@@ -324,6 +335,7 @@ export function openBranch(repoId: RepoId, name: string): void {
 export function closeBranch(): void {
   unsubscribe?.();
   unsubscribe = null;
+  if (features.tree && tab === "tree") closeTree();
   cur = null;
   branchKey = "";
   pendingDefault = false;
@@ -332,12 +344,22 @@ export function closeBranch(): void {
   historyCommits.invalidate();
 }
 
+/** The branch view unmounted for good (not a branch switch): the next open starts on its default tab. */
+export function resetTab(): void {
+  tabRepo = null;
+  if (tab === "tree") tab = "history";
+}
+
 export function setTab(next: Tab): void {
   if (!cur) return;
   pendingDefault = false;
   if (next === tab) return;
+  const prev = tab;
   tab = next;
-  if (next === "changes") {
+  if (prev === "tree") closeTree();
+  if (next === "tree") {
+    openTree(cur.repoId, cur.name);
+  } else if (next === "changes") {
     if (checkedOut()) void loadFiles();
   } else {
     const d = data();

@@ -1,7 +1,7 @@
 import type { BranchHistory } from "../generated/BranchHistory";
 import type { RepoData } from "../generated/RepoData";
 
-export type Tab = "changes" | "history";
+export type Tab = "changes" | "history" | "tree";
 
 export function isCheckedOut(data: RepoData, name: string): boolean {
   const h = data.head;

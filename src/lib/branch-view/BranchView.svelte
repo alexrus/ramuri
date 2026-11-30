@@ -1,11 +1,12 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import { untrack } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import type { RepoId } from "../generated/RepoId";
   import type { WorktreeFile } from "../generated/WorktreeFile";
   import { selection } from "../stores/selection.svelte";
   import { snapshots } from "../stores/snapshots.svelte";
-  import { branchView, closeBranch, openBranch, retry, setTab } from "../stores/branchView.svelte";
+  import { branchView, closeBranch, openBranch, resetTab, retry, setTab } from "../stores/branchView.svelte";
+  import { features } from "../features";
   import { isCheckedOut, headerTitle } from "./logic";
   import ChangesTab from "./ChangesTab.svelte";
   import HistoryTab from "./HistoryTab.svelte";
@@ -42,6 +43,8 @@
     return () => closeBranch();
   });
 
+  onDestroy(() => resetTab());
+
   const data = $derived(snapshots.get(repoId)?.data ?? null);
   const repo = $derived(selection.repos.find((r) => r.id === repoId) ?? null);
   // A linked worktree is titled under its parent repo.
@@ -51,7 +54,7 @@
   const isWorktree = $derived(repo !== null && repo.parent !== null);
   const repoName = $derived(parentName ?? repo?.name ?? "");
   const checkedOut = $derived(data ? isCheckedOut(data, name) : false);
-  const tab = $derived(checkedOut ? branchView.tab : "history");
+  const tab = $derived(branchView.tab === "tree" || checkedOut ? branchView.tab : "history");
   const title = $derived(headerTitle(repoName, data, name));
 </script>
 
@@ -65,14 +68,21 @@
     {:else}
       <h2 title={title}>{title}</h2>
     {/if}
-    {#if checkedOut}
+    {#if checkedOut || features.tree}
       <div class="tabs" role="tablist">
-        <button role="tab" aria-selected={tab === "changes"} class:on={tab === "changes"} onclick={() => setTab("changes")}>
-          Changes · {data?.worktree.changedPaths ?? 0}
-        </button>
+        {#if checkedOut}
+          <button role="tab" aria-selected={tab === "changes"} class:on={tab === "changes"} onclick={() => setTab("changes")}>
+            Changes · {data?.worktree.changedPaths ?? 0}
+          </button>
+        {/if}
         <button role="tab" aria-selected={tab === "history"} class:on={tab === "history"} onclick={() => setTab("history")}>
           History
         </button>
+        {#if features.tree}
+          <button role="tab" aria-selected={tab === "tree"} class:on={tab === "tree"} onclick={() => setTab("tree")}>
+            Tree
+          </button>
+        {/if}
       </div>
     {/if}
     <div class="actions">
@@ -80,7 +90,7 @@
       {#if repo && isWorktree}<WorktreeHeader {repo} changes={data?.worktree.changedPaths ?? 0} part="menu" />{/if}
     </div>
   </header>
-  {#if tab === "changes" ? branchView.filesError : branchView.historyError}
+  {#if tab !== "tree" && (tab === "changes" ? branchView.filesError : branchView.historyError)}
     <div class="error" role="alert">
       <span>{tab === "changes" ? branchView.filesError : branchView.historyError}</span>
       <button onclick={retry}>Retry</button>
@@ -89,6 +99,8 @@
   <div class="body">
     {#if tab === "changes"}
       <ChangesTab {repoId} {changesBanner} {commitAreaOverride} {conflictRowActions} {conflictDiff} />
+    {:else if tab === "tree"}
+      <div data-testid="tree-tab"></div>
     {:else}
       <HistoryTab {repoId} {name} {notPulledAction} {commitCheck} {prSeparator} />
     {/if}
