@@ -10,10 +10,10 @@ const ahead = (min: number) => new Date(NOW.getTime() + min * 60_000).toISOStrin
 
 const ag = (o: any = {}): any => ({
   sessionId: "s", repoId: 1, cwd: "/r", title: "t", state: "done", wait: null, mayNeedYou: false, hooksActive: false,
-  closed: false, stale: false, entrypoint: null, gitBranch: null, stateSince: ago(5),
+  closed: false, open: false, stale: false, entrypoint: null, gitBranch: null, stateSince: ago(5),
   cacheExpiresAt: ahead(10), cacheTtlSecs: 300, lastEntryAt: null, hidden: false, backgroundAgents: 0, waitingForBackground: false, subagentsChangedAt: null, ...o,
 });
-const warm = { keep: "cacheWarm", minutes: 30 } as const;
+const all = { cacheWarm: true, open: true, desktop: false };
 
 describe("visibility", () => {
   it("isWaiting", () => {
@@ -21,29 +21,35 @@ describe("visibility", () => {
     expect(isWaiting(ag({ state: "asksQuestion" }))).toBe(true);
     expect(isWaiting(ag({ state: "working" }))).toBe(false);
   });
-  it("done agent hides when cache goes cold under cacheWarm", () => {
-    expect(isVisible(ag(), warm, NOW)).toBe(true);
-    expect(isVisible(ag({ cacheExpiresAt: ago(1) }), warm, NOW)).toBe(false);
-    expect(isVisible(ag({ cacheExpiresAt: null }), warm, NOW)).toBe(false);
+  it("working always visible", () => {
+    const w = ag({ state: "working", cacheExpiresAt: ago(1), open: false, hidden: true });
+    expect(isVisible(w, { cacheWarm: false, open: false, desktop: false }, NOW)).toBe(true);
   });
-  it("waiting agent visible even with cold cache", () => {
-    expect(isVisible(ag({ state: "needsPermission", cacheExpiresAt: ago(9) }), warm, NOW)).toBe(true);
-    expect(isVisible(ag({ state: "working", cacheExpiresAt: null }), warm, NOW)).toBe(true);
+  it("warm visible, cold not", () => {
+    expect(isVisible(ag(), all, NOW)).toBe(true);
+    expect(isVisible(ag({ cacheExpiresAt: ago(1) }), all, NOW)).toBe(false);
+    expect(isVisible(ag({ cacheExpiresAt: null }), all, NOW)).toBe(false);
   });
-  it("minutes rule uses stateSince", () => {
-    const r = { keep: "minutes", minutes: 30 } as const;
-    expect(isVisible(ag({ stateSince: ago(29), cacheExpiresAt: null }), r, NOW)).toBe(true);
-    expect(isVisible(ag({ stateSince: ago(31) }), r, NOW)).toBe(false);
+  it("waiting cold closed cli is hidden", () => {
+    const q = ag({ state: "asksQuestion", cacheExpiresAt: ago(9), open: false, entrypoint: "cli" });
+    expect(isVisible(q, all, NOW)).toBe(false);
   });
-  it("untilHidden keeps cold done, hidden always out", () => {
-    const r = { keep: "untilHidden", minutes: 30 } as const;
-    expect(isVisible(ag({ stateSince: ago(999), cacheExpiresAt: null }), r, NOW)).toBe(true);
-    expect(isVisible(ag({ hidden: true }), r, NOW)).toBe(false);
+  it("open cli visible when cold", () => {
+    const a = ag({ cacheExpiresAt: ago(1), open: true, entrypoint: "cli" });
+    expect(isVisible(a, all, NOW)).toBe(true);
+    expect(isVisible(a, { ...all, open: false }, NOW)).toBe(false);
   });
-  it("hidden waiting agent is out, a working one stays", () => {
-    expect(isVisible(ag({ state: "asksQuestion", hidden: true }), warm, NOW)).toBe(false);
-    expect(isVisible(ag({ state: "needsPermission", hidden: true }), warm, NOW)).toBe(false);
-    expect(isVisible(ag({ state: "working", hidden: true }), warm, NOW)).toBe(true);
+  it("desktop needs its own box", () => {
+    const a = ag({ cacheExpiresAt: ago(1), open: true, entrypoint: "claude-desktop" });
+    expect(isVisible(a, all, NOW)).toBe(false);
+    expect(isVisible(a, { ...all, desktop: true }, NOW)).toBe(true);
+  });
+  it("cacheWarm off hides warm", () => {
+    expect(isVisible(ag({ open: false }), { cacheWarm: false, open: true, desktop: true }, NOW)).toBe(false);
+  });
+  it("hidden wins", () => {
+    const q = ag({ state: "asksQuestion", open: true, entrypoint: "cli", hidden: true });
+    expect(isVisible(q, all, NOW)).toBe(false);
   });
 });
 
@@ -68,7 +74,7 @@ describe("sort and card", () => {
       ag({ sessionId: "c", repoId: 3 }),
       ag({ sessionId: "d", repoId: 1, cacheExpiresAt: ago(1) }),
     ];
-    expect(agentsForCard(list, 1, [2], warm, NOW).map((a) => a.sessionId)).toEqual(["b", "a"]);
+    expect(agentsForCard(list, 1, [2], all, NOW).map((a) => a.sessionId)).toEqual(["b", "a"]);
   });
   it("cardCounts", () => {
     expect(
@@ -77,7 +83,7 @@ describe("sort and card", () => {
   });
   it("card counts no hidden waiting agent", () => {
     const list = [ag({ sessionId: "q", state: "asksQuestion", hidden: true })];
-    expect(cardCounts(agentsForCard(list, 1, [], warm, NOW))).toEqual({ waiting: 0, working: 0 });
+    expect(cardCounts(agentsForCard(list, 1, [], all, NOW))).toEqual({ waiting: 0, working: 0 });
   });
 });
 
