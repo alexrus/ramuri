@@ -11,7 +11,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
-use ramuri_core::agents::{AgentInfo, AgentList, AgentState, Agents, AgentsConfig};
+use ramuri_core::agents::{
+    AgentInfo, AgentList, AgentState, Agents, AgentsConfig, SubagentInfo, SubagentState,
+};
 use ramuri_core::providers::AgentProvider;
 use ramuri_core::runtime::{CoreEvent, FakeClock};
 use ramuri_core::RepoId;
@@ -1199,4 +1201,234 @@ fn closed_session_does_not_count_background() {
     let a = agent(&list, "s1").unwrap();
     assert_eq!(a.state, AgentState::Done);
     assert_eq!(a.background_agents, 0);
+}
+
+// Subagent cards (spec 2026-11-30).
+
+/// A sidechain `assistant` entry with one tool use `toolu_<n>`.
+fn sub_step(at: OffsetDateTime, n: u32) -> String {
+    serde_json::json!({
+        "type": "assistant", "isSidechain": true, "agentId": "a1", "timestamp": ts(at),
+        "message": {"role": "assistant", "content": [{"type": "tool_use",
+            "id": format!("toolu_{n}"), "name": "Bash", "input": {"command": format!("step {n}")}}]}
+    })
+    .to_string()
+}
+
+/// `n` steps, one line each, newline-terminated.
+fn sub_steps(at: OffsetDateTime, n: u32) -> String {
+    (1..=n).map(|i| sub_step(at, i) + "\n").collect()
+}
+
+fn subagent_path(claude: &Path, session: &str, agent: &str, ext: &str) -> PathBuf {
+    claude
+        .join("projects")
+        .join("-repo")
+        .join(session)
+        .join("subagents")
+        .join(format!("agent-{agent}.{ext}"))
+}
+
+fn only_subagent(fx: &Fx, session: &str) -> SubagentInfo {
+    let mut subs = fx.svc.detail(session).unwrap().subagents;
+    assert_eq!(subs.len(), 1, "{subs:#?}");
+    subs.remove(0)
+}
+
+const EXPLORE_META: &str = r#"{"agentType":"Explore","description":"Scan","toolUseId":"toolu_Agent","requestShape":"background"}"#;
+
+/// A session with a background subagent `a1` whose files `setup` writes.
+fn subagent_fx(setup: impl FnOnce(&Path, OffsetDateTime)) -> (TempDir, Fx, OffsetDateTime) {
+    let (r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let fx = Fx::start(clock, |claude, _| {
+        write_transcript(
+            claude,
+            "-repo",
+            "s1",
+            &background_turn("s1", &repo, t0, "a1"),
+        );
+        setup(claude, t0);
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    fx.wait_list(|l| agent(l, "s1").is_some());
+    (r, fx, t0)
+}
+
+#[test]
+fn detail_lists_subagents() {
+    let (_r, fx, _) = subagent_fx(|claude, t0| {
+        write_subagent(claude, "-repo", "s1", "a1", "meta.json", EXPLORE_META);
+        write_subagent(claude, "-repo", "s1", "a1", "jsonl", &sub_steps(t0, 2));
+    });
+    let sub = only_subagent(&fx, "s1");
+    assert_eq!(sub.agent_id, "a1");
+    assert_eq!(sub.steps, 2);
+    assert_eq!(sub.agent_type.as_deref(), Some("Explore"));
+    assert_eq!(sub.description.as_deref(), Some("Scan"));
+    assert_eq!(sub.state, SubagentState::Running);
+}
+
+#[test]
+fn detail_reads_only_new_lines() {
+    let (_r, fx, t0) = subagent_fx(|claude, t0| {
+        write_subagent(claude, "-repo", "s1", "a1", "meta.json", EXPLORE_META);
+        write_subagent(claude, "-repo", "s1", "a1", "jsonl", &sub_steps(t0, 2));
+    });
+    assert_eq!(only_subagent(&fx, "s1").steps, 2);
+    assert_eq!(fx.svc.open_subagent_readers(), 1);
+    append(
+        &subagent_path(&fx.claude[0], "s1", "a1", "jsonl"),
+        &sub_step(t0, 3),
+    );
+    assert_eq!(only_subagent(&fx, "s1").steps, 3);
+    assert_eq!(fx.svc.open_subagent_readers(), 1);
+}
+
+#[test]
+fn finished_subagents_parsed_once() {
+    let (_r, fx, _) = subagent_fx(|claude, t0| {
+        write_subagent(
+            claude,
+            "-repo",
+            "s1",
+            "a1",
+            "meta.json",
+            r#"{"agentType":"Explore","requestShape":"background","finished":true}"#,
+        );
+        write_subagent(claude, "-repo", "s1", "a1", "jsonl", &sub_steps(t0, 2));
+    });
+    let sub = only_subagent(&fx, "s1");
+    assert_eq!(sub.steps, 2);
+    assert_eq!(sub.state, SubagentState::Done);
+    assert_eq!(fx.svc.open_subagent_readers(), 0);
+    fs::write(
+        subagent_path(&fx.claude[0], "s1", "a1", "jsonl"),
+        "garbage\n".repeat(100),
+    )
+    .unwrap();
+    assert_eq!(only_subagent(&fx, "s1").steps, 2);
+    assert_eq!(fx.svc.open_subagent_readers(), 0);
+}
+
+#[test]
+fn detail_picks_up_meta_written_later() {
+    let (_r, fx, _) = subagent_fx(|claude, t0| {
+        write_subagent(claude, "-repo", "s1", "a1", "jsonl", &sub_steps(t0, 1));
+    });
+    let sub = only_subagent(&fx, "s1");
+    assert_eq!(sub.agent_type, None);
+    assert_eq!(sub.steps, 1);
+    write_subagent(
+        &fx.claude[0],
+        "-repo",
+        "s1",
+        "a1",
+        "meta.json",
+        EXPLORE_META,
+    );
+    let sub = only_subagent(&fx, "s1");
+    assert_eq!(sub.agent_type.as_deref(), Some("Explore"));
+    assert_eq!(sub.steps, 1);
+}
+
+#[test]
+fn detail_restarts_truncated_subagent() {
+    let (_r, fx, t0) = subagent_fx(|claude, t0| {
+        write_subagent(claude, "-repo", "s1", "a1", "jsonl", &sub_steps(t0, 3));
+    });
+    assert_eq!(only_subagent(&fx, "s1").steps, 3);
+    fs::write(
+        subagent_path(&fx.claude[0], "s1", "a1", "jsonl"),
+        sub_steps(t0, 1),
+    )
+    .unwrap();
+    assert_eq!(only_subagent(&fx, "s1").steps, 1);
+    assert_eq!(fx.svc.open_subagent_readers(), 1);
+}
+
+#[test]
+fn no_subagent_reads_without_detail() {
+    let (_r, fx, t0) = subagent_fx(|claude, t0| {
+        write_subagent(claude, "-repo", "s1", "a1", "jsonl", &sub_steps(t0, 1));
+    });
+    let start = fx.sink.len();
+    let path = subagent_path(&fx.claude[0], "s1", "a1", "jsonl");
+    append(&path, &sub_step(t0, 2));
+    fx.wait_list_after(start, |l| {
+        has(l, "s1", |a| a.subagents_changed_at.is_some())
+    });
+    assert_eq!(fx.svc.open_subagent_readers(), 0);
+}
+
+#[test]
+fn subagent_event_changes_subagents_changed_at() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let fx = Fx::start(clock, |claude, _| {
+        write_transcript(
+            claude,
+            "-repo",
+            "s1",
+            &[
+                user_line("s1", &repo, t0, "Go"),
+                end_line("s1", &repo, t0, "Done."),
+            ],
+        );
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    let list = fx.wait_list(|l| agent(l, "s1").is_some());
+    assert_eq!(agent(&list, "s1").unwrap().subagents_changed_at, None);
+    let start = fx.sink.len();
+    // A subagent the transcript does not list as background (e.g. foreground).
+    write_subagent(
+        &fx.claude[0],
+        "-repo",
+        "s1",
+        "f1",
+        "jsonl",
+        &sub_steps(t0, 1),
+    );
+    let list = fx.wait_list_after(start, |l| {
+        has(l, "s1", |a| a.subagents_changed_at.is_some())
+    });
+    assert_eq!(agent(&list, "s1").unwrap().state, AgentState::Done);
+}
+
+#[test]
+fn permission_hook_with_agent_id_marks_subagent() {
+    let (_r, fx, _) = subagent_fx(|claude, t0| {
+        write_subagent(claude, "-repo", "s1", "a1", "meta.json", EXPLORE_META);
+        write_subagent(claude, "-repo", "s1", "a1", "jsonl", &sub_steps(t0, 1));
+    });
+    let start = fx.sink.len();
+    drop_hook(
+        &fx.events,
+        "1-perm",
+        serde_json::json!({
+            "session_id": "s1", "hook_event_name": "Notification",
+            "notification_type": "permission_prompt", "agent_id": "a1",
+            "message": "Claude needs your permission to use Bash"
+        }),
+    );
+    fx.wait_list_after(start, |l| {
+        has(l, "s1", |a| a.state == AgentState::NeedsPermission)
+    });
+    assert_eq!(
+        only_subagent(&fx, "s1").state,
+        SubagentState::NeedsPermission
+    );
+}
+
+#[test]
+fn idle_subagent_cache_evicted_after_ten_minutes() {
+    let (_r, fx, _) = subagent_fx(|claude, t0| {
+        write_subagent(claude, "-repo", "s1", "a1", "jsonl", &sub_steps(t0, 1));
+    });
+    only_subagent(&fx, "s1");
+    assert_eq!(fx.svc.open_subagent_readers(), 1);
+    fx.clock.advance(time::Duration::minutes(11));
+    poll("cache evicted", || fx.svc.open_subagent_readers() == 0);
 }

@@ -31,6 +31,8 @@ pub struct HookEvent {
     pub kind: HookKind,
     /// When the hook ran.
     pub at: OffsetDateTime,
+    /// The subagent the hook ran for (`agent_id`), when Claude Code sends one.
+    pub agent_id: Option<String>,
 }
 
 /// Parses a drop file (the hook's stdin JSON). `at` is the file's mtime.
@@ -68,6 +70,9 @@ pub fn parse_hook_file(bytes: &[u8], at: OffsetDateTime) -> Option<HookEvent> {
             .map(PathBuf::from),
         kind,
         at,
+        agent_id: str_of("agent_id")
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
     })
 }
 

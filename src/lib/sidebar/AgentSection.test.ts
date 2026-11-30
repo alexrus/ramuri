@@ -28,6 +28,7 @@ const agent = (over: Partial<AgentInfo>): AgentInfo => ({
   backgroundAgents: 0,
   waitingForBackground: false,
   claudeDir: "/h/.claude",
+  subagentsChangedAt: null,
   ...over,
 });
 

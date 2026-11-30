@@ -77,6 +77,11 @@ pub struct AgentInfo {
     /// Claude Code config dir the session's transcript lives in.
     #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub claude_dir: PathBuf,
+    /// Newest mtime of the session's subagent files; changes on every subagent file event so
+    /// the UI refetches the detail (its subagents).
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[cfg_attr(feature = "ts", ts(type = "string | null"))]
+    pub subagents_changed_at: Option<OffsetDateTime>,
 }
 
 /// Every agent, with a revision that grows on each change.

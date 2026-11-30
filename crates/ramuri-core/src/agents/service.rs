@@ -9,12 +9,19 @@
 //!   parsed as transcripts.
 //! - Subagent files `<projects>/<dir>/<session id>/subagents/agent-<agent
 //!   id>.jsonl` and `.meta.json`: per session, the newest mtime (activity
-//!   for the stale rule) and the agents whose `meta.json` says `finished`
-//!   (no longer pending). Only stat'd, except `meta.json` (read, at most
-//!   [`META_MAX_BYTES`]). Startup, every full rescan and every fresh open of
-//!   a transcript stat the files of that session's pending background
-//!   subagents; a watcher event updates the file it names (for a session
-//!   already known).
+//!   for the stale rule, and [`AgentInfo::subagents_changed_at`]) and the
+//!   agents whose `meta.json` says `finished` (no longer pending). Only
+//!   stat'd, except `meta.json` (read, at most [`META_MAX_BYTES`]). Startup,
+//!   every full rescan and every fresh open of a transcript stat the files of
+//!   that session's pending background subagents; a watcher event updates
+//!   the file it names (for a session already known), whichever subagent it
+//!   belongs to. A subagent `.jsonl` is read only by [`Agents::detail`]: per
+//!   session a cache (`SubagentCache`) lists the session's `subagents`
+//!   folder, re-reads a `meta.json` whose mtime or size changed and reads the
+//!   new lines of each transcript (`TailReader`, like the session's own);
+//!   a finished subagent is read to its end once and its reader dropped. The
+//!   state lock is not held during that I/O. The tick drops a cache not asked
+//!   for in `SUBAGENT_CACHE_IDLE`.
 //!   Startup (and every full rescan) opens the untracked ones modified
 //!   within `startup_window`; a change to any transcript opens it (an old
 //!   session that resumes) or reads what was appended. A truncated file
@@ -57,7 +64,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use time::OffsetDateTime;
@@ -67,6 +74,7 @@ use tokio::task::AbortHandle;
 use tokio::time::Instant;
 
 use super::state::{derive, parse_hook_file, pending_background, Background, HookEvent, HookKind};
+use super::subagents::{merge_subagents, parse_meta, SubagentFiles, SubagentMeta, SubagentSummary};
 use super::tail::{TailRead, TailReader};
 use super::transcript::SessionTracker;
 use super::{AgentDetail, AgentInfo, AgentList, AgentState, FULL_READ_LIMIT, TAIL_WINDOW};
@@ -89,6 +97,8 @@ const EMIT_DEBOUNCE: Duration = Duration::from_millis(150);
 const CHANNEL_CAPACITY: usize = 256;
 /// A subagent `meta.json` larger than this is not read.
 const META_MAX_BYTES: u64 = 64 * 1024;
+/// A session's subagent cache not asked for in this long is dropped.
+const SUBAGENT_CACHE_IDLE: time::Duration = time::Duration::minutes(10);
 
 /// Folders and timings of the service.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -261,6 +271,173 @@ struct Session {
     subagent_files: HashMap<String, OffsetDateTime>,
     /// Subagents whose `meta.json` says they finished.
     finished: HashSet<String>,
+    /// The transcript last read for this session.
+    transcript: Option<PathBuf>,
+    /// Subagent files read for the detail; `None` until asked for (or evicted).
+    subagent_cache: Option<SubagentCache>,
+}
+
+/// A session's subagent files as read by [`Agents::detail`].
+struct SubagentCache {
+    /// Time of the last `detail()` for the session.
+    asked_at: OffsetDateTime,
+    /// By agent id.
+    agents: HashMap<String, CachedSubagent>,
+}
+
+#[derive(Default)]
+struct CachedSubagent {
+    meta: Option<SubagentMeta>,
+    /// (mtime, size) of the `meta.json` last read.
+    meta_stamp: Option<(SystemTime, u64)>,
+    summary: SubagentSummary,
+    /// Set while the subagent's transcript is followed; dropped once complete.
+    reader: Option<TailReader>,
+    /// Finished and its transcript read to the end: never read again.
+    complete: bool,
+    /// Newest mtime of its files.
+    file_at: Option<OffsetDateTime>,
+}
+
+impl SubagentCache {
+    fn new(asked_at: OffsetDateTime) -> SubagentCache {
+        SubagentCache {
+            asked_at,
+            agents: HashMap::new(),
+        }
+    }
+
+    /// Lists `folder` (`<session>/subagents`) and brings every subagent up to
+    /// date. `ended`: the subagents the parent transcript says ended.
+    fn refresh(&mut self, folder: &Path, ended: &HashSet<String>) {
+        let entries = match fs::read_dir(folder) {
+            Ok(e) => e,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                self.agents.clear();
+                return;
+            }
+            Err(e) => return log_io("list", folder, &e),
+        };
+        // By agent id: (meta.json, transcript), each with its metadata.
+        type Found = (
+            Option<(PathBuf, fs::Metadata)>,
+            Option<(PathBuf, fs::Metadata)>,
+        );
+        let mut found: HashMap<String, Found> = HashMap::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Some((_, id, kind)) = subagent_file(&path) else {
+                continue;
+            };
+            let Ok(m) = entry.metadata() else {
+                continue;
+            };
+            let slot = found.entry(id).or_default();
+            match kind {
+                SubagentFile::Meta => slot.0 = Some((path, m)),
+                SubagentFile::Transcript => slot.1 = Some((path, m)),
+            }
+        }
+        self.agents.retain(|id, _| found.contains_key(id));
+        for (id, (meta, transcript)) in found {
+            let c = self.agents.entry(id.clone()).or_default();
+            c.file_at = [&meta, &transcript]
+                .into_iter()
+                .flatten()
+                .filter_map(|(_, m)| m.modified().ok())
+                .map(OffsetDateTime::from)
+                .max();
+            c.refresh_meta(meta.as_ref());
+            if let Some((path, _)) = &transcript {
+                let finished = c.meta.as_ref().is_some_and(|m| m.finished) || ended.contains(&id);
+                c.read_transcript(path, finished);
+            }
+        }
+    }
+
+    fn files(&self) -> HashMap<String, SubagentFiles> {
+        self.agents
+            .iter()
+            .map(|(id, c)| {
+                let files = SubagentFiles {
+                    meta: c.meta.clone(),
+                    summary: c.summary.clone(),
+                    file_at: c.file_at,
+                };
+                (id.clone(), files)
+            })
+            .collect()
+    }
+
+    fn open_readers(&self) -> usize {
+        self.agents.values().filter(|c| c.reader.is_some()).count()
+    }
+}
+
+impl CachedSubagent {
+    /// Re-reads the `meta.json` when its mtime or size changed.
+    fn refresh_meta(&mut self, file: Option<&(PathBuf, fs::Metadata)>) {
+        let Some((path, m)) = file else {
+            self.meta = None;
+            self.meta_stamp = None;
+            return;
+        };
+        let stamp = m.modified().ok().map(|t| (t, m.len()));
+        if stamp.is_some() && stamp == self.meta_stamp {
+            return;
+        }
+        self.meta_stamp = stamp;
+        if m.len() > META_MAX_BYTES {
+            self.meta = None;
+            return;
+        }
+        match fs::read(path) {
+            Ok(bytes) => self.meta = parse_meta(&bytes),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => self.meta = None,
+            Err(e) => log_io("read", path, &e),
+        }
+    }
+
+    /// Reads what was appended to the transcript (all of it the first time or
+    /// after a truncation); once `finished`, drops the reader for good.
+    fn read_transcript(&mut self, path: &Path, finished: bool) {
+        if self.complete {
+            return;
+        }
+        let lines = match self.reader.as_mut().map(TailReader::read_new) {
+            Some(Ok(TailRead::Lines(lines))) => lines,
+            Some(Err(e)) => {
+                if e.kind() == io::ErrorKind::NotFound {
+                    self.reader = None;
+                } else {
+                    log_io("read", path, &e);
+                }
+                return;
+            }
+            Some(Ok(TailRead::Truncated)) | None => {
+                match TailReader::open(path, FULL_READ_LIMIT, TAIL_WINDOW) {
+                    Ok((reader, lines)) => {
+                        self.reader = Some(reader);
+                        self.summary = SubagentSummary::default();
+                        lines
+                    }
+                    Err(e) => {
+                        if e.kind() != io::ErrorKind::NotFound {
+                            log_io("open", path, &e);
+                        }
+                        return;
+                    }
+                }
+            }
+        };
+        for line in &lines {
+            self.summary.apply_line(line);
+        }
+        if finished {
+            self.reader = None;
+            self.complete = true;
+        }
+    }
 }
 
 /// I/O the task runs on `spawn_blocking`.
@@ -340,11 +517,80 @@ impl Agents {
         self.wake.notify_one();
     }
 
-    /// Detail of the first session with this id, in dir order.
+    /// Detail of the first session with this id, in dir order, with its
+    /// subagents read from the session's cache (see the module docs). The
+    /// cache is moved out of the state while its files are read.
     pub fn detail(&self, session_id: &str) -> Option<AgentDetail> {
-        let st = self.lock_state();
-        let key = first_key(&st, session_id)?;
-        st.sessions.get(&key).map(|s| s.tracker.detail(session_id))
+        let now = self.clock.now();
+        let (key, folder, ended, mut cache) = {
+            let mut st = self.lock_state();
+            let key = first_key(&st, session_id)?;
+            let s = st.sessions.get_mut(&key)?;
+            let ended: HashSet<String> = s
+                .tracker
+                .view()
+                .ended_background
+                .into_iter()
+                .map(|e| e.agent_id)
+                .collect();
+            let folder = s
+                .transcript
+                .as_ref()
+                .map(|t| t.with_extension("").join("subagents"));
+            let cache = s
+                .subagent_cache
+                .take()
+                .unwrap_or_else(|| SubagentCache::new(now));
+            (key, folder, ended, cache)
+        };
+        cache.asked_at = now;
+        if let Some(folder) = &folder {
+            cache.refresh(folder, &ended);
+        }
+        let mut st = self.lock_state();
+        let needs_permission = st.list.agents.iter().any(|a| {
+            a.session_id == key.1 && a.claude_dir == key.0 && a.state == AgentState::NeedsPermission
+        });
+        let s = st.sessions.get_mut(&key)?;
+        let permission_agent = s
+            .last_hook
+            .as_ref()
+            .filter(|h| needs_permission && matches!(h.kind, HookKind::Permission { .. }))
+            .and_then(|h| h.agent_id.as_deref());
+        let mut detail = s.tracker.detail(session_id);
+        detail.subagents = merge_subagents(
+            &s.tracker.view(),
+            &cache.files(),
+            s.closed_at,
+            permission_agent,
+            now,
+        );
+        s.subagent_cache = Some(cache);
+        Some(detail)
+    }
+
+    /// Subagent transcripts followed by a reader, over every session (tests).
+    #[doc(hidden)]
+    pub fn open_subagent_readers(&self) -> usize {
+        self.lock_state()
+            .sessions
+            .values()
+            .filter_map(|s| s.subagent_cache.as_ref())
+            .map(SubagentCache::open_readers)
+            .sum()
+    }
+
+    /// Drops the subagent caches not asked for in `SUBAGENT_CACHE_IDLE`.
+    fn evict_subagent_caches(&self) {
+        let oldest = self.clock.now() - SUBAGENT_CACHE_IDLE;
+        for s in self.lock_state().sessions.values_mut() {
+            if s.subagent_cache
+                .as_ref()
+                .is_some_and(|c| c.asked_at < oldest)
+            {
+                s.subagent_cache = None;
+            }
+        }
     }
 
     /// Hides a done agent (the first session with this id, in dir order)
@@ -457,6 +703,7 @@ impl Agents {
                 }
                 _ = &mut tick => {
                     tick = self.clock.sleep_until(self.next_tick());
+                    self.evict_subagent_caches();
                     if !self.projects_watched() {
                         let work = Work { retry: true, ..Work::default() };
                         self.clone().process(work).await;
@@ -597,6 +844,7 @@ impl Agents {
             return;
         }
         let session = st.sessions.entry(key).or_default();
+        session.transcript = Some(path.to_path_buf());
         if fresh {
             session.tracker = SessionTracker::new();
         }
@@ -939,6 +1187,7 @@ fn derive_all(st: &mut State, now: OffsetDateTime) -> Vec<AgentInfo> {
             background_agents: d.background_agents,
             waiting_for_background: d.waiting_for_background,
             claude_dir: dir.clone(),
+            subagents_changed_at: s.subagent_at,
         });
     }
     let order = |d: &Path| dirs.iter().position(|x| x == d);
