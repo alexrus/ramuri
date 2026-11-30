@@ -132,7 +132,7 @@ pub fn setup_core_with<R: Runtime>(
 ) {
     let (tx, rx) = watch::channel(None);
     app.manage(AppState::new(rx));
-    let sink = Arc::new(TauriSink(app.clone()));
+    let sink = Arc::new(TauriSink::new(app.clone()));
     // `Core::start_with` needs the multi-thread runtime but must not run inside
     // an async task; Tauri's runtime blocking pool satisfies both.
     tauri::async_runtime::spawn_blocking(move || {

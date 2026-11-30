@@ -37,6 +37,12 @@ fn is_waiting(a: &AgentInfo) -> bool {
         )
 }
 
+/// Agents blocked on the user (permission or question, open, not hidden):
+/// the number on the Dock badge.
+pub fn waiting_count(agents: &[AgentInfo]) -> usize {
+    agents.iter().filter(|a| is_waiting(a)).count()
+}
+
 fn key(a: &AgentInfo) -> WaitKey {
     (a.session_id.clone(), a.state_since)
 }
