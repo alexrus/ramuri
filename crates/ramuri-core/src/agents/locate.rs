@@ -1,0 +1,203 @@
+//! Find the process hosting a live session: read `sessions/<pid>.json`,
+//! check the pid still is that session, then classify its host app.
+
+use std::path::{Path, PathBuf};
+
+use super::model::{AgentHost, HostPlace};
+
+/// Most parent hops followed when looking for the host app.
+const MAX_CHAIN: usize = 32;
+/// Slack between process start and the session's `startedAt`.
+const START_SLACK_SECS: i64 = 5;
+
+/// What the OS tells about one process.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProcInfo {
+    pub ppid: u32,
+    pub sid: i32,
+    pub start_secs: i64,
+    pub tty: Option<String>,
+    pub path: Option<PathBuf>,
+}
+
+/// Process lookup, faked in tests.
+pub trait ProcTable {
+    fn info(&self, pid: u32) -> Option<ProcInfo>;
+}
+
+/// Process table backed by macOS libproc.
+pub struct MacProcTable;
+
+#[cfg(target_os = "macos")]
+impl ProcTable for MacProcTable {
+    fn info(&self, pid: u32) -> Option<ProcInfo> {
+        use std::ffi::{c_void, CStr};
+        use std::os::unix::ffi::OsStrExt;
+
+        let raw_pid = libc::c_int::try_from(pid).ok()?;
+        // SAFETY: proc_bsdinfo is plain data; zeroed is a valid value.
+        let mut bsd: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+        // SAFETY: buffer is a valid proc_bsdinfo of `size` bytes.
+        let got = unsafe {
+            libc::proc_pidinfo(
+                raw_pid,
+                libc::PROC_PIDTBSDINFO,
+                0,
+                &mut bsd as *mut _ as *mut c_void,
+                size,
+            )
+        };
+        if got != size {
+            return None;
+        }
+
+        // e_tdev is NODEV (all ones) when the process has no controlling tty.
+        let tty = if bsd.e_tdev == u32::MAX {
+            None
+        } else {
+            // SAFETY: devname returns null or a NUL-terminated static buffer.
+            let name = unsafe { libc::devname(bsd.e_tdev as libc::dev_t, libc::S_IFCHR) };
+            if name.is_null() {
+                None
+            } else {
+                // SAFETY: non-null, NUL-terminated; copied before any other call.
+                let name = unsafe { CStr::from_ptr(name) }
+                    .to_string_lossy()
+                    .into_owned();
+                Some(format!("/dev/{name}"))
+            }
+        };
+
+        let mut buf = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+        // SAFETY: buf is writable for buf.len() bytes.
+        let n = unsafe {
+            libc::proc_pidpath(raw_pid, buf.as_mut_ptr() as *mut c_void, buf.len() as u32)
+        };
+        let path = (n > 0).then(|| PathBuf::from(std::ffi::OsStr::from_bytes(&buf[..n as usize])));
+
+        // SAFETY: getsid has no memory-safety preconditions.
+        let sid = unsafe { libc::getsid(raw_pid) };
+        Some(ProcInfo {
+            ppid: bsd.pbi_ppid,
+            sid,
+            start_secs: i64::try_from(bsd.pbi_start_tvsec).ok()?,
+            tty,
+            path,
+        })
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+impl ProcTable for MacProcTable {
+    fn info(&self, _pid: u32) -> Option<ProcInfo> {
+        None
+    }
+}
+
+/// One entry of `<claude_dir>/sessions/*.json`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionProc {
+    pub pid: u32,
+    pub session_id: String,
+    pub entrypoint: Option<String>,
+    pub host_session_id: Option<String>,
+    pub started_at_ms: i64,
+}
+
+/// Read every valid session file; unreadable, non-JSON or incomplete ones are skipped.
+pub fn read_session_procs(sessions_dir: &Path) -> Vec<SessionProc> {
+    let Ok(entries) = std::fs::read_dir(sessions_dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else {
+            continue;
+        };
+        let (Some(pid), Some(session_id)) = (
+            v.get("pid").and_then(|x| x.as_u64()),
+            v.get("sessionId").and_then(|x| x.as_str()),
+        ) else {
+            continue;
+        };
+        let Ok(pid) = u32::try_from(pid) else {
+            continue;
+        };
+        let text_field = |k: &str| v.get(k).and_then(|x| x.as_str()).map(str::to_string);
+        out.push(SessionProc {
+            pid,
+            session_id: session_id.to_string(),
+            entrypoint: text_field("entrypoint"),
+            host_session_id: text_field("hostSessionId"),
+            started_at_ms: v.get("startedAt").and_then(|x| x.as_i64()).unwrap_or(0),
+        });
+    }
+    out
+}
+
+fn is_local_id(id: &str) -> bool {
+    id.strip_prefix("local_").is_some_and(|rest| {
+        (1..=64).contains(&rest.len())
+            && rest.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    })
+}
+
+/// Host of the live session `session_id`, or `None` when it is not running.
+pub fn locate(claude_dir: &Path, session_id: &str, procs: &dyn ProcTable) -> Option<AgentHost> {
+    let session = read_session_procs(&claude_dir.join("sessions"))
+        .into_iter()
+        .filter(|s| s.session_id == session_id)
+        .max_by_key(|s| s.started_at_ms)?;
+    let info = procs.info(session.pid)?;
+    if info.start_secs > session.started_at_ms / 1000 + START_SLACK_SECS {
+        return None;
+    }
+    let place = classify(&session, &info, procs);
+    Some(AgentHost {
+        pid: session.pid,
+        sid: info.sid,
+        place,
+    })
+}
+
+fn classify(session: &SessionProc, info: &ProcInfo, procs: &dyn ProcTable) -> HostPlace {
+    if session.entrypoint.as_deref() == Some("claude-desktop") {
+        if let Some(id) = session
+            .host_session_id
+            .as_deref()
+            .filter(|id| is_local_id(id))
+        {
+            return HostPlace::ClaudeDesktop {
+                local_id: id.to_string(),
+            };
+        }
+    }
+    let mut pid = info.ppid;
+    for _ in 0..MAX_CHAIN {
+        if pid <= 1 {
+            break;
+        }
+        let Some(parent) = procs.info(pid) else { break };
+        if let Some(path) = parent.path.as_ref().map(|p| p.to_string_lossy()) {
+            if path.contains("/Terminal.app/") {
+                return match &info.tty {
+                    Some(tty) => HostPlace::TerminalApp { tty: tty.clone() },
+                    None => HostPlace::Other,
+                };
+            }
+            if path.contains("/Visual Studio Code.app/") {
+                return HostPlace::VsCode;
+            }
+        }
+        pid = parent.ppid;
+    }
+    HostPlace::Other
+}

@@ -542,6 +542,7 @@ impl Terminals {
             created_at: t.created_at,
             dead: t.state.dead(),
             cwd: t.state.cwd().map(Path::to_path_buf),
+            shell_pid: t.pty.shell_pid(),
         }
     }
 

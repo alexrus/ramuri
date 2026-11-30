@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   agentsForCard, backgroundLabel, cacheLabel, cardCounts, isVisible, isWaiting, ramuriTerminalFor,
-  rowMeta, sortAgents, sparkBuckets, stateLabel, subagentHeader, subagentLine, whereLabel,
+  goTarget, rowMeta, sortAgents, sparkBuckets, stateLabel, subagentHeader, subagentLine, whereLabel,
 } from "./logic";
 
 const NOW = new Date("2026-01-01T12:00:00Z");
@@ -99,11 +99,60 @@ describe("labels", () => {
     expect(stateLabel(ag({ stateSince: "" }), NOW)).toBe("done");
   });
   it("whereLabel", () => {
-    expect(whereLabel(ag({ entrypoint: "cli" }), true)).toBe("Ramuri terminal");
-    expect(whereLabel(ag({ entrypoint: "cli" }), false)).toBe("terminal");
-    expect(whereLabel(ag({ entrypoint: "claude-desktop" }), false)).toBe("Claude desktop");
-    expect(whereLabel(ag({ entrypoint: "sdk-ts" }), false)).toBe("sdk-ts");
-    expect(whereLabel(ag({ entrypoint: null }), false)).toBeNull();
+    const ramuri = { kind: "ramuri", terminalId: "t", repoId: 1, label: "Show terminal" } as const;
+    const host = (place: any): any => ({ pid: 1, sid: 2, place });
+    expect(whereLabel(ag({ entrypoint: "cli" }), ramuri, null)).toBe("Ramuri terminal");
+    expect(whereLabel(ag({ entrypoint: "cli" }), null, null)).toBe("terminal");
+    expect(whereLabel(ag({ entrypoint: "cli" }), null, host({ kind: "terminalApp", tty: "/dev/ttys1" }))).toBe("Terminal.app");
+    expect(whereLabel(ag({ entrypoint: "cli" }), null, host({ kind: "vsCode" }))).toBe("VS Code");
+    expect(whereLabel(ag({ entrypoint: "cli" }), null, host({ kind: "claudeDesktop", localId: "local_a" }))).toBe("Claude desktop");
+    expect(whereLabel(ag({ entrypoint: "cli" }), null, host({ kind: "other" }))).toBe("terminal");
+    expect(whereLabel(ag({ entrypoint: "claude-desktop" }), null, null)).toBe("Claude desktop");
+    expect(whereLabel(ag({ entrypoint: "sdk-ts" }), null, null)).toBe("sdk-ts");
+    expect(whereLabel(ag({ entrypoint: null }), null, null)).toBeNull();
+  });
+});
+
+describe("goTarget", () => {
+  const t = (id: string, o: any = {}): any => ({
+    id, repoId: 1, cwd: "/r", foreground: { pid: 1, label: "claude" }, shellPid: 1, dead: null, ...o,
+  });
+  const host = (place: any, sid = 77): any => ({ pid: 5, sid, place });
+  const term = { kind: "terminalApp", tty: "/dev/ttys1" };
+  it("sid_match_wins_over_heuristic", () => {
+    expect(goTarget(ag(), host(term), [t("t1", { shellPid: 5 }), t("t2", { shellPid: 77 })])).toEqual({
+      kind: "ramuri", terminalId: "t2", repoId: 1, label: "Show terminal",
+    });
+  });
+  it("sid_match_carries_terminal_repo_id", () => {
+    expect(goTarget(ag(), host(term), [t("t9", { shellPid: 77, repoId: 9 })])).toEqual({
+      kind: "ramuri", terminalId: "t9", repoId: 9, label: "Show terminal",
+    });
+  });
+  it("dead terminal is never a sid match", () => {
+    expect(goTarget(ag(), host(term), [t("t2", { shellPid: 77, dead: 0 })])).toEqual({
+      kind: "external", label: "Show in Terminal",
+    });
+  });
+  it("external_labels", () => {
+    const lbl = (place: any) => goTarget(ag(), host(place), []);
+    expect(lbl({ kind: "claudeDesktop", localId: "local_a" })).toEqual({ kind: "external", label: "Open in Claude" });
+    expect(lbl(term)).toEqual({ kind: "external", label: "Show in Terminal" });
+    expect(lbl({ kind: "vsCode" })).toEqual({ kind: "external", label: "Open VS Code" });
+  });
+  it("no_host_falls_back_to_heuristic", () => {
+    expect(goTarget(ag(), null, [t("t1")])).toEqual({ kind: "ramuri", terminalId: "t1", repoId: 1, label: "Show terminal" });
+    expect(goTarget(ag(), null, [])).toBeNull();
+  });
+  it("other_place_without_terminal_is_null", () => {
+    expect(goTarget(ag(), host({ kind: "other" }), [])).toBeNull();
+  });
+  it("other_place_ignores_heuristic", () => {
+    expect(goTarget(ag(), host({ kind: "other" }), [t("t1")])).toBeNull();
+  });
+  it("closed_agent_is_null", () => {
+    expect(goTarget(ag({ closed: true }), host(term), [t("t1", { shellPid: 77 })])).toBeNull();
+    expect(goTarget(ag({ closed: true }), null, [t("t1")])).toBeNull();
   });
 });
 

@@ -73,6 +73,7 @@ use tokio::sync::{mpsc, Notify};
 use tokio::task::AbortHandle;
 use tokio::time::Instant;
 
+use super::locate::{locate, MacProcTable};
 use super::notify::{due_notices, WaitKey};
 use super::state::{derive, parse_hook_file, pending_background, Background, HookEvent, HookKind};
 use super::subagents::{merge_subagents, parse_meta, SubagentFiles, SubagentMeta, SubagentSummary};
@@ -599,6 +600,8 @@ impl Agents {
             now,
         );
         s.subagent_cache = Some(cache);
+        drop(st);
+        detail.host = locate(&key.0, session_id, &MacProcTable);
         Some(detail)
     }
 

@@ -1138,6 +1138,12 @@ pub async fn agent_detail(
     with_core(&state, move |core| Ok(core.agent_detail(&session_id))).await
 }
 
+/// Brings the app hosting a running session to the front.
+#[tauri::command]
+pub async fn focus_agent(state: State<'_, AppState>, session_id: String) -> Result<(), String> {
+    with_core(&state, move |core| core.focus_agent(&session_id)).await
+}
+
 #[tauri::command]
 pub async fn hide_agent(state: State<'_, AppState>, session_id: String) -> Result<(), String> {
     with_core(&state, move |core| {

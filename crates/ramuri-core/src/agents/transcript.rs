@@ -628,6 +628,7 @@ impl SessionTracker {
             last_message: self.last_message.clone(),
             files_changed: self.files.clone(),
             subagents: Vec::new(),
+            host: None,
         }
     }
 }

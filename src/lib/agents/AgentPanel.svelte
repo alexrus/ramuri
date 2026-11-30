@@ -3,7 +3,7 @@
   import type { AgentDetail } from "../generated/AgentDetail";
   import type { AgentInfo } from "../generated/AgentInfo";
   import type { RepoId } from "../generated/RepoId";
-  import { agentDetail, hideAgent, resumeAgent } from "../ipc";
+  import { agentDetail, focusAgent, hideAgent, resumeAgent } from "../ipc";
   import { agentById, defaultClaudeDir, onAgentsChanged } from "../stores/agents.svelte";
   import { selection, select } from "../stores/selection.svelte";
   import { settings } from "../stores/settings.svelte";
@@ -11,17 +11,17 @@
   import { closeOnOutside } from "../docker/panelMenu";
   import { clock } from "./clock.svelte";
   import SubagentCards from "./SubagentCards.svelte";
-  import { backgroundLabel, cacheLabel, isWaiting, ramuriTerminalFor, stateLabel, whereLabel } from "./logic";
+  import { backgroundLabel, cacheLabel, goTarget, isWaiting, stateLabel, whereLabel } from "./logic";
 
   /** One panel per session: the parent re-creates it when the session changes. */
   let { repoId, sessionId }: { repoId: RepoId; sessionId: string } = $props();
 
   const ACTIVITY_SHOWN = 20;
 
+  let detail = $state<AgentDetail | null>(null);
   const agent = $derived(agentById(sessionId));
   const cardName = $derived(selection.repos.find((r) => r.id === repoId)?.name ?? "");
   const agentRepoName = $derived(selection.repos.find((r) => r.id === agent?.repoId)?.name ?? null);
-  const terminalId = $derived(agent ? ramuriTerminalFor(agent, allTerminals()) : null);
   const done = $derived(agent?.state === "done");
   const waiting = $derived(agent ? isWaiting(agent) : false);
   /** Per session: a session started before Install sends no hook events. */
@@ -34,11 +34,11 @@
     return Math.max(0, Math.min(100, (left / (agent.cacheTtlSecs * 1000)) * 100));
   });
   const ttl = $derived(agent?.cacheTtlSecs ? (agent.cacheTtlSecs >= 3600 ? `${Math.round(agent.cacheTtlSecs / 3600)}h TTL` : `${Math.round(agent.cacheTtlSecs / 60)}m TTL`) : null);
-  const where = $derived(agent ? whereLabel(agent, terminalId !== null) : null);
+  const target = $derived(agent ? goTarget(agent, detail?.host ?? null, allTerminals()) : null);
+  const where = $derived(agent ? whereLabel(agent, target, detail?.host ?? null) : null);
   const background = $derived(agent ? backgroundLabel(agent) : null);
   const branch = $derived(agent?.gitBranch ?? null);
 
-  let detail = $state<AgentDetail | null>(null);
   let menuOpen = $state(false);
   let error = $state<string | null>(null);
 
@@ -136,6 +136,20 @@
     void select({ kind: "branch", repoId: agent.repoId, name: branch ?? "HEAD" });
   }
 
+  async function goToSession(t: NonNullable<typeof target>) {
+    error = null;
+    if (t.kind === "ramuri") {
+      void select({ kind: "terminal", repoId: t.repoId, terminalId: t.terminalId });
+      return;
+    }
+    try {
+      await focusAgent(sessionId);
+    } catch (e) {
+      console.error("focus_agent failed", e);
+      error = msg(e);
+    }
+  }
+
   async function resume() {
     error = null;
     try {
@@ -209,8 +223,8 @@
         </div>
       </div>
       <div class="acts">
-        {#if terminalId}
-          <button class="btn" onclick={() => { error = null; void select({ kind: "terminal", repoId: agent.repoId, terminalId }); }}>Show terminal</button>
+        {#if target}
+          <button class="btn" onclick={() => void goToSession(target)}>{target.label}</button>
         {/if}
         {#if done}
           <button class="btn" onclick={openBranch}>Review changes</button>

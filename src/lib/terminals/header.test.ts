@@ -12,6 +12,7 @@ const term = (over: Partial<TerminalInfo> = {}): TerminalInfo => ({
   createdAt: "1",
   dead: null,
   cwd: null,
+  shellPid: 100,
   ...over,
 });
 

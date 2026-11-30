@@ -2,7 +2,9 @@
 //! transcript parser, hook events and the service that watches them.
 
 pub mod claude_md;
+pub mod focus;
 pub mod install;
+pub mod locate;
 pub mod model;
 pub mod notify;
 pub mod service;
@@ -12,8 +14,9 @@ pub mod tail;
 pub mod transcript;
 
 pub use model::{
-    AgentDetail, AgentEvent, AgentEventKind, AgentInfo, AgentList, AgentState, AgentWait,
-    FileTouched, HooksDirStatus, HooksPreview, HooksStatus, SubagentInfo, SubagentState,
+    AgentDetail, AgentEvent, AgentEventKind, AgentHost, AgentInfo, AgentList, AgentState,
+    AgentWait, FileTouched, HooksDirStatus, HooksPreview, HooksStatus, HostPlace, SubagentInfo,
+    SubagentState,
 };
 pub use notify::CacheNotice;
 pub use service::{effective_claude_dirs, resume_command, Agents, AgentsConfig};

@@ -1014,3 +1014,65 @@ fn agent_hooks_per_claude_dir() {
     });
     rt.block_on(core.shutdown());
 }
+
+#[test]
+fn focus_dead_session_errors() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let repo = repo_with_commit();
+    let data = tempfile::tempdir().unwrap();
+    let claude = tempfile::tempdir().unwrap();
+    let events = tempfile::tempdir().unwrap();
+    let sink = Arc::new(RecordingSink::new());
+    let opts = CoreOptions {
+        agents_config: Some(AgentsConfig {
+            claude_dirs: vec![claude.path().to_path_buf()],
+            events_dir: events.path().to_path_buf(),
+            tick: Duration::from_secs(1),
+            startup_window: Duration::from_secs(24 * 3600),
+            notify_cache_expiring: true,
+        }),
+        ..options()
+    };
+    let core = start_opts(data.path(), &sink, None, opts);
+    let id = add_one(&core, repo.path());
+    let root = core
+        .list_repos()
+        .into_iter()
+        .find(|r| r.id == id)
+        .unwrap()
+        .root;
+    let folder = claude.path().join("projects").join("-repo");
+    fs::create_dir_all(&folder).unwrap();
+    let line = json!({
+        "type": "user", "isSidechain": false, "sessionId": "s1",
+        "cwd": root, "entrypoint": "cli",
+        "timestamp": agent_ts(time::OffsetDateTime::now_utc()),
+        "message": {"role": "user", "content": "Go"}
+    });
+    fs::write(folder.join("s1.jsonl"), format!("{line}\n")).unwrap();
+    wait_until_core("agent listed", || {
+        core.list_agents()
+            .agents
+            .iter()
+            .any(|a| a.session_id == "s1")
+    });
+
+    // No sessions/*.json: the session is not running.
+    assert_eq!(
+        core.focus_agent("s1"),
+        Err("Session is no longer running".to_owned())
+    );
+    rt.block_on(core.shutdown());
+}
+
+#[test]
+fn focus_unknown_agent_errors() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let data = tempfile::tempdir().unwrap();
+    let sink = Arc::new(RecordingSink::new());
+    let core = start_opts(data.path(), &sink, None, options());
+    assert_eq!(core.focus_agent("nope"), Err("Unknown agent".to_owned()));
+    rt.block_on(core.shutdown());
+}

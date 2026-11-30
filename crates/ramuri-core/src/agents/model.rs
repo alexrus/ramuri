@@ -35,6 +35,33 @@ pub enum AgentWait {
     },
 }
 
+/// Where a live session's process runs.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
+pub enum HostPlace {
+    ClaudeDesktop { local_id: String },
+    TerminalApp { tty: String },
+    VsCode,
+    Other,
+}
+
+/// The process hosting a live session.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
+pub struct AgentHost {
+    pub pid: u32,
+    pub sid: i32,
+    pub place: HostPlace,
+}
+
 /// One agent session.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -149,6 +176,8 @@ pub struct AgentDetail {
     pub files_changed: Vec<FileTouched>,
     /// Subagents of the session, running first.
     pub subagents: Vec<SubagentInfo>,
+    /// Where the live session runs; `None` when it is not running.
+    pub host: Option<AgentHost>,
 }
 
 /// Where a subagent stands.

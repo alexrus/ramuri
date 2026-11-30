@@ -15,4 +15,8 @@ running: boolean, exitMarker: ExitMarker | null, createdAt: string,
 /**
  * Exit code of the shell once it died.
  */
-dead: number | null, cwd: string | null, };
+dead: number | null, cwd: string | null, 
+/**
+ * Pid of the shell (the session leader of the terminal).
+ */
+shellPid: number, };

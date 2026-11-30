@@ -186,6 +186,8 @@ export const listContainers = () => invoke<ContainerList>("list_containers");
 export const listAgents = () => invoke<AgentList>("list_agents");
 export const agentDetail = (sessionId: string) =>
   invoke<AgentDetail | null>("agent_detail", { sessionId });
+/** Brings the app hosting the running session to the front. */
+export const focusAgent = (sessionId: string) => invoke<void>("focus_agent", { sessionId });
 export const hideAgent = (sessionId: string) => invoke<void>("hide_agent", { sessionId });
 /** Opens a terminal resuming the session; returns its id. */
 export const resumeAgent = (sessionId: string) => invoke<string>("resume_agent", { sessionId });

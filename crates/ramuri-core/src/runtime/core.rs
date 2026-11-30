@@ -35,6 +35,8 @@ use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
 
 use crate::activity::RepoActivity;
+use crate::agents::focus::{focus_action, run_focus};
+use crate::agents::locate::{locate, MacProcTable};
 use crate::agents::{
     claude_md, effective_claude_dirs, install as agent_install, resume_command, AgentDetail,
     AgentList, AgentState, Agents, AgentsConfig, HooksDirStatus, HooksPreview, HooksStatus,
@@ -1324,6 +1326,29 @@ impl Core {
         if let Some(a) = &self.inner.agent_service {
             a.hide(session_id);
         }
+    }
+
+    /// Brings the app hosting the live session to the front (Claude desktop,
+    /// Terminal.app tab, VS Code). Nothing is spawned unless the session is
+    /// found running and its host is known.
+    pub fn focus_agent(&self, session_id: &str) -> Result<(), String> {
+        let agent = self
+            .inner
+            .agents
+            .list()
+            .agents
+            .into_iter()
+            .find(|a| a.session_id == session_id)
+            .ok_or_else(|| "Unknown agent".to_owned())?;
+        let host = locate(&agent.claude_dir, session_id, &MacProcTable)
+            .ok_or_else(|| "Session is no longer running".to_owned())?;
+        let root = lock(&self.inner.registry)
+            .get(agent.repo_id)
+            .map(|r| r.root.clone())
+            .ok_or_else(|| "Unknown agent".to_owned())?;
+        let action = focus_action(&host.place, &root)
+            .ok_or_else(|| "Can't bring this session to the front".to_owned())?;
+        run_focus(&action)
     }
 
     /// Opens a terminal in the agent's registry entry (in its cwd) running
