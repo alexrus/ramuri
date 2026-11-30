@@ -1,6 +1,7 @@
 //! AI agents (Claude Code sessions): model types shown in the UI, the
 //! transcript parser, hook events and the service that watches them.
 
+pub mod claude_md;
 pub mod install;
 pub mod model;
 pub mod service;
