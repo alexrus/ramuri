@@ -19,6 +19,8 @@
     headerActions,
     notPulledAction,
     commitCheck,
+    prFor,
+    onRange,
     prSeparator,
     changesBanner,
     commitAreaOverride,
@@ -34,6 +36,8 @@
     conflictRowActions?: Snippet<[WorktreeFile]>;
     conflictDiff?: Snippet<[WorktreeFile]>;
     commitCheck?: Snippet<[string]>;
+    prFor?: (branch: string) => number | null;
+    onRange?: (start: number, end: number) => void;
     prSeparator?: Snippet;
   } = $props();
 
@@ -101,7 +105,7 @@
     {#if tab === "changes"}
       <ChangesTab {repoId} {changesBanner} {commitAreaOverride} {conflictRowActions} {conflictDiff} />
     {:else if tab === "tree"}
-      <TreeTab {repoId} {name} />
+      <TreeTab {repoId} {name} {commitCheck} {prFor} {onRange} />
     {:else}
       <HistoryTab {repoId} {name} {notPulledAction} {commitCheck} {prSeparator} />
     {/if}
