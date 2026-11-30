@@ -1035,7 +1035,13 @@ impl Core {
         let handle = self
             .handle(id)
             .ok_or(WorktreeError::Git(RunError::RepoRemoved))?;
-        ensure_excluded(&info.root)?;
+        // A linked worktree whose main checkout is not registered is a top-level entry
+        // (`parent: None`) too: git tells them apart (its git dir is not the common dir).
+        let repo = gix::open(&info.root).map_err(std::io::Error::other)?;
+        if repo.git_dir() != repo.common_dir() {
+            return Err(WorktreeError::NotMainCheckout);
+        }
+        ensure_excluded(repo.common_dir())?;
         // Built from the canonical root, so it equals the child's future root.
         let path = worktree_folder(&info.root, spec.branch());
         self.run_parent_write(&handle, add_args(&spec, &path))?;

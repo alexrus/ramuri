@@ -58,14 +58,11 @@ pub fn worktree_folder(main_root: &Path, branch: &str) -> PathBuf {
         .expect("some suffix is free")
 }
 
-/// Appends `/.worktrees/` to `<main_root>/.git/info/exclude` unless a line
-/// already equals it. Does nothing when `.git` is not a directory.
-pub fn ensure_excluded(main_root: &Path) -> std::io::Result<()> {
-    let git = main_root.join(".git");
-    if !git.is_dir() {
-        return Ok(());
-    }
-    let info = git.join("info");
+/// Appends `/.worktrees/` to `<common_dir>/info/exclude` unless a line
+/// already equals it. `common_dir` is the main checkout's git dir, which is
+/// not `<root>/.git` when the checkout uses `--separate-git-dir`.
+pub fn ensure_excluded(common_dir: &Path) -> std::io::Result<()> {
+    let info = common_dir.join("info");
     std::fs::create_dir_all(&info)?;
     let file = info.join("exclude");
     let text = match std::fs::read_to_string(&file) {
@@ -136,10 +133,9 @@ mod tests {
     #[test]
     fn exclude_creates_info_dir() {
         let d = tempfile::tempdir().unwrap();
-        std::fs::create_dir(d.path().join(".git")).unwrap();
         ensure_excluded(d.path()).unwrap();
         assert_eq!(
-            std::fs::read_to_string(d.path().join(".git/info/exclude")).unwrap(),
+            std::fs::read_to_string(d.path().join("info/exclude")).unwrap(),
             "/.worktrees/\n"
         );
     }
@@ -147,8 +143,8 @@ mod tests {
     #[test]
     fn exclude_written_once() {
         let d = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(d.path().join(".git/info")).unwrap();
-        let file = d.path().join(".git/info/exclude");
+        std::fs::create_dir_all(d.path().join("info")).unwrap();
+        let file = d.path().join("info/exclude");
         std::fs::write(&file, "foo").unwrap();
         ensure_excluded(d.path()).unwrap();
         ensure_excluded(d.path()).unwrap();
@@ -156,15 +152,6 @@ mod tests {
             std::fs::read_to_string(&file).unwrap(),
             "foo\n/.worktrees/\n"
         );
-    }
-
-    #[test]
-    fn exclude_skipped_when_git_is_a_file() {
-        let d = tempfile::tempdir().unwrap();
-        std::fs::write(d.path().join(".git"), "gitdir: /elsewhere\n").unwrap();
-        ensure_excluded(d.path()).unwrap();
-        assert!(d.path().join(".git").is_file());
-        assert!(!d.path().join("info").exists());
     }
 
     #[test]

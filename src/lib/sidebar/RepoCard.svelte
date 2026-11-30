@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import type { RepoInfo } from "../generated/RepoInfo";
   import type { ContainerKey } from "../generated/ContainerKey";
   import { features } from "../features";
@@ -185,9 +186,16 @@
       onCancel: () => newBranch.close(),
     };
   });
+  // The worktree field lives in the Worktrees section, which a collapsed card hides: expand on
+  // every open (header button, row menu, All branches). Only a new open re-runs this, so the
+  // user can still collapse the card while the field is open.
+  $effect(() => {
+    const nb = newBranch.value;
+    if (nb?.repoId === repo.id && nb.mode === "worktree" && untrack(() => rs.cardCollapsed)) {
+      void patchRepoState(repo.id, { cardCollapsed: false });
+    }
+  });
   const openNewWorktree = () => {
-    // The field lives in the Worktrees section, which a collapsed card hides.
-    if (rs.cardCollapsed) void patchRepoState(repo.id, { cardCollapsed: false });
     // A fresh line of work: from the base branch, not the active one.
     newBranch.open(repo.id, data?.base?.name ?? activeName, "worktree");
   };

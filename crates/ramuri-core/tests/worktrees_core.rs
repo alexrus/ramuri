@@ -679,3 +679,59 @@ fn add_refused_on_child() {
     assert!(matches!(err, WorktreeError::UnknownId), "{err:?}");
     rt.block_on(core.shutdown());
 }
+
+#[test]
+fn add_refused_on_standalone_linked_worktree() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let fx = Fx::new();
+    let linked = fx.sibling("solo");
+    fx.add_worktree(&linked, "solo");
+    let data = tempfile::tempdir().unwrap();
+    let sink = Arc::new(RecordingSink::new());
+    let core = start(data.path(), &sink);
+    // Its main checkout is not registered: a top-level entry (`parent: None`).
+    let solo = add_one(&core, &linked);
+
+    let spec = NewWorktree::New {
+        name: "fix/y".into(),
+        from: "solo".into(),
+    };
+    let err = core.add_worktree(solo, spec).unwrap_err();
+    assert!(matches!(err, WorktreeError::NotMainCheckout), "{err:?}");
+    assert!(!linked.join(".worktrees").exists());
+    rt.block_on(core.shutdown());
+}
+
+#[test]
+fn add_writes_exclude_to_separate_git_dir() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let fx = Fx::new();
+    let gd = tempfile::tempdir().unwrap();
+    let git_dir = gd.path().canonicalize().unwrap().join("repo.git");
+    // Moves the git dir out; `.git` becomes a `gitdir:` file.
+    fx.main.git(&[
+        "init",
+        "-q",
+        "--separate-git-dir",
+        git_dir.to_str().unwrap(),
+    ]);
+    assert!(fx.main.path().join(".git").is_file());
+    let data = tempfile::tempdir().unwrap();
+    let sink = Arc::new(RecordingSink::new());
+    let core = start(data.path(), &sink);
+    let main = add_one(&core, fx.main.path());
+
+    let spec = NewWorktree::New {
+        name: "fix/z".into(),
+        from: "main".into(),
+    };
+    let path = core.add_worktree(main, spec).unwrap();
+    wait_child(&core, main, &path);
+    let exclude = std::fs::read_to_string(git_dir.join("info/exclude")).unwrap();
+    assert!(exclude.lines().any(|l| l == "/.worktrees/"), "{exclude}");
+    let status = fx.main.git(&["status", "--porcelain"]);
+    assert!(!status.contains(".worktrees"), "{status}");
+    rt.block_on(core.shutdown());
+}

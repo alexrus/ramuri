@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/svelte";
+import { tick } from "svelte";
 import { flush } from "../terminals/testFakes";
 
 const h = vi.hoisted(() => ({
@@ -912,6 +913,23 @@ describe("New worktree", () => {
     render(RepoCard, { repo, onDeactivate });
     await fireEvent.click(screen.getByRole("button", { name: "New worktree" }));
     expect(patchRepoState).toHaveBeenCalledWith(7, { cardCollapsed: false });
+  });
+
+  it("menu_opened_worktree_field_expands_collapsed_card", async () => {
+    h.state.cardCollapsed = true;
+    render(RepoCard, { repo, onDeactivate });
+    // Menu hooks and All branches open the field directly, not through the header button.
+    newBranch.open(7, "feat", "worktree");
+    await tick();
+    expect(patchRepoState).toHaveBeenCalledWith(7, { cardCollapsed: false });
+  });
+
+  it("switch_field_does_not_expand_collapsed_card", async () => {
+    h.state.cardCollapsed = true;
+    render(RepoCard, { repo, onDeactivate });
+    newBranch.open(7, "feat");
+    await tick();
+    expect(patchRepoState).not.toHaveBeenCalledWith(7, { cardCollapsed: false });
   });
 
   it("active_row_new_branch_stays_under_active_row", async () => {
