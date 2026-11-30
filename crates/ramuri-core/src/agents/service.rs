@@ -66,10 +66,13 @@ use tokio::sync::{mpsc, Notify};
 use tokio::task::AbortHandle;
 use tokio::time::Instant;
 
+use super::notify::{due_notices, WaitKey};
 use super::state::{derive, parse_hook_file, pending_background, Background, HookEvent, HookKind};
 use super::tail::{TailRead, TailReader};
 use super::transcript::SessionTracker;
-use super::{AgentDetail, AgentInfo, AgentList, AgentState, FULL_READ_LIMIT, TAIL_WINDOW};
+use super::{
+    AgentDetail, AgentInfo, AgentList, AgentState, CacheNotice, FULL_READ_LIMIT, TAIL_WINDOW,
+};
 use crate::env::ProcEnv;
 use crate::ids::RepoId;
 use crate::providers::AgentProvider;
@@ -210,6 +213,9 @@ pub struct Agents {
     task: Mutex<Option<AbortHandle>>,
     /// Scans per Claude dir, see [`Agents::scan_count`].
     scans: Mutex<HashMap<PathBuf, u64>>,
+    /// Emit [`CoreEvent::AgentCacheExpiring`] (setting
+    /// `agents_notify_cache_expiring`).
+    notify_cache: AtomicBool,
 }
 
 #[derive(Default)]
@@ -238,6 +244,8 @@ struct State {
     hooks_installed: HashSet<PathBuf>,
     /// The last emitted list.
     list: AgentList,
+    /// Waits already given a cache-expiry notice.
+    notified: HashSet<WaitKey>,
 }
 
 #[derive(Default)]
@@ -323,6 +331,7 @@ impl Agents {
             wake: Arc::new(Notify::new()),
             task: Mutex::new(None),
             scans: Mutex::new(HashMap::new()),
+            notify_cache: AtomicBool::new(true),
         });
         let events = svc.watch(&svc.config.events_dir, RecursiveMode::NonRecursive, None);
         if let Some(w) = svc.watchers.lock().unwrap().as_mut() {
@@ -332,6 +341,12 @@ impl Agents {
         let task = tokio::spawn(svc.clone().run(rx)).abort_handle();
         *svc.task.lock().unwrap() = Some(task);
         svc
+    }
+
+    /// Turns cache-expiry notices on or off. Waits that come due while off
+    /// are still recorded, so turning it on never notices them late.
+    pub fn set_notify_cache_expiring(&self, on: bool) {
+        self.notify_cache.store(on, Ordering::Release);
     }
 
     /// Every registry entry (main repos and linked worktrees), canonical roots.
@@ -745,8 +760,12 @@ impl Agents {
     fn emit(&self, force: bool) {
         let flipped: Vec<RepoId> = {
             let mut st = self.lock_state();
-            let agents = derive_all(&mut st, self.clock.now());
+            let now = self.clock.now();
+            let agents = derive_all(&mut st, now);
+            let notices = due_notices(&agents, &mut st.notified, now);
             if !force && agents == st.list.agents {
+                drop(st);
+                self.emit_notices(notices);
                 return;
             }
             let before = active_repos(&st.list.agents);
@@ -758,6 +777,7 @@ impl Agents {
             drop(st);
             let after = active_repos(&list.agents);
             self.sink.emit(CoreEvent::AgentsChanged(list));
+            self.emit_notices(notices);
             before.symmetric_difference(&after).copied().collect()
         };
         if flipped.is_empty() {
@@ -768,6 +788,15 @@ impl Agents {
             for f in callbacks.iter() {
                 f(repo);
             }
+        }
+    }
+
+    fn emit_notices(&self, notices: Vec<CacheNotice>) {
+        if !self.notify_cache.load(Ordering::Acquire) {
+            return;
+        }
+        for n in notices {
+            self.sink.emit(CoreEvent::AgentCacheExpiring(n));
         }
     }
 

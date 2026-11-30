@@ -40,6 +40,7 @@ impl<R: Runtime> EventSink for TauriSink<R> {
             CoreEvent::TerminalsChanged(list) => app.emit("terminals-changed", list),
             CoreEvent::ContainersChanged(list) => app.emit("containers-changed", list),
             CoreEvent::AgentsChanged(list) => app.emit("agents-changed", list),
+            CoreEvent::AgentCacheExpiring(_) => Ok(()),
             CoreEvent::Fatal { message } => app.emit("fatal-error", json!({ "message": message })),
         };
         if let Err(err) = result {

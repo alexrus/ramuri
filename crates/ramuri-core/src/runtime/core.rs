@@ -365,6 +365,7 @@ impl Core {
             let _context = rt.enter();
             let service = Agents::new(cfg, options.clock.clone(), sink.clone());
             service.set_claude_dirs(effective_agent_dirs(&service, &settings.agents_claude_dirs));
+            service.set_notify_cache_expiring(settings.agents_notify_cache_expiring);
             sync_hooks_status(&service);
             service
         });
@@ -652,12 +653,19 @@ impl Core {
             let discovery_changed =
                 next.docker_show_compose_files != current.docker_show_compose_files;
             let claude_dirs_changed = next.agents_claude_dirs != current.agents_claude_dirs;
+            let notify_changed =
+                next.agents_notify_cache_expiring != current.agents_notify_cache_expiring;
             *current = next.clone();
             // Under the settings lock, so concurrent toggles reach the
             // service in the order they were stored (it never takes this lock).
             if discovery_changed {
                 if let Some(service) = &self.inner.container_service {
                     service.set_discovery(next.docker_show_compose_files);
+                }
+            }
+            if notify_changed {
+                if let Some(service) = &self.inner.agent_service {
+                    service.set_notify_cache_expiring(next.agents_notify_cache_expiring);
                 }
             }
             if claude_dirs_changed {

@@ -1200,3 +1200,94 @@ fn closed_session_does_not_count_background() {
     assert_eq!(a.state, AgentState::Done);
     assert_eq!(a.background_agents, 0);
 }
+
+/// `tool_line` whose request wrote a 1 h prompt cache.
+fn tool_line_1h(
+    session: &str,
+    cwd: &Path,
+    at: OffsetDateTime,
+    name: &str,
+    input: serde_json::Value,
+) -> String {
+    let mut v: serde_json::Value =
+        serde_json::from_str(&tool_line(session, cwd, at, name, input)).unwrap();
+    v["message"]["usage"] =
+        serde_json::json!({"cache_creation": {"ephemeral_1h_input_tokens": 100}});
+    v.to_string()
+}
+
+fn expiring_count(fx: &Fx, session: &str) -> usize {
+    fx.sink
+        .events()
+        .iter()
+        .filter(|e| matches!(e, CoreEvent::AgentCacheExpiring(n) if n.session_id == session))
+        .count()
+}
+
+/// Lets the 1 s test tick run `n` times.
+fn ticks(fx: &Fx, n: usize) {
+    for _ in 0..n {
+        fx.clock.advance(time::Duration::seconds(1));
+        thread::sleep(Duration::from_millis(200));
+    }
+}
+
+#[test]
+fn cache_expiring_notice_emitted_once() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    // Cache written 49m30s ago: 10m30s left, not due yet.
+    let t0 = clock_now(&clock) - time::Duration::seconds(49 * 60 + 30);
+    let fx = Fx::start(clock, |claude, _| {
+        write_transcript(
+            claude,
+            "-repo",
+            "q",
+            &[
+                user_line("q", &repo, t0, "Ask"),
+                tool_line_1h("q", &repo, t0, "AskUserQuestion", question_input()),
+            ],
+        );
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    fx.wait_list(|l| has(l, "q", |a| a.state == AgentState::AsksQuestion));
+    assert_eq!(expiring_count(&fx, "q"), 0, "10m30s left is not due");
+    let start = fx.sink.len();
+    fx.clock.advance(time::Duration::minutes(1));
+    let e = fx.sink.wait_for_after(
+        start,
+        |e| matches!(e, CoreEvent::AgentCacheExpiring(n) if n.session_id == "q"),
+        WAIT,
+    );
+    let CoreEvent::AgentCacheExpiring(n) = e else {
+        unreachable!()
+    };
+    assert_eq!(n.minutes_left, 10);
+    ticks(&fx, 3);
+    assert_eq!(expiring_count(&fx, "q"), 1);
+}
+
+#[test]
+fn setting_off_suppresses_and_records() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(50 * 60 + 30);
+    let fx = Fx::start(clock, |_, _| {});
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    fx.svc.set_notify_cache_expiring(false);
+    write_transcript(
+        &fx.claude[0],
+        "-repo",
+        "q",
+        &[
+            user_line("q", &repo, t0, "Ask"),
+            tool_line_1h("q", &repo, t0, "AskUserQuestion", question_input()),
+        ],
+    );
+    fx.wait_list(|l| has(l, "q", |a| a.state == AgentState::AsksQuestion));
+    ticks(&fx, 2);
+    assert_eq!(expiring_count(&fx, "q"), 0);
+    fx.svc.set_notify_cache_expiring(true);
+    ticks(&fx, 2);
+    assert_eq!(expiring_count(&fx, "q"), 0, "same wait stays recorded");
+}
