@@ -22,6 +22,13 @@ fn pi(ppid: u32, path: Option<&str>) -> ProcInfo {
     }
 }
 
+fn anc(ppid: u32, path: Option<&str>) -> ProcInfo {
+    ProcInfo {
+        sid: 99,
+        ..pi(ppid, path)
+    }
+}
+
 fn setup(json: &str) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let s = dir.path().join("sessions");
@@ -68,14 +75,25 @@ fn classify_desktop() {
         r#"{"pid":42,"sessionId":"s1","entrypoint":"claude-desktop","hostSessionId":"local_ab-12","startedAt":1000000}"#,
     );
     let h = locate(dir.path(), "s1", &fake(vec![(42, pi(1, None))])).unwrap();
-    assert_eq!(h.place, HostPlace::ClaudeDesktop { local_id: "local_ab-12".into() });
+    assert_eq!(
+        h.place,
+        HostPlace::ClaudeDesktop {
+            local_id: "local_ab-12".into()
+        }
+    );
 }
 
 #[test]
 fn desktop_without_local_id_walks_chain() {
-    let dir = setup(r#"{"pid":42,"sessionId":"s1","entrypoint":"claude-desktop","startedAt":1000000}"#);
+    let dir =
+        setup(r#"{"pid":42,"sessionId":"s1","entrypoint":"claude-desktop","startedAt":1000000}"#);
     let t = "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal";
-    let h = locate(dir.path(), "s1", &fake(vec![(42, pi(39, None)), (39, pi(1, Some(t)))])).unwrap();
+    let h = locate(
+        dir.path(),
+        "s1",
+        &fake(vec![(42, pi(39, None)), (39, pi(1, Some(t)))]),
+    )
+    .unwrap();
     assert!(matches!(h.place, HostPlace::TerminalApp { .. }));
 }
 
@@ -85,14 +103,19 @@ fn classify_terminal_app() {
     let t = "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal";
     let procs = fake(vec![
         (42, pi(41, Some("/usr/local/bin/claude"))),
-        (41, pi(40, Some("/bin/zsh"))),
-        (40, pi(39, Some("/usr/bin/login"))),
-        (39, pi(1, Some(t))),
+        (41, anc(40, Some("/bin/zsh"))),
+        (40, anc(39, Some("/usr/bin/login"))),
+        (39, anc(1, Some(t))),
     ]);
     let h = locate(dir.path(), "s1", &procs).unwrap();
     assert_eq!(h.pid, 42);
     assert_eq!(h.sid, 7);
-    assert_eq!(h.place, HostPlace::TerminalApp { tty: "/dev/ttys004".into() });
+    assert_eq!(
+        h.place,
+        HostPlace::TerminalApp {
+            tty: "/dev/ttys004".into()
+        }
+    );
 }
 
 #[test]
@@ -100,19 +123,39 @@ fn classify_vscode() {
     let dir = setup(&cli());
     let v = "/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper";
     let procs = fake(vec![(42, pi(41, None)), (41, pi(1, Some(v)))]);
-    assert_eq!(locate(dir.path(), "s1", &procs).unwrap().place, HostPlace::VsCode);
+    assert_eq!(
+        locate(dir.path(), "s1", &procs).unwrap().place,
+        HostPlace::VsCode
+    );
 }
 
 #[test]
 fn unknown_chain_is_other() {
     let dir = setup(&cli());
     let procs = fake(vec![(42, pi(41, None)), (41, pi(1, Some("/bin/zsh")))]);
-    assert_eq!(locate(dir.path(), "s1", &procs).unwrap().place, HostPlace::Other);
+    assert_eq!(
+        locate(dir.path(), "s1", &procs).unwrap().place,
+        HostPlace::Other
+    );
 }
 
 #[test]
 fn cyclic_ppid_terminates() {
     let dir = setup(r#"{"pid":5,"sessionId":"s1","entrypoint":"cli","startedAt":1000000}"#);
     let procs = fake(vec![(5, pi(6, None)), (6, pi(5, None))]);
-    assert_eq!(locate(dir.path(), "s1", &procs).unwrap().place, HostPlace::Other);
+    assert_eq!(
+        locate(dir.path(), "s1", &procs).unwrap().place,
+        HostPlace::Other
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_proc_table_sees_self() {
+    use ramuri_core::agents::locate::MacProcTable;
+    let info = MacProcTable.info(std::process::id()).expect("self visible");
+    assert!(info.ppid > 0);
+    assert!(info.start_secs > 0);
+    assert!(info.path.as_ref().is_some_and(|p| p.exists()));
+    assert_eq!(MacProcTable.info(u32::MAX - 1), None);
 }

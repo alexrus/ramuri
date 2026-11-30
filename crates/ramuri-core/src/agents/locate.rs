@@ -25,6 +25,76 @@ pub trait ProcTable {
     fn info(&self, pid: u32) -> Option<ProcInfo>;
 }
 
+/// Process table backed by macOS libproc.
+pub struct MacProcTable;
+
+#[cfg(target_os = "macos")]
+impl ProcTable for MacProcTable {
+    fn info(&self, pid: u32) -> Option<ProcInfo> {
+        use std::ffi::{c_void, CStr};
+        use std::os::unix::ffi::OsStrExt;
+
+        let raw_pid = libc::c_int::try_from(pid).ok()?;
+        // SAFETY: proc_bsdinfo is plain data; zeroed is a valid value.
+        let mut bsd: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+        // SAFETY: buffer is a valid proc_bsdinfo of `size` bytes.
+        let got = unsafe {
+            libc::proc_pidinfo(
+                raw_pid,
+                libc::PROC_PIDTBSDINFO,
+                0,
+                &mut bsd as *mut _ as *mut c_void,
+                size,
+            )
+        };
+        if got != size {
+            return None;
+        }
+
+        // e_tdev is NODEV (all ones) when the process has no controlling tty.
+        let tty = if bsd.e_tdev == u32::MAX {
+            None
+        } else {
+            // SAFETY: devname returns null or a NUL-terminated static buffer.
+            let name = unsafe { libc::devname(bsd.e_tdev as libc::dev_t, libc::S_IFCHR) };
+            if name.is_null() {
+                None
+            } else {
+                // SAFETY: non-null, NUL-terminated; copied before any other call.
+                let name = unsafe { CStr::from_ptr(name) }
+                    .to_string_lossy()
+                    .into_owned();
+                Some(format!("/dev/{name}"))
+            }
+        };
+
+        let mut buf = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+        // SAFETY: buf is writable for buf.len() bytes.
+        let n = unsafe {
+            libc::proc_pidpath(raw_pid, buf.as_mut_ptr() as *mut c_void, buf.len() as u32)
+        };
+        let path = (n > 0).then(|| PathBuf::from(std::ffi::OsStr::from_bytes(&buf[..n as usize])));
+
+        // SAFETY: getsid has no memory-safety preconditions.
+        let sid = unsafe { libc::getsid(raw_pid) };
+        Some(ProcInfo {
+            ppid: bsd.pbi_ppid,
+            sid,
+            start_secs: i64::try_from(bsd.pbi_start_tvsec).ok()?,
+            tty,
+            path,
+        })
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+impl ProcTable for MacProcTable {
+    fn info(&self, _pid: u32) -> Option<ProcInfo> {
+        None
+    }
+}
+
 /// One entry of `<claude_dir>/sessions/*.json`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionProc {
@@ -75,7 +145,8 @@ pub fn read_session_procs(sessions_dir: &Path) -> Vec<SessionProc> {
 
 fn is_local_id(id: &str) -> bool {
     id.strip_prefix("local_").is_some_and(|rest| {
-        (1..=64).contains(&rest.len()) && rest.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        (1..=64).contains(&rest.len())
+            && rest.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
     })
 }
 
@@ -99,7 +170,11 @@ pub fn locate(claude_dir: &Path, session_id: &str, procs: &dyn ProcTable) -> Opt
 
 fn classify(session: &SessionProc, info: &ProcInfo, procs: &dyn ProcTable) -> HostPlace {
     if session.entrypoint.as_deref() == Some("claude-desktop") {
-        if let Some(id) = session.host_session_id.as_deref().filter(|id| is_local_id(id)) {
+        if let Some(id) = session
+            .host_session_id
+            .as_deref()
+            .filter(|id| is_local_id(id))
+        {
             return HostPlace::ClaudeDesktop {
                 local_id: id.to_string(),
             };
