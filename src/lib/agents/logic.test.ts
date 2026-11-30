@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   agentsForCard, backgroundLabel, cacheLabel, cardCounts, isVisible, isWaiting, ramuriTerminalFor,
-  rowMeta, sortAgents, stateLabel, whereLabel,
+  rowMeta, sortAgents, sparkBuckets, stateLabel, subagentHeader, subagentLine, whereLabel,
 } from "./logic";
 
 const NOW = new Date("2026-01-01T12:00:00Z");
@@ -11,7 +11,7 @@ const ahead = (min: number) => new Date(NOW.getTime() + min * 60_000).toISOStrin
 const ag = (o: any = {}): any => ({
   sessionId: "s", repoId: 1, cwd: "/r", title: "t", state: "done", wait: null, mayNeedYou: false, hooksActive: false,
   closed: false, stale: false, entrypoint: null, gitBranch: null, stateSince: ago(5),
-  cacheExpiresAt: ahead(10), cacheTtlSecs: 300, lastEntryAt: null, hidden: false, backgroundAgents: 0, waitingForBackground: false, ...o,
+  cacheExpiresAt: ahead(10), cacheTtlSecs: 300, lastEntryAt: null, hidden: false, backgroundAgents: 0, waitingForBackground: false, subagentsChangedAt: null, ...o,
 });
 const warm = { keep: "cacheWarm", minutes: 30 } as const;
 
@@ -153,5 +153,52 @@ describe("backgroundLabel", () => {
     expect(backgroundLabel(bg(3))).toBe("waiting for 3 background subagents");
     expect(backgroundLabel(bg(1, false))).toBeNull();
     expect(backgroundLabel(bg(0))).toBeNull();
+  });
+});
+
+const sa = (o: any = {}): any => ({
+  agentId: "abcdef1234", description: null, agentType: null, model: null, background: null,
+  state: "running", startedAt: null, finishedAt: null, steps: 0, lastStepAt: null,
+  current: null, recent: [], stepTimes: [], ...o,
+});
+const secAgo = (s: number) => new Date(NOW.getTime() - s * 1000).toISOString();
+
+describe("subagentHeader", () => {
+  it("counts running and finished", () => {
+    const l = [sa(), sa(), sa({ state: "needsPermission" }), sa({ state: "failed" })];
+    expect(subagentHeader(l)).toBe("Subagents · 3 running · 1 done");
+  });
+  it("omits a zero part", () => {
+    expect(subagentHeader([sa({ state: "done" }), sa({ state: "stopped" })])).toBe("Subagents · 2 done");
+    expect(subagentHeader([sa()])).toBe("Subagents · 1 running");
+  });
+});
+
+describe("subagentLine", () => {
+  it("running", () => {
+    const s = sa({ startedAt: ago(4), steps: 31, lastStepAt: secAgo(3) });
+    expect(subagentLine(s, NOW)).toBe("running 4m · 31 steps · last step 3s ago");
+  });
+  it("done, failed, stopped", () => {
+    const t = new Date(2026, 0, 1, 9, 5).toISOString();
+    const started = new Date(new Date(t).getTime() - 3 * 60_000).toISOString();
+    const hm = new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    const fin = (state: string, steps: number) => sa({ state, startedAt: started, finishedAt: t, steps });
+    expect(subagentLine(fin("done", 10), NOW)).toBe(`done in 3m · ${hm} · 10 steps`);
+    expect(subagentLine(fin("failed", 1), NOW)).toBe(`failed after 3m · ${hm} · 1 step`);
+    expect(subagentLine(fin("stopped", 4), NOW)).toBe("stopped · no activity · 4 steps");
+  });
+  it("needs permission replaces the running part", () => {
+    const s = sa({ state: "needsPermission", startedAt: ago(4), steps: 31, lastStepAt: secAgo(3) });
+    expect(subagentLine(s, NOW)).toBe("needs permission · 31 steps · last step 3s ago");
+  });
+});
+
+describe("sparkBuckets", () => {
+  it("buckets 30 s over 4 minutes, oldest first", () => {
+    expect(sparkBuckets([secAgo(10), secAgo(40), secAgo(300)], NOW)).toEqual([0, 0, 0, 0, 0, 0, 1, 1]);
+  });
+  it("puts a slightly future time in the last bucket", () => {
+    expect(sparkBuckets([secAgo(-2)], NOW)).toEqual([0, 0, 0, 0, 0, 0, 0, 1]);
   });
 });

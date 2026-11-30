@@ -31,6 +31,8 @@ fn view(state: TranscriptState, last_entry: Option<i64>) -> TranscriptView {
         cache_expires_at: None,
         cache_ttl_secs: None,
         background: vec![],
+        ended_background: vec![],
+        foreground: vec![],
     }
 }
 
@@ -41,6 +43,7 @@ fn hook(kind: HookKind, secs: i64) -> HookEvent {
         transcript_path: None,
         kind,
         at: at(secs),
+        agent_id: None,
     }
 }
 
@@ -66,6 +69,14 @@ fn parse_permission_notification() {
         }
     );
     assert_eq!(ev.at, at(5));
+    assert_eq!(ev.agent_id, None);
+}
+
+#[test]
+fn parse_permission_agent_id() {
+    let json = br#"{"hook_event_name":"Notification","session_id":"s1","notification_type":"permission_prompt","message":"m","agent_id":"a1"}"#;
+    let ev = parse_hook_file(json, at(5)).unwrap();
+    assert_eq!(ev.agent_id.as_deref(), Some("a1"));
 }
 
 #[test]
@@ -178,6 +189,7 @@ fn old_permission_replayed_on_startup_is_overridden() {
             message: "m".into(),
         },
         at: old,
+        agent_id: None,
     };
     let mut v = view(TranscriptState::Done, None);
     v.last_entry_at = Some(old + Duration::minutes(5));
@@ -611,6 +623,7 @@ fn bg(id: &str, launched: Option<i64>) -> BackgroundAgent {
         agent_id: id.into(),
         tool_use_id: None,
         launched_at: launched.map(at),
+        launch: Default::default(),
     }
 }
 

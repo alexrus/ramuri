@@ -56,7 +56,9 @@
     {:else if meta.kind === "hint"}
       <span class="hint">{meta.text}</span>
     {:else if meta.kind === "background"}
-      <span class="background">{meta.text}</span>
+      <span class="chipn background"
+        ><svg class="i spin" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.22-8.56" /></svg>{meta.text}</span
+      >
     {:else if meta.kind === "cache" && showCacheTimer}
       <span class="cache" class:cold={meta.text === "cold"}
         ><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.29 1-3a2.5 2.5 0 0 0 2.5 2.5z" /></svg>{meta.text}</span
@@ -130,8 +132,23 @@
     color: var(--orange);
     font-weight: 500;
   }
-  .background {
-    font-weight: 400;
+  .chipn {
+    font-size: 11px;
+    padding: 0 6px;
+    border-radius: 9px;
+    background: var(--blue-bg);
+    color: var(--blue);
+    font-weight: 600;
+    display: inline-flex;
+    gap: 4px;
+    align-items: center;
+  }
+  .chipn .i {
+    width: 10px;
+    height: 10px;
+  }
+  .spin {
+    animation: ag-spin 1.2s linear infinite;
   }
   .hint {
     color: color-mix(in srgb, var(--orange) 70%, var(--muted));

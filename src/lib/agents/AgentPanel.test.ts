@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 import type { AgentInfo } from "../generated/AgentInfo";
 import type { AgentDetail } from "../generated/AgentDetail";
+import type { SubagentInfo } from "../generated/SubagentInfo";
 import type { TerminalInfo } from "../generated/TerminalInfo";
 
 const h = vi.hoisted(() => ({
@@ -68,6 +69,7 @@ const agent = (over: Partial<AgentInfo> = {}): AgentInfo => ({
   backgroundAgents: 0,
   waitingForBackground: false,
   claudeDir: "/h/.claude",
+  subagentsChangedAt: null,
   ...over,
 });
 const detail = (over: Partial<AgentDetail> = {}): AgentDetail => ({
@@ -77,6 +79,7 @@ const detail = (over: Partial<AgentDetail> = {}): AgentDetail => ({
   activity: [],
   lastMessage: "All fixed.",
   filesChanged: [{ path: "src/a.ts", added: 3, removed: 1 }],
+  subagents: [],
   ...over,
 });
 const term = (over: Partial<TerminalInfo> = {}) =>
@@ -271,7 +274,7 @@ describe("AgentPanel", () => {
     await vi.waitFor(() => expect(resolvers.length).toBe(1));
     h.agent = agent({ stateSince: "2026-11-28T11:55:00Z" });
     h.changed.forEach((f) => f());
-    await vi.waitFor(() => expect(resolvers.length).toBe(2));
+    await vi.waitFor(() => expect(resolvers.length).toBe(2), { timeout: 2500 });
     resolvers[1](detail({ prompt: "newer prompt" }));
     await new Promise((r) => setTimeout(r, 0));
     resolvers[0](detail({ prompt: "older prompt" }));
@@ -289,7 +292,7 @@ describe("AgentPanel", () => {
     expect(ipc.agentDetail).not.toHaveBeenCalled();
     h.agent = agent({ state: "working" });
     h.changed.forEach((f) => f());
-    await vi.waitFor(() => expect(ipc.agentDetail).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(ipc.agentDetail).toHaveBeenCalledTimes(1), { timeout: 2500 });
   });
 
   it("resume failure shows an error line", async () => {
@@ -318,7 +321,7 @@ describe("AgentPanel", () => {
     ipc.agentDetail.mockResolvedValue(null);
     h.agent = agent({ state: "working" });
     h.changed.forEach((f) => f());
-    await vi.waitFor(() => expect(screen.queryByText("please fix it")).toBeNull());
+    await vi.waitFor(() => expect(screen.queryByText("please fix it")).toBeNull(), { timeout: 2500 });
   });
 
   it("waiting header uses orange and the hand icon", async () => {
@@ -363,7 +366,7 @@ describe("AgentPanel", () => {
     ipc.agentDetail.mockClear();
     h.agent = agent({ state: "working", lastEntryAt: "2026-11-28T11:59:30Z" });
     h.changed.forEach((f) => f());
-    await vi.waitFor(() => expect(ipc.agentDetail).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(ipc.agentDetail).toHaveBeenCalledTimes(1), { timeout: 2500 });
   });
 
   it("failed load retries on the next event even if info is unchanged", async () => {
@@ -372,8 +375,9 @@ describe("AgentPanel", () => {
     await vi.waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
     ipc.agentDetail.mockResolvedValue(detail());
     h.changed.forEach((f) => f());
-    await vi.waitFor(() => expect(screen.getByText("please fix it")).toBeTruthy());
+    await vi.waitFor(() => expect(screen.getByText("please fix it")).toBeTruthy(), { timeout: 2500 });
   });
+
 
   it("starting another action clears the error", async () => {
     ipc.resumeAgent.mockRejectedValueOnce(new Error("no terminal"));
@@ -408,6 +412,149 @@ describe("AgentPanel", () => {
       await vi.waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
       await fireEvent.click(screen.getByText(label));
       expect(screen.queryByRole("alert")).toBeNull();
+    }
+  });
+
+  const sub = (o: Partial<SubagentInfo> = {}): SubagentInfo => ({
+    agentId: "abcdef1234", description: null, agentType: null, model: null, background: null,
+    state: "running", startedAt: "2026-11-28T11:56:00Z", finishedAt: null, steps: 3, lastStepAt: "2026-11-28T11:59:50Z",
+    current: null, recent: [], stepTimes: [], ...o,
+  });
+
+  it("renders subagent cards by state", async () => {
+    await mount(detail({
+      subagents: [
+        sub({ agentId: "r1", description: "Explore auth", agentType: "Explore", background: true }),
+        sub({ agentId: "d1", description: "Done one", state: "done", finishedAt: "2026-11-28T11:58:00Z" }),
+        sub({ agentId: "f1", description: "Failed one", state: "failed", finishedAt: "2026-11-28T11:58:00Z" }),
+        sub({ agentId: "s1xxxxxxxx", state: "stopped", finishedAt: "2026-11-28T11:58:00Z" }),
+      ],
+    }));
+    expect(screen.getByText("Subagents · 1 running · 3 done")).toBeTruthy();
+    expect(screen.getByText("Explore auth")).toBeTruthy();
+    expect(screen.getByText("background")).toBeTruthy();
+    expect(screen.getByText("Explore")).toBeTruthy();
+    expect(screen.getByText(/^done in 2m · .* · 3 steps$/)).toBeTruthy();
+    expect(screen.getByText(/^failed after 2m/)).toBeTruthy();
+    expect(screen.getByText("stopped · no activity · 3 steps")).toBeTruthy();
+    expect(screen.getByText("Subagent s1xxxxx")).toBeTruthy();
+    expect(screen.getByText(/^running 4m · 3 steps · last step 10s ago/)).toBeTruthy();
+  });
+
+  it("each subagent card shows its state icon", async () => {
+    await mount(detail({
+      subagents: [
+        sub({ agentId: "r1", description: "Run" }),
+        sub({ agentId: "p1", description: "Perm", state: "needsPermission" }),
+        sub({ agentId: "d1", description: "Done", state: "done", finishedAt: "2026-11-28T11:58:00Z" }),
+        sub({ agentId: "f1", description: "Fail", state: "failed", finishedAt: "2026-11-28T11:58:00Z" }),
+        sub({ agentId: "s1", description: "Stop", state: "stopped", finishedAt: "2026-11-28T11:58:00Z" }),
+      ],
+    }));
+    const icon = (desc: string) => screen.getByText(desc).closest(".sa")?.querySelector("svg.si");
+    expect(icon("Run")?.getAttribute("aria-label")).toBe("running");
+    expect(icon("Run")?.classList.contains("spin")).toBe(true);
+    expect(icon("Perm")?.getAttribute("aria-label")).toBe("needs permission");
+    expect(icon("Done")?.getAttribute("aria-label")).toBe("done");
+    expect(icon("Fail")?.getAttribute("aria-label")).toBe("failed");
+    expect(icon("Stop")?.getAttribute("aria-label")).toBe("stopped");
+    expect(screen.getByText(/^needs permission · 3 steps · last step 10s ago/)).toBeTruthy();
+  });
+
+  it("wait box comes before Subagents, Subagents before Last message and Prompt", async () => {
+    h.agent = agent({ state: "needsPermission", wait: { kind: "permission", tool: "Bash", input: "ls" } });
+    await mount(detail({ lastMessage: "Msg", subagents: [sub({ description: "Sub one" })] }));
+    const order = (a: Element, b: Element) =>
+      Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const wait = screen.getByText("Wants to run a command");
+    const subs = screen.getByText(/^Subagents/);
+    const prompt = screen.getByText(/^Prompt/);
+    expect(order(wait, subs)).toBe(true);
+    expect(order(subs, prompt)).toBe(true);
+  });
+
+  it("reloads on each clock tick while a subagent is live", async () => {
+    await mount(detail({ subagents: [sub()] }));
+    expect(ipc.agentDetail).toHaveBeenCalledTimes(1);
+    vi.useFakeTimers();
+    try {
+      clock.now = new Date(NOW.getTime() + 30_000);
+      await vi.advanceTimersByTimeAsync(1100);
+      expect(ipc.agentDetail).toHaveBeenCalledTimes(2);
+      clock.now = new Date(NOW.getTime() + 60_000);
+      await vi.advanceTimersByTimeAsync(1100);
+      expect(ipc.agentDetail).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("clock tick does not reload without a live subagent", async () => {
+    await mount(detail({ subagents: [sub({ state: "done", finishedAt: "2026-11-28T11:58:00Z" })] }));
+    vi.useFakeTimers();
+    try {
+      clock.now = new Date(NOW.getTime() + 30_000);
+      await vi.advanceTimersByTimeAsync(1100);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(ipc.agentDetail).toHaveBeenCalledTimes(1);
+  });
+
+  it("hides the subagents section when there are none", async () => {
+    await mount(detail({ subagents: [] }));
+    expect(screen.queryByText(/^Subagents/)).toBeNull();
+  });
+
+  it("Show all reveals finished beyond 10", async () => {
+    const subs = Array.from({ length: 12 }, (_, i) =>
+      sub({ agentId: `d${i}`, description: `Job ${i}`, state: "done", finishedAt: "2026-11-28T11:58:00Z" }),
+    );
+    await mount(detail({ subagents: subs }));
+    expect(screen.queryByText("Job 11")).toBeNull();
+    await fireEvent.click(screen.getByText("Show all (12)"));
+    expect(screen.getByText("Job 11")).toBeTruthy();
+  });
+
+  it("reloads_on_subagents_changed_at", async () => {
+    await mount();
+    expect(ipc.agentDetail).toHaveBeenCalledTimes(1);
+    vi.useFakeTimers();
+    try {
+      h.agent = agent({ subagentsChangedAt: "2026-11-28T11:59:59Z" });
+      h.changed.forEach((f) => f());
+      await vi.advanceTimersByTimeAsync(1100);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(ipc.agentDetail).toHaveBeenCalledTimes(2);
+  });
+
+  it("detail_loads_throttled", async () => {
+    await mount();
+    vi.useFakeTimers();
+    try {
+      for (let i = 1; i <= 5; i++) {
+        h.agent = agent({ subagentsChangedAt: `2026-11-28T11:59:5${i}Z` });
+        h.changed.forEach((f) => f());
+        await vi.advanceTimersByTimeAsync(100);
+      }
+      await vi.advanceTimersByTimeAsync(1500);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(ipc.agentDetail).toHaveBeenCalledTimes(2);
+  });
+
+  it("subagent card ticks every second", async () => {
+    vi.useFakeTimers({ now: NOW, toFake: ["setInterval", "clearInterval", "Date"] });
+    try {
+      await mount(detail({ subagents: [sub({ lastStepAt: "2026-11-28T11:59:57Z" })] }));
+      expect(screen.getByText(/last step 3s ago/)).toBeTruthy();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(screen.getByText(/last step 8s ago/)).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
     }
   });
 });
