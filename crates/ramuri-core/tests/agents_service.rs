@@ -152,6 +152,17 @@ impl Fx {
         watched: usize,
         setup: impl FnOnce(&[PathBuf], &Path),
     ) -> Fx {
+        Fx::start_with(clock, total, watched, true, setup)
+    }
+
+    /// [`Fx::start_dirs`] with the initial cache-expiry notice flag.
+    fn start_with(
+        clock: Arc<FakeClock>,
+        total: usize,
+        watched: usize,
+        notify_cache_expiring: bool,
+        setup: impl FnOnce(&[PathBuf], &Path),
+    ) -> Fx {
         let mut temps = Vec::new();
         let mut claude = Vec::new();
         for _ in 0..total {
@@ -171,6 +182,7 @@ impl Fx {
             events_dir: events.clone(),
             tick: Duration::from_secs(1),
             startup_window: Duration::from_secs(24 * 3600),
+            notify_cache_expiring,
         };
         let svc = {
             let _g = rt.enter();
@@ -1290,4 +1302,26 @@ fn setting_off_suppresses_and_records() {
     fx.svc.set_notify_cache_expiring(true);
     ticks(&fx, 2);
     assert_eq!(expiring_count(&fx, "q"), 0, "same wait stays recorded");
+}
+
+#[test]
+fn setting_off_at_start_never_notifies_startup_wait() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(50 * 60 + 30);
+    let fx = Fx::start_with(clock, 1, 1, false, |dirs, _| {
+        write_transcript(
+            &dirs[0],
+            "-repo",
+            "q",
+            &[
+                user_line("q", &repo, t0, "Ask"),
+                tool_line_1h("q", &repo, t0, "AskUserQuestion", question_input()),
+            ],
+        );
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    fx.wait_list(|l| has(l, "q", |a| a.state == AgentState::AsksQuestion));
+    ticks(&fx, 2);
+    assert_eq!(expiring_count(&fx, "q"), 0);
 }

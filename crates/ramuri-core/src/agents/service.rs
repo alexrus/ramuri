@@ -103,6 +103,9 @@ pub struct AgentsConfig {
     pub events_dir: PathBuf,
     pub tick: Duration,
     pub startup_window: Duration,
+    /// Initial value of [`Agents::set_notify_cache_expiring`], applied
+    /// before the first scan.
+    pub notify_cache_expiring: bool,
 }
 
 impl AgentsConfig {
@@ -131,6 +134,7 @@ impl AgentsConfig {
             events_dir: data_dir.join("agent-events"),
             tick: AGENTS_TICK,
             startup_window: AGENTS_STARTUP_WINDOW,
+            notify_cache_expiring: true,
         }
     }
 }
@@ -318,6 +322,7 @@ impl Agents {
             dirs: config.claude_dirs.clone(),
             ..State::default()
         };
+        let notify_cache = AtomicBool::new(config.notify_cache_expiring);
         let svc = Arc::new(Agents {
             config,
             clock,
@@ -331,7 +336,7 @@ impl Agents {
             wake: Arc::new(Notify::new()),
             task: Mutex::new(None),
             scans: Mutex::new(HashMap::new()),
-            notify_cache: AtomicBool::new(true),
+            notify_cache,
         });
         let events = svc.watch(&svc.config.events_dir, RecursiveMode::NonRecursive, None);
         if let Some(w) = svc.watchers.lock().unwrap().as_mut() {

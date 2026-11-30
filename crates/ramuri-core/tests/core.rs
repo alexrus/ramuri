@@ -761,6 +761,7 @@ fn resume_agent_refuses_working() {
             events_dir: events.path().to_path_buf(),
             tick: Duration::from_secs(1),
             startup_window: Duration::from_secs(24 * 3600),
+            notify_cache_expiring: true,
         }),
         ..options()
     };
@@ -813,6 +814,7 @@ fn agent_hooks_status_resyncs_service_after_external_edit() {
             events_dir: events.path().to_path_buf(),
             tick: Duration::from_secs(1),
             startup_window: Duration::from_secs(24 * 3600),
+            notify_cache_expiring: true,
         }),
         ..options()
     };
@@ -904,6 +906,7 @@ fn agent_hooks_per_claude_dir() {
             events_dir: events.path().to_path_buf(),
             tick: Duration::from_secs(1),
             startup_window: Duration::from_secs(24 * 3600),
+            notify_cache_expiring: true,
         }),
         ..options()
     };

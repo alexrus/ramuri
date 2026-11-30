@@ -361,11 +361,11 @@ impl Core {
             None => options.containers.clone(),
         };
         // Agent events also go straight to the app sink.
-        let agent_service = options.agents_config.clone().map(|cfg| {
+        let agent_service = options.agents_config.clone().map(|mut cfg| {
+            cfg.notify_cache_expiring = settings.agents_notify_cache_expiring;
             let _context = rt.enter();
             let service = Agents::new(cfg, options.clock.clone(), sink.clone());
             service.set_claude_dirs(effective_agent_dirs(&service, &settings.agents_claude_dirs));
-            service.set_notify_cache_expiring(settings.agents_notify_cache_expiring);
             sync_hooks_status(&service);
             service
         });
