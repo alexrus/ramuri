@@ -139,7 +139,7 @@
   async function goToSession(t: NonNullable<typeof target>) {
     error = null;
     if (t.kind === "ramuri") {
-      void select({ kind: "terminal", repoId: agent?.repoId ?? repoId, terminalId: t.terminalId });
+      void select({ kind: "terminal", repoId: t.repoId, terminalId: t.terminalId });
       return;
     }
     try {

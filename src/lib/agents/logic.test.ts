@@ -121,7 +121,12 @@ describe("goTarget", () => {
   const term = { kind: "terminalApp", tty: "/dev/ttys1" };
   it("sid_match_wins_over_heuristic", () => {
     expect(goTarget(ag(), host(term), [t("t1", { shellPid: 5 }), t("t2", { shellPid: 77 })])).toEqual({
-      kind: "ramuri", terminalId: "t2", label: "Show terminal",
+      kind: "ramuri", terminalId: "t2", repoId: 1, label: "Show terminal",
+    });
+  });
+  it("sid_match_carries_terminal_repo_id", () => {
+    expect(goTarget(ag(), host(term), [t("t9", { shellPid: 77, repoId: 9 })])).toEqual({
+      kind: "ramuri", terminalId: "t9", repoId: 9, label: "Show terminal",
     });
   });
   it("dead terminal is never a sid match", () => {
@@ -136,7 +141,7 @@ describe("goTarget", () => {
     expect(lbl({ kind: "vsCode" })).toEqual({ kind: "external", label: "Open VS Code" });
   });
   it("no_host_falls_back_to_heuristic", () => {
-    expect(goTarget(ag(), null, [t("t1")])).toEqual({ kind: "ramuri", terminalId: "t1", label: "Show terminal" });
+    expect(goTarget(ag(), null, [t("t1")])).toEqual({ kind: "ramuri", terminalId: "t1", repoId: 1, label: "Show terminal" });
     expect(goTarget(ag(), null, [])).toBeNull();
   });
   it("other_place_without_terminal_is_null", () => {

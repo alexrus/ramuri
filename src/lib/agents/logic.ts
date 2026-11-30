@@ -131,19 +131,19 @@ export function ramuriTerminalFor(a: AgentInfo, terminals: TerminalInfo[]): stri
 }
 
 export type GoTarget =
-  | { kind: "ramuri"; terminalId: string; label: "Show terminal" }
+  | { kind: "ramuri"; terminalId: string; repoId: TerminalInfo["repoId"]; label: "Show terminal" }
   | { kind: "external"; label: string }
   | null;
 
-const ramuriTarget = (terminalId: string | null): GoTarget =>
-  terminalId === null ? null : { kind: "ramuri", terminalId, label: "Show terminal" };
+const ramuriTarget = (t: TerminalInfo | null): GoTarget =>
+  t === null ? null : { kind: "ramuri", terminalId: t.id, repoId: t.repoId, label: "Show terminal" };
 
 /** Where "Go to session" leads: a Ramuri terminal, another app, or nowhere (never a guess). */
 export function goTarget(a: AgentInfo, host: AgentHost | null, terminals: TerminalInfo[]): GoTarget {
   if (a.closed) return null;
   if (host) {
     const t = terminals.find((x) => x.shellPid === host.sid && x.dead == null);
-    if (t) return ramuriTarget(t.id);
+    if (t) return ramuriTarget(t);
     switch (host.place.kind) {
       case "claudeDesktop":
         return { kind: "external", label: "Open in Claude" };
@@ -155,7 +155,8 @@ export function goTarget(a: AgentInfo, host: AgentHost | null, terminals: Termin
         return null;
     }
   }
-  return ramuriTarget(ramuriTerminalFor(a, terminals));
+  const id = ramuriTerminalFor(a, terminals);
+  return ramuriTarget(terminals.find((x) => x.id === id) ?? null);
 }
 
 export function whereLabel(a: AgentInfo, target: GoTarget, host: AgentHost | null): string | null {
