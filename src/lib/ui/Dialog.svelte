@@ -68,7 +68,8 @@
 
   function onclose() {
     if (!mounted) return;
-    if (isBusy()) {
+    // Busy, or an open menu inside: keep the dialog, like a cancel the menu handles itself.
+    if (isBusy() || el.querySelector('[role="menu"]')) {
       if (!el.open) el.showModal();
       return;
     }
