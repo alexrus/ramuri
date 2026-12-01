@@ -58,15 +58,31 @@
     onCancel();
   }
 
+  // The browser can close the dialog without a `cancel` event (Chromium: a second Escape
+  // without user activation). While mounted, reopen it if busy so the action and its error
+  // are not lost; otherwise treat it as a cancel. Our own close() on destroy is ignored.
+  let mounted = false;
+
+  function onclose() {
+    if (!mounted) return;
+    if (isBusy()) {
+      if (!el.open) el.showModal();
+      return;
+    }
+    onCancel();
+  }
+
   onMount(() => {
     el.showModal();
+    mounted = true;
     return () => {
+      mounted = false;
       if (el.open) el.close();
     };
   });
 </script>
 
-<dialog bind:this={el} class="dlg" data-no-drag aria-label={label} {oncancel}>
+<dialog bind:this={el} class="dlg" data-no-drag aria-label={label} {oncancel} {onclose}>
   {@render children(api)}
   {#if error}<p class="dlg-err" role="alert">{error}</p>{/if}
 </dialog>

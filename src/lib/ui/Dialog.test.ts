@@ -100,6 +100,28 @@ describe("Dialog", () => {
     expect(screen.getByRole("alert").textContent).toBe("Error: x");
   });
 
+  it("native_close_while_busy_reopens", async () => {
+    const onCancel = vi.fn();
+    render(DialogHarness, { onCancel, fn: () => new Promise(() => {}) });
+    await fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await flush();
+    const dialog = screen.getByRole("dialog", { name: "Remove shop" });
+    // Browser-initiated close with no `cancel` event (Chromium double Escape).
+    dialog.removeAttribute("open");
+    fireEvent(dialog, new Event("close"));
+    expect(dialog.hasAttribute("open")).toBe(true);
+    expect(onCancel).not.toHaveBeenCalled();
+  });
+
+  it("native_close_when_idle_calls_onCancel", () => {
+    const onCancel = vi.fn();
+    render(DialogHarness, { onCancel, fn: vi.fn() });
+    const dialog = screen.getByRole("dialog", { name: "Remove shop" });
+    dialog.removeAttribute("open");
+    fireEvent(dialog, new Event("close"));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
   it("cancel_ignored_while_menu_open", () => {
     const onCancel = vi.fn();
     render(DialogHarness, { onCancel, fn: vi.fn(), withMenu: true });

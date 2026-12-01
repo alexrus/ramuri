@@ -56,7 +56,7 @@
     {/if}
     <div class="actions">
       {#if showOptions}
-        <button class="btn" onclick={onCancel}>Cancel</button>
+        <button class="btn" disabled={d.busy} onclick={onCancel}>Cancel</button>
         <button class="btn primary" bind:this={confirmBtn} disabled={d.busy} onclick={() => void d.run(() => onConfirm(mode))}>{verb}</button>
       {:else}
         <button class="btn primary" bind:this={confirmBtn} onclick={onCancel}>Close</button>

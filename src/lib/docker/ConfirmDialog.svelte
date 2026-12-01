@@ -19,7 +19,7 @@
     <h3>{title}</h3>
     <p>{body}</p>
     <div class="actions">
-      <button class="btn" bind:this={cancelBtn} onclick={onCancel}>Cancel</button>
+      <button class="btn" bind:this={cancelBtn} disabled={d.busy} onclick={onCancel}>Cancel</button>
       <button class="btn danger-fill" disabled={d.busy} onclick={() => void d.run(onConfirm)}>{confirmLabel}</button>
     </div>
   </div>

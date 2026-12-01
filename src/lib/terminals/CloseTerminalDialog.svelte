@@ -24,7 +24,7 @@
       <h3 title={label}>Stop {clip(label)}?</h3>
       <p>Closing the terminal ends it.</p>
       <div class="actions">
-        <button class="btn" bind:this={cancelBtn} onclick={() => closeRequest.clear()}>Cancel</button>
+        <button class="btn" bind:this={cancelBtn} disabled={d.busy} onclick={() => closeRequest.clear()}>Cancel</button>
         <button class="btn danger-fill" disabled={d.busy} onclick={() => void d.run(confirm)}>Close</button>
       </div>
     </div>

@@ -140,6 +140,24 @@ describe("AllBranchesModal actions", () => {
     expect(within(dlg).getByRole("button", { name: "Checkout" })).toBeTruthy();
   });
 
+  it("switch_dialog_busy_while_switch_pending", async () => {
+    let resolve!: () => void;
+    ipc.switchBranch.mockReturnValue(new Promise<void>((r) => (resolve = r)));
+    setSnap({ changed: 2 });
+    const { container } = render(AllBranchesModal, { repoId: 1 });
+    await fireEvent.click(inRow(container, "l:topic", "Switch")!);
+    await waitFor(() => expect(screen.getAllByRole("dialog")).toHaveLength(2));
+    const dlg = screen.getAllByRole("dialog")[1];
+    const confirm = within(dlg).getByRole("button", { name: "Switch" }) as HTMLButtonElement;
+    await fireEvent.click(confirm);
+    await waitFor(() => expect(confirm.disabled).toBe(true));
+    expect((within(dlg).getByRole("button", { name: "Cancel" }) as HTMLButtonElement).disabled).toBe(true);
+    await fireEvent.click(confirm);
+    expect(ipc.switchBranch).toHaveBeenCalledTimes(1);
+    resolve();
+    await waitFor(() => expect(screen.getAllByRole("dialog")).toHaveLength(1));
+  });
+
   it("double_click_runs_primary_action", async () => {
     setSnap({ remotes: [remote("upstream", "main")] });
     const { container } = render(AllBranchesModal, { repoId: 1 });

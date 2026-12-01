@@ -36,7 +36,7 @@
     <p><code>{file.path}</code></p>
     <p>{loss}</p>
     <div class="actions">
-      <button class="btn" onclick={onCancel}>Cancel</button>
+      <button class="btn" disabled={d.busy} onclick={onCancel}>Cancel</button>
       <button class="btn danger-fill" disabled={d.busy} onclick={() => void d.run(onConfirm)}>Discard</button>
     </div>
   </div>

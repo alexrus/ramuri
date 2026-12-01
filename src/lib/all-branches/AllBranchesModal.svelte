@@ -265,7 +265,7 @@
       onCancel={() => (dialog = null)}
       onConfirm={(mode) => {
         const req = dialog;
-        if (req) void confirmSwitch(req, mode, ui).then((ok) => after(ok, req.target));
+        if (req) return confirmSwitch(req, mode, ui).then((ok) => after(ok, req.target));
       }}
     />
   {/if}

@@ -37,7 +37,7 @@
         </div>
       {/each}
       <div class="actions">
-        <button class="btn" bind:this={cancelBtn} onclick={() => quitRequest.clear()}>Cancel</button>
+        <button class="btn" bind:this={cancelBtn} disabled={d.busy} onclick={() => quitRequest.clear()}>Cancel</button>
         <button class="btn danger-fill" disabled={d.busy} onclick={() => void d.run(quit)}>Quit</button>
       </div>
     </div>
