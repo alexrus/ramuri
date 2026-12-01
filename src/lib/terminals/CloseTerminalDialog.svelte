@@ -23,6 +23,7 @@
     <div class="dialog">
       <h3 title={label}>Stop {clip(label)}?</h3>
       <p>Closing the terminal ends it.</p>
+      {#if d.error}<p class="err" role="alert">{d.error}</p>{/if}
       <div class="actions">
         <button class="btn" bind:this={cancelBtn} disabled={d.busy} onclick={() => closeRequest.clear()}>Cancel</button>
         <button class="btn danger-fill" disabled={d.busy} onclick={() => void d.run(confirm)}>Close</button>
@@ -72,4 +73,5 @@
   .btn:hover {
     background: var(--card-hover);
   }
+  .err { margin: 0; font-size: 12px; color: var(--red); white-space: pre-wrap; overflow-wrap: anywhere; }
 </style>

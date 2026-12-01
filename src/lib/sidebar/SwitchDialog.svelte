@@ -54,6 +54,7 @@
         {#if req.error.stashed}<div>Your changes were stashed as <code>{req.error.stashed}</code>.</div>{/if}
       </div>
     {/if}
+    {#if d.error}<p class="err" role="alert">{d.error}</p>{/if}
     <div class="actions">
       {#if showOptions}
         <button class="btn" disabled={d.busy} onclick={onCancel}>Cancel</button>
@@ -177,4 +178,5 @@
   .btn:hover {
     background: var(--card-hover);
   }
+  .err { margin: 0; font-size: 12px; color: var(--red); white-space: pre-wrap; overflow-wrap: anywhere; }
 </style>

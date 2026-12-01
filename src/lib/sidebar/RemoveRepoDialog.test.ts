@@ -71,4 +71,14 @@ describe("RemoveRepoDialog", () => {
     await fireEvent.click(cancel);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it("remove_failure_error_is_inside_the_panel", async () => {
+    h.repos = [repo];
+    h.running = {};
+    ipc.removeRepo.mockRejectedValueOnce({ kind: "other", message: "locked", stderr: "", remote: null });
+    render(RemoveRepoDialog, { repo, onClose: vi.fn() });
+    await fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.closest(".dialog")).not.toBeNull();
+  });
 });

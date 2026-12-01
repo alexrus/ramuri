@@ -35,6 +35,7 @@
     <h3>Discard changes to {name}?</h3>
     <p><code>{file.path}</code></p>
     <p>{loss}</p>
+    {#if d.error}<p class="err" role="alert">{d.error}</p>{/if}
     <div class="actions">
       <button class="btn" disabled={d.busy} onclick={onCancel}>Cancel</button>
       <button class="btn danger-fill" disabled={d.busy} onclick={() => void d.run(onConfirm)}>Discard</button>
@@ -69,4 +70,5 @@
     cursor: pointer;
   }
   .btn:hover { background: var(--card-hover); }
+  .err { margin: 0; font-size: 12px; color: var(--red); white-space: pre-wrap; overflow-wrap: anywhere; }
 </style>

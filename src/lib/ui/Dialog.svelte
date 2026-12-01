@@ -31,6 +31,9 @@
   }
 
   const api: DialogApi = {
+    get error() {
+      return error;
+    },
     get busy() {
       return isBusy();
     },
@@ -84,7 +87,6 @@
 
 <dialog bind:this={el} class="dlg" data-no-drag aria-label={label} {oncancel} {onclose}>
   {@render children(api)}
-  {#if error}<p class="dlg-err" role="alert">{error}</p>{/if}
 </dialog>
 
 <style>
@@ -98,5 +100,4 @@
     overflow: visible;
   }
   .dlg::backdrop { background: rgba(0, 0, 0, 0.35); }
-  .dlg-err { margin: 0; padding: 4px 10px; font-size: 11.5px; color: var(--red); white-space: pre-wrap; }
 </style>

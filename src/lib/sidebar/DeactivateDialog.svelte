@@ -22,6 +22,7 @@
     {#each processes as p}
       <p><code title={p}>{clip(p)}</code> is running and will be stopped.</p>
     {/each}
+    {#if d.error}<p class="err" role="alert">{d.error}</p>{/if}
     <div class="actions">
       <button class="btn" disabled={d.busy} onclick={onCancel}>Cancel</button>
       <button class="btn danger-fill" disabled={d.busy} onclick={() => void d.run(onConfirm)}>Deactivate</button>
@@ -73,4 +74,5 @@
   .btn:hover {
     background: var(--card-hover);
   }
+  .err { margin: 0; font-size: 12px; color: var(--red); white-space: pre-wrap; overflow-wrap: anywhere; }
 </style>
