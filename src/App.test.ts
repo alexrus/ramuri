@@ -53,6 +53,7 @@ vi.mock("./lib/stores/terminals.svelte", () => ({ initTerminals: async () => {} 
 vi.mock("./lib/stores/containers.svelte", () => ({ initContainers: async () => {} }));
 const refreshHooksStatus = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock("./lib/stores/agents.svelte", () => ({ initAgents: async () => {}, refreshHooksStatus }));
+vi.mock("./lib/agents/dockBadge.svelte", () => ({ startDockBadge: () => () => {} }));
 vi.mock("./lib/stores/selection.svelte", () => ({
   initSelection: async () => {},
   selection: {
