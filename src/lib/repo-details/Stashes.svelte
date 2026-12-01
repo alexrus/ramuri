@@ -49,7 +49,7 @@
     if (s) void run(s, dropStash);
   }
 
-  const files = (n: number) => `${n} ${n === 1 ? "file" : "files"}`;
+  const files = (n: number | null) => (n === null ? "" : `${n} ${n === 1 ? "file" : "files"}`);
   const age = (at: number) => ago(new Date(at * 1000).toISOString(), now);
 </script>
 
@@ -64,7 +64,7 @@
       {#each stashes as s (s.sha)}
         <div class="stash">
           <span class="s1">{s.message}</span>
-          <span class="s2"><span class="mono">stash@{`{${s.index}}`}</span>{s.branch ? ` · ${s.branch}` : ""} · {files(s.fileCount)} · {age(s.createdAt)}</span>
+          <span class="s2"><span class="mono">stash@{`{${s.index}}`}</span>{s.branch ? ` · ${s.branch}` : ""}{s.fileCount === null ? "" : ` · ${files(s.fileCount)}`} · {age(s.createdAt)}</span>
           <span class="acts">
             <button class="btn sm" disabled={blocked || busy !== null} title={blocked ? tip : undefined} onclick={() => run(s, applyStash)}>Apply</button>
             <button class="btn sm danger" disabled={blocked || busy !== null} title={blocked ? tip : undefined} onclick={() => (confirming = s)}>Drop</button>

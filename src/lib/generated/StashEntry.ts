@@ -17,9 +17,10 @@ message: string,
  */
 branch: string | null, 
 /**
- * Changed files, untracked ones included.
+ * Changed files, untracked ones included; `None` when git could not
+ * show this stash.
  */
-fileCount: number, 
+fileCount: number | null, 
 /**
  * Commit time, unix seconds.
  */

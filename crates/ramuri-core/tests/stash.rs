@@ -119,9 +119,22 @@ fn list_two_stashes_with_files() {
     assert_eq!(s0.branch.as_deref(), Some("main"));
     assert_eq!(s0.message, "second");
     assert_eq!(s1.message, "first");
-    assert_eq!(s0.file_count, 2);
-    assert_eq!(s1.file_count, 1);
+    assert_eq!(s0.file_count, Some(2));
+    assert_eq!(s1.file_count, Some(1));
     assert!(s0.created_at > 0);
+    f.shutdown();
+}
+
+#[test]
+fn detached_stash_has_no_branch() {
+    let repo = base();
+    repo.git(&["checkout", "-q", "--detach"]);
+    repo.write("a.txt", "changed\n");
+    repo.git(&["stash", "push"]);
+    let f = open(&repo);
+    let list = f.core.list_stashes(f.id).unwrap().value;
+    assert_eq!(list.stashes.len(), 1);
+    assert_eq!(list.stashes[0].branch, None);
     f.shutdown();
 }
 
