@@ -3,4 +3,4 @@
 /**
  * Auth state of the `gh` CLI.
  */
-export type GitHubAuth = { "kind": "ghMissing" } | { "kind": "signedOut" } | { "kind": "signedIn", login: string, } | { "kind": "tokenRejected" };
+export type GitHubAuth = { "kind": "checking" } | { "kind": "ghMissing" } | { "kind": "signedOut" } | { "kind": "signedIn", login: string, } | { "kind": "tokenRejected" };

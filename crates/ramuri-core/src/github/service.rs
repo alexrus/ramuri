@@ -280,7 +280,7 @@ impl GitHubService {
             paused_until: None,
         };
         let shared = Arc::new(RwLock::new(Shared {
-            auth: GitHubAuth::SignedOut,
+            auth: GitHubAuth::Checking,
             statuses: BTreeMap::new(),
             health: health.clone(),
             checks: HashMap::new(),

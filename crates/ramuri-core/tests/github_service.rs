@@ -1003,6 +1003,16 @@ async fn offline_startup_rechecks_auth() {
     .await;
     // VIEWER failed: not signed in, retried after AUTH_RECHECK.
     assert_eq!(next, Some(t0() + tuning_auth_recheck()));
+    assert_eq!(r.handle.auth(), GitHubAuth::Checking);
+    assert!(!r
+        .sink
+        .events()
+        .iter()
+        .any(|e| matches!(e, CoreEvent::GitHubAuth(GitHubAuth::SignedOut))));
+    assert!(!r
+        .statuses(1)
+        .iter()
+        .any(|s| s.state == RepoGitHubState::SignedOut));
     assert_eq!(r.count(Q_BRANCHES), 0);
     assert!(r.handle.health().last_error.is_some());
     r.advance(tuning_auth_recheck()).await;
@@ -1015,6 +1025,14 @@ async fn offline_startup_rechecks_auth() {
     );
     assert_eq!(r.count(Q_BRANCHES), 1);
     assert_eq!(r.statuses(1).last().unwrap().state, RepoGitHubState::Ok);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn startup_auth_is_checking() {
+    let pre = prepare(vec![target(1, true, false)], 5).await;
+    pre.gh.set_delay(StdDuration::from_millis(300));
+    let r = pre.spawn();
+    assert_eq!(r.handle.auth(), GitHubAuth::Checking);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -14,9 +14,13 @@ use crate::providers::ChecksState;
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
 pub enum GitHubAuth {
+    /// No definite answer from `gh` yet (cold start).
+    Checking,
     GhMissing,
     SignedOut,
-    SignedIn { login: String },
+    SignedIn {
+        login: String,
+    },
     TokenRejected,
 }
 
