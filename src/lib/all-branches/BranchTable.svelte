@@ -17,6 +17,9 @@
     items,
     authors,
     sort,
+    authorsLoading = false,
+    authorsFailed = false,
+    onRetryAuthors,
     onSort,
     onRange,
     actions,
@@ -26,6 +29,11 @@
     items: Item[];
     authors: Record<string, string>;
     sort: Sort;
+    /** Author sort waits for every author: the Author header says so. */
+    authorsLoading?: boolean;
+    /** Some author chunks failed: the Author header offers Retry. */
+    authorsFailed?: boolean;
+    onRetryAuthors?: () => void;
     onSort: (key: SortKey) => void;
     onRange: (start: number, end: number) => void;
     /** Row action cell (Switch / Delete / Checkout). */
@@ -96,7 +104,15 @@
   <div class="tr th" style:padding-right="{8 + gutter}px">
     <span></span>
     {#each SORT_LABEL as [key, label] (key)}
-      <button class="sortbtn" class:sorted={sort.key === key} onclick={() => onSort(key)}>{label}{mark(key)}</button>
+      {#if key === "author"}
+        <span class="hcell">
+          <button class="sortbtn" class:sorted={sort.key === key} onclick={() => onSort(key)}>{label}{mark(key)}</button>
+          {#if authorsLoading}<span class="faint">Loading…</span>
+          {:else if authorsFailed}<button class="retry" title="Load the authors that failed" onclick={() => onRetryAuthors?.()}>Retry</button>{/if}
+        </span>
+      {:else}
+        <button class="sortbtn" class:sorted={sort.key === key} onclick={() => onSort(key)}>{label}{mark(key)}</button>
+      {/if}
     {/each}
     <span>↑↓</span>
     <span>Pull request</span>
@@ -157,6 +173,9 @@
   .tr.th { color: var(--muted); font-size: 11.5px; height: 30px; }
   .sortbtn { all: unset; cursor: pointer; white-space: nowrap; }
   .sortbtn.sorted { color: var(--text); }
+  .hcell { display: flex; gap: 6px; align-items: baseline; min-width: 0; white-space: nowrap; overflow: hidden; }
+  .retry { all: unset; cursor: pointer; color: var(--blue); }
+  .retry:hover { text-decoration: underline; }
   .tr.data:hover { background: var(--card-hover); }
   .nm { display: flex; gap: 6px; align-items: center; min-width: 0; }
   .lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

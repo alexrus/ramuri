@@ -39,7 +39,10 @@
   // Filter, scope and sort live in component state: they reset on each open.
   let filter = $state("");
   let scope = $state<"all" | Section>("all");
+  // `sort` is what the user picked; `appliedSort` is what the list shows (Author waits for authors).
   let sort = $state<Sort>({ key: "lastCommit", dir: "desc" });
+  let appliedSort = $state<Sort>({ key: "lastCommit", dir: "desc" });
+  let authorsLoading = $state(false);
   let range = $state<[number, number]>([0, 0]);
   let input: HTMLInputElement | undefined = $state();
 
@@ -50,7 +53,7 @@
   const rows = $derived(
     snap?.data ? buildRows(snap.data, githubStatuses[repoId] ?? null, data.remotePrs) : [],
   );
-  const shown = $derived(view(rows, { filter, scope, sort, authors: data.authors }));
+  const shown = $derived(view(rows, { filter, scope, sort: appliedSort, authors: data.authors }));
   const items = $derived<Item[]>([
     ...(shown.base ? [{ kind: "row" as const, row: shown.base.row, match: shown.base.match }] : []),
     ...shown.groups.flatMap((g) => [
@@ -145,6 +148,30 @@
       sort.key === key
         ? { key, dir: sort.dir === "asc" ? "desc" : "asc" }
         : { key, dir: DEFAULT_DIR[key] };
+    void applySort();
+  }
+
+  // Author sort waits for every author, so rows do not jump while chunks land.
+  let sortSeq = 0;
+  async function applySort() {
+    const mine = ++sortSeq;
+    if (sort.key !== "author") {
+      authorsLoading = false;
+      appliedSort = sort;
+      return;
+    }
+    authorsLoading = true;
+    await data.loadAuthors(rows.map((r) => r.tipSha));
+    // A newer pick made meanwhile wins.
+    if (mine !== sortSeq) return;
+    appliedSort = sort;
+    authorsLoading = false;
+  }
+  function retryAuthors() {
+    const done = data.retryFailed();
+    // Author sort re-applies once the retried chunks settle (it awaits the same requests).
+    if (sort.key === "author") void applySort();
+    else void done;
   }
 
   // Authors only for the rendered window; refreshed when the window or the list changes.
@@ -200,7 +227,14 @@
     {/if}
     <!-- The pinned base row keeps the table visible even when no group survives scope/filter. -->
     {#if rows.length > 0 && (!shown.empty || shown.base)}
-      <BranchTable {items} authors={data.authors} {sort} onSort={toggleSort} onRange={(s, e) => (range = [s, e])} onOpen={primary} onMenu={openMenu}>
+      <BranchTable
+        {items}
+        authors={data.authors}
+        {sort}
+        {authorsLoading}
+        authorsFailed={data.failed.size > 0}
+        onRetryAuthors={retryAuthors}
+        onSort={toggleSort} onRange={(s, e) => (range = [s, e])} onOpen={primary} onMenu={openMenu}>
         {#snippet actions(r)}
           <RowActions
             row={r}

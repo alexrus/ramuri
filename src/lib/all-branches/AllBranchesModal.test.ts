@@ -253,6 +253,66 @@ describe("AllBranchesModal", () => {
     }
   });
 
+  it("author_sort_applies_after_load", async () => {
+    const NAMES: Record<string, string> = { "sha-a": "Zed", "sha-b": "Amy", "sha-c": "Max" };
+    const pending: (() => void)[] = [];
+    ipc.getBranchDetails.mockImplementation(
+      (_i: number, s: string[]) =>
+        new Promise((r) =>
+          pending.push(() =>
+            r({ version: 1, commits: Object.fromEntries(s.map((x) => [x, { authorName: NAMES[x], authorEmail: "e", subject: "s", authorTime: 1 }])) }),
+          ),
+        ),
+    );
+    setSnap([local("a", 0), local("b", 1), local("c", 2)]);
+    const { container } = render(AllBranchesModal, { repoId: 1 });
+    const keys = () => [...rowsIn(container)].map((e) => e.getAttribute("data-row-key"));
+    await waitFor(() => expect(pending.length).toBeGreaterThan(0));
+    expect(keys()).toEqual(["l:a", "l:b", "l:c"]);
+    await fireEvent.click(screen.getByText("Author"));
+    expect(screen.getByText("Loading…")).toBeTruthy();
+    expect(keys()).toEqual(["l:a", "l:b", "l:c"]);
+    for (const release of pending.splice(0)) release();
+    await waitFor(() => expect(keys()).toEqual(["l:b", "l:c", "l:a"]));
+    expect(screen.queryByText("Loading…")).toBeNull();
+  });
+
+  it("author_sort_with_failure_sorts_partial_and_offers_retry", async () => {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(320);
+    // Author of bN is `n(99-N)`: author order is the reverse of the time order.
+    const answer = (s: string[]) => ({
+      version: 1,
+      commits: Object.fromEntries(s.map((x) => [x, { authorName: `n${99 - Number(x.slice(5))}`, authorEmail: "e", subject: "s", authorTime: 1 }])),
+    });
+    let broken = true;
+    ipc.getBranchDetails.mockImplementation(async (_i: number, s: string[]) => {
+      if (broken && s.includes("sha-b29")) throw new Error("boom");
+      return answer(s);
+    });
+    setSnap(Array.from({ length: 30 }, (_, i) => local(`b${i}`, i)));
+    const { container } = render(AllBranchesModal, { repoId: 1 });
+    const keys = () => [...rowsIn(container)].map((e) => e.getAttribute("data-row-key"));
+    await waitFor(() => expect(screen.getByText("n99")).toBeTruthy());
+    const onMount = new Set(ipc.getBranchDetails.mock.calls.flatMap((c) => c[1] as string[]));
+    expect(onMount.has("sha-b2")).toBe(true);
+    expect(onMount.has("sha-b29")).toBe(false);
+    await fireEvent.click(screen.getByText("Author"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy());
+    expect(screen.queryByText("Loading…")).toBeNull();
+    expect(screen.getByText("Author ▴")).toBeTruthy();
+    // b2 has an author; b20..b29 sit in the failed chunk and sort last, by name.
+    await fireEvent.input(screen.getByPlaceholderText("Filter branches"), { target: { value: "b2" } });
+    await waitFor(() =>
+      expect(keys()).toEqual(["l:b2", ...Array.from({ length: 10 }, (_, i) => `l:b2${i}`)]),
+    );
+    broken = false;
+    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    // n70 (b29) < n71 (b28) < ... < n97 (b2)
+    await waitFor(() => expect(keys()[0]).toBe("l:b29"));
+    expect(keys().at(-1)).toBe("l:b2");
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
   it("row_title_omitted_for_bad_tip_time", async () => {
     setSnap([local("a", 0, { tipTime: "" }), local("b", 1)]);
     const { container } = render(AllBranchesModal, { repoId: 1 });

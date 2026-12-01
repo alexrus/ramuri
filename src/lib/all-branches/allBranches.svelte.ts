@@ -1,3 +1,4 @@
+import { SvelteSet } from "svelte/reactivity";
 import type { RemotePr } from "../generated/RemotePr";
 import type { RepoId } from "../generated/RepoId";
 import { getBranchDetails, getBranchPrs } from "../ipc";
@@ -10,7 +11,15 @@ export interface AllBranchesData {
   readonly authors: Record<string, string>;
   /** PR by `<remote>/<name>` for remote-only rows; `{}` when GitHub is unavailable. */
   readonly remotePrs: Record<string, RemotePr | null>;
-  loadAuthors(shas: string[]): void;
+  /** SHAs whose chunk failed; a later `loadAuthors` or `retryFailed` asks again. */
+  readonly failed: ReadonlySet<string>;
+  /**
+   * Resolves once every chunk it started or found in flight for `shas` has settled; never
+   * rejects (a failed chunk lands in `failed`).
+   */
+  loadAuthors(shas: string[]): Promise<void>;
+  /** Reloads the failed SHAs, clearing `failed` first. */
+  retryFailed(): Promise<void>;
   dispose(): void;
 }
 
@@ -18,27 +27,47 @@ export interface AllBranchesData {
 export function createAllBranchesData(repoId: RepoId): AllBranchesData {
   const authors = $state<Record<string, string>>({});
   let remotePrs = $state<Record<string, RemotePr | null>>({});
-  const pending = new Set<string>();
+  const failed = new SvelteSet<string>();
+  /** In-flight chunk request by SHA: a second caller awaits it instead of asking again. */
+  const inFlight = new Map<string, Promise<void>>();
   let disposed = false;
 
-  function loadAuthors(shas: string[]): void {
-    const todo = [...new Set(shas)].filter((s) => !(s in authors) && !pending.has(s));
-    for (let i = 0; i < todo.length; i += CHUNK) {
-      const chunk = todo.slice(i, i + CHUNK);
-      for (const s of chunk) pending.add(s);
-      getBranchDetails(repoId, chunk)
-        .then((res) => {
-          // Commits are immutable: results only add entries, whatever their version.
-          if (disposed) return;
-          for (const [sha, c] of Object.entries(res.commits)) authors[sha] = c.authorName;
-        })
-        .catch(() => {
-          // skeleton stays; a later range change retries
-        })
-        .finally(() => {
-          for (const s of chunk) pending.delete(s);
-        });
+  function fetchChunk(chunk: string[]): Promise<void> {
+    const p = getBranchDetails(repoId, chunk)
+      .then((res) => {
+        // Commits are immutable: results only add entries, whatever their version.
+        if (disposed) return;
+        for (const [sha, c] of Object.entries(res.commits)) authors[sha] = c.authorName;
+        for (const s of chunk) failed.delete(s);
+      })
+      .catch(() => {
+        // skeleton stays; Retry or a later range change asks again
+        if (!disposed) for (const s of chunk) failed.add(s);
+      })
+      .finally(() => {
+        for (const s of chunk) if (inFlight.get(s) === p) inFlight.delete(s);
+      });
+    for (const s of chunk) inFlight.set(s, p);
+    return p;
+  }
+
+  function loadAuthors(shas: string[]): Promise<void> {
+    const waits = new Set<Promise<void>>();
+    const todo: string[] = [];
+    for (const s of new Set(shas)) {
+      if (s in authors) continue;
+      const p = inFlight.get(s);
+      if (p) waits.add(p);
+      else todo.push(s);
     }
+    for (let i = 0; i < todo.length; i += CHUNK) waits.add(fetchChunk(todo.slice(i, i + CHUNK)));
+    return Promise.all(waits).then(() => {});
+  }
+
+  function retryFailed(): Promise<void> {
+    const shas = [...failed];
+    failed.clear();
+    return loadAuthors(shas);
   }
 
   let prSeq = 0;
@@ -78,7 +107,9 @@ export function createAllBranchesData(repoId: RepoId): AllBranchesData {
     get remotePrs() {
       return remotePrs;
     },
+    failed,
     loadAuthors,
+    retryFailed,
     dispose() {
       disposed = true;
       stop();
