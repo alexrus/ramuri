@@ -87,7 +87,7 @@ describe("AllBranchesModal", () => {
     await openAllBranches(1);
     expect(selection.value.kind).toBe("allBranches");
     render(AllBranchesModal, { repoId: 1 });
-    await fireEvent.keyDown(window, { key: "Escape" });
+    await fireEvent(screen.getByRole("dialog", { name: "All branches" }), new Event("cancel", { cancelable: true }));
     await waitFor(() => expect(selection.value).toEqual({ kind: "branch", repoId: 1, name: "feat" }));
   });
 

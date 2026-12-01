@@ -24,6 +24,7 @@
     type SwitchRequest,
     type SwitchUi,
   } from "../sidebar/switchFlow";
+  import Dialog from "../ui/Dialog.svelte";
   import { waitForHead } from "./afterSwitch";
   import { checkoutName } from "./checkoutName";
   import RemoteRowMenu, { type RemoteMenuItem } from "./RemoteRowMenu.svelte";
@@ -165,15 +166,6 @@
     return () => data.dispose();
   });
 
-  function onKey(e: KeyboardEvent) {
-    // A menu or dialog on top handles its own Escape.
-    const inOther = e.target instanceof Element && !!e.target.closest('[role="dialog"]:not([aria-label="All branches"])');
-    if (e.key === "Escape" && !e.defaultPrevented && !menu && !dialog && !deleting && !renaming && !inOther) {
-      e.preventDefault();
-      void closeAllBranches();
-    }
-  }
-
   const SCOPES: ["all" | Section, string][] = [
     ["all", "All"],
     ["synced", "Synced"],
@@ -182,10 +174,10 @@
   ];
 </script>
 
-<svelte:window onkeydown={onKey} />
-
-<div class="scrim" role="presentation">
-  <div class="modal" role="dialog" aria-modal="true" aria-label="All branches">
+<!-- Menus and child dialogs render inside the Dialog, so the modal never makes them inert. -->
+<Dialog label="All branches" onCancel={() => void closeAllBranches()}>
+  {#snippet children()}
+  <div class="modal">
     <div class="modal-h">
       <svg class="i" viewBox="0 0 24 24" aria-hidden="true"
         ><circle cx="6" cy="6" r="2.5" /><circle cx="6" cy="18" r="2.5" /><circle cx="18" cy="8" r="2.5" /><path d="M6 8.5v7" /><path d="M18 10.5c0 4-12 2-12 5" /></svg
@@ -277,10 +269,10 @@
       }}
     />
   {/if}
-</div>
+  {/snippet}
+</Dialog>
 
 <style>
-  .scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.28); display: flex; align-items: center; justify-content: center; z-index: 50; }
   .modal { width: 940px; height: 620px; max-width: calc(100vw - 32px); max-height: calc(100vh - 32px); background: var(--window); color: var(--text); border: 1px solid var(--border-strong); border-radius: 11px; box-shadow: var(--shadow); display: flex; flex-direction: column; min-height: 0; }
   .modal-h { display: flex; align-items: center; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--border); }
   .modal-h b { font-size: 14px; }
