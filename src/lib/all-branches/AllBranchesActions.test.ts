@@ -347,4 +347,19 @@ describe("AllBranchesModal actions", () => {
     const modal = screen.getByRole("dialog", { name: "All branches" });
     await waitFor(() => expect(within(modal).getByText(/Can't open the PR/)).toBeTruthy());
   });
+
+  it("open_pr_object_error_shows_reason", async () => {
+    githubStatuses[1] = { state: { kind: "ok" }, branches: {} } as never;
+    ipc.getBranchPrs.mockResolvedValue({
+      "upstream/main": { number: 9, url: "https://gh/9", state: { kind: "open" }, isDraft: false },
+    });
+    ipc.openGithubUrl.mockRejectedValue({ kind: "noUpstream", message: "No upstream branch" });
+    setSnap({ remotes: [remote("upstream", "main")] });
+    const { container } = render(AllBranchesModal, { repoId: 1 });
+    await waitFor(() => expect(row(container, "r:upstream/main").textContent).toContain("#9"));
+    await fireEvent.contextMenu(row(container, "r:upstream/main"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Open PR #9 on GitHub" }));
+    const modal = screen.getByRole("dialog", { name: "All branches" });
+    await waitFor(() => expect(within(modal).getByText("Can't open the PR: No upstream branch")).toBeTruthy());
+  });
 });

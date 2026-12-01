@@ -106,7 +106,14 @@
   const modalScope = $derived(`allBranches:${repoId}` as const);
   let prError = $state<string | null>(null);
   const reportPrError = (e: unknown) => {
-    const message = e instanceof Error ? e.message : typeof e === "string" ? e : "unknown error";
+    const message =
+      e instanceof Error
+        ? e.message
+        : typeof e === "string"
+          ? e
+          : e && typeof e === "object" && "message" in e && typeof e.message === "string"
+            ? e.message
+            : String(e);
     prError = `Can't open the PR: ${message}`;
   };
   onDestroy(() => remoteOps.dismiss(`allBranches:${untrack(() => repoId)}`, untrack(() => repoId)));
