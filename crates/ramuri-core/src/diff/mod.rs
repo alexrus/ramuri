@@ -11,6 +11,11 @@ pub use parse::parse_file_diff;
 pub const LARGE_DIFF_LINES: u32 = 5_000;
 /// Lines longer than this (in chars) are cut; `DiffLine::truncated` is set.
 pub const MAX_LINE_CHARS: usize = 1_000;
+/// Bytes of `git diff` output read when the full diff is not asked for; past
+/// it git is stopped and the diff reads as `too_large` with `line_count` 0.
+pub const DIFF_READ_CAP: usize = LARGE_DIFF_LINES as usize * MAX_LINE_CHARS + 64 * 1024;
+/// Bytes of `git diff` output read even when the full diff is asked for.
+pub const FULL_DIFF_READ_CAP: usize = 50 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]

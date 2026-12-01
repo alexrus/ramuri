@@ -31,6 +31,79 @@ pub(crate) fn read_allow(ctx: &QueryCtx, args: &[&OsStr], ok_codes: &[i32]) -> i
     }
 }
 
+/// Stdout of a [`read_capped`] call.
+pub(crate) struct Capped {
+    pub bytes: Vec<u8>,
+    /// Output passed the cap: git was stopped and `bytes` holds the first
+    /// `cap` bytes only.
+    pub truncated: bool,
+}
+
+/// Like [`read_allow`], but stops reading (and kills git) once stdout passes
+/// `cap` bytes, so a huge output is never held in memory. A truncated read
+/// skips the exit-code check: git was killed.
+pub(crate) fn read_capped(
+    ctx: &QueryCtx,
+    args: &[&OsStr],
+    ok_codes: &[i32],
+    cap: usize,
+) -> io::Result<Capped> {
+    use std::io::Read;
+
+    let mut child = ctx
+        .env
+        .git_read(ctx.root)
+        .arg("--literal-pathspecs")
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let mut stdout = child.stdout.take().expect("piped stdout");
+    let mut stderr = child.stderr.take().expect("piped stderr");
+    // drained on its own thread: git may block on a full stderr pipe
+    let (read, err) = std::thread::scope(|s| {
+        let err = s.spawn(move || {
+            let mut buf = Vec::new();
+            let _ = stderr.read_to_end(&mut buf);
+            buf
+        });
+        let mut bytes = Vec::new();
+        let read = (&mut stdout)
+            .take(cap as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map(|_| bytes);
+        let truncated = read.as_ref().is_ok_and(|b| b.len() > cap);
+        if truncated {
+            let _ = child.kill();
+        }
+        drop(stdout);
+        (
+            read.map(|b| (b, truncated)),
+            err.join().expect("stderr reader"),
+        )
+    });
+    let status = child.wait()?;
+    let (mut bytes, truncated) = read?;
+    if truncated {
+        bytes.truncate(cap);
+        return Ok(Capped {
+            bytes,
+            truncated: true,
+        });
+    }
+    if status.success() || status.code().is_some_and(|c| ok_codes.contains(&c)) {
+        Ok(Capped {
+            bytes,
+            truncated: false,
+        })
+    } else {
+        Err(io::Error::other(
+            String::from_utf8_lossy(&err).trim().to_owned(),
+        ))
+    }
+}
+
 /// Like [`read`], with `input` written to git's stdin (e.g. revisions for
 /// `--stdin`, which keeps long lists out of argv).
 pub(crate) fn read_stdin(ctx: &QueryCtx, args: &[&OsStr], input: &[u8]) -> io::Result<Vec<u8>> {

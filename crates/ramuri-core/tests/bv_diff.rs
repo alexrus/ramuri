@@ -214,3 +214,61 @@ fn conflicted_file_diff_is_marked() {
     assert!(d.hunks.is_empty());
     assert!(!d.too_large);
 }
+
+/// `n` lines of 99 chars plus newline each.
+fn lines(n: usize) -> String {
+    let line = format!("{}\n", "x".repeat(99));
+    line.repeat(n)
+}
+
+/// `big.txt` committed empty, then ~6 MB of lines in the work tree.
+fn huge_repo() -> TestRepo {
+    let repo = base();
+    repo.write("big.txt", "");
+    repo.commit("empty big");
+    repo.write("big.txt", &lines(60_000));
+    repo
+}
+
+#[test]
+fn huge_unstaged_diff_is_cut_off() {
+    let repo = huge_repo();
+    let d = diff(&repo, "big.txt", DiffSide::Unstaged, false);
+    assert!(d.too_large);
+    assert!(d.hunks.is_empty());
+    assert_eq!(d.line_count, 0);
+    assert_eq!(d.new_path.as_deref(), Some("big.txt"));
+    assert_eq!(d.status, 'M');
+}
+
+#[test]
+fn huge_diff_in_full_is_read() {
+    let repo = huge_repo();
+    let d = diff(&repo, "big.txt", DiffSide::Unstaged, true);
+    assert!(!d.too_large);
+    assert_eq!(d.line_count, 60_000);
+}
+
+#[test]
+fn over_line_limit_under_cap_unchanged() {
+    let repo = base();
+    repo.write("mid.txt", "");
+    repo.commit("empty mid");
+    repo.write("mid.txt", &"y\n".repeat(6_000));
+    let d = diff(&repo, "mid.txt", DiffSide::Unstaged, false);
+    assert!(d.too_large);
+    assert_eq!(d.line_count, 6_000);
+}
+
+#[test]
+fn huge_commit_diff_is_cut_off() {
+    let repo = huge_repo();
+    let sha = repo.commit("fill big");
+    let d = with_ctx(&repo, |ctx| {
+        commit_file_diff(ctx, &sha, "big.txt", None, false).unwrap()
+    });
+    assert!(d.too_large);
+    assert!(d.hunks.is_empty());
+    assert_eq!(d.line_count, 0);
+    assert_eq!(d.new_path.as_deref(), Some("big.txt"));
+}

@@ -3,7 +3,7 @@
 use std::ffi::OsStr;
 use std::io;
 
-use crate::diff::{parse_file_diff, DiffSide, FileDiff};
+use crate::diff::{parse_file_diff, DiffSide, FileDiff, DIFF_READ_CAP, FULL_DIFF_READ_CAP};
 use crate::queries::worktree_files::MAX_UNTRACKED_READ;
 use crate::runtime::QueryCtx;
 
@@ -23,11 +23,27 @@ pub(crate) const COMMON: [&str; 8] = [
     "--submodule=short",
 ];
 
-fn run(ctx: &QueryCtx, args: &[&OsStr], ok_codes: &[i32]) -> io::Result<Vec<u8>> {
+/// Runs the diff and parses it. Output past the read cap (`DIFF_READ_CAP`, or
+/// `FULL_DIFF_READ_CAP` when `full`) stops git: the diff keeps its header
+/// (paths, status) and reads as `too_large` with an unknown `line_count` (0).
+fn run(ctx: &QueryCtx, args: &[&OsStr], ok_codes: &[i32], full: bool) -> io::Result<FileDiff> {
     // Unquoted paths in headers (only tab, quote, newline, backslash stay escaped).
     let mut all: Vec<&OsStr> = vec![OsStr::new("-c"), OsStr::new("core.quotepath=false")];
     all.extend_from_slice(args);
-    git::read_allow(ctx, &all, ok_codes)
+    let cap = if full {
+        FULL_DIFF_READ_CAP
+    } else {
+        DIFF_READ_CAP
+    };
+    let out = git::read_capped(ctx, &all, ok_codes, cap)?;
+    if !out.truncated {
+        return Ok(parse_file_diff(&out.bytes, full));
+    }
+    let mut diff = parse_file_diff(&out.bytes, false);
+    diff.too_large = true;
+    diff.hunks.clear();
+    diff.line_count = 0;
+    Ok(diff)
 }
 
 fn os<'a>(v: &'a [&'a str]) -> Vec<&'a OsStr> {
@@ -74,8 +90,7 @@ pub fn file_diff(
         DiffSide::Unstaged => {}
     }
     args.push(OsStr::new(path));
-    let raw = run(ctx, &args, ok)?;
-    let mut diff = parse_file_diff(&raw, full);
+    let mut diff = run(ctx, &args, ok, full)?;
     if diff.binary {
         diff.binary_size = match side {
             DiffSide::Staged => {
@@ -126,8 +141,7 @@ pub fn commit_file_diff(
     args.push(OsStr::new("--"));
     args.extend(orig_path.map(OsStr::new));
     args.push(OsStr::new(path));
-    let raw = run(ctx, &args, &[])?;
-    let mut diff = parse_file_diff(&raw, full);
+    let mut diff = run(ctx, &args, &[], full)?;
     if diff.binary {
         diff.binary_size = match &diff.new_path {
             Some(p) => object_size(ctx, Some(format!("{sha}:{p}"))),
