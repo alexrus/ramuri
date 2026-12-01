@@ -136,6 +136,8 @@
   }
   .row.active {
     font-weight: 600;
+    /* one line always: badges + large counters must not push a horizontal scrollbar onto the sidebar */
+    overflow: hidden;
   }
   .indent {
     padding-left: 22px;
