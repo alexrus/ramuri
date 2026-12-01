@@ -87,7 +87,7 @@ export function stateLabel(a: AgentInfo, now: Date): string {
     case "needsPermission":
       return t ? `needs permission · ${t}` : "needs permission";
     case "asksQuestion":
-      return t ? `asks a question · ${t}` : "asks a question";
+      return t ? `needs your attention · ${t}` : "needs your attention";
     case "done":
       if (a.stale) return "done · no activity";
       return t ? `done · ${t} ago` : "done";
@@ -118,7 +118,7 @@ export function rowMeta(a: AgentInfo, worktreeName: string | null, now: Date): R
   const waiting = isWaiting(a);
   if (waiting) {
     return {
-      text: a.state === "needsPermission" ? "needs permission" : "asks a question",
+      text: a.state === "needsPermission" ? "needs permission" : "needs your attention",
       kind: "why",
       cache,
     };

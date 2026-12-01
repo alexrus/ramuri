@@ -128,7 +128,7 @@
     display: flex;
     gap: 6px;
     flex: none;
-    flex-wrap: wrap;
+    white-space: nowrap;
     justify-content: flex-end;
     align-items: center;
     color: var(--muted);
@@ -136,15 +136,8 @@
   }
   .row.active {
     font-weight: 600;
-    /* a long name keeps priority; the counters wrap to a second line */
-    flex-wrap: wrap;
-  }
-  .row.active .lbl {
-    flex: 1 1 auto;
-    min-width: 0;
-  }
-  .row.active .meta {
-    margin-left: auto;
+    /* one line always: badges + large counters must not push a horizontal scrollbar onto the sidebar */
+    overflow: hidden;
   }
   .indent {
     padding-left: 22px;

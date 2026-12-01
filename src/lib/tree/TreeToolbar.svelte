@@ -45,6 +45,8 @@
   .toggle, .chip { flex: none; display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 10px; border: 1px solid var(--border); background: var(--card); color: var(--muted); font: inherit; font-size: 11.5px; white-space: nowrap; cursor: pointer; }
   .toggle.on { color: var(--blue); border-color: var(--blue); background: var(--blue-bg); }
   .focus { display: flex; align-items: center; gap: 6px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  /* WebKit without `scrollbar-width` support would otherwise draw the global thin scrollbar here. */
+  .focus::-webkit-scrollbar { display: none; }
   .lbl { flex: none; }
   .chip { max-width: 180px; overflow: hidden; text-overflow: ellipsis; color: var(--text); font-weight: 600; }
   .chip.on { outline: 2px solid var(--blue); outline-offset: -1px; }

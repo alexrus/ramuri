@@ -174,7 +174,7 @@ fn notice(wait: Option<AgentWait>) -> CacheNotice {
 fn body_formats() {
     assert_eq!(
         notice_body(&notice(Some(question("Which approach?")))),
-        "Cache expires in 10m · asks: Which approach?"
+        "Cache expires in 10m · needs your attention: Which approach?"
     );
     let perm = AgentWait::Permission {
         tool: "Bash".to_string(),
@@ -191,7 +191,7 @@ fn body_formats() {
 fn body_one_line_truncated() {
     assert_eq!(
         notice_body(&notice(Some(question("a\nb  c")))),
-        "Cache expires in 10m · asks: a b c"
+        "Cache expires in 10m · needs your attention: a b c"
     );
     let long = notice_body(&notice(Some(question(&"x".repeat(500)))));
     assert_eq!(long.chars().count(), 160);
