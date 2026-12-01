@@ -221,12 +221,12 @@ fn lines(n: usize) -> String {
     line.repeat(n)
 }
 
-/// `big.txt` committed empty, then ~6 MB of lines in the work tree.
+/// `big.txt` committed empty, then ~22 MB of lines in the work tree (over `DIFF_READ_CAP`).
 fn huge_repo() -> TestRepo {
     let repo = base();
     repo.write("big.txt", "");
     repo.commit("empty big");
-    repo.write("big.txt", &lines(60_000));
+    repo.write("big.txt", &lines(220_000));
     repo
 }
 
@@ -246,7 +246,7 @@ fn huge_diff_in_full_is_read() {
     let repo = huge_repo();
     let d = diff(&repo, "big.txt", DiffSide::Unstaged, true);
     assert!(!d.too_large);
-    assert_eq!(d.line_count, 60_000);
+    assert_eq!(d.line_count, 220_000);
 }
 
 #[test]
@@ -271,4 +271,17 @@ fn huge_commit_diff_is_cut_off() {
     assert!(d.hunks.is_empty());
     assert_eq!(d.line_count, 0);
     assert_eq!(d.new_path.as_deref(), Some("big.txt"));
+}
+
+#[test]
+fn long_lines_under_line_limit_unchanged() {
+    // 4_000 lines of 1_500 chars (~6 MB): under LARGE_DIFF_LINES, so it must
+    // render (lines cut at MAX_LINE_CHARS), not read as too_large.
+    let repo = base();
+    repo.write("min.js", "");
+    repo.commit("empty min");
+    repo.write("min.js", &format!("{}\n", "z".repeat(1_500)).repeat(4_000));
+    let d = diff(&repo, "min.js", DiffSide::Unstaged, false);
+    assert!(!d.too_large);
+    assert_eq!(d.line_count, 4_000);
 }
