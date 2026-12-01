@@ -15,7 +15,7 @@
 use std::io::{ErrorKind, Read};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use super::{Osc133Parser, RingBuffer, ShellMark, TerminalBuffer, TerminalsConfig};
 
@@ -213,6 +213,32 @@ impl TerminalOutput {
         let handles = std::mem::take(&mut *self.threads.lock().unwrap());
         for h in handles {
             let _ = h.join();
+        }
+    }
+
+    /// Like `join`, but gives up after `limit`: finished threads are joined,
+    /// the rest stay detached (a later call can still join them). Returns
+    /// true when both threads ended. Same call restrictions as `join`.
+    pub fn join_within(&self, limit: Duration) -> bool {
+        let deadline = Instant::now() + limit;
+        loop {
+            let mut threads = self.threads.lock().unwrap();
+            let (done, pending): (Vec<_>, Vec<_>) = std::mem::take(&mut *threads)
+                .into_iter()
+                .partition(|h| h.is_finished());
+            *threads = pending;
+            let all_ended = threads.is_empty();
+            drop(threads);
+            for h in done {
+                let _ = h.join();
+            }
+            if all_ended {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(10));
         }
     }
 

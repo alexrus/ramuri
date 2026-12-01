@@ -398,3 +398,14 @@ fn sink_gone_detaches() {
     output.join();
     assert_eq!(*gone.0.lock().unwrap(), 1);
 }
+
+#[test]
+fn join_within_gives_up_on_blocked_reader() {
+    let (output, writer) = start();
+    output.stop();
+    let began = Instant::now();
+    assert!(!output.join_within(Duration::from_millis(200)));
+    assert!(began.elapsed() < Duration::from_secs(1));
+    drop(writer);
+    assert!(output.join_within(Duration::from_secs(2)));
+}

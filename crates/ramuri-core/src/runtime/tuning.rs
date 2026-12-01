@@ -38,6 +38,8 @@ pub const TERMINAL_FLUSH_BYTES: usize = 64 * 1024;
 pub const TERMINAL_POLL_INTERVAL: Duration = Duration::from_secs(1);
 /// Terminals: on close, SIGKILL follows SIGHUP after this grace period.
 pub const TERMINAL_CLOSE_GRACE: Duration = Duration::from_secs(3);
+/// Terminals: on close, the reader threads are joined for at most this long.
+pub const TERMINAL_READER_JOIN: Duration = Duration::from_secs(2);
 /// Terminals: initial size (columns, rows).
 pub const TERMINAL_DEFAULT_SIZE: (u16, u16) = (80, 24);
 
