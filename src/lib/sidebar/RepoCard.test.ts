@@ -481,6 +481,26 @@ describe("RepoCard", () => {
       }
     });
 
+    it("toast_after_hovered_dismiss_auto_hides", async () => {
+      withUpstream(2, 0);
+      ipc.pushBranch.mockRejectedValue({ kind: "network", message: "Could not reach origin", stderr: "x", remote: "origin" });
+      render(RepoCard, { repo, onDeactivate });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        await pushViaMenu();
+        const toast = await vi.waitFor(() => screen.getByRole("alert"));
+        await fireEvent.mouseEnter(toast);
+        await fireEvent.click(within(toast).getByRole("button", { name: "Dismiss" }));
+        expect(screen.queryByText("Could not reach origin")).toBeNull();
+        await pushViaMenu();
+        await vi.waitFor(() => screen.getByRole("alert"));
+        await vi.advanceTimersByTimeAsync(6100);
+        expect(screen.queryByText("Could not reach origin")).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("stale_marker_until_success", () => {
       withUpstream(1, 0);
       h.lastFetch = { at: "2026-11-19T10:00:00Z", ok: false, auto: true, error: null };

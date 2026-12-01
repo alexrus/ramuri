@@ -17,6 +17,9 @@
     void entry;
     details = false;
     pinned = false;
+    // The toast element can vanish without a mouseleave/focusout; do not carry the flags over.
+    hovered = false;
+    focused = false;
   });
 
   // Auto-hides after 6 s; a new failure (or leaving it) restarts the timer.
