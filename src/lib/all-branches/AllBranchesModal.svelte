@@ -55,7 +55,10 @@
   const rows = $derived(
     snap?.data ? buildRows(snap.data, githubStatuses[repoId] ?? null, data.remotePrs) : [],
   );
-  const shown = $derived(view(rows, { filter, scope, sort: appliedSort, authors: data.authors }));
+  // Authors the Author sort orders by: a copy taken when it is applied, so authors landing later
+  // (scrolling, rows added by a fetch) never move rows one chunk at a time.
+  let sortAuthors = $state<Record<string, string>>({});
+  const shown = $derived(view(rows, { filter, scope, sort: appliedSort, authors: sortAuthors }));
   const items = $derived<Item[]>([
     ...(shown.base ? [{ kind: "row" as const, row: shown.base.row, match: shown.base.match }] : []),
     ...shown.groups.flatMap((g) => [
@@ -175,6 +178,8 @@
 
   // Author sort waits for every author, so rows do not jump while chunks land.
   let sortSeq = 0;
+  // SHAs an Author sort already asked for: one with no answer is not asked again in a loop.
+  const asked = new Set<string>();
   async function applySort() {
     const mine = ++sortSeq;
     if (sort.key !== "author") {
@@ -183,12 +188,21 @@
       return;
     }
     authorsLoading = true;
-    await data.loadAuthors(rows.map((r) => r.tipSha));
+    const shas = rows.map((r) => r.tipSha);
+    for (const s of shas) asked.add(s);
+    await data.loadAuthors(shas);
     // A newer pick made meanwhile wins.
     if (mine !== sortSeq) return;
+    sortAuthors = { ...data.authors };
     appliedSort = sort;
     authorsLoading = false;
   }
+
+  // Rows added while Author sort is on (a fetch): load their authors, then place them in one step.
+  $effect(() => {
+    if (appliedSort.key !== "author" || authorsLoading) return;
+    if (rows.some((r) => !asked.has(r.tipSha))) untrack(() => void applySort());
+  });
   function retryAuthors() {
     const done = data.retryFailed();
     // Author sort re-applies once the retried chunks settle (it awaits the same requests).

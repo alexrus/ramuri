@@ -313,6 +313,28 @@ describe("AllBranchesModal", () => {
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   });
 
+  it("author_sort_places_rows_added_later", async () => {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(320);
+    // Rows added later have authors that sort first ("A …" < "by …").
+    ipc.getBranchDetails.mockImplementation(async (_i: number, s: string[]) => ({
+      version: 1,
+      commits: Object.fromEntries(
+        s.map((x) => [x, { authorName: x.startsWith("sha-new") ? `A ${x}` : `by ${x}`, authorEmail: "e", subject: "s", authorTime: 1 }]),
+      ),
+    }));
+    const old = Array.from({ length: 30 }, (_, i) => local(`b${i}`, i + 5));
+    setSnap(old);
+    const { container } = render(AllBranchesModal, { repoId: 1 });
+    const keys = () => [...rowsIn(container)].map((e) => e.getAttribute("data-row-key"));
+    await fireEvent.click(screen.getByText("Author"));
+    await waitFor(() => expect(screen.getByText("Author ▴")).toBeTruthy());
+    await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
+    // A fetch adds branches: their authors are not loaded yet and they sit out of the rendered window.
+    setSnap([...old, ...Array.from({ length: 5 }, (_, i) => local(`new${i}`, i))]);
+    await waitFor(() => expect(keys()[0]).toBe("l:new0"));
+    expect(screen.queryByText("Loading…")).toBeNull();
+  });
+
   it("row_title_omitted_for_bad_tip_time", async () => {
     setSnap([local("a", 0, { tipTime: "" }), local("b", 1)]);
     const { container } = render(AllBranchesModal, { repoId: 1 });
