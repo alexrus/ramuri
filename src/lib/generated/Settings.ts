@@ -4,6 +4,7 @@ import type { ExternalEditor } from "./ExternalEditor";
 import type { FileGroup } from "./FileGroup";
 import type { GeneratorModel } from "./GeneratorModel";
 import type { PullMode } from "./PullMode";
+import type { SidebarStyle } from "./SidebarStyle";
 import type { StagedPosition } from "./StagedPosition";
 import type { Theme } from "./Theme";
 import type { UiSettings } from "./UiSettings";
@@ -20,6 +21,10 @@ activityWindowDays: number,
  * Color theme preference.
  */
 theme: Theme, 
+/**
+ * Sidebar look: List (source list) or Blocks.
+ */
+sidebarStyle: SidebarStyle, 
 /**
  * Where the Staged list sits relative to Changes.
  */

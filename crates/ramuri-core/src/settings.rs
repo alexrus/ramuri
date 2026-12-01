@@ -82,6 +82,29 @@ impl<'de> Deserialize<'de> for Theme {
     }
 }
 
+/// Sidebar look. Unknown strings fall back to `List`.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
+pub enum SidebarStyle {
+    /// Plain source list: rows indented under each repo, no containers.
+    #[default]
+    List,
+    /// One soft filled block per repo, rows not indented.
+    Blocks,
+}
+
+impl<'de> Deserialize<'de> for SidebarStyle {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        Ok(match s.as_str() {
+            "blocks" => SidebarStyle::Blocks,
+            _ => SidebarStyle::List,
+        })
+    }
+}
+
 /// Where the Staged list sits relative to Changes. Unknown strings fall back to `Below`.
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
@@ -220,6 +243,8 @@ pub struct Settings {
     pub activity_window_days: u32,
     /// Color theme preference.
     pub theme: Theme,
+    /// Sidebar look: List (source list) or Blocks.
+    pub sidebar_style: SidebarStyle,
     /// Where the Staged list sits relative to Changes.
     pub staged_position: StagedPosition,
     /// File groups, in display order; the last one is the catch-all.
@@ -260,6 +285,7 @@ impl Default for Settings {
             ui: UiSettings::default(),
             activity_window_days: ACTIVITY_WINDOW_DEFAULT,
             theme: Theme::default(),
+            sidebar_style: SidebarStyle::default(),
             staged_position: StagedPosition::default(),
             file_groups: default_file_groups(),
             file_groups_collapse_threshold: COLLAPSE_THRESHOLD_DEFAULT,

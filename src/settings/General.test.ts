@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 
 const patchSettings = vi.fn(async (_patch: unknown) => {});
 vi.mock("../lib/stores/settings.svelte", () => ({
-  settings: { value: { theme: "system", activityWindowDays: 2 } },
+  settings: { value: { theme: "system", sidebarStyle: "list", activityWindowDays: 2 } },
   patchSettings: (p: unknown) => patchSettings(p),
 }));
 
@@ -20,6 +20,20 @@ describe("General", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Dark" }));
 
     expect(patchSettings).toHaveBeenCalledWith({ theme: "dark" });
+  });
+
+  it("sidebar_style_segment_patches_setting", async () => {
+    render(General);
+
+    await fireEvent.click(screen.getByRole("button", { name: "Blocks" }));
+
+    expect(patchSettings).toHaveBeenCalledWith({ sidebarStyle: "blocks" });
+  });
+
+  it("sidebar_style_current_value_pressed", () => {
+    render(General);
+
+    expect(screen.getByRole("button", { name: "List" }).getAttribute("aria-pressed")).toBe("true");
   });
 
   it("activity_window_input_clamped", async () => {
