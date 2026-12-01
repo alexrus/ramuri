@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 
 const h = vi.hoisted(() => ({
   snaps: {} as Record<number, any>,
@@ -169,6 +169,26 @@ describe("conflict state", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Abort merge" }));
     await fireEvent.click(screen.getByRole("button", { name: "Abort" }));
     expect(ipc.abortOperation).toHaveBeenCalledWith(1);
+  });
+
+  it("abort_confirm_escape_closes", async () => {
+    setSnap(data("merge"));
+    mount();
+    await fireEvent.click(await screen.findByRole("button", { name: "Abort merge" }));
+    fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(ipc.abortOperation).not.toHaveBeenCalled();
+  });
+
+  it("abort_double_click_runs_once", async () => {
+    setSnap(data("merge"));
+    ipc.abortOperation.mockReturnValue(new Promise(() => {}));
+    mount();
+    await fireEvent.click(await screen.findByRole("button", { name: "Abort merge" }));
+    const btn = within(screen.getByRole("dialog")).getByRole("button", { name: "Abort" });
+    await fireEvent.click(btn);
+    await fireEvent.click(btn);
+    expect(ipc.abortOperation).toHaveBeenCalledTimes(1);
   });
 
   it("cherry_pick_shows_terminal_banner", async () => {

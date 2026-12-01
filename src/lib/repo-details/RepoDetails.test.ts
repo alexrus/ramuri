@@ -424,6 +424,13 @@ describe("stashes", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("drop_confirm_focuses_cancel", async () => {
+    mount();
+    await fireEvent.click(within(row(1)).getByRole("button", { name: "Drop" }));
+    const cancel = within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" });
+    await waitFor(() => expect(document.activeElement).toBe(cancel));
+  });
+
   it("drop_cancel_does_nothing", async () => {
     mount();
     await fireEvent.click(within(row(1)).getByRole("button", { name: "Drop" }));
