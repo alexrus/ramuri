@@ -161,3 +161,47 @@ fn checkout_remote_refused_during_merge() {
     assert_eq!(head(&repo), "main");
     rt.block_on(core.shutdown());
 }
+
+fn assert_invalid_name(err: SwitchError) {
+    match err {
+        SwitchError::Git { stderr, stashed } => {
+            assert_eq!(stderr, "Invalid branch name");
+            assert_eq!(stashed, None);
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+}
+
+#[test]
+fn checkout_remote_rejects_dash_local_name() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let (_o, _u, repo) = with_upstream();
+    let data_dir = tempfile::tempdir().unwrap();
+    let (core, id) = open(data_dir.path(), repo.path());
+    repo.write("a.txt", "edited\n");
+    let err = core
+        .checkout_remote_branch(id, "upstream", "feature", "-f", SwitchMode::Stash)
+        .unwrap_err();
+    assert_invalid_name(err);
+    assert!(repo.git(&["stash", "list"]).is_empty());
+    assert_eq!(head(&repo), "main");
+    rt.block_on(core.shutdown());
+}
+
+#[test]
+fn checkout_remote_rejects_dash_remote() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let (_o, _u, repo) = with_upstream();
+    let data_dir = tempfile::tempdir().unwrap();
+    let (core, id) = open(data_dir.path(), repo.path());
+    repo.write("a.txt", "edited\n");
+    let err = core
+        .checkout_remote_branch(id, "-x", "feature", "feature", SwitchMode::Stash)
+        .unwrap_err();
+    assert_invalid_name(err);
+    assert!(repo.git(&["stash", "list"]).is_empty());
+    assert_eq!(head(&repo), "main");
+    rt.block_on(core.shutdown());
+}

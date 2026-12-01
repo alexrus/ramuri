@@ -425,3 +425,47 @@ fn name_check() {
     );
     rt.block_on(core.shutdown());
 }
+
+#[test]
+fn create_branch_rejects_dash_name() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let repo = two_branches();
+    let data_dir = tempfile::tempdir().unwrap();
+    let (core, id) = open(data_dir.path(), repo.path());
+    repo.write("a.txt", "edited\n");
+    let err = core
+        .create_branch(id, "-f", Some("feature".into()), SwitchMode::Stash)
+        .unwrap_err();
+    assert_eq!(
+        err,
+        SwitchError::Git {
+            stderr: "Invalid branch name".into(),
+            stashed: None
+        }
+    );
+    assert!(repo.git(&["stash", "list"]).is_empty());
+    assert_eq!(repo.git(&["rev-parse", "--abbrev-ref", "HEAD"]), "main");
+    rt.block_on(core.shutdown());
+}
+
+#[test]
+fn switch_branch_rejects_dash_name() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let repo = two_branches();
+    let data_dir = tempfile::tempdir().unwrap();
+    let (core, id) = open(data_dir.path(), repo.path());
+    repo.write("a.txt", "edited\n");
+    let err = core.switch_branch(id, "-f", SwitchMode::Stash).unwrap_err();
+    assert_eq!(
+        err,
+        SwitchError::Git {
+            stderr: "Invalid branch name".into(),
+            stashed: None
+        }
+    );
+    assert!(repo.git(&["stash", "list"]).is_empty());
+    assert_eq!(repo.git(&["rev-parse", "--abbrev-ref", "HEAD"]), "main");
+    rt.block_on(core.shutdown());
+}
