@@ -116,12 +116,19 @@ export function view(
     return i >= 0 ? [i, i + needle.length] : null;
   };
   const sign = o.sort.dir === "asc" ? 1 : -1;
-  const cmp = (a: Row, b: Row): number => {
+  const time = (r: Row): number => {
+    const t = Date.parse(r.tipTime);
+    return Number.isNaN(t) ? -Infinity : t;
+  };
+  const GROUP_ORDER = { synced: 0, local: 1, remote: 2 } as const;
+  const primary = (a: Row, b: Row): number => {
     switch (o.sort.key) {
       case "name":
         return sign * a.fullName.localeCompare(b.fullName);
       case "lastCommit":
-        return sign * (Date.parse(a.tipTime) - Date.parse(b.tipTime));
+        const x = time(a);
+        const y = time(b);
+        return x === y ? 0 : sign * (x < y ? -1 : 1);
       case "author": {
         const x = o.authors[a.tipSha];
         const y = o.authors[b.tipSha];
@@ -132,6 +139,11 @@ export function view(
       }
     }
   };
+  // Equal primary keys: name ascending regardless of direction, then local before remote.
+  const cmp = (a: Row, b: Row): number =>
+    primary(a, b) ||
+    a.name.localeCompare(b.name) ||
+    GROUP_ORDER[sectionOf(a)] - GROUP_ORDER[sectionOf(b)];
   const baseRow = rows.find((r) => r.isBase);
   const base = baseRow ? { row: baseRow, match: matchOf(baseRow) } : null;
   const groups: ViewGroup[] = [];
