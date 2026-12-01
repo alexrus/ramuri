@@ -260,6 +260,23 @@ mod focus {
     }
 
     #[test]
+    fn focus_action_terminal_unminimizes_before_raising() {
+        let place = HostPlace::TerminalApp {
+            tty: "/dev/ttys004".into(),
+        };
+        match focus_action(&place, Path::new("/repo")) {
+            Some(FocusAction::Osascript { script, .. }) => {
+                let unmin = script
+                    .find("set miniaturized of w to false")
+                    .expect(&script);
+                let raise = script.find("set index of w to 1").expect(&script);
+                assert!(unmin < raise, "{script}");
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
     fn focus_action_vscode_uses_repo_root() {
         assert_eq!(
             focus_action(&HostPlace::VsCode, Path::new("/repo")),

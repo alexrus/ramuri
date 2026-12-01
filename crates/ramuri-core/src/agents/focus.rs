@@ -42,7 +42,8 @@ pub fn focus_action(place: &HostPlace, repo_root: &Path) -> Option<FocusAction> 
     }
 }
 
-/// AppleScript selecting the Terminal.app tab on `tty`; errors when none.
+/// AppleScript selecting the Terminal.app tab on `tty` (restoring its window
+/// from the Dock when minimized); errors when none.
 fn terminal_script(tty: &str) -> String {
     let tty = tty.replace('\\', "\\\\").replace('"', "\\\"");
     format!(
@@ -51,6 +52,7 @@ fn terminal_script(tty: &str) -> String {
          repeat with t in tabs of w\n\
          if tty of t is \"{tty}\" then\n\
          set selected tab of w to t\n\
+         set miniaturized of w to false\n\
          set index of w to 1\n\
          activate\n\
          return\n\
