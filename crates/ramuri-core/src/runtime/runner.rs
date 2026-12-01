@@ -12,6 +12,7 @@ use std::ffi::OsString;
 use std::future::Future;
 use std::io;
 use std::os::fd::AsRawFd;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::{ExitStatus, Stdio};
@@ -489,7 +490,8 @@ pub const APP_GIT_ENV: &[(&str, &str)] = &[("GIT_TERMINAL_PROMPT", "0"), ("LC_ME
 
 /// The git command every runner job starts from: PATH, `APP_GIT_ENV`, the
 /// repo-redirecting variables cleared, `opts.env` last, stdin and stdout/stderr
-/// piped, cwd = `root`. Shared by `execute` and [`LocalGit::git`].
+/// piped, cwd = `root`, git in a new session. Shared by `execute` and
+/// [`LocalGit::git`].
 fn git_command(
     env: &ProcEnv,
     root: &Path,
@@ -512,6 +514,16 @@ fn git_command(
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    // Git leads a new session (so also its own process group, pgid == pid):
+    // with no controlling terminal a child such as ssh or a filter cannot
+    // open `/dev/tty` and stop on SIGTTIN when the app runs from a terminal.
+    // SAFETY: `setsid` is async-signal-safe and touches no parent state.
+    unsafe {
+        cmd.pre_exec(|| {
+            nix::unistd::setsid().map_err(std::io::Error::from)?;
+            Ok(())
+        });
+    }
     cmd
 }
 
@@ -523,19 +535,10 @@ async fn execute(
     mut cancel: oneshot::Receiver<()>,
     spawned: &AtomicBool,
 ) -> Result<GitOutput, RunError> {
+    // `git_command` makes git lead a new session (pgid == pid), so cancel
+    // can signal git and its children with `killpg`.
     let mut cmd = Command::from(git_command(&ctx.env, &ctx.root, &args, &opts));
     cmd.kill_on_drop(true);
-    // Git leads a new session (so also its own process group, pgid == pid):
-    // cancel signals git and its children with `killpg`, and with no
-    // controlling terminal a child such as ssh cannot open `/dev/tty` and
-    // stop on SIGTTIN when the app runs from a terminal.
-    // SAFETY: `setsid` is async-signal-safe and touches no parent state.
-    unsafe {
-        cmd.pre_exec(|| {
-            nix::unistd::setsid().map_err(std::io::Error::from)?;
-            Ok(())
-        });
-    }
     // User commands only: auto jobs (auto-fetch) stay off the status bar.
     let emit_command = {
         let sink = ctx.sink.clone();
