@@ -75,3 +75,12 @@ body { margin: 0; background: var(--window); color: var(--text);
 :root .btn.danger-fill:hover:not(:disabled) {
   background: color-mix(in srgb, var(--red) 88%, var(--fill-hover-mix)); border-color: color-mix(in srgb, var(--red) 88%, var(--fill-hover-mix));
 }
+
+/*
+ * Thin, discreet scrollbar everywhere. `::-webkit-scrollbar` (not `scrollbar-width`) because it
+ * allows an exact width, and setting `scrollbar-width` makes WebKit/Chromium ignore these rules.
+ */
+::-webkit-scrollbar { width: 4px; height: 4px; background: transparent; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: var(--faint); }
