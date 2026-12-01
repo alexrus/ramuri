@@ -12,6 +12,7 @@ const ipc = vi.hoisted(() => ({
   checkoutRemoteBranch: vi.fn(),
   getWorktreeFiles: vi.fn(),
   addWorktree: vi.fn(),
+  getDeleteImpact: vi.fn(),
 }));
 vi.mock("../ipc", async (orig) => ({ ...(await orig<object>()), ...ipc }));
 const subs = vi.hoisted(() => new Set<() => void>());
@@ -253,6 +254,19 @@ describe("AllBranchesModal actions", () => {
     const rename = await screen.findByRole("dialog", { name: "Rename branch topic" });
     fireCancel(rename);
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Rename branch topic" })).toBeNull());
+    await tick();
+    expect(selection.value.kind).toBe("allBranches");
+    expect(screen.getByRole("dialog", { name: "All branches" })).toBeTruthy();
+  });
+
+  it("delete_dialog_nested_escape", async () => {
+    ipc.getDeleteImpact.mockResolvedValue({ version: 1, lostCommits: 0, mergedIntoBase: false, originExists: false });
+    const { container } = render(AllBranchesModal, { repoId: 1 });
+    await fireEvent.click(inRow(container, "l:topic", "Delete")!);
+    const del = await screen.findByRole("dialog", { name: "Delete branch topic?" });
+    const ev = fireCancel(del);
+    expect(ev.defaultPrevented).toBe(true);
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Delete branch topic?" })).toBeNull());
     await tick();
     expect(selection.value.kind).toBe("allBranches");
     expect(screen.getByRole("dialog", { name: "All branches" })).toBeTruthy();
