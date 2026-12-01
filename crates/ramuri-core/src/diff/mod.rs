@@ -15,8 +15,7 @@ pub const MAX_LINE_CHARS: usize = 1_000;
 /// it git is stopped and the diff reads as `too_large` with `line_count` 0.
 /// Sized for `LARGE_DIFF_LINES` lines of `MAX_LINE_CHARS` 4-byte UTF-8 chars
 /// (plus prefix and newline), so a diff under the line limit still renders.
-pub const DIFF_READ_CAP: usize =
-    LARGE_DIFF_LINES as usize * (MAX_LINE_CHARS * 4 + 16) + 64 * 1024;
+pub const DIFF_READ_CAP: usize = LARGE_DIFF_LINES as usize * (MAX_LINE_CHARS * 4 + 16) + 64 * 1024;
 /// Bytes of `git diff` output read even when the full diff is asked for.
 pub const FULL_DIFF_READ_CAP: usize = 50 * 1024 * 1024;
 
