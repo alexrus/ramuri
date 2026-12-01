@@ -9,6 +9,7 @@
 
 use std::ffi::OsString;
 use std::io;
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
@@ -51,10 +52,15 @@ async fn with_paths(
     args: &[&str],
     paths: &[String],
 ) -> Result<GitOutput, RunError> {
+    h.run_git(pathspec_argv(args), pathspec_opts(paths)).1.await
+}
+
+/// `git <args> --pathspec-from-file=- --pathspec-file-nul`.
+fn pathspec_argv(args: &[&str]) -> Vec<OsString> {
     let mut argv: Vec<OsString> = args.iter().map(OsString::from).collect();
     argv.push("--pathspec-from-file=-".into());
     argv.push("--pathspec-file-nul".into());
-    h.run_git(argv, pathspec_opts(paths)).1.await
+    argv
 }
 
 /// Runs a read on the repo's query path; git failures become `RunError::Spawn`.
@@ -139,20 +145,29 @@ pub async fn discard(
             if in_head {
                 return restore_from_head(h, path).await;
             }
-            let out = with_paths(
-                h,
-                &["rm", "--cached", "-f", "-q"],
-                std::slice::from_ref(&path),
-            )
-            .await?;
-            if out.exit_code != Some(0) {
-                return Ok(out);
-            }
-            let trashed = to_trash(h, path, trash).await?;
-            match orig_path {
-                Some(orig) => restore_from_head(h, orig).await,
-                None => Ok(trashed),
-            }
+            // One queued job for all three steps, so no other write can land
+            // between them; a failing `rm --cached` leaves the file untouched.
+            h.run_local_git(move |g| {
+                let out = g.git(
+                    pathspec_argv(&["rm", "--cached", "-f", "-q"]),
+                    &pathspec_opts(std::slice::from_ref(&path)),
+                )?;
+                if out.exit_code != Some(0) {
+                    return Ok(out);
+                }
+                trash_file(g.root(), &path, &trash)?;
+                match orig_path {
+                    Some(orig) => g.git(
+                        pathspec_argv(&["restore", "--source=HEAD", "--staged", "--worktree"]),
+                        &pathspec_opts(&[orig]),
+                    ),
+                    None => Ok(GitOutput {
+                        exit_code: Some(0),
+                        ..GitOutput::default()
+                    }),
+                }
+            })
+            .await
         }
     }
 }
@@ -167,19 +182,22 @@ async fn restore_from_head(h: &RepoHandle, path: String) -> Result<GitOutput, Ru
     .await
 }
 
+/// Moves `root/path` to the Trash; a file already gone is not an error.
+fn trash_file(root: &Path, path: &str, trash: &TrashFn) -> io::Result<()> {
+    let file = root.join(path);
+    match file.symlink_metadata() {
+        Ok(_) => trash(&file),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
 /// Moves `root/path` to the Trash as a queued local write. A file already
 /// gone (e.g. added, then deleted from the work tree) is not an error; any
 /// other metadata error is (`RunError::Local`).
 async fn to_trash(h: &RepoHandle, path: String, trash: TrashFn) -> Result<GitOutput, RunError> {
-    h.run_local(move |root| {
-        let file = root.join(&path);
-        match file.symlink_metadata() {
-            Ok(_) => trash(&file),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(e),
-        }
-    })
-    .await?;
+    h.run_local(move |root| trash_file(root, &path, &trash))
+        .await?;
     Ok(GitOutput {
         exit_code: Some(0),
         ..GitOutput::default()

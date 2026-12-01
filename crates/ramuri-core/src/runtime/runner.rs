@@ -137,12 +137,62 @@ fn lock_key(root: &Path) -> PathBuf {
 /// A local (non-git) write: gets the work-tree root, runs on the blocking pool.
 pub(crate) type LocalFn = Box<dyn FnOnce(&Path) -> io::Result<()> + Send>;
 
+/// A local job that also runs git: gets a [`LocalGit`] and returns git's output.
+pub(crate) type LocalGitFn = Box<dyn FnOnce(&LocalGit) -> io::Result<GitOutput> + Send>;
+
+/// Blocking git access for a [`WriteWork::LocalGit`] job: runs git in the
+/// repo root with the same environment as the runner's own git jobs.
+pub struct LocalGit<'a> {
+    root: &'a Path,
+    env: &'a ProcEnv,
+}
+
+impl LocalGit<'_> {
+    /// The work-tree root.
+    pub fn root(&self) -> &Path {
+        self.root
+    }
+
+    /// Runs `git <args>` and waits. `opts.kind` and `opts.timeout` are
+    /// ignored; a non-zero exit is `Ok` with that exit code.
+    pub fn git(&self, args: Vec<OsString>, opts: &RunOpts) -> io::Result<GitOutput> {
+        let mut cmd = git_command(self.env, self.root, &args, opts);
+        let mut child = cmd.spawn()?;
+        let writer = match (&opts.stdin, child.stdin.take()) {
+            (Some(data), Some(mut stdin)) => {
+                no_sigpipe(&stdin);
+                let data = data.clone();
+                // A thread, so a child that fills its pipes cannot deadlock us.
+                Some(std::thread::spawn(move || {
+                    use std::io::Write;
+                    // EPIPE: git exited without reading it all; its exit code tells.
+                    let _ = stdin.write_all(&data);
+                }))
+            }
+            _ => None,
+        };
+        let out = child.wait_with_output()?;
+        if let Some(writer) = writer {
+            let _ = writer.join();
+        }
+        Ok(GitOutput {
+            exit_code: out.status.code(),
+            stdout: out.stdout,
+            stderr: out.stderr,
+            cancelled: false,
+            timed_out: false,
+        })
+    }
+}
+
 /// What a queued write runs.
 pub(crate) enum WriteWork {
     /// `git <args>`.
     Git(Vec<OsString>),
     /// A local job: no `GitJob` events, cancel is a no-op.
     Local(LocalFn),
+    /// A local job that runs git itself: no `GitJob` events, cancel is a no-op.
+    LocalGit(LocalGitFn),
 }
 
 impl std::fmt::Debug for WriteWork {
@@ -150,6 +200,7 @@ impl std::fmt::Debug for WriteWork {
         match self {
             WriteWork::Git(args) => f.debug_tuple("Git").field(args).finish(),
             WriteWork::Local(_) => f.write_str("Local"),
+            WriteWork::LocalGit(_) => f.write_str("LocalGit"),
         }
     }
 }
@@ -424,6 +475,7 @@ async fn run_job(
         WriteWork::Git(args) => execute(&ctx, id, args, opts, cancel, &spawned).await,
         // Never marked spawned, so cancel stays a no-op for it.
         WriteWork::Local(f) => run_local_fn(&ctx.root, f).await,
+        WriteWork::LocalGit(f) => run_local_git_fn(&ctx.root, &ctx.env, f).await,
     };
     drop(guard);
     // Released before the reply, so a caller woken by it sees the counter down.
@@ -435,18 +487,19 @@ async fn run_job(
 /// process); terminals drop these pairs from the shell's environment.
 pub const APP_GIT_ENV: &[(&str, &str)] = &[("GIT_TERMINAL_PROMPT", "0"), ("LC_MESSAGES", "C")];
 
-async fn execute(
-    ctx: &JobCtx,
-    id: JobId,
-    args: Vec<OsString>,
-    opts: RunOpts,
-    mut cancel: oneshot::Receiver<()>,
-    spawned: &AtomicBool,
-) -> Result<GitOutput, RunError> {
-    let mut cmd = Command::new(&ctx.env.git);
-    cmd.args(&args)
-        .current_dir(&ctx.root)
-        .env("PATH", &ctx.env.path)
+/// The git command every runner job starts from: PATH, `APP_GIT_ENV`, the
+/// repo-redirecting variables cleared, `opts.env` last, stdin and stdout/stderr
+/// piped, cwd = `root`. Shared by `execute` and [`LocalGit::git`].
+fn git_command(
+    env: &ProcEnv,
+    root: &Path,
+    args: &[OsString],
+    opts: &RunOpts,
+) -> std::process::Command {
+    let mut cmd = std::process::Command::new(&env.git);
+    cmd.args(args)
+        .current_dir(root)
+        .env("PATH", &env.path)
         .envs(APP_GIT_ENV.iter().copied())
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
@@ -458,8 +511,20 @@ async fn execute(
             Stdio::null()
         })
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
+        .stderr(Stdio::piped());
+    cmd
+}
+
+async fn execute(
+    ctx: &JobCtx,
+    id: JobId,
+    args: Vec<OsString>,
+    opts: RunOpts,
+    mut cancel: oneshot::Receiver<()>,
+    spawned: &AtomicBool,
+) -> Result<GitOutput, RunError> {
+    let mut cmd = Command::from(git_command(&ctx.env, &ctx.root, &args, &opts));
+    cmd.kill_on_drop(true);
     // Git leads a new session (so also its own process group, pgid == pid):
     // cancel signals git and its children with `killpg`, and with no
     // controlling terminal a child such as ssh cannot open `/dev/tty` and
@@ -598,6 +663,29 @@ async fn run_local_fn(root: &Path, f: LocalFn) -> Result<GitOutput, RunError> {
             exit_code: Some(0),
             ..GitOutput::default()
         }),
+        Ok(Err(e)) => Err(RunError::Local(e)),
+        Err(join) => Err(RunError::Local(io::Error::other(format!(
+            "local job failed: {join}"
+        )))),
+    }
+}
+
+/// Runs a local git job on the blocking pool.
+async fn run_local_git_fn(
+    root: &Path,
+    env: &ProcEnv,
+    f: LocalGitFn,
+) -> Result<GitOutput, RunError> {
+    let (root, env) = (root.to_path_buf(), env.clone());
+    match tokio::task::spawn_blocking(move || {
+        f(&LocalGit {
+            root: &root,
+            env: &env,
+        })
+    })
+    .await
+    {
+        Ok(Ok(out)) => Ok(out),
         Ok(Err(e)) => Err(RunError::Local(e)),
         Err(join) => Err(RunError::Local(io::Error::other(format!(
             "local job failed: {join}"
