@@ -40,7 +40,10 @@ vi.mock("../stores/selection.svelte", () => ({
   select: sel.select,
   selection: {
     get repos() {
-      return [{ id: 1, root: "/w/shop", name: "shop", identity: null, parent: null }];
+      return [
+        { id: 1, root: "/w/shop", name: "shop", identity: null, parent: null },
+        { id: 2, root: "/w/shop-wt", name: "shop-wt", identity: null, parent: 1 },
+      ];
     },
   },
 }));
@@ -191,7 +194,14 @@ describe("AgentPanel", () => {
     expect(screen.queryByText("Hide from list")).toBeNull();
     expect(screen.queryByText(/transcript/)).toBeNull();
     expect(screen.getByText("Copy resume command")).toBeTruthy();
-    expect(screen.getByText("Open branch view")).toBeTruthy();
+    expect(screen.queryByText("Open branch view")).toBeNull();
+  });
+
+  it("menu never offers Open branch view", async () => {
+    await mount();
+    await openMenu();
+    expect(screen.queryByText("Open branch view")).toBeNull();
+    expect(screen.getByText("Hide from list")).toBeTruthy();
   });
 
   it("copy resume command prefixes cd", async () => {
@@ -219,30 +229,76 @@ describe("AgentPanel", () => {
     expect(ipc.hideAgent).toHaveBeenCalledWith("s1");
   });
 
-  it("cache line shown for done and waiting, hidden when setting off or working", async () => {
+  it("state pill sits on the top row after the title", async () => {
     await mount();
-    expect(screen.getByText(/cache warm · 48m left/)).toBeTruthy();
-    expect(screen.getByText("1h TTL")).toBeTruthy();
+    const pill = document.querySelector(".top .pill");
+    expect(pill?.textContent).toBe("done · 10m ago");
+    expect(document.querySelector(".substat .pill")).toBeNull();
+  });
+
+  it("cache is a flame + time for done and waiting, hidden when setting off or working", async () => {
+    await mount();
+    const c = screen.getByTitle("prompt cache warm · 48m left");
+    expect(c.textContent).toBe("48m");
+    expect(c.querySelector("svg")).toBeTruthy();
+    expect(c.closest(".substat")).toBeTruthy();
+    expect(screen.queryByText(/cache warm/)).toBeNull();
+    expect(screen.queryByText(/TTL/)).toBeNull();
+    expect(document.querySelector(".cachebar")).toBeNull();
     cleanup();
     h.agent = agent({ state: "needsPermission", wait: { kind: "permission", tool: "Bash", input: "ls" } });
     await mount();
-    expect(screen.getByText(/cache warm/)).toBeTruthy();
+    expect(screen.getByTitle("prompt cache warm · 48m left")).toBeTruthy();
     cleanup();
     h.agent = agent({ state: "working" });
     await mount();
-    expect(screen.queryByText(/cache/)).toBeNull();
+    expect(document.querySelector(".cache")).toBeNull();
     cleanup();
     h.agent = agent();
     h.showCache = false;
     await mount();
-    expect(screen.queryByText(/cache/)).toBeNull();
+    expect(document.querySelector(".cache")).toBeNull();
   });
 
-  it("cold cache shows cold and no bar", async () => {
+  it("under a minute shows <1m", async () => {
+    h.agent = agent({ cacheExpiresAt: "2026-11-28T12:00:30Z" });
+    await mount();
+    expect(screen.getByTitle("prompt cache warm · <1m left").textContent).toBe("<1m");
+  });
+
+  it("cold cache shows a faint flame with cold", async () => {
     h.agent = agent({ cacheExpiresAt: "2026-11-28T11:00:00Z" });
     await mount();
-    expect(screen.getByText("cold")).toBeTruthy();
-    expect(document.querySelector(".cachebar")).toBeNull();
+    const c = screen.getByTitle("prompt cache expired");
+    expect(c.textContent).toBe("cold");
+    expect(c.classList.contains("cold")).toBe(true);
+  });
+
+  it("Claude Code and the place sit in the right block, not on row 2", async () => {
+    await mount(detail({ host: { pid: 1, sid: 2, place: { kind: "terminalApp", tty: "/dev/ttys001" } } }));
+    const lines = [...document.querySelectorAll(".where .r")].map((e) => e.textContent?.trim());
+    expect(lines).toEqual(["Claude Code", "Terminal.app"]);
+    expect(document.querySelector(".where svg")).toBeNull();
+    const sub = document.querySelector(".substat")!.textContent!;
+    expect(sub).not.toContain("Claude Code");
+    expect(sub).not.toContain("Terminal.app");
+    // the block comes right before the buttons
+    expect(document.querySelector(".where")!.nextElementSibling?.classList.contains("acts")).toBe(true);
+  });
+
+  it("closed session keeps the where block and says session closed on row 2", async () => {
+    h.agent = agent({ closed: true });
+    await mount();
+    expect(screen.queryByText("Show in Terminal")).toBeNull();
+    expect([...document.querySelectorAll(".where .r")].map((e) => e.textContent?.trim())).toEqual(["Claude Code", "terminal"]);
+    expect(document.querySelector(".substat")!.textContent).toContain("session closed");
+  });
+
+  it("another repo's name stays on row 2", async () => {
+    h.agent = agent({ repoId: 2, cwd: "/w/shop-wt" });
+    await mount();
+    expect(document.querySelector(".substat")!.textContent).toContain("shop-wt");
+    expect(document.querySelector(".where")!.textContent).not.toContain("shop-wt");
   });
 
   it("closed shows session closed", async () => {
@@ -411,7 +467,7 @@ describe("AgentPanel", () => {
     await fireEvent.click(screen.getByText("Resume in a Ramuri terminal"));
     await vi.waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
     await openMenu();
-    await fireEvent.click(screen.getByText("Open branch view"));
+    await fireEvent.click(screen.getByText("Copy resume command"));
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
