@@ -332,8 +332,14 @@ fn sidebar_style_default_list() {
     write_data(dir.path(), "{}");
     assert_eq!(load_settings(dir.path()).sidebar_style, SidebarStyle::List);
     write_data(dir.path(), r#"{"sidebarStyle":"blocks"}"#);
-    assert_eq!(load_settings(dir.path()).sidebar_style, SidebarStyle::Blocks);
+    assert_eq!(
+        load_settings(dir.path()).sidebar_style,
+        SidebarStyle::Blocks
+    );
     write_data(dir.path(), r#"{"sidebarStyle":"cards"}"#);
     assert_eq!(load_settings(dir.path()).sidebar_style, SidebarStyle::List);
-    assert_eq!(serde_json::to_value(SidebarStyle::Blocks).unwrap(), json!("blocks"));
+    assert_eq!(
+        serde_json::to_value(SidebarStyle::Blocks).unwrap(),
+        json!("blocks")
+    );
 }
