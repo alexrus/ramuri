@@ -208,7 +208,14 @@ fn ranges(ctx: &QueryCtx, input: &HistoryInput) -> io::Result<Vec<Range>> {
                 .chain(excluded(&exclude))
                 .collect(),
         }),
+        // A missing `origin/<base>` (deleted since the scan) reads as no base.
         HistoryMode::Base { origin_base: None } => out.push(Range {
+            kind: GroupKind::Log,
+            args: vec![tip.clone()],
+        }),
+        HistoryMode::Base {
+            origin_base: Some(o),
+        } if !exclude.contains(o) => out.push(Range {
             kind: GroupKind::Log,
             args: vec![tip.clone()],
         }),
