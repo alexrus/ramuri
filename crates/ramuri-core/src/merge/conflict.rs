@@ -108,6 +108,7 @@ pub fn conflict_file(ctx: &QueryCtx, path: &str) -> io::Result<ConflictFile> {
         || rel
             .components()
             .any(|c| matches!(c, std::path::Component::ParentDir))
+        || !crate::repo_path::resolves_inside(ctx.root, rel)
     {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,

@@ -256,7 +256,10 @@ fn open_in_editor_runs_in_repo_root() {
         assert!(start.elapsed() < WAIT, "no cwd recorded");
         std::thread::sleep(Duration::from_millis(20));
     }
-    for bad in ["/etc/passwd", "../x", "a/../../x"] {
+    let outside = tempfile::tempdir().unwrap();
+    fs::write(outside.path().join("x"), "x").unwrap();
+    std::os::unix::fs::symlink(outside.path(), repo.path().join("out")).unwrap();
+    for bad in ["/etc/passwd", "../x", "a/../../x", "out/x", "out/new.txt"] {
         let err = core.open_in_editor(id, Path::new(bad)).unwrap_err();
         assert_eq!(err.to_string(), "Path outside repository", "{bad}");
     }

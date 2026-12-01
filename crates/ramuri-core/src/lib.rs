@@ -18,6 +18,7 @@ pub mod providers;
 pub mod queries;
 pub mod registry;
 pub mod remote;
+mod repo_path;
 pub mod repo_state;
 pub mod runtime;
 pub mod settings;

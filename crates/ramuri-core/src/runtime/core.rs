@@ -534,6 +534,9 @@ impl Core {
             .get(&id)
             .map(|e| e.info.root.clone())
             .ok_or_else(|| EditorError::Spawn("Repository not found".into()))?;
+        if !crate::repo_path::resolves_inside(&root, path) {
+            return Err(EditorError::Spawn("Path outside repository".into()));
+        }
         let editor = self
             .get_settings()
             .external_editor
