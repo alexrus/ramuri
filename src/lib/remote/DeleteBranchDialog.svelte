@@ -37,7 +37,7 @@
       })
       .catch((e) => {
         if (mine === seq) {
-          result = null;
+          // Keep the last good result: the checkbox must stay so the toggle can be undone.
           impactError = (e as OpError)?.message ?? String(e);
         }
       });
