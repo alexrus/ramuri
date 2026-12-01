@@ -8,11 +8,11 @@ describe("global scrollbar", () => {
   });
 
   it("uses a discreet theme color for the thumb", () => {
-    expect(theme).toMatch(/::-webkit-scrollbar-thumb\s*\{[^}]*var\(--border-strong\)/);
+    expect(theme).toMatch(/::-webkit-scrollbar-thumb\s*\{[^}]*var\(--scroll\)/);
   });
 
   it("darkens the thumb on hover", () => {
-    expect(theme).toMatch(/::-webkit-scrollbar-thumb:hover\s*\{[^}]*var\(--faint\)/);
+    expect(theme).toMatch(/::-webkit-scrollbar-thumb:hover\s*\{[^}]*var\(--scroll-hover\)/);
   });
 
   it("keeps the tree toolbar focus row scrollbar hidden on WebKit without scrollbar-width support", () => {
