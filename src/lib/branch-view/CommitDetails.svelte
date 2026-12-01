@@ -3,6 +3,7 @@
   import type { CommitInspector } from "../stores/commitInspector.svelte";
   import GroupHeader from "./GroupHeader.svelte";
   import { formatDate } from "./history";
+  import Icon from "../ui/Icon.svelte";
 
   let { inspector }: { inspector: CommitInspector } = $props();
 
@@ -30,7 +31,7 @@
 </script>
 
 <div class="cd" data-testid="commit-details">
-  <button class="close" aria-label="Close details" title="Close details" onclick={() => inspector.close()}>✕</button>
+  <button class="close" aria-label="Close details" title="Close details" onclick={() => inspector.close()}><Icon name="x" /></button>
   {#if inspector.detailsError}
     <div class="err" role="alert">{inspector.detailsError}</div>
   {:else if !info}

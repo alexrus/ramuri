@@ -11,6 +11,7 @@
   } from "../stores/branchView.svelte";
   import { amendPushed, cliLabel, commitState, viewSettings } from "./changes";
   import GenerateStatus from "./GenerateStatus.svelte";
+  import Icon from "../ui/Icon.svelte";
 
   let { data, stagedCount }: { data: RepoData | null; stagedCount: number } = $props();
 
@@ -50,7 +51,7 @@
         class="btn gen"
         title="Generate with {cliLabel(cli)} from staged changes"
         disabled={cs.generateDisabled}
-        onclick={() => void generate()}>Generate</button
+        onclick={() => void generate()}><Icon name="spark" />Generate</button
       >
     {/if}
     {#if cli && (generation || branchView.genError)}
@@ -83,7 +84,7 @@
       class="btn primary"
       data-testid="commit-btn"
       disabled={cs.commitDisabled || branchView.committing}
-      onclick={() => void doCommit()}>{cs.commitLabel}</button
+      onclick={() => void doCommit()}><Icon name="check" />{cs.commitLabel}</button
     >
   </div>
   {#if branchView.commitError}
@@ -123,6 +124,7 @@
     color: var(--text, inherit);
     cursor: pointer;
   }
+  .btn { display: inline-flex; align-items: center; gap: 5px; }
   .btn:disabled { opacity: 0.5; cursor: default; }
   .commit-error {
     margin: 0;

@@ -196,7 +196,10 @@ describe("CommitArea", () => {
     await loaded();
     await fireEvent.input(field(), { target: { value: "old" } });
     ipc.generateCommitMessage.mockResolvedValue(7);
-    await fireEvent.click(await screen.findByRole("button", { name: "Generate" }));
+    const gen = await screen.findByRole("button", { name: "Generate" });
+    expect(gen.querySelector("svg")).toBeTruthy();
+    expect(commitBtn().querySelector("svg")).toBeTruthy();
+    await fireEvent.click(gen);
     await waitFor(() => expect(ipc.generateCommitMessage).toHaveBeenCalledWith(repo, false));
     await waitFor(() => expect(field().readOnly).toBe(true));
     expect(screen.getByText(/Generating with Claude CLI from 1 staged file/)).toBeTruthy();

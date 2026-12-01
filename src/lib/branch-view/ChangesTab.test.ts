@@ -137,6 +137,19 @@ describe("ChangesTab", () => {
     expect(ipc.unstage).toHaveBeenCalledWith(1, ["a.md", "new.md", "old.md"]);
   });
 
+  it("group_header_chevron_rotates_when_collapsed", async () => {
+    h.settings = twoGroups(1);
+    setFiles([wf("a.md"), wf("b.md")]);
+    render(BranchView, { repoId: 1, name: "feat" });
+    const header = await screen.findByRole("button", { name: /Docs · 2/ });
+    const chev = () => header.querySelector("svg")!;
+    expect(chev()).toBeTruthy();
+    expect(chev().classList.contains("shut")).toBe(true);
+    await fireEvent.click(header);
+    expect(header.getAttribute("aria-expanded")).toBe("true");
+    expect(chev().classList.contains("shut")).toBe(false);
+  });
+
   it("group_stage_collapsed_group", async () => {
     h.settings = twoGroups(1);
     setFiles([wf("a.md"), wf("b.md")]);

@@ -72,7 +72,7 @@ const headers = () =>
   details()
     .queryAllByRole("button", { expanded: true })
     .concat(details().queryAllByRole("button", { expanded: false }))
-    .map((b) => b.textContent!.replace("▾", "").replace(/\s+/g, " ").trim());
+    .map((b) => b.textContent!.replace(/\s+/g, " ").trim());
 async function openCommit(sha: string, files: (string | [string, number])[]) {
   ipc.getCommit.mockResolvedValue(info(cm(sha).sha, files));
   await fireEvent.click(screen.getByText(`subject ${sha}`));
@@ -263,7 +263,10 @@ describe("HistoryTab", () => {
     ipc.getCommitFileDiff.mockResolvedValue(diffOf("x.ts"));
     await mount([grp("pushed", 1, ["a1"])]);
     await fireEvent.click(screen.getByText("subject a1"));
-    await fireEvent.click(await screen.findByRole("button", { name: "Close details" }));
+    const closeBtn = await screen.findByRole("button", { name: "Close details" });
+    expect(closeBtn.querySelector("svg")).toBeTruthy();
+    expect(closeBtn.textContent!.trim()).toBe("");
+    await fireEvent.click(closeBtn);
     expect(screen.queryByRole("button", { name: "Copy hash" })).toBeNull();
   });
 

@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Side } from "./changes";
+  import Icon from "../ui/Icon.svelte";
 
   let {
     name,
@@ -39,7 +40,7 @@
     />
   {/if}
   <button class="gh" aria-expanded={!collapsed} onclick={onToggle}>
-    <span class="chev" class:shut={collapsed}>▾</span>
+    <Icon name="chev" class={collapsed ? "chev shut" : "chev"} />
     {name} · {count}
   </button>
 </div>
@@ -65,6 +66,6 @@
     cursor: pointer;
   }
   .check .gh { padding-left: 6px; }
-  .chev { display: inline-block; transition: transform 0.1s; }
-  .chev.shut { transform: rotate(-90deg); }
+  .gh :global(.chev) { transition: transform 0.1s; }
+  .gh :global(.chev.shut) { transform: rotate(-90deg); }
 </style>
