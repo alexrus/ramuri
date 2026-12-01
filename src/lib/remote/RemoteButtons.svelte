@@ -1,9 +1,11 @@
 <script lang="ts">
   import { cancelGitJob } from "../ipc";
+  import type { IconName } from "../ui/icons";
   import type { JobKind } from "../generated/JobKind";
   import type { RepoData } from "../generated/RepoData";
   import type { RepoId } from "../generated/RepoId";
   import { jobs } from "../stores/jobs.svelte";
+  import Icon from "../ui/Icon.svelte";
   import { remoteButtons } from "./availability";
   import { remoteOps } from "./remoteOps.svelte";
 
@@ -19,7 +21,7 @@
   const pullJob = $derived(jobs.running(repoId, "pull"));
   const pushJob = $derived(jobs.running(repoId, "push"));
   const items = $derived([
-    { kind: "fetch" as JobKind, label: "Fetch", job: fetchJob, a: { disabled: false, tooltip: null as string | null }, go: () => remoteOps.fetch(repoId, "panel") },
+    { kind: "fetch" as JobKind, label: { text: "Fetch", icon: "sync" as IconName }, job: fetchJob, a: { disabled: false, tooltip: null as string | null }, go: () => remoteOps.fetch(repoId, "panel") },
     { kind: "pull" as JobKind, label: avail.pull.label, job: pullJob, a: avail.pull, go: () => remoteOps.pull(repoId, branch, "panel") },
     { kind: "push" as JobKind, label: avail.push.label, job: pushJob, a: avail.push, go: () => remoteOps.push(repoId, branch, "panel") },
   ]);
@@ -33,10 +35,10 @@
       title={it.job ? (it.job.progress ?? "Running…") : (it.a.tooltip ?? undefined)}
       onclick={it.go}
     >
-      {#if it.job}<span class="spin" data-testid={`spinner-${it.kind}`}></span>{/if}{it.label}
+      {#if it.job}<span class="spin" data-testid={`spinner-${it.kind}`}></span>{/if}<Icon name={it.label.icon} /> {it.label.text}
     </button>
     {#if it.job}
-      <button class="cancel" aria-label={`Cancel ${it.kind}`} title="Cancel" onclick={() => cancelGitJob(repoId, it.job!.jobId)}>×</button>
+      <button class="cancel" aria-label={`Cancel ${it.kind}`} title="Cancel" onclick={() => cancelGitJob(repoId, it.job!.jobId)}><Icon name="x" /></button>
     {/if}
   </span>
 {/each}
