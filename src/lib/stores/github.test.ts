@@ -124,6 +124,40 @@ describe("github store", () => {
     expect(openPrs(8)).toBeNull();
   });
 
+  const prList = {
+    fetchedAt: "2026-11-20T10:00:00Z",
+    stale: false,
+    viewerLogin: "me",
+    prs: [],
+    truncated: false,
+  };
+
+  it("account_switch_clears_checks_and_prs", async () => {
+    const { commitChecks, openPrs } = await import("./github.svelte");
+    emit("github-auth", { kind: "signedIn", login: "me" });
+    emit("commit-checks", { repoId: 8, changes: { aaa: "passed" } });
+    emit("open-prs", { repoId: 8, list: prList });
+    expect(commitChecks(8, "aaa")).toBe("passed");
+    emit("github-auth", { kind: "signedIn", login: "other" });
+    expect(commitChecks(8, "aaa")).toBeUndefined();
+    expect(openPrs(8)).toBeNull();
+  });
+
+  it("removed_repo_pruned", async () => {
+    const { commitChecks, openPrs, githubStatuses } = await import(
+      "./github.svelte"
+    );
+    emit("github-status", status(1, { kind: "ok" }, {}));
+    emit("github-status", status(2, { kind: "ok" }, {}));
+    emit("commit-checks", { repoId: 2, changes: { aaa: "passed" } });
+    emit("open-prs", { repoId: 2, list: prList });
+    emit("repos-changed", [{ id: 1 }]);
+    expect(githubStatuses[2]).toBeUndefined();
+    expect(commitChecks(2, "aaa")).toBeUndefined();
+    expect(openPrs(2)).toBeNull();
+    expect(githubStatuses[1]).toBeDefined();
+  });
+
   it("open_prs_replaced", async () => {
     const { openPrs } = await import("./github.svelte");
     expect(openPrs(7)).toBeNull();

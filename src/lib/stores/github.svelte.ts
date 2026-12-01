@@ -17,7 +17,7 @@ export type { BranchGitHub, ChecksState, GitHubRepoStatus };
 export const githubStatuses: Record<RepoId, GitHubRepoStatus> = $state({});
 
 export const githubAuth: { value: GitHubAuth } = $state({
-  value: { kind: "ghMissing" },
+  value: { kind: "checking" },
 });
 export const githubHealth: { value: GitHubHealth | null } = $state({
   value: null,
@@ -69,10 +69,13 @@ export function seedOpenPrs(repoId: RepoId, list: OpenPrList | null): void {
   if (list && !prLists.has(repoId)) prLists.set(repoId, list);
 }
 
-/** Checks and PR lists belong to the signed-in account: dropped on leaving it. */
+/** Checks and PR lists belong to the signed-in account: dropped on leaving it or switching login. */
 function setAuth(a: GitHubAuth): void {
+  const prev = githubAuth.value;
   githubAuth.value = a;
-  if (a.kind !== "signedIn") {
+  const switched =
+    a.kind === "signedIn" && prev.kind === "signedIn" && a.login !== prev.login;
+  if (a.kind !== "signedIn" || switched) {
     checks.clear();
     prLists.clear();
   }
@@ -98,6 +101,15 @@ export async function initGitHub(): Promise<void> {
       for (const [sha, state] of Object.entries(changes)) per.set(sha, state);
     }),
     on("open-prs", ({ repoId, list }) => prLists.set(repoId, list)),
+    on("repos-changed", (repos) => {
+      const live = new Set(repos.map((r) => r.id));
+      for (const key of Object.keys(githubStatuses)) {
+        const id = Number(key);
+        if (!live.has(id)) delete githubStatuses[id];
+      }
+      for (const id of [...checks.keys()]) if (!live.has(id)) checks.delete(id);
+      for (const id of [...prLists.keys()]) if (!live.has(id)) prLists.delete(id);
+    }),
     on("github-health", (h) => {
       freshHealth = true;
       githubHealth.value = h;
