@@ -6,15 +6,23 @@ const h = vi.hoisted(() => ({
   patchSettings: vi.fn(async (_patch: unknown) => {}),
   detectGenerators: vi.fn(),
   state: { value: null as any },
+  // Bumped by a test to make `settings.value` reread (the mock is not a rune store).
+  bump: () => {},
 }));
-vi.mock("../lib/stores/settings.svelte", () => ({
-  settings: {
-    get value() {
-      return h.state.value;
+vi.mock("../lib/stores/settings.svelte", async () => {
+  const { SvelteMap } = await import("svelte/reactivity");
+  const version = new SvelteMap<string, number>();
+  h.bump = () => version.set("v", (version.get("v") ?? 0) + 1);
+  return {
+    settings: {
+      get value() {
+        version.get("v");
+        return h.state.value;
+      },
     },
-  },
-  patchSettings: (p: unknown) => h.patchSettings(p),
-}));
+    patchSettings: (p: unknown) => h.patchSettings(p),
+  };
+});
 vi.mock("../lib/ipc", () => ({ detectGenerators: () => h.detectGenerators() }));
 
 import StagedPosition from "./StagedPosition.svelte";
@@ -46,7 +54,7 @@ const baseSettings = () => ({
 });
 
 beforeEach(() => {
-  h.patchSettings.mockClear();
+  h.patchSettings.mockReset();
   h.detectGenerators.mockReset();
   h.detectGenerators.mockResolvedValue({ claude: "/bin/claude", codex: "/bin/codex" });
   h.state.value = baseSettings();
@@ -139,6 +147,54 @@ describe("FileGroups", () => {
     });
     await waitFor(() => expect(document.activeElement).toBe(container.querySelectorAll(".grip")[1]));
     expect(container.querySelector("[aria-live='polite']")?.textContent).toBe("Moved A to position 2");
+  });
+
+  it("arrow_moves_are_serialized", async () => {
+    const [A, B, C, S] = ["A", "B", "C", "Source"].map((name) => ({ name, patterns: [] }));
+    h.state.value = { ...baseSettings(), fileGroups: [A, B, C, S] };
+    let resolve!: () => void;
+    h.patchSettings.mockImplementation(
+      (p: any) =>
+        new Promise<void>((r) => {
+          resolve = () => {
+            h.state.value = { ...h.state.value, fileGroups: p.fileGroups };
+            h.bump();
+            r();
+          };
+        }),
+    );
+    const { container } = render(FileGroups);
+    const live = () => container.querySelector("[aria-live='polite']")?.textContent;
+    const grip = screen.getByRole("button", { name: "Move A" });
+    void fireEvent.keyDown(grip, { key: "ArrowDown" });
+    void fireEvent.keyDown(grip, { key: "ArrowDown" });
+    expect(h.patchSettings).toHaveBeenCalledTimes(1);
+    expect(h.patchSettings).toHaveBeenLastCalledWith({ fileGroups: [B, A, C, S] });
+    expect(live()).toBe("");
+    resolve();
+    await waitFor(() => expect(live()).toBe("Moved A to position 2"));
+    await waitFor(() => expect(document.activeElement).toBe(container.querySelectorAll(".grip")[1]));
+    await fireEvent.keyDown(screen.getByRole("button", { name: "Move A" }), { key: "ArrowDown" });
+    expect(h.patchSettings).toHaveBeenCalledTimes(2);
+    expect(h.patchSettings).toHaveBeenLastCalledWith({ fileGroups: [B, C, A, S] });
+    resolve();
+    await waitFor(() => expect(live()).toBe("Moved A to position 3"));
+  });
+
+  it("failed_move_is_not_announced", async () => {
+    h.state.value = {
+      ...baseSettings(),
+      fileGroups: [
+        { name: "A", patterns: [] },
+        { name: "B", patterns: [] },
+        { name: "Source", patterns: [] },
+      ],
+    };
+    h.patchSettings.mockRejectedValueOnce(new Error("disk full"));
+    const { container } = render(FileGroups);
+    await fireEvent.keyDown(screen.getByRole("button", { name: "Move A" }), { key: "ArrowDown" });
+    await waitFor(() => expect(container.textContent).toContain("Couldn't save: disk full"));
+    expect(container.querySelector("[aria-live='polite']")?.textContent).toBe("");
   });
 
   it("arrow_keys_stop_at_edges", async () => {

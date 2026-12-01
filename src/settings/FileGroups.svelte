@@ -18,13 +18,15 @@
   const ready = $derived(settings.value !== null);
   const drafts = $state<Record<number, string>>({});
 
-  async function commit(patch: unknown, reset?: () => void) {
+  /** Resolves to true when the patch was saved. */
+  async function commit(patch: unknown, reset?: () => void): Promise<boolean> {
     error = await trySave(patch);
     if (error) reset?.();
+    return error === null;
   }
 
-  function save(next: FileGroup[], reset?: () => void) {
-    void commit({ fileGroups: next }, reset);
+  function save(next: FileGroup[], reset?: () => void): Promise<boolean> {
+    return commit({ fileGroups: next }, reset);
   }
 
   function onThresholdChange(e: Event) {
@@ -75,22 +77,29 @@
     save(next);
   }
 
-  function onDrop(moved: number, k: number) {
+  function onDrop(moved: number, k: number): Promise<boolean> {
     const rest = groups.filter((_, j) => j !== moved);
     rest.splice(k, 0, groups[moved]);
-    save(rest);
+    return save(rest);
   }
 
   let announcement = $state("");
   let listEl: HTMLElement | undefined;
+  // `groups` changes only after the save round trip; a second move before that would use the stale order.
+  let moving = false;
 
   async function onGripKey(i: number, e: KeyboardEvent) {
     const to = e.key === "ArrowUp" ? i - 1 : e.key === "ArrowDown" ? i + 1 : null;
     if (to === null) return;
     e.preventDefault();
-    if (to < 0 || to >= lastIndex) return;
+    if (moving || to < 0 || to >= lastIndex) return;
     const name = groups[i].name;
-    onDrop(i, to);
+    moving = true;
+    try {
+      if (!(await onDrop(i, to))) return;
+    } finally {
+      moving = false;
+    }
     announcement = `Moved ${name} to position ${to + 1}`;
     await tick();
     listEl?.querySelectorAll<HTMLElement>(".grip")[to]?.focus();
