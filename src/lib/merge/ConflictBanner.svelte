@@ -23,7 +23,6 @@
   }
 </script>
 
-
 {#if text}
   <div class="banner" data-testid="conflict-banner">
     <span class="text">{text}</span>
@@ -41,6 +40,7 @@
         <h3>Abort {noun}? Your conflict resolutions so far are lost.</h3>
         <div class="actions">
           <button class="btn" disabled={d.busy} onclick={() => (confirming = false)}>Cancel</button>
+          <!-- abort() sets the banner error as a side effect, so closing the confirm after a failed run is intended. -->
           <button class="btn danger-fill" disabled={d.busy} onclick={async () => { await d.run(abort); confirming = false; }}>Abort</button>
         </div>
       </div>

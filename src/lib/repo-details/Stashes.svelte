@@ -85,7 +85,7 @@
         <div class="actions">
           <!-- svelte-ignore a11y_autofocus -->
           <button class="btn" autofocus disabled={d.busy} onclick={() => (confirming = null)}>Cancel</button>
-          <button class="btn danger-fill" disabled={d.busy} onclick={() => void d.run(async () => drop())}>Drop</button>
+          <button class="btn danger-fill" disabled={d.busy} onclick={() => void d.run(() => drop())}>Drop</button>
         </div>
       </div>
     {/snippet}

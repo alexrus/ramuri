@@ -185,10 +185,33 @@ describe("conflict state", () => {
     ipc.abortOperation.mockReturnValue(new Promise(() => {}));
     mount();
     await fireEvent.click(await screen.findByRole("button", { name: "Abort merge" }));
-    const btn = within(screen.getByRole("dialog")).getByRole("button", { name: "Abort" });
+    const btn = within(screen.getByRole("dialog")).getByRole("button", { name: "Abort" }) as HTMLButtonElement;
     await fireEvent.click(btn);
+    await waitFor(() => expect(btn.disabled).toBe(true));
+    expect(screen.getByRole("dialog")).toBeTruthy();
     await fireEvent.click(btn);
     expect(ipc.abortOperation).toHaveBeenCalledTimes(1);
+  });
+
+  it("abort_success_closes_dialog", async () => {
+    setSnap(data("merge"));
+    ipc.abortOperation.mockResolvedValue(undefined);
+    mount();
+    await fireEvent.click(await screen.findByRole("button", { name: "Abort merge" }));
+    await fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Abort" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("abort_failure_shows_one_alert", async () => {
+    setSnap(data("merge"));
+    ipc.abortOperation.mockRejectedValue({ kind: "other", message: "abort failed", stderr: "", remote: null });
+    mount();
+    await fireEvent.click(await screen.findByRole("button", { name: "Abort merge" }));
+    await fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Abort" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const alerts = screen.getAllByRole("alert");
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0].textContent).toBe("abort failed");
   });
 
   it("cherry_pick_shows_terminal_banner", async () => {
