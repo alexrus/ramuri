@@ -1137,7 +1137,7 @@ impl Service {
             GqlError::Network(_) | GqlError::Server(_) | GqlError::Timeout | GqlError::Query(_) => {
                 self.on_soft_failure(id, kind, &error, now);
             }
-            GqlError::NotFound { .. } if kind != Kind::Poll => {
+            GqlError::NotFound { .. } if kind == Kind::OpenPrs => {
                 self.on_soft_failure(id, kind, &error, now);
             }
             GqlError::NotFound { .. } => {
