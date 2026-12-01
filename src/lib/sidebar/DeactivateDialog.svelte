@@ -1,5 +1,6 @@
 <script lang="ts">
   import { clip } from "../terminals/rowView";
+  import Dialog from "../ui/Dialog.svelte";
 
   let {
     repoName,
@@ -10,33 +11,26 @@
     repoName: string;
     processes: string[];
     onCancel: () => void;
-    onConfirm: () => void;
+    onConfirm: () => Promise<void>;
   } = $props();
 </script>
 
-<div class="scrim">
-  <div class="dialog" role="dialog" aria-modal="true" aria-label="Deactivate {repoName}">
+<Dialog label="Deactivate {repoName}" {onCancel}>
+  {#snippet children(d)}
+  <div class="dialog">
     <h3>Deactivate {repoName}?</h3>
     {#each processes as p}
       <p><code title={p}>{clip(p)}</code> is running and will be stopped.</p>
     {/each}
     <div class="actions">
-      <button class="btn" onclick={onCancel}>Cancel</button>
-      <button class="btn danger-fill" onclick={onConfirm}>Deactivate</button>
+      <button class="btn" disabled={d.busy} onclick={onCancel}>Cancel</button>
+      <button class="btn danger-fill" disabled={d.busy} onclick={() => void d.run(onConfirm)}>Deactivate</button>
     </div>
   </div>
-</div>
+  {/snippet}
+</Dialog>
 
 <style>
-  .scrim {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.35);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: 100;
-  }
   .dialog {
     background: var(--window);
     color: var(--text);

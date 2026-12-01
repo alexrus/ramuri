@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 
 const h = vi.hoisted(() => ({
   repos: [] as any[],
@@ -16,7 +16,8 @@ vi.mock("../stores/selection.svelte", () => ({
 vi.mock("../stores/terminals.svelte", () => ({
   runningTerminals: (id: number) => h.running[id] ?? [],
 }));
-vi.mock("../ipc", () => ({ removeRepo: vi.fn(async () => {}) }));
+const ipc = vi.hoisted(() => ({ removeRepo: vi.fn(async (_id: number) => {}) }));
+vi.mock("../ipc", () => ipc);
 
 import RemoveRepoDialog from "./RemoveRepoDialog.svelte";
 
@@ -31,12 +32,43 @@ describe("RemoveRepoDialog", () => {
       2: [{ id: "t2", shellName: "zsh", foreground: { pid: 2, label: "npm test" } }],
       3: [{ id: "t3", shellName: "zsh", foreground: { pid: 3, label: "other" } }],
     };
-    render(RemoveRepoDialog, { repo, onClose: () => {}, onError: () => {} });
+    render(RemoveRepoDialog, { repo, onClose: () => {} });
     const lines = Array.from(screen.getByRole("dialog").querySelectorAll("p")).map((p) => p.textContent);
     expect(lines).toEqual([
       "It is removed from Ramuri only. Files on disk are untouched.",
       "npm run dev is running and will be stopped.",
       "npm test is running and will be stopped.",
     ]);
+  });
+
+  const repo = { id: 1, root: "/r/shop", name: "shop", identity: null, parent: null };
+
+  it("remove_stays_open_until_resolved", async () => {
+    h.repos = [repo];
+    h.running = {};
+    let resolve!: () => void;
+    ipc.removeRepo.mockImplementationOnce(() => new Promise<void>((r) => (resolve = r)));
+    const onClose = vi.fn();
+    render(RemoveRepoDialog, { repo, onClose });
+    await fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    expect(onClose).not.toHaveBeenCalled();
+    expect((screen.getByRole("button", { name: "Cancel" }) as HTMLButtonElement).disabled).toBe(true);
+    resolve();
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+
+  it("remove_failure_shows_error_and_stays_open", async () => {
+    h.repos = [repo];
+    h.running = {};
+    ipc.removeRepo.mockRejectedValueOnce({ kind: "other", message: "locked", stderr: "", remote: null });
+    const onClose = vi.fn();
+    render(RemoveRepoDialog, { repo, onClose });
+    await fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("locked");
+    expect(onClose).not.toHaveBeenCalled();
+    const cancel = screen.getByRole("button", { name: "Cancel" }) as HTMLButtonElement;
+    expect(cancel.disabled).toBe(false);
+    await fireEvent.click(cancel);
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
