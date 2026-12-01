@@ -493,8 +493,12 @@
     cursor: pointer;
   }
   .newb-btn:hover {
-    background: var(--card-hover);
+    background: var(--sidebar-hover);
     color: var(--text);
+  }
+  :global(.row.selected) .newb-btn:hover {
+    background: rgba(255, 255, 255, 0.2);
+    color: #fff;
   }
   .card {
     position: relative;

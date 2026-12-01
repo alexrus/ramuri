@@ -41,7 +41,7 @@
     onfocusin={() => (focused = true)}
     onfocusout={() => (focused = false)}
   >
-    <div class="row">
+    <div class="toast-row">
       <span class="msg">{entry.error.message}</span>
       <OpErrorAction {scope} {repoId} error={entry.error} onDetails={toggleDetails} />
       <button class="x" aria-label="Dismiss" title="Dismiss" onclick={() => remoteOps.dismiss(scope, repoId)}>&times;</button>
@@ -61,7 +61,7 @@
     font-size: 12px;
     cursor: default;
   }
-  .row {
+  .toast-row {
     display: flex;
     align-items: flex-start;
     gap: 8px;

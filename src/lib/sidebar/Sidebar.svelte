@@ -263,11 +263,13 @@
     box-shadow: none;
     color: #fff;
   }
-  .sidebar :global(.row.selected .i),
-  .sidebar :global(.row.selected .meta),
-  .sidebar :global(.row.selected .meta *),
-  .sidebar :global(.row.selected .badge) {
+  /* Every descendant of the pill goes white, above any scoped `.row.x .lbl` colour. */
+  .sidebar[data-sidebar-style] :global(.row.selected) :global(*) {
     color: #fff;
+  }
+  .sidebar :global(.row.selected .badge) {
+    background: rgba(255, 255, 255, 0.2);
+    border-color: transparent;
   }
   .sidebar :global(.row.selected .ci.yellow) {
     background: #fff;
