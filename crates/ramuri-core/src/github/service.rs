@@ -1227,16 +1227,20 @@ impl Service {
         if !matches!(auth, GitHubAuth::SignedIn { .. }) {
             self.token = None;
         }
-        let changed = {
+        let (changed, account_changed) = {
             let mut s = self.write();
             let changed = s.auth != auth;
+            let account_changed = matches!(
+                (&s.auth, &auth),
+                (GitHubAuth::SignedIn { login: a }, GitHubAuth::SignedIn { login: b }) if a != b
+            );
             s.auth = auth.clone();
-            changed
+            (changed, account_changed)
         };
         if first || changed {
             self.sink.emit(CoreEvent::GitHubAuth(auth));
         }
-        if !self.signed_in() {
+        if !self.signed_in() || account_changed {
             {
                 // Checks and open PRs belong to the signed-in account.
                 let mut s = self.write();
@@ -1244,6 +1248,8 @@ impl Service {
                 s.checks_asked.clear();
                 s.open_prs.clear();
             }
+        }
+        if !self.signed_in() {
             for t in self.host.targets() {
                 self.set_status(plain_status(t.id, RepoGitHubState::SignedOut, None));
             }

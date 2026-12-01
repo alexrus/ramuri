@@ -1084,6 +1084,48 @@ async fn sign_out_clears_checks_and_open_prs() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn account_switch_clears_checks_and_open_prs() {
+    let pre = prepare(vec![target(1, true, true)], 5).await;
+    let r = pre.spawn();
+    r.idle_after(0).await;
+    let interest = GitHubInterest {
+        history: Some(HistoryInterest {
+            branch: "feat".into(),
+            shas: vec![sha('c')],
+        }),
+        repo_details: true,
+    };
+    r.after(|r| r.handle.set_interest(RepoId(1), interest.clone()))
+        .await;
+    assert_eq!(
+        r.handle.commit_checks(RepoId(1), vec![sha('c')]),
+        Ok(BTreeMap::from([(sha('c'), ChecksState::Passed)]))
+    );
+    assert!(r.handle.open_prs(RepoId(1)).unwrap().is_some());
+
+    // Another account, signed in directly: nothing new arrives yet.
+    r.gh.respond(
+        Q_VIEWER,
+        ok(json!({"viewer": {"login": "other"}, "rateLimit": rate(4990, 5000)})),
+    );
+    r.gh.respond(Q_CHECKS, ResponseTemplate::new(500));
+    r.gh.respond(Q_OPEN, ResponseTemplate::new(500));
+    r.after(|r| r.handle.check_again()).await;
+    assert_eq!(
+        r.handle.auth(),
+        GitHubAuth::SignedIn {
+            login: "other".into()
+        }
+    );
+    assert_eq!(r.handle.open_prs(RepoId(1)), Ok(None), "no old list");
+    assert_eq!(
+        r.handle.commit_checks(RepoId(1), vec![sha('c')]),
+        Ok(BTreeMap::from([(sha('c'), ChecksState::None)])),
+        "no old checks"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sha_asked_before_sign_out_is_asked_again() {
     let (r, _) = one_repo(5, |_| {}).await;
     let bin = r.tmp.path().join("bin");
