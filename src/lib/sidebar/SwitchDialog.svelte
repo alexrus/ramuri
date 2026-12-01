@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Dialog from "../ui/Dialog.svelte";
   import type { SwitchRequest } from "./switchFlow";
 
   let {
@@ -7,7 +8,7 @@
     onCancel,
   }: {
     req: SwitchRequest;
-    onConfirm: (mode: "stash" | "bringAlong") => void;
+    onConfirm: (mode: "stash" | "bringAlong") => unknown;
     onCancel: () => void;
   } = $props();
 
@@ -27,9 +28,9 @@
   );
 </script>
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="scrim" data-no-drag onkeydown={(e) => e.key === "Escape" && onCancel()}>
-  <div class="dialog selectable" role="dialog" aria-modal="true" aria-label={title}>
+<Dialog label={title} {onCancel}>
+  {#snippet children(d)}
+  <div class="dialog selectable">
     <h3>{title}</h3>
     {#if showOptions}
     <p class="sub"><code>{req.current}</code> has uncommitted changes.</p>
@@ -56,25 +57,16 @@
     <div class="actions">
       {#if showOptions}
         <button class="btn" onclick={onCancel}>Cancel</button>
-        <button class="btn primary" bind:this={confirmBtn} onclick={() => onConfirm(mode)}>{verb}</button>
+        <button class="btn primary" bind:this={confirmBtn} disabled={d.busy} onclick={() => void d.run(() => onConfirm(mode))}>{verb}</button>
       {:else}
         <button class="btn primary" bind:this={confirmBtn} onclick={onCancel}>Close</button>
       {/if}
     </div>
   </div>
-</div>
+  {/snippet}
+</Dialog>
 
 <style>
-  .scrim {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.35);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: 100;
-    cursor: default;
-  }
   .dialog {
     background: var(--window);
     color: var(--text);

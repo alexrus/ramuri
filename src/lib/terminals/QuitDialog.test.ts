@@ -127,7 +127,7 @@ describe("QuitDialog labels and keys", () => {
 
     const cancel = await screen.findByRole("button", { name: "Cancel" });
     expect(document.activeElement).toBe(cancel);
-    await fireEvent.keyDown(cancel, { key: "Escape" });
+    await fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(ipc.confirmQuit).not.toHaveBeenCalled();
   });
@@ -142,7 +142,7 @@ describe("QuitDialog labels and keys", () => {
     expect(heading.getAttribute("title")).toBe(long);
     const cancel = screen.getByRole("button", { name: "Cancel" });
     expect(document.activeElement).toBe(cancel);
-    await fireEvent.keyDown(cancel, { key: "Escape" });
+    await fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(ipc.closeTerminal).not.toHaveBeenCalled();
   });

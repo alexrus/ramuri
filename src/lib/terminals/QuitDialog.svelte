@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Dialog from "../ui/Dialog.svelte";
   import { confirmQuit } from "../ipc";
   import { selection } from "../stores/selection.svelte";
   import { terminalById } from "../stores/terminals.svelte";
@@ -22,9 +23,9 @@
 </script>
 
 {#if groups}
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="scrim" data-no-drag onkeydown={(e) => e.key === "Escape" && quitRequest.clear()}>
-    <div class="dialog" role="dialog" aria-modal="true" aria-label="Quit Ramuri">
+  <Dialog label="Quit Ramuri" onCancel={() => quitRequest.clear()}>
+    {#snippet children(d)}
+    <div class="dialog">
       <h3>Quit Ramuri?</h3>
       <p>These will be stopped:</p>
       {#each groups as g (g.repoId)}
@@ -37,22 +38,14 @@
       {/each}
       <div class="actions">
         <button class="btn" bind:this={cancelBtn} onclick={() => quitRequest.clear()}>Cancel</button>
-        <button class="btn danger-fill" onclick={quit}>Quit</button>
+        <button class="btn danger-fill" disabled={d.busy} onclick={() => void d.run(quit)}>Quit</button>
       </div>
     </div>
-  </div>
+    {/snippet}
+  </Dialog>
 {/if}
 
 <style>
-  .scrim {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.35);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: 100;
-  }
   .dialog {
     background: var(--window);
     color: var(--text);

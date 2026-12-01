@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Dialog from "../ui/Dialog.svelte";
   import { errText } from "../merge/conflict";
   import { removeWorktree } from "../ipc";
   import { removeWorktreeRequest } from "../stores/removeWorktree.svelte";
@@ -39,8 +40,9 @@
 </script>
 
 {#if repo}
-  <div class="scrim">
-    <div class="dialog" role="dialog" aria-modal="true" aria-label="Remove worktree {repo.name}">
+  <Dialog label="Remove worktree {repo.name}" onCancel={close} {busy}>
+    {#snippet children()}
+    <div class="dialog">
       <p class="q">Remove worktree <code>{repo.name}</code>? The folder is deleted.{#if branch}{" "}The branch <code>{branch}</code> is kept.{/if}</p>
       {#if error}<p class="err" role="alert">{error}</p>{/if}
       <div class="actions">
@@ -48,14 +50,14 @@
         <button class="btn danger-fill" disabled={busy} onclick={() => void remove()}>Remove</button>
       </div>
     </div>
-  </div>
+    {/snippet}
+  </Dialog>
 {/if}
 
 <style>
   .btn { font: inherit; font-size: 12px; padding: 4px 12px; border-radius: 6px; border: 1px solid var(--border-strong); background: var(--card); color: var(--text); cursor: pointer; }
   .btn:hover:not(:disabled) { background: var(--card-hover); }
   .btn:disabled { opacity: 0.5; cursor: default; }
-  .scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.35); display: flex; align-items: center; justify-content: center; z-index: 100; }
   .dialog { background: var(--window); color: var(--text); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow); padding: 16px 18px; min-width: 320px; max-width: 460px; }
   p { margin: 4px 0; font-size: 12.5px; color: var(--muted); }
   .q { color: var(--text); }

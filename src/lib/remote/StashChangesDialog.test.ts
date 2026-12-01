@@ -24,4 +24,15 @@ describe("StashChangesDialog", () => {
     render(StashChangesDialog, { op: "merge", files, onConfirm: vi.fn(), onCancel: vi.fn() });
     expect(screen.getByRole("button", { name: "Stash changes and merge" })).toBeTruthy();
   });
+
+  it("stash_confirm_double_click_runs_once", async () => {
+    let release!: () => void;
+    const onConfirm = vi.fn(() => new Promise<void>((r) => (release = r)));
+    render(StashChangesDialog, { op: "pull", files, onConfirm, onCancel: vi.fn() });
+    const btn = screen.getByRole("button", { name: "Stash changes and pull" });
+    await fireEvent.click(btn);
+    await fireEvent.click(btn);
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    release();
+  });
 });

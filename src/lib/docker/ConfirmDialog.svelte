@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Dialog from "../ui/Dialog.svelte";
   /** Modal confirm with a red confirm button; Cancel is focused and Escape cancels. The parent mounts it while open. */
   let {
     title,
@@ -6,34 +7,26 @@
     confirmLabel,
     onCancel,
     onConfirm,
-  }: { title: string; body: string; confirmLabel: string; onCancel: () => void; onConfirm: () => void } = $props();
+  }: { title: string; body: string; confirmLabel: string; onCancel: () => void; onConfirm: () => void | Promise<void> } = $props();
 
   let cancelBtn = $state<HTMLButtonElement>();
   $effect(() => cancelBtn?.focus());
 </script>
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="scrim" data-no-drag onkeydown={(e) => e.key === "Escape" && onCancel()}>
-  <div class="dialog" role="dialog" aria-modal="true" aria-label={title}>
+<Dialog label={title} {onCancel}>
+  {#snippet children(d)}
+  <div class="dialog">
     <h3>{title}</h3>
     <p>{body}</p>
     <div class="actions">
       <button class="btn" bind:this={cancelBtn} onclick={onCancel}>Cancel</button>
-      <button class="btn danger-fill" onclick={onConfirm}>{confirmLabel}</button>
+      <button class="btn danger-fill" disabled={d.busy} onclick={() => void d.run(onConfirm)}>{confirmLabel}</button>
     </div>
   </div>
-</div>
+  {/snippet}
+</Dialog>
 
 <style>
-  .scrim {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.35);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: 100;
-  }
   .dialog {
     background: var(--window);
     color: var(--text);

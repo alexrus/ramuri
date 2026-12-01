@@ -1,20 +1,21 @@
 <script lang="ts">
   import type { WorktreeFile } from "../generated/WorktreeFile";
+  import Dialog from "../ui/Dialog.svelte";
 
   let {
     op,
     files,
     onConfirm,
     onCancel,
-  }: { op: "pull" | "merge"; files: WorktreeFile[]; onConfirm: () => void; onCancel: () => void } = $props();
+  }: { op: "pull" | "merge"; files: WorktreeFile[]; onConfirm: () => void | Promise<void>; onCancel: () => void } = $props();
 
   let confirmBtn = $state<HTMLButtonElement>();
   $effect(() => confirmBtn?.focus());
 </script>
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="scrim" data-no-drag onkeydown={(e) => e.key === "Escape" && onCancel()}>
-  <div class="dialog selectable" role="dialog" aria-modal="true" aria-label="Your local changes would be overwritten">
+<Dialog label="Your local changes would be overwritten" {onCancel}>
+  {#snippet children(d)}
+  <div class="dialog selectable">
     <h3>Your local changes would be overwritten</h3>
     <ul class="files">
       {#each files as f (f.path)}
@@ -24,13 +25,13 @@
     <p class="sub">The changes are stashed first and never applied automatically.</p>
     <div class="actions">
       <button class="btn" onclick={onCancel}>Cancel</button>
-      <button class="btn primary" bind:this={confirmBtn} onclick={onConfirm}>Stash changes and {op}</button>
+      <button class="btn primary" bind:this={confirmBtn} disabled={d.busy} onclick={() => void d.run(onConfirm)}>Stash changes and {op}</button>
     </div>
   </div>
-</div>
+  {/snippet}
+</Dialog>
 
 <style>
-  .scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.35); display: flex; align-items: center; justify-content: center; z-index: 100; cursor: default; }
   .dialog { background: var(--window); color: var(--text); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow); padding: 16px 18px; width: 440px; max-width: calc(100vw - 32px); display: flex; flex-direction: column; gap: 10px; }
   h3 { margin: 0; font-size: 14px; }
   .sub { margin: 0; font-size: 12px; color: var(--muted); }

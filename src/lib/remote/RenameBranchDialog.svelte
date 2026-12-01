@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import Dialog from "../ui/Dialog.svelte";
   import { checkBranchName, renameBranch } from "../ipc";
   import type { NameCheck } from "../generated/NameCheck";
   import type { OpError } from "../generated/OpError";
@@ -87,22 +88,15 @@
     }
   }
 
-  function onKey(e: KeyboardEvent) {
-    if (e.key === "Escape" && !busy) {
-      e.preventDefault();
-      onClose();
-    }
-  }
-
   onMount(() => {
     input?.focus();
     input?.select();
   });
 </script>
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="scrim" data-no-drag onkeydown={onKey}>
-  <div class="dialog selectable" role="dialog" aria-modal="true" aria-label={`Rename branch ${branch}`}>
+<Dialog label={`Rename branch ${branch}`} onCancel={onClose} {busy}>
+  {#snippet children()}
+  <div class="dialog selectable">
     <h3>Rename branch {branch}</h3>
     <input
       bind:this={input}
@@ -135,10 +129,10 @@
       <button class="btn primary" onclick={confirm} disabled={!ready}>Rename</button>
     </div>
   </div>
-</div>
+  {/snippet}
+</Dialog>
 
 <style>
-  .scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.35); display: flex; align-items: center; justify-content: center; z-index: 100; cursor: default; }
   .dialog { background: var(--window); color: var(--text); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow); padding: 16px 18px; width: 440px; max-width: calc(100vw - 32px); display: flex; flex-direction: column; gap: 10px; }
   h3 { margin: 0; font-size: 14px; word-break: break-all; }
   .name { font: inherit; font-size: 12.5px; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--border-strong); background: var(--card); color: var(--text); }

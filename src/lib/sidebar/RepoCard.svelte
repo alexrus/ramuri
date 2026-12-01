@@ -451,7 +451,7 @@
     <SwitchDialog
       req={dialog}
       onCancel={() => (dialog = null)}
-      onConfirm={(mode) => dialog && void confirmSwitch(dialog, mode, ui)}
+      onConfirm={(mode) => dialog && confirmSwitch(dialog, mode, ui)}
     />
   {/if}
 </div>

@@ -151,7 +151,7 @@ describe("ContainerPanel", () => {
     await show();
     await openMenu();
     await fireEvent.click(screen.getByRole("menuitem", { name: "Remove container" }));
-    await fireEvent.keyDown(button("Cancel"), { key: "Escape" });
+    await fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(ipc.containerAction).not.toHaveBeenCalled();
   });
