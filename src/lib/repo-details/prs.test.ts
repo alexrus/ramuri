@@ -66,4 +66,8 @@ describe("prs", () => {
       text: "Can't access o/r",
     });
   });
+
+  it("checking_without_status_is_list", () => {
+    expect(prBoxState(undefined, { kind: "checking" })).toEqual({ kind: "list" });
+  });
 });

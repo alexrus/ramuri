@@ -17,7 +17,7 @@ export type { BranchGitHub, ChecksState, GitHubRepoStatus };
 export const githubStatuses: Record<RepoId, GitHubRepoStatus> = $state({});
 
 export const githubAuth: { value: GitHubAuth } = $state({
-  value: { kind: "ghMissing" },
+  value: { kind: "checking" },
 });
 export const githubHealth: { value: GitHubHealth | null } = $state({
   value: null,
@@ -26,6 +26,8 @@ export const githubHealth: { value: GitHubHealth | null } = $state({
 /** Commit checks per repo then SHA; a missing SHA was never asked. */
 const checks = new SvelteMap<RepoId, SvelteMap<string, ChecksState>>();
 const prLists = new SvelteMap<RepoId, OpenPrList>();
+/** Ids of the last `repos-changed` list: only these may be pruned, a repo not listed yet is new. */
+let knownRepos = new Set<RepoId>();
 
 export function branchGitHub(
   repoId: RepoId,
@@ -69,10 +71,13 @@ export function seedOpenPrs(repoId: RepoId, list: OpenPrList | null): void {
   if (list && !prLists.has(repoId)) prLists.set(repoId, list);
 }
 
-/** Checks and PR lists belong to the signed-in account: dropped on leaving it. */
+/** Checks and PR lists belong to the signed-in account: dropped on leaving it or switching login. */
 function setAuth(a: GitHubAuth): void {
+  const prev = githubAuth.value;
   githubAuth.value = a;
-  if (a.kind !== "signedIn") {
+  const switched =
+    a.kind === "signedIn" && prev.kind === "signedIn" && a.login !== prev.login;
+  if (a.kind !== "signedIn" || switched) {
     checks.clear();
     prLists.clear();
   }
@@ -83,6 +88,7 @@ export async function initGitHub(): Promise<void> {
   const freshStatus = new Set<RepoId>();
   let freshAuth = false;
   let freshHealth = false;
+  let reposListed = false;
   await Promise.all([
     on("github-auth", (a) => {
       freshAuth = true;
@@ -98,6 +104,18 @@ export async function initGitHub(): Promise<void> {
       for (const [sha, state] of Object.entries(changes)) per.set(sha, state);
     }),
     on("open-prs", ({ repoId, list }) => prLists.set(repoId, list)),
+    on("repos-changed", (repos) => {
+      const live = new Set(repos.map((r) => r.id));
+      const gone = (id: RepoId) => knownRepos.has(id) && !live.has(id);
+      for (const key of Object.keys(githubStatuses)) {
+        const id = Number(key);
+        if (gone(id)) delete githubStatuses[id];
+      }
+      for (const id of [...checks.keys()]) if (gone(id)) checks.delete(id);
+      for (const id of [...prLists.keys()]) if (gone(id)) prLists.delete(id);
+      knownRepos = live;
+      reposListed = true;
+    }),
     on("github-health", (h) => {
       freshHealth = true;
       githubHealth.value = h;
@@ -112,4 +130,7 @@ export async function initGitHub(): Promise<void> {
   if (!freshHealth && health) githubHealth.value = health;
   for (const s of statuses ?? [])
     if (!freshStatus.has(s.repoId)) githubStatuses[s.repoId] = s;
+  // No `repos-changed` yet: the snapshot's repos are live, so the first
+  // removal after startup can prune them.
+  if (!reposListed) for (const s of statuses ?? []) knownRepos.add(s.repoId);
 }

@@ -49,8 +49,12 @@ const snap = (version: number, tip: string, stashCount: number) =>
   }) as unknown as RepoSnapshot;
 const deferred = <T>() => {
   let resolve!: (v: T) => void;
-  const promise = new Promise<T>((r) => (resolve = r));
-  return { promise, resolve };
+  let reject!: (e: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
 };
 const settle = async () => {
   for (let i = 0; i < 5; i++) await Promise.resolve();
@@ -178,5 +182,54 @@ describe("repoDetails store", () => {
     l.resolve(stashes(3));
     await settle();
     expect(repoDetails.state).toMatchObject({ repoId: null, stats: null, stashes: null });
+  });
+
+  it("older_failed_stats_after_newer_success_ignored", async () => {
+    const a = deferred<ReturnType<typeof stats>>();
+    getRepoStats.mockReturnValueOnce(a.promise);
+    repoDetails.show(1);
+    await settle();
+    getRepoStats.mockResolvedValueOnce(stats(2));
+    snapshots.map.set(1, snap(2, "t2", 0));
+    await settle();
+    expect(repoDetails.state.stats?.version).toBe(2);
+    a.reject(new Error("boom"));
+    await settle();
+    expect(repoDetails.state.statsError).toBeNull();
+    expect(repoDetails.state.stats?.version).toBe(2);
+  });
+
+  it("older_failed_stashes_after_newer_success_ignored", async () => {
+    const a = deferred<ReturnType<typeof stashes>>();
+    listStashes.mockReturnValueOnce(a.promise);
+    repoDetails.show(1);
+    await settle();
+    listStashes.mockResolvedValueOnce(stashes(2));
+    snapshots.map.set(1, snap(2, "t1", 1));
+    await settle();
+    expect(repoDetails.state.stashes?.version).toBe(2);
+    a.reject(new Error("boom"));
+    await settle();
+    expect(repoDetails.state.stashError).toBeNull();
+    expect(repoDetails.state.stashes?.version).toBe(2);
+  });
+
+  it("straggler_from_previous_show_ignored", async () => {
+    const a = deferred<ReturnType<typeof stats>>();
+    const c = deferred<ReturnType<typeof stats>>();
+    getRepoStats.mockReturnValueOnce(a.promise);
+    repoDetails.show(1);
+    await settle();
+    repoDetails.show(2);
+    await settle();
+    getRepoStats.mockReturnValueOnce(c.promise);
+    repoDetails.show(1);
+    await settle();
+    a.resolve(stats(9));
+    await settle();
+    expect(repoDetails.state.stats).toBeNull();
+    c.resolve(stats(1));
+    await settle();
+    expect(repoDetails.state.stats?.version).toBe(1);
   });
 });

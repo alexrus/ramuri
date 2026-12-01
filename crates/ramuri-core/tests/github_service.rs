@@ -708,6 +708,36 @@ async fn not_found_only_that_repo_unavailable() {
     assert!(r.handle.health().last_error.is_none());
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn open_prs_not_found_keeps_repo_ok() {
+    let pre = prepare(vec![target(1, true, true)], 5).await;
+    pre.gh.respond(
+        Q_OPEN,
+        ResponseTemplate::new(200).set_body_json(json!({
+            "data": {"r": null, "rateLimit": rate(4990, 5000)},
+            "errors": [{"type": "NOT_FOUND", "message": "Could not resolve", "path": ["r"]}]
+        })),
+    );
+    let r = pre.spawn();
+    r.idle_after(0).await;
+    r.after(|r| {
+        r.handle.set_interest(
+            RepoId(1),
+            GitHubInterest {
+                history: None,
+                repo_details: true,
+            },
+        )
+    })
+    .await;
+    assert_eq!(r.statuses(1).last().unwrap().state, RepoGitHubState::Ok);
+    assert!(r
+        .statuses(1)
+        .iter()
+        .all(|s| !matches!(s.state, RepoGitHubState::Unavailable { .. })));
+    assert!(r.handle.health().last_error.is_none());
+}
+
 // ---------- Auth ----------
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -973,6 +1003,16 @@ async fn offline_startup_rechecks_auth() {
     .await;
     // VIEWER failed: not signed in, retried after AUTH_RECHECK.
     assert_eq!(next, Some(t0() + tuning_auth_recheck()));
+    assert_eq!(r.handle.auth(), GitHubAuth::Checking);
+    assert!(!r
+        .sink
+        .events()
+        .iter()
+        .any(|e| matches!(e, CoreEvent::GitHubAuth(GitHubAuth::SignedOut))));
+    assert!(!r
+        .statuses(1)
+        .iter()
+        .any(|s| s.state == RepoGitHubState::SignedOut));
     assert_eq!(r.count(Q_BRANCHES), 0);
     assert!(r.handle.health().last_error.is_some());
     r.advance(tuning_auth_recheck()).await;
@@ -985,6 +1025,14 @@ async fn offline_startup_rechecks_auth() {
     );
     assert_eq!(r.count(Q_BRANCHES), 1);
     assert_eq!(r.statuses(1).last().unwrap().state, RepoGitHubState::Ok);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn startup_auth_is_checking() {
+    let pre = prepare(vec![target(1, true, false)], 5).await;
+    pre.gh.set_delay(StdDuration::from_millis(300));
+    let r = pre.spawn();
+    assert_eq!(r.handle.auth(), GitHubAuth::Checking);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1045,6 +1093,48 @@ async fn sign_out_clears_checks_and_open_prs() {
     r.after(|r| r.handle.check_again()).await;
     assert!(matches!(r.handle.auth(), GitHubAuth::SignedIn { .. }));
     assert_eq!(r.statuses(1).last().unwrap().state, RepoGitHubState::Ok);
+    assert_eq!(r.handle.open_prs(RepoId(1)), Ok(None), "no old list");
+    assert_eq!(
+        r.handle.commit_checks(RepoId(1), vec![sha('c')]),
+        Ok(BTreeMap::from([(sha('c'), ChecksState::None)])),
+        "no old checks"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn account_switch_clears_checks_and_open_prs() {
+    let pre = prepare(vec![target(1, true, true)], 5).await;
+    let r = pre.spawn();
+    r.idle_after(0).await;
+    let interest = GitHubInterest {
+        history: Some(HistoryInterest {
+            branch: "feat".into(),
+            shas: vec![sha('c')],
+        }),
+        repo_details: true,
+    };
+    r.after(|r| r.handle.set_interest(RepoId(1), interest.clone()))
+        .await;
+    assert_eq!(
+        r.handle.commit_checks(RepoId(1), vec![sha('c')]),
+        Ok(BTreeMap::from([(sha('c'), ChecksState::Passed)]))
+    );
+    assert!(r.handle.open_prs(RepoId(1)).unwrap().is_some());
+
+    // Another account, signed in directly: nothing new arrives yet.
+    r.gh.respond(
+        Q_VIEWER,
+        ok(json!({"viewer": {"login": "other"}, "rateLimit": rate(4990, 5000)})),
+    );
+    r.gh.respond(Q_CHECKS, ResponseTemplate::new(500));
+    r.gh.respond(Q_OPEN, ResponseTemplate::new(500));
+    r.after(|r| r.handle.check_again()).await;
+    assert_eq!(
+        r.handle.auth(),
+        GitHubAuth::SignedIn {
+            login: "other".into()
+        }
+    );
     assert_eq!(r.handle.open_prs(RepoId(1)), Ok(None), "no old list");
     assert_eq!(
         r.handle.commit_checks(RepoId(1), vec![sha('c')]),

@@ -280,7 +280,7 @@ impl GitHubService {
             paused_until: None,
         };
         let shared = Arc::new(RwLock::new(Shared {
-            auth: GitHubAuth::SignedOut,
+            auth: GitHubAuth::Checking,
             statuses: BTreeMap::new(),
             health: health.clone(),
             checks: HashMap::new(),
@@ -1136,27 +1136,12 @@ impl Service {
         match &error {
             GqlError::Network(_) | GqlError::Server(_) | GqlError::Timeout | GqlError::Query(_) => {
                 self.record_error(&error, now);
-                match kind {
-                    Kind::Poll => {
-                        let old = self.read().statuses.get(&id).cloned();
-                        if let Some(mut s) = old {
-                            s.stale = true;
-                            self.set_status(s);
-                        }
-                    }
-                    Kind::OpenPrs => {
-                        let list = self.write().open_prs.get_mut(&id).and_then(|l| {
-                            (!l.stale).then(|| {
-                                l.stale = true;
-                                l.clone()
-                            })
-                        });
-                        if let Some(list) = list {
-                            self.sink.emit(CoreEvent::OpenPrs { repo_id: id, list });
-                        }
-                    }
-                    _ => {}
-                }
+                self.on_soft_failure(id, kind);
+            }
+            // A fork's parent that is private or gone: lasting and per repo, so
+            // it is not a health error (like the Unavailable arm below).
+            GqlError::NotFound { .. } if kind == Kind::OpenPrs => {
+                self.on_soft_failure(id, kind);
             }
             GqlError::NotFound { .. } => {
                 let name = origin.map_or_else(String::new, |o| format!("{}/{}", o.owner, o.name));
@@ -1184,6 +1169,32 @@ impl Service {
                     self.repos.entry(id).or_default().force = true;
                 }
             }
+        }
+    }
+
+    /// Keeps the repo's data but marks it stale: the poll status, or an
+    /// existing open-PR list (emitted again).
+    fn on_soft_failure(&mut self, id: RepoId, kind: Kind) {
+        match kind {
+            Kind::Poll => {
+                let old = self.read().statuses.get(&id).cloned();
+                if let Some(mut s) = old {
+                    s.stale = true;
+                    self.set_status(s);
+                }
+            }
+            Kind::OpenPrs => {
+                let list = self.write().open_prs.get_mut(&id).and_then(|l| {
+                    (!l.stale).then(|| {
+                        l.stale = true;
+                        l.clone()
+                    })
+                });
+                if let Some(list) = list {
+                    self.sink.emit(CoreEvent::OpenPrs { repo_id: id, list });
+                }
+            }
+            _ => {}
         }
     }
 
@@ -1220,16 +1231,20 @@ impl Service {
         if !matches!(auth, GitHubAuth::SignedIn { .. }) {
             self.token = None;
         }
-        let changed = {
+        let (changed, account_changed) = {
             let mut s = self.write();
             let changed = s.auth != auth;
+            let account_changed = matches!(
+                (&s.auth, &auth),
+                (GitHubAuth::SignedIn { login: a }, GitHubAuth::SignedIn { login: b }) if a != b
+            );
             s.auth = auth.clone();
-            changed
+            (changed, account_changed)
         };
         if first || changed {
             self.sink.emit(CoreEvent::GitHubAuth(auth));
         }
-        if !self.signed_in() {
+        if !self.signed_in() || account_changed {
             {
                 // Checks and open PRs belong to the signed-in account.
                 let mut s = self.write();
@@ -1237,6 +1252,8 @@ impl Service {
                 s.checks_asked.clear();
                 s.open_prs.clear();
             }
+        }
+        if !self.signed_in() {
             for t in self.host.targets() {
                 self.set_status(plain_status(t.id, RepoGitHubState::SignedOut, None));
             }

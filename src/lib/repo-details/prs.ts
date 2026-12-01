@@ -42,7 +42,7 @@ export function prBoxState(status: GitHubRepoStatus | undefined, auth: GitHubAut
     const text = auth.kind === "signedIn" ? `${state.message} with ${auth.login}'s account` : state.message;
     return { kind: "unavailable", text };
   }
-  if (!state && auth.kind !== "signedIn") return { kind: "signedOut" };
+  if (!state && auth.kind !== "signedIn" && auth.kind !== "checking") return { kind: "signedOut" };
   return { kind: "list" };
 }
 
