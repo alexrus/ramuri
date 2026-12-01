@@ -1623,16 +1623,23 @@ fn rfc3339(t: OffsetDateTime) -> String {
 }
 
 impl Inner {
-    /// True while the repo's state carries a manual deactivation
-    /// (`activate_repo` clears it). Read from the state, which
-    /// `deactivate_repo` writes before it returns, not from the activity,
-    /// which follows asynchronously.
+    /// True while a manual deactivation holds for the repo, or for its
+    /// parent when the repo is a linked worktree entry (`deactivate_repo`
+    /// writes the state to the parent only). Holds means the state carries
+    /// `manualDeactivatedAt` (`activate_repo` clears it) and the activity
+    /// rule has not lifted it by later activity. The state is read directly
+    /// (written before `deactivate_repo` returns); only the lifting inputs
+    /// come from the activity service.
     fn is_deactivated(&self, id: RepoId) -> bool {
-        let Some(state) = lock(&self.repos).get(&id).map(|e| e.state.clone()) else {
+        let top = lock(&self.registry)
+            .get(id)
+            .and_then(|info| info.parent)
+            .unwrap_or(id);
+        let Some(state) = lock(&self.repos).get(&top).map(|e| e.state.clone()) else {
             return false;
         };
-        let deactivated = lock(&state).manual_deactivated_at.is_some();
-        deactivated
+        let deactivated_at = lock(&state).manual_deactivated_at;
+        deactivated_at.is_some_and(|d| self.activity.deactivation_holds(top, d))
     }
 
     fn emit(&self, e: CoreEvent) {

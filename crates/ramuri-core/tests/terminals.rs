@@ -279,6 +279,26 @@ fn rev_strictly_increases() {
 }
 
 #[test]
+fn open_refused_while_deactivated_allowed_after_activate() {
+    let rt = runtime();
+    let _g = rt.enter();
+    let f = start(sh_config());
+    let r = repo();
+    let id = add(&f, r.path());
+
+    f.core.deactivate_repo(id).unwrap();
+    assert_eq!(
+        f.core.open_terminal(id),
+        Err(TerminalError::UnknownRepo(id))
+    );
+    assert!(lists(&f.sink).iter().all(|l| l.terminals.is_empty()));
+
+    f.core.activate_repo(id).unwrap();
+    f.core.open_terminal(id).expect("open after activate");
+    shutdown(&rt, f);
+}
+
+#[test]
 fn open_on_missing_repo_errors() {
     let rt = runtime();
     let _g = rt.enter();

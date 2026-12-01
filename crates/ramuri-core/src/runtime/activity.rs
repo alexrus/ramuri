@@ -72,11 +72,21 @@ enum Msg {
 pub struct ActivityHandle {
     tx: mpsc::UnboundedSender<Msg>,
     published: Arc<Mutex<BTreeMap<RepoId, RepoActivity>>>,
+    /// Per top-level repo: the later of its last activity (worktrees folded
+    /// in) and its last container start, as of the last recompute.
+    latest: Arc<Mutex<BTreeMap<RepoId, Option<OffsetDateTime>>>>,
     events: broadcast::Sender<RepoActivityEntry>,
     task: AbortHandle,
 }
 
 impl ActivityHandle {
+    /// Whether a manual deactivation of `id` at `d` still holds under the
+    /// activity rule (no later activity lifted it).
+    pub fn deactivation_holds(&self, id: RepoId, d: OffsetDateTime) -> bool {
+        let latest = lock(&self.latest).get(&id).copied().flatten();
+        crate::activity::rule::deactivation_holds(d, latest)
+    }
+
     /// Every known repo's activity, by id.
     pub fn get_all(&self) -> Vec<RepoActivityEntry> {
         lock(&self.published)
@@ -162,6 +172,7 @@ impl ActivityService {
         let (tx, rx) = mpsc::unbounded_channel();
         let events = broadcast::channel(ACTIVITY_CHANNEL_CAPACITY).0;
         let published = Arc::new(Mutex::new(BTreeMap::new()));
+        let latest = Arc::new(Mutex::new(BTreeMap::new()));
 
         let now = clock.now();
         let mut entries = BTreeMap::new();
@@ -196,6 +207,7 @@ impl ActivityService {
             entry.last = compute_activity(&inputs, now, window_days);
             entry.due = next_change(&inputs, now, window_days);
             lock(&published).insert(id, entry.last.clone());
+            lock(&latest).insert(id, inputs.last_activity.max(inputs.container_started_at));
         }
 
         // Weak: the provider outlives nothing it should keep alive.
@@ -232,12 +244,14 @@ impl ActivityService {
             known: BTreeSet::new(),
             window_days,
             published: published.clone(),
+            latest: latest.clone(),
             events: events.clone(),
         };
         let task = tokio::spawn(service.run(rx, wake)).abort_handle();
         let handle = ActivityHandle {
             tx: tx.clone(),
             published,
+            latest,
             events,
             task,
         };
@@ -302,6 +316,7 @@ struct Service {
     known: BTreeSet<RepoId>,
     window_days: u32,
     published: Arc<Mutex<BTreeMap<RepoId, RepoActivity>>>,
+    latest: Arc<Mutex<BTreeMap<RepoId, Option<OffsetDateTime>>>>,
     events: broadcast::Sender<RepoActivityEntry>,
 }
 
@@ -487,6 +502,7 @@ impl Service {
         let Some(inputs) = effective_inputs(&self.entries, &self.parent_of, id) else {
             return;
         };
+        lock(&self.latest).insert(id, inputs.last_activity.max(inputs.container_started_at));
         let Some(entry) = self.entries.get_mut(&id) else {
             return;
         };
