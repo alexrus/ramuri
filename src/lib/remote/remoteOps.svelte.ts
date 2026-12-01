@@ -5,8 +5,8 @@ import type { RepoId } from "../generated/RepoId";
 import type { WorktreeFile } from "../generated/WorktreeFile";
 import { errorAction } from "./errorText";
 
-/** Where an error shows: the branch panel, or a sidebar card. */
-export type Scope = "panel" | `card:${RepoId}`;
+/** Where an error shows: the branch panel, a sidebar card, or the All branches modal. */
+export type Scope = "panel" | `card:${RepoId}` | `allBranches:${RepoId}`;
 export type OpKind = "fetch" | "pull" | "push" | "merge" | "worktree";
 export type OpEntry = { error: OpError; op: OpKind; branch: string };
 export type StashDialogState = {

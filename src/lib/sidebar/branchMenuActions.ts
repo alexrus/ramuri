@@ -51,14 +51,14 @@ export function prItem(ghId: RepoId, name: string, data: RepoData): MenuItem | n
 }
 
 /** Opens the open PR of `name`, or GitHub's compare page to create one. Errors are ignored on purpose: no noise. */
-export function runPrItem(ghId: RepoId, name: string, id: "openPr" | "createPr"): void {
+export function runPrItem(ghId: RepoId, name: string, id: "openPr" | "createPr", onError: (e: unknown) => void = () => {}): void {
   if (id === "openPr") {
     const url = branchGitHub(ghId, name)?.pr?.url;
-    if (url) void openGithubUrl(url).catch(() => {});
+    if (url) void openGithubUrl(url).catch(onError);
   } else {
     void createPrUrl(ghId, name)
       .then((url) => openGithubUrl(url))
-      .catch(() => {});
+      .catch(onError);
   }
 }
 
@@ -70,6 +70,8 @@ export interface MenuHooks {
   checkoutWorktree(name: string): void;
   newBranchWorktree(name: string): void;
   scope: Scope;
+  /** Where a failed Open PR / Create PR is reported; without it the failure is ignored. */
+  prError?(e: unknown): void;
 }
 
 /** Runs a context menu item of branch `name`; the host supplies the parts that need its UI. */
@@ -81,7 +83,7 @@ export function runMenuItem(repoId: RepoId, name: string, id: MenuItem["id"], ho
   else if (id === "merge") void remoteOps.merge(repoId, name, hooks.scope);
   else if (id === "pull") void remoteOps.pull(repoId, name, hooks.scope);
   else if (id === "push" || id === "publish") void remoteOps.push(repoId, name, hooks.scope);
-  else if (id === "openPr" || id === "createPr") runPrItem(repoId, name, id);
+  else if (id === "openPr" || id === "createPr") runPrItem(repoId, name, id, hooks.prError);
   else if (id === "rename") hooks.rename(name);
   else if (id === "delete") hooks.remove(name);
   else if (id === "copyName") void navigator.clipboard?.writeText(name);
