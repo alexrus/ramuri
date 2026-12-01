@@ -25,6 +25,9 @@ pub const WAKE_GAP: Duration = Duration::from_secs(30);
 /// Generator: the commit message CLI is killed after running this long.
 pub const GENERATOR_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// Auto-fetch: a fetch started automatically is killed after running this long.
+pub const AUTO_FETCH_TIMEOUT: Duration = Duration::from_secs(120);
+
 /// Terminals: bytes kept per terminal for replay.
 pub const TERMINAL_RING_CAPACITY: usize = 2 * 1024 * 1024;
 /// Terminals: output is flushed to the UI at least this often.

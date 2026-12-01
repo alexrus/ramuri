@@ -52,7 +52,7 @@ pub(crate) fn run_opts(o: &OpOpts, op: OpKind) -> RunOpts {
         auto: o.auto,
         stdin: o.stdin.clone(),
         env,
-        timeout: None,
+        timeout: o.auto.then_some(crate::runtime::tuning::AUTO_FETCH_TIMEOUT),
     }
 }
 
@@ -164,5 +164,24 @@ mod tests {
         assert!(o.env.contains(&("LC_ALL".into(), "C".into())));
         assert_eq!(o.kind, JobKind::Push);
         assert!(o.auto);
+    }
+
+    #[test]
+    fn timeout_only_for_auto() {
+        let auto = run_opts(
+            &OpOpts {
+                auto: true,
+                ..OpOpts::default()
+            },
+            OpKind::Fetch,
+        );
+        assert_eq!(
+            auto.timeout,
+            Some(crate::runtime::tuning::AUTO_FETCH_TIMEOUT)
+        );
+        let manual = run_opts(&OpOpts::default(), OpKind::Fetch);
+        assert_eq!(manual.timeout, None);
+        let push = run_opts(&OpOpts::default(), OpKind::Push);
+        assert_eq!(push.timeout, None);
     }
 }
