@@ -708,6 +708,36 @@ async fn not_found_only_that_repo_unavailable() {
     assert!(r.handle.health().last_error.is_none());
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn open_prs_not_found_keeps_repo_ok() {
+    let pre = prepare(vec![target(1, true, true)], 5).await;
+    pre.gh.respond(
+        Q_OPEN,
+        ResponseTemplate::new(200).set_body_json(json!({
+            "data": {"r": null, "rateLimit": rate(4990, 5000)},
+            "errors": [{"type": "NOT_FOUND", "message": "Could not resolve", "path": ["r"]}]
+        })),
+    );
+    let r = pre.spawn();
+    r.idle_after(0).await;
+    r.after(|r| {
+        r.handle.set_interest(
+            RepoId(1),
+            GitHubInterest {
+                history: None,
+                repo_details: true,
+            },
+        )
+    })
+    .await;
+    assert_eq!(r.statuses(1).last().unwrap().state, RepoGitHubState::Ok);
+    assert!(r
+        .statuses(1)
+        .iter()
+        .all(|s| !matches!(s.state, RepoGitHubState::Unavailable { .. })));
+    assert!(r.handle.health().last_error.is_some());
+}
+
 // ---------- Auth ----------
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

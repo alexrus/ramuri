@@ -1135,28 +1135,10 @@ impl Service {
     ) {
         match &error {
             GqlError::Network(_) | GqlError::Server(_) | GqlError::Timeout | GqlError::Query(_) => {
-                self.record_error(&error, now);
-                match kind {
-                    Kind::Poll => {
-                        let old = self.read().statuses.get(&id).cloned();
-                        if let Some(mut s) = old {
-                            s.stale = true;
-                            self.set_status(s);
-                        }
-                    }
-                    Kind::OpenPrs => {
-                        let list = self.write().open_prs.get_mut(&id).and_then(|l| {
-                            (!l.stale).then(|| {
-                                l.stale = true;
-                                l.clone()
-                            })
-                        });
-                        if let Some(list) = list {
-                            self.sink.emit(CoreEvent::OpenPrs { repo_id: id, list });
-                        }
-                    }
-                    _ => {}
-                }
+                self.on_soft_failure(id, kind, &error, now);
+            }
+            GqlError::NotFound { .. } if kind != Kind::Poll => {
+                self.on_soft_failure(id, kind, &error, now);
             }
             GqlError::NotFound { .. } => {
                 let name = origin.map_or_else(String::new, |o| format!("{}/{}", o.owner, o.name));
@@ -1184,6 +1166,31 @@ impl Service {
                     self.repos.entry(id).or_default().force = true;
                 }
             }
+        }
+    }
+
+    fn on_soft_failure(&mut self, id: RepoId, kind: Kind, error: &GqlError, now: OffsetDateTime) {
+        self.record_error(error, now);
+        match kind {
+            Kind::Poll => {
+                let old = self.read().statuses.get(&id).cloned();
+                if let Some(mut s) = old {
+                    s.stale = true;
+                    self.set_status(s);
+                }
+            }
+            Kind::OpenPrs => {
+                let list = self.write().open_prs.get_mut(&id).and_then(|l| {
+                    (!l.stale).then(|| {
+                        l.stale = true;
+                        l.clone()
+                    })
+                });
+                if let Some(list) = list {
+                    self.sink.emit(CoreEvent::OpenPrs { repo_id: id, list });
+                }
+            }
+            _ => {}
         }
     }
 
