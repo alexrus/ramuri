@@ -97,7 +97,7 @@ describe("AgentSection", () => {
   it("waiting_cache_hidden_when_disabled", () => {
     const a = agent({ state: "asksQuestion", cacheExpiresAt: new Date(NOW.getTime() + 10 * 60_000).toISOString() });
     const { container } = render(AgentSection, props([a], { showCacheTimer: false }));
-    expect(screen.getByText("asks a question")).toBeTruthy();
+    expect(screen.getByText("needs your attention")).toBeTruthy();
     expect(container.querySelector(".cache")).toBeNull();
   });
 

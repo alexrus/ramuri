@@ -98,7 +98,8 @@ describe("labels", () => {
   it("stateLabel", () => {
     expect(stateLabel(ag({ state: "working", stateSince: ago(4) }), NOW)).toBe("working · 4m");
     expect(stateLabel(ag({ state: "needsPermission", stateSince: ago(3) }), NOW)).toBe("needs permission · 3m");
-    expect(stateLabel(ag({ state: "asksQuestion", stateSince: ago(9) }), NOW)).toBe("asks a question · 9m");
+    expect(stateLabel(ag({ state: "asksQuestion", stateSince: ago(9) }), NOW)).toBe("needs your attention · 9m");
+    expect(stateLabel(ag({ state: "asksQuestion", stateSince: "" }), NOW)).toBe("needs your attention");
     expect(stateLabel(ag({ stateSince: ago(12) }), NOW)).toBe("done · 12m ago");
     expect(stateLabel(ag({ stale: true, stateSince: ago(2) }), NOW)).toBe("done · no activity");
     expect(stateLabel(ag({ closed: true, stateSince: ago(12) }), NOW)).toBe("done · 12m ago");
@@ -167,7 +168,7 @@ describe("rowMeta", () => {
     const a = ag({ state: "needsPermission", cacheExpiresAt: ahead(10) });
     expect(rowMeta(a, null, NOW)).toEqual({ text: "needs permission", kind: "why", cache: "10m" });
     const q = ag({ state: "asksQuestion", cacheExpiresAt: ago(1) });
-    expect(rowMeta(q, "wt", NOW)).toEqual({ text: "asks a question", kind: "why", cache: "cold" });
+    expect(rowMeta(q, "wt", NOW)).toEqual({ text: "needs your attention", kind: "why", cache: "cold" });
   });
   it("done in worktree gives where plus cache", () => {
     expect(rowMeta(ag(), "feat-x", NOW)).toEqual({ text: "feat-x", kind: "where", cache: "10m" });
