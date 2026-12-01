@@ -1135,10 +1135,13 @@ impl Service {
     ) {
         match &error {
             GqlError::Network(_) | GqlError::Server(_) | GqlError::Timeout | GqlError::Query(_) => {
-                self.on_soft_failure(id, kind, &error, now);
+                self.record_error(&error, now);
+                self.on_soft_failure(id, kind);
             }
+            // A fork's parent that is private or gone: lasting and per repo, so
+            // it is not a health error (like the Unavailable arm below).
             GqlError::NotFound { .. } if kind == Kind::OpenPrs => {
-                self.on_soft_failure(id, kind, &error, now);
+                self.on_soft_failure(id, kind);
             }
             GqlError::NotFound { .. } => {
                 let name = origin.map_or_else(String::new, |o| format!("{}/{}", o.owner, o.name));
@@ -1169,8 +1172,9 @@ impl Service {
         }
     }
 
-    fn on_soft_failure(&mut self, id: RepoId, kind: Kind, error: &GqlError, now: OffsetDateTime) {
-        self.record_error(error, now);
+    /// Keeps the repo's data but marks it stale: the poll status, or an
+    /// existing open-PR list (emitted again).
+    fn on_soft_failure(&mut self, id: RepoId, kind: Kind) {
         match kind {
             Kind::Poll => {
                 let old = self.read().statuses.get(&id).cloned();

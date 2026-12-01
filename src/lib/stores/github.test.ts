@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { GitHubRepoStatus } from "../generated/GitHubRepoStatus";
 
 const handlers = new Map<string, (e: { payload: unknown }) => void>();
+let statusSnapshot: GitHubRepoStatus[] = [];
 
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(async (name: string, h: (e: { payload: unknown }) => void) => {
@@ -13,7 +14,7 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn((cmd: string) => {
     if (cmd === "get_github_auth")
       return Promise.resolve({ kind: "signedOut" });
-    if (cmd === "get_github_statuses") return Promise.resolve([]);
+    if (cmd === "get_github_statuses") return Promise.resolve(statusSnapshot);
     if (cmd === "get_github_health")
       return Promise.resolve({
         lastSuccessAt: null,
@@ -157,6 +158,18 @@ describe("github store", () => {
     expect(commitChecks(2, "aaa")).toBeUndefined();
     expect(openPrs(2)).toBeNull();
     expect(githubStatuses[1]).toBeDefined();
+  });
+
+  it("snapshot_repo_pruned_on_first_removal", async () => {
+    const { initGitHub, githubStatuses } = await import("./github.svelte");
+    statusSnapshot = [status(41, { kind: "ok" }, {}), status(42, { kind: "ok" }, {})];
+    handlers.clear();
+    await initGitHub();
+    statusSnapshot = [];
+    expect(githubStatuses[42]).toBeDefined();
+    emit("repos-changed", [{ id: 41 }]);
+    expect(githubStatuses[42]).toBeUndefined();
+    expect(githubStatuses[41]).toBeDefined();
   });
 
   it("new_repo_not_pruned_before_listed", async () => {

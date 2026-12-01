@@ -735,7 +735,7 @@ async fn open_prs_not_found_keeps_repo_ok() {
         .statuses(1)
         .iter()
         .all(|s| !matches!(s.state, RepoGitHubState::Unavailable { .. })));
-    assert!(r.handle.health().last_error.is_some());
+    assert!(r.handle.health().last_error.is_none());
 }
 
 // ---------- Auth ----------

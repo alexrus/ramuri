@@ -88,6 +88,7 @@ export async function initGitHub(): Promise<void> {
   const freshStatus = new Set<RepoId>();
   let freshAuth = false;
   let freshHealth = false;
+  let reposListed = false;
   await Promise.all([
     on("github-auth", (a) => {
       freshAuth = true;
@@ -113,6 +114,7 @@ export async function initGitHub(): Promise<void> {
       for (const id of [...checks.keys()]) if (gone(id)) checks.delete(id);
       for (const id of [...prLists.keys()]) if (gone(id)) prLists.delete(id);
       knownRepos = live;
+      reposListed = true;
     }),
     on("github-health", (h) => {
       freshHealth = true;
@@ -128,4 +130,7 @@ export async function initGitHub(): Promise<void> {
   if (!freshHealth && health) githubHealth.value = health;
   for (const s of statuses ?? [])
     if (!freshStatus.has(s.repoId)) githubStatuses[s.repoId] = s;
+  // No `repos-changed` yet: the snapshot's repos are live, so the first
+  // removal after startup can prune them.
+  if (!reposListed) for (const s of statuses ?? []) knownRepos.add(s.repoId);
 }
