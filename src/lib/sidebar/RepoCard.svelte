@@ -79,8 +79,6 @@
   const sel = $derived(selection.value);
   const selRepo = $derived(selectionRepoId(sel));
   const isSel = $derived(selRepo === repo.id);
-  // Another repo owns the selection: this card steps back (but stays readable).
-  const quiet = $derived(selRepo !== null && !isSel);
   const selectedBranch = $derived(sel.kind === "branch" && sel.repoId === repo.id ? sel.name : null);
   const selectedTerminal = $derived(sel.kind === "terminal" && sel.repoId === repo.id ? sel.terminalId : null);
   const selectedGroup = $derived(sel.kind === "composeGroup" && sel.repoId === repo.id ? sel.project : null);
@@ -260,9 +258,9 @@
   };
 </script>
 
-<div class="card" class:err-card={missing || unreadable} class:busy class:collapsed={rs.cardCollapsed} class:sel={isSel} class:quiet data-repo-id={repo.id}>
-  <!-- The quiet filter lives on .body, never on .card: a filter makes its element the
-       containing block for position: fixed children (BranchMenu, SwitchDialog). -->
+<div class="card" class:err-card={missing || unreadable} class:busy class:collapsed={rs.cardCollapsed} class:sel={isSel} data-repo-id={repo.id}>
+  <!-- Never put a filter or transform on .card: it would become the containing block for
+       position: fixed children (BranchMenu, SwitchDialog), which live outside .body. -->
   <div class="body">
   <CardHeader
     name={repo.name}
@@ -339,6 +337,7 @@
       />
     {/if}
     {#if !rs.cardCollapsed}
+      <div class="hl" aria-hidden="true"></div>
       {#each terminals as t (t.id)}
         <TerminalRow
           terminal={t}
@@ -458,8 +457,10 @@
 </div>
 
 <style>
-  .card.err-card {
-    border-color: color-mix(in srgb, var(--red) 45%, var(--border));
+  /* An error repo stays visible: red package icon and name (no container border). */
+  .card.err-card :global(.card-h .name),
+  .card.err-card :global(.card-h .pkg) {
+    color: var(--red);
   }
   .last-good.dim {
     opacity: 0.5;
@@ -497,47 +498,34 @@
   }
   .card {
     position: relative;
-    background: var(--card);
-    border: 1px solid var(--border);
-    border-radius: 9px;
-    padding: 6px 6px 8px;
+    border-radius: 10px;
     cursor: grab;
     -webkit-user-select: none;
     user-select: none;
     color: var(--text);
     font-size: 13px;
-    transition:
-      background 0.15s,
-      border-color 0.15s,
-      box-shadow 0.15s,
-      color 0.15s;
+    transition: background 0.15s;
   }
-  .body {
-    transition: filter 0.15s;
+  /* List: no container; everything under the header is indented one level. */
+  :global(.sidebar[data-sidebar-style="list"]) .body > :global(:not(.card-h):not(.busy-bar)) {
+    margin-left: 18px;
   }
-  .card.sel {
-    border-color: var(--blue);
-    box-shadow: 0 0 0 1px var(--blue);
+  /* Blocks: one soft filled block per repo, tinted when it owns the selection. */
+  :global(.sidebar[data-sidebar-style="blocks"]) .card {
+    background: var(--sidebar-block);
+    padding: 3px;
   }
-  .card.quiet {
-    background: color-mix(in srgb, var(--card) 45%, var(--sidebar));
-    color: var(--muted);
+  :global(.sidebar[data-sidebar-style="blocks"]) .card.sel {
+    background: color-mix(in srgb, var(--blue) 12%, var(--sidebar-block));
   }
-  /* an error must stay visible, so error cards keep their colour */
-  .card.quiet:not(.err-card):not(:hover) > .body {
-    filter: saturate(0);
+  .hl {
+    display: none;
   }
-  .card.quiet :global(.row.active) {
-    background: transparent;
-    border-color: var(--border-strong);
-  }
-  .card.quiet:hover {
-    background: var(--card);
-    color: var(--text);
-  }
-  .card.quiet:hover :global(.row.active) {
-    background: var(--blue-bg);
-    border-color: var(--blue);
+  :global(.sidebar[data-sidebar-style="blocks"]) .hl {
+    display: block;
+    height: 0.5px;
+    background: var(--border);
+    margin: 3px 8px;
   }
   .allb {
     display: flex;
@@ -551,12 +539,6 @@
   }
   .allb.clickable {
     cursor: pointer;
-  }
-  .allb.clickable:hover {
-    background: var(--card-hover);
-  }
-  .allb.selected {
-    background: var(--selected);
   }
   .lbl {
     flex: 1;

@@ -42,7 +42,7 @@
   >
     <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
   </button>
-  <svg class="i" viewBox="0 0 24 24" aria-hidden="true"
+  <svg class="i pkg" viewBox="0 0 24 24" aria-hidden="true"
     ><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z" /><path d="M12 22V12" /><path d="m3.3 7 7.7 4.7a2 2 0 0 0 2 0L20.7 7" /></svg
   >
   <span class="name" role="link" tabindex="0" title={name} onclick={onSelect} onkeydown={(e) => e.key === "Enter" && onSelect()}
@@ -62,6 +62,7 @@
       {/if}
     </span>
   {/if}
+  <span class="acts">
   {#if onNewWorktree}
     <button class="icon-btn wt" data-no-drag aria-label="New worktree" title="New worktree" disabled={newWorktreeBusy} onclick={onNewWorktree}>
       <svg class="i" viewBox="0 0 24 24" aria-hidden="true"
@@ -77,6 +78,7 @@
   <button class="icon-btn" data-no-drag aria-label="Deactivate {name}" title="Deactivate" onclick={onDeactivate}>
     <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v10" /><path d="M18.4 6.6a9 9 0 1 1-12.77.04" /></svg>
   </button>
+  </span>
 </div>
 
 <style>
@@ -84,16 +86,20 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    padding: 2px 2px 4px;
+    min-height: 26px;
+    padding: 0 6px;
     color: var(--text);
     border-radius: 6px;
   }
-  .card-h.selected {
-    background: var(--blue-bg);
+  .pkg {
+    color: var(--faint);
+  }
+  .card-h.selected .pkg {
+    color: var(--blue);
   }
   .name {
-    font-weight: 650;
-    font-size: 14px;
+    font-weight: 500;
+    font-size: 13px;
     flex: 1;
     min-width: 0;
     overflow: hidden;
@@ -101,9 +107,27 @@
     white-space: nowrap;
     cursor: pointer;
   }
+  .card-h.selected .name,
+  :global(.sidebar[data-sidebar-style="blocks"]) .name {
+    font-weight: 650;
+  }
   .name:hover {
     text-decoration: underline;
     text-underline-offset: 3px;
+  }
+  /* Actions show on hover or keyboard focus and take the place of the collapsed counters. */
+  .acts {
+    display: none;
+    gap: 2px;
+    align-items: center;
+  }
+  .card-h:hover .acts,
+  .card-h:focus-within .acts {
+    display: inline-flex;
+  }
+  .card-h:hover .hcount,
+  .card-h:focus-within .hcount {
+    display: none;
   }
   .chev,
   .icon-btn {
@@ -123,7 +147,7 @@
     transform: rotate(-90deg);
   }
   .icon-btn:hover {
-    background: var(--card-hover);
+    background: var(--sidebar-hover);
     color: var(--text);
   }
   .icon-btn.wt {

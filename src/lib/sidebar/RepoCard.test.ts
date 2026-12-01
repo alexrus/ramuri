@@ -287,33 +287,38 @@ describe("RepoCard", () => {
       h.sel = s;
       const { container } = render(RepoCard, { repo, onDeactivate });
       expect(cardClasses(container).contains("sel")).toBe(true);
-      expect(cardClasses(container).contains("quiet")).toBe(false);
       expect(container.querySelector(".card-h")!.classList.contains("selected")).toBe(true);
       cleanup();
     }
   });
 
-  it("card_quiet_when_other_repo_selected", () => {
+  it("other_repo_selected_card_not_sel_and_no_quiet", () => {
     h.sel = { kind: "branch", repoId: 99, name: "x" };
     const { container } = render(RepoCard, { repo, onDeactivate });
-    expect(cardClasses(container).contains("quiet")).toBe(true);
     expect(cardClasses(container).contains("sel")).toBe(false);
+    expect(cardClasses(container).contains("quiet")).toBe(false);
     expect(container.querySelector(".card-h")!.classList.contains("selected")).toBe(false);
   });
 
   it("card_neutral_when_no_selection", () => {
     h.sel = { kind: "none" };
     const { container } = render(RepoCard, { repo, onDeactivate });
-    expect(cardClasses(container).contains("quiet")).toBe(false);
     expect(cardClasses(container).contains("sel")).toBe(false);
   });
 
-  it("quiet_error_card_keeps_err_class", () => {
+  it("error_card_keeps_err_class_when_other_repo_selected", () => {
     h.sel = { kind: "repo", repoId: 99 };
     h.status = { kind: "error", errorKind: "unreadable", message: "x" };
     const { container } = render(RepoCard, { repo, onDeactivate });
-    expect(cardClasses(container).contains("quiet")).toBe(true);
     expect(cardClasses(container).contains("err-card")).toBe(true);
+  });
+
+  it("header_actions_in_dom_and_focusable", () => {
+    const { container } = render(RepoCard, { repo, onDeactivate });
+    const b = screen.getByRole("button", { name: "Deactivate core" });
+    b.focus();
+    expect(document.activeElement).toBe(b);
+    expect(container.querySelector(".card-h .acts")!.contains(b)).toBe(true);
   });
 
   it("quiet_filter_body_excludes_fixed_overlays", async () => {
