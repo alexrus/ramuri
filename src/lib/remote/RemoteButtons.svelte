@@ -59,11 +59,12 @@
   /* Running: the group draws one shared border so the cancel X sits inside the button. */
   .grp.running {
     gap: 0; border: 1px solid var(--border-strong); border-radius: 6px;
-    background: var(--card); overflow: hidden;
+    background: var(--card);
   }
   .grp.running .btn { border: none; border-radius: 0; background: transparent; }
   .grp.running .cancel {
-    border-left: 1px solid var(--border-strong); border-radius: 0; align-self: stretch;
+    /* Own right radius instead of overflow: hidden on the group, so the focus ring isn't clipped. */
+    border-left: 1px solid var(--border-strong); border-radius: 0 5px 5px 0; align-self: stretch;
     padding: 0 7px; display: inline-flex; align-items: center;
   }
   .spin {
