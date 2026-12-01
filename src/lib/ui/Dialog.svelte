@@ -96,6 +96,7 @@
     border: 0;
     background: transparent;
     color: inherit;
+    cursor: default;
     max-width: none;
     max-height: none;
     overflow: visible;
