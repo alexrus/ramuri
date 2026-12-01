@@ -43,7 +43,9 @@ pub fn focus_action(place: &HostPlace, repo_root: &Path) -> Option<FocusAction> 
 }
 
 /// AppleScript selecting the Terminal.app tab on `tty` (restoring its window
-/// from the Dock when minimized); errors when none.
+/// from the Dock when minimized); errors when none. The window is pinned by
+/// id because un-minimizing can reorder `windows`, leaving `w` (a positional
+/// reference) pointing at another window.
 fn terminal_script(tty: &str) -> String {
     let tty = tty.replace('\\', "\\\\").replace('"', "\\\"");
     format!(
@@ -51,9 +53,10 @@ fn terminal_script(tty: &str) -> String {
          repeat with w in windows\n\
          repeat with t in tabs of w\n\
          if tty of t is \"{tty}\" then\n\
-         set selected tab of w to t\n\
-         set miniaturized of w to false\n\
-         set index of w to 1\n\
+         set tw to window id (id of w)\n\
+         set selected tab of tw to t\n\
+         set miniaturized of tw to false\n\
+         set index of tw to 1\n\
          activate\n\
          return\n\
          end if\n\
