@@ -126,6 +126,17 @@ describe("AllBranchesModal", () => {
     expect(screen.getByText("#48 open")).toBeTruthy();
   });
 
+  it("pr_pill_has_icon", async () => {
+    githubStatuses[1] = {
+      repoId: 1, fetchedAt: null, state: { kind: "ok" }, stale: false, repo: null,
+      branches: { a: { pr: { number: 12, url: "u", state: { kind: "open" }, isDraft: false }, checks: "passed", merged: false } },
+    } as never;
+    setSnap([local("a")]);
+    render(AllBranchesModal, { repoId: 1 });
+    const pill = screen.getByText("#12 open");
+    expect(pill.querySelector("svg")).toBeTruthy();
+  });
+
   it("no_match_line_shows_filter_text", async () => {
     setSnap([local("main"), local("feat")]);
     render(AllBranchesModal, { repoId: 1 });
