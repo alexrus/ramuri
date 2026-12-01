@@ -55,8 +55,8 @@ describe("remove section", () => {
     expect(h.removeRepo).not.toHaveBeenCalled();
   });
 
-  it("remove_failure_shown_inline", async () => {
-    h.removeRepo.mockRejectedValueOnce(new Error("boom"));
+  it("remove_failure_shown_in_dialog", async () => {
+    h.removeRepo.mockRejectedValueOnce({ kind: "other", message: "boom", stderr: "", remote: null });
     render(RemoveSection, { repoId: 1 });
     await open();
     await confirm();

@@ -144,9 +144,44 @@ describe("DeleteBranchDialog", () => {
     render(DeleteBranchDialog, p);
     await screen.findByLabelText("Also delete origin/feat/x");
     await fireEvent.click(screen.getByRole("button", { name: "Delete branch" }));
-    await fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }));
     expect(p.onClose).not.toHaveBeenCalled();
     finish({ remoteError: null });
     await waitFor(() => expect(p.onClose).toHaveBeenCalledTimes(1));
+  });
+
+  it("first_impact_failure_shows_retry_not_checking", async () => {
+    getDeleteImpact.mockRejectedValueOnce({ kind: "git", message: "boom" });
+    render(DeleteBranchDialog, props());
+    expect((await screen.findByRole("alert")).textContent).toContain("boom");
+    expect(screen.queryByText("Checking…")).toBeNull();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Delete branch" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("requery_failure_clears_checking", async () => {
+    getDeleteImpact
+      .mockResolvedValueOnce(impact())
+      .mockRejectedValueOnce({ kind: "git", message: "boom2" });
+    render(DeleteBranchDialog, props());
+    await screen.findByText("Its commits stay on origin/feat/x.");
+    await fireEvent.click(screen.getByLabelText("Also delete origin/feat/x"));
+    expect((await screen.findByRole("alert")).textContent).toContain("boom2");
+    expect(screen.queryByText("Checking…")).toBeNull();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Delete branch" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("retry_success_enables_delete", async () => {
+    getDeleteImpact
+      .mockRejectedValueOnce({ kind: "git", message: "boom" })
+      .mockResolvedValueOnce(impact({ lostCommits: 2 }));
+    render(DeleteBranchDialog, props());
+    await fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+    expect(
+      await screen.findByText("It has 2 commits that are not in main and not pushed. Deleting it loses them."),
+    ).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect((screen.getByRole("button", { name: "Delete branch" }) as HTMLButtonElement).disabled).toBe(false);
   });
 });

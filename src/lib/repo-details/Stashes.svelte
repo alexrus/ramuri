@@ -6,6 +6,7 @@
   import { ago } from "../remote/errorText";
   import { snapshots } from "../stores/snapshots.svelte";
   import { OPERATION_TIP } from "../sidebar/switchFlow";
+  import Dialog from "../ui/Dialog.svelte";
   import { repoDetails } from "./store.svelte";
 
   let { repoId }: { repoId: RepoId } = $props();
@@ -77,16 +78,18 @@
 </div>
 
 {#if confirming}
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="scrim" data-no-drag onkeydown={(e) => e.key === "Escape" && (confirming = null)}>
-    <div class="dialog" role="dialog" aria-modal="true" aria-label="Drop stash">
-      <p>Drop `{confirming.message}`? Its changes are lost.</p>
-      <div class="actions">
-        <button class="btn" onclick={() => (confirming = null)}>Cancel</button>
-        <button class="btn danger-fill" onclick={drop}>Drop</button>
+  <Dialog label="Drop stash" onCancel={() => (confirming = null)}>
+    {#snippet children(d)}
+      <div class="dialog">
+        <p>Drop `{confirming?.message}`? Its changes are lost.</p>
+        <div class="actions">
+          <!-- svelte-ignore a11y_autofocus -->
+          <button class="btn" autofocus disabled={d.busy} onclick={() => (confirming = null)}>Cancel</button>
+          <button class="btn danger-fill" disabled={d.busy} onclick={() => void d.run(() => drop())}>Drop</button>
+        </div>
       </div>
-    </div>
-  </div>
+    {/snippet}
+  </Dialog>
 {/if}
 
 <style>
@@ -110,7 +113,6 @@
   .btn:hover:not(:disabled) { background: var(--card-hover); }
   .btn:disabled { opacity: 0.45; cursor: default; }
   .btn.danger { color: var(--red); }
-  .scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.35); display: flex; align-items: center; justify-content: center; z-index: 100; }
   .dialog { background: var(--window); color: var(--text); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow); padding: 16px 18px; width: 400px; max-width: calc(100vw - 32px); }
   .dialog p { margin: 0 0 12px; word-break: break-word; }
   .actions { display: flex; justify-content: flex-end; gap: 8px; }

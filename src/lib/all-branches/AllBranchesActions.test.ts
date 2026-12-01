@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { tick } from "svelte";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 
 const ipc = vi.hoisted(() => ({
@@ -11,6 +12,7 @@ const ipc = vi.hoisted(() => ({
   checkoutRemoteBranch: vi.fn(),
   getWorktreeFiles: vi.fn(),
   addWorktree: vi.fn(),
+  getDeleteImpact: vi.fn(),
 }));
 vi.mock("../ipc", async (orig) => ({ ...(await orig<object>()), ...ipc }));
 const subs = vi.hoisted(() => new Set<() => void>());
@@ -82,6 +84,12 @@ beforeEach(async () => {
 });
 afterEach(() => cleanup());
 
+function fireCancel(dialog: HTMLElement) {
+  const ev = new Event("cancel", { cancelable: true });
+  fireEvent(dialog, ev);
+  return ev;
+}
+
 const row = (c: HTMLElement, key: string) => c.querySelector(`[data-row-key="${key}"]`) as HTMLElement;
 const inRow = (c: HTMLElement, key: string, name: string) =>
   [...row(c, key).querySelectorAll("button")].find((b) => b.textContent?.trim() === name) as HTMLButtonElement | undefined;
@@ -130,6 +138,24 @@ describe("AllBranchesModal actions", () => {
     const dlg = await screen.findByRole("dialog", { name: "Check out upstream/main as upstream-main" });
     expect(ipc.checkoutRemoteBranch).not.toHaveBeenCalled();
     expect(within(dlg).getByRole("button", { name: "Checkout" })).toBeTruthy();
+  });
+
+  it("switch_dialog_busy_while_switch_pending", async () => {
+    let resolve!: () => void;
+    ipc.switchBranch.mockReturnValue(new Promise<void>((r) => (resolve = r)));
+    setSnap({ changed: 2 });
+    const { container } = render(AllBranchesModal, { repoId: 1 });
+    await fireEvent.click(inRow(container, "l:topic", "Switch")!);
+    await waitFor(() => expect(screen.getAllByRole("dialog")).toHaveLength(2));
+    const dlg = screen.getAllByRole("dialog")[1];
+    const confirm = within(dlg).getByRole("button", { name: "Switch" }) as HTMLButtonElement;
+    await fireEvent.click(confirm);
+    await waitFor(() => expect(confirm.disabled).toBe(true));
+    expect((within(dlg).getByRole("button", { name: "Cancel" }) as HTMLButtonElement).disabled).toBe(true);
+    await fireEvent.click(confirm);
+    expect(ipc.switchBranch).toHaveBeenCalledTimes(1);
+    resolve();
+    await waitFor(() => expect(screen.getAllByRole("dialog")).toHaveLength(1));
   });
 
   it("double_click_runs_primary_action", async () => {
@@ -213,6 +239,55 @@ describe("AllBranchesModal actions", () => {
     const { container } = render(AllBranchesModal, { repoId: 1 });
     expect(inRow(container, "l:topic", "Switch")!.disabled).toBe(true);
     expect(inRow(container, "r:upstream/fresh", "Checkout")!.disabled).toBe(true);
+  });
+
+  it("escape_with_menu_open_closes_menu_only", async () => {
+    const { container } = render(AllBranchesModal, { repoId: 1 });
+    const modal = screen.getByRole("dialog", { name: "All branches" });
+    await fireEvent.contextMenu(row(container, "l:topic"));
+    expect(screen.getByRole("menu")).toBeTruthy();
+    const first = fireCancel(modal);
+    expect(first.defaultPrevented).toBe(true);
+    await tick();
+    expect(selection.value.kind).toBe("allBranches");
+    // The menu prevents the key so the browser does not also fire the dialog's cancel.
+    expect(await fireEvent.keyDown(window, { key: "Escape" })).toBe(false);
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(selection.value.kind).toBe("allBranches");
+    fireCancel(modal);
+    await waitFor(() => expect(selection.value.kind).not.toBe("allBranches"));
+  });
+
+  it("menu_renders_inside_dialog", async () => {
+    const { container } = render(AllBranchesModal, { repoId: 1 });
+    await fireEvent.contextMenu(row(container, "l:topic"));
+    const modal = screen.getByRole("dialog", { name: "All branches" });
+    expect(modal.contains(screen.getByRole("menu"))).toBe(true);
+  });
+
+  it("rename_dialog_nested_escape", async () => {
+    const { container } = render(AllBranchesModal, { repoId: 1 });
+    await fireEvent.contextMenu(row(container, "l:topic"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Rename…" }));
+    const rename = await screen.findByRole("dialog", { name: "Rename branch topic" });
+    fireCancel(rename);
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Rename branch topic" })).toBeNull());
+    await tick();
+    expect(selection.value.kind).toBe("allBranches");
+    expect(screen.getByRole("dialog", { name: "All branches" })).toBeTruthy();
+  });
+
+  it("delete_dialog_nested_escape", async () => {
+    ipc.getDeleteImpact.mockResolvedValue({ version: 1, lostCommits: 0, mergedIntoBase: false, originExists: false });
+    const { container } = render(AllBranchesModal, { repoId: 1 });
+    await fireEvent.click(inRow(container, "l:topic", "Delete")!);
+    const del = await screen.findByRole("dialog", { name: "Delete branch topic?" });
+    const ev = fireCancel(del);
+    expect(ev.defaultPrevented).toBe(true);
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Delete branch topic?" })).toBeNull());
+    await tick();
+    expect(selection.value.kind).toBe("allBranches");
+    expect(screen.getByRole("dialog", { name: "All branches" })).toBeTruthy();
   });
 
   it("local_menu_uses_branch_items", async () => {

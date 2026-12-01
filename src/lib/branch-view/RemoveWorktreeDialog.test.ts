@@ -54,6 +54,12 @@ describe("RemoveWorktreeDialog", () => {
     expect(removeWorktreeRequest.value).toBe(2);
   });
 
+  it("escape_cancels", async () => {
+    render(RemoveWorktreeDialog);
+    await fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }));
+    expect(removeWorktreeRequest.value).toBeNull();
+  });
+
   it("renders_nothing_without_request", () => {
     removeWorktreeRequest.value = null;
     render(RemoveWorktreeDialog);

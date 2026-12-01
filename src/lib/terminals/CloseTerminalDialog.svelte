@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Dialog from "../ui/Dialog.svelte";
   import { closeTerminal } from "../ipc";
   import { closeRequest } from "./closeRequest.svelte";
   import { clip } from "./rowView";
@@ -17,29 +18,21 @@
 </script>
 
 {#if t}
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="scrim" data-no-drag onkeydown={(e) => e.key === "Escape" && closeRequest.clear()}>
-    <div class="dialog" role="dialog" aria-modal="true" aria-label="Stop {label}">
+  <Dialog label="Stop {label}" onCancel={() => closeRequest.clear()}>
+    {#snippet children(d)}
+    <div class="dialog">
       <h3 title={label}>Stop {clip(label)}?</h3>
       <p>Closing the terminal ends it.</p>
       <div class="actions">
-        <button class="btn" bind:this={cancelBtn} onclick={() => closeRequest.clear()}>Cancel</button>
-        <button class="btn danger-fill" onclick={confirm}>Close</button>
+        <button class="btn" bind:this={cancelBtn} disabled={d.busy} onclick={() => closeRequest.clear()}>Cancel</button>
+        <button class="btn danger-fill" disabled={d.busy} onclick={() => void d.run(confirm)}>Close</button>
       </div>
     </div>
-  </div>
+    {/snippet}
+  </Dialog>
 {/if}
 
 <style>
-  .scrim {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.35);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: 100;
-  }
   .dialog {
     background: var(--window);
     color: var(--text);

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Dialog from "../ui/Dialog.svelte";
   import type { WorktreeFile } from "../generated/WorktreeFile";
   import { isUntracked, type Side } from "./changes";
 
@@ -11,7 +12,7 @@
     file: WorktreeFile;
     side: Side;
     onCancel: () => void;
-    onConfirm: () => void;
+    onConfirm: () => void | Promise<void>;
   } = $props();
 
   const name = $derived(file.path.slice(file.path.lastIndexOf("/") + 1));
@@ -28,30 +29,21 @@
   );
 </script>
 
-<svelte:window onkeydown={(e) => e.key === "Escape" && onCancel()} />
-
-<div class="scrim">
-  <div class="dialog" role="dialog" aria-modal="true" aria-label="Discard changes to {name}">
+<Dialog label="Discard changes to {name}" {onCancel}>
+  {#snippet children(d)}
+  <div class="dialog">
     <h3>Discard changes to {name}?</h3>
     <p><code>{file.path}</code></p>
     <p>{loss}</p>
     <div class="actions">
-      <button class="btn" onclick={onCancel}>Cancel</button>
-      <button class="btn danger-fill" onclick={onConfirm}>Discard</button>
+      <button class="btn" disabled={d.busy} onclick={onCancel}>Cancel</button>
+      <button class="btn danger-fill" disabled={d.busy} onclick={() => void d.run(onConfirm)}>Discard</button>
     </div>
   </div>
-</div>
+  {/snippet}
+</Dialog>
 
 <style>
-  .scrim {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.35);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: 100;
-  }
   .dialog {
     background: var(--window);
     color: var(--text);

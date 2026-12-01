@@ -66,7 +66,7 @@
 {/if}
 
 {#if confirming}
-  <RemoveRepoDialog {repo} onClose={() => (confirming = false)} onError={(m) => (failure = m)} />
+  <RemoveRepoDialog {repo} onClose={() => (confirming = false)} />
 {/if}
 
 <style>

@@ -42,10 +42,11 @@
     pending = { repo, processes };
   }
 
-  function confirmDeactivate() {
+  async function confirmDeactivate() {
     const p = pending;
+    if (!p) return;
+    await deactivateRepo(p.repo.id);
     pending = null;
-    if (p) void deactivateRepo(p.repo.id);
   }
 
   const inactiveIds = $derived(sections.inactive.map((r) => r.id));

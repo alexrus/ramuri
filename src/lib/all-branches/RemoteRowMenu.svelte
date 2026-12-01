@@ -35,9 +35,16 @@
 
   const left = $derived(Math.max(MARGIN, Math.min(x, window.innerWidth - size.w - MARGIN)));
   const top = $derived(Math.max(MARGIN, Math.min(y, window.innerHeight - size.h - MARGIN)));
+
+  function onKey(e: KeyboardEvent) {
+    if (e.key !== "Escape") return;
+    e.preventDefault();
+    onClose();
+  }
 </script>
 
-<svelte:window onkeydown={(e) => e.key === "Escape" && onClose()} onpointerdown={onClose} />
+<!-- preventDefault: inside a Dialog, Escape closes the menu, not the dialog. -->
+<svelte:window onkeydown={onKey} onpointerdown={onClose} />
 
 <div class="ctx" bind:this={el} role="menu" tabindex="-1" data-no-drag style="left:{left}px;top:{top}px" onpointerdown={(e) => e.stopPropagation()}>
   <div class="title">{title}</div>

@@ -5,8 +5,9 @@
   import { childrenOf } from "../stores/worktrees";
   import { runningTerminals } from "../stores/terminals.svelte";
   import { removeRepo } from "../ipc";
+  import Dialog from "../ui/Dialog.svelte";
 
-  let { repo, onClose, onError }: { repo: RepoInfo; onClose: () => void; onError: (msg: string) => void } = $props();
+  let { repo, onClose }: { repo: RepoInfo; onClose: () => void } = $props();
 
   // Labels of the running terminals of the repo and its worktrees, captured when the dialog opens.
   // svelte-ignore state_referenced_locally
@@ -14,29 +15,23 @@
     .flatMap((id) => runningTerminals(id))
     .map((t) => t.foreground?.label ?? t.shellName);
 
-  async function remove() {
-    onClose();
-    try {
-      await removeRepo(repo.id);
-    } catch (e) {
-      onError(e instanceof Error ? e.message : String(e));
-    }
-  }
 </script>
 
-<div class="scrim">
-  <div class="dialog" role="dialog" aria-modal="true" aria-label="Remove {repo.name}">
+<Dialog label="Remove {repo.name}" onCancel={onClose}>
+  {#snippet children(d)}
+  <div class="dialog">
     <h3>Remove {repo.name}?</h3>
     <p>It is removed from Ramuri only. Files on disk are untouched.</p>
     {#each processes as p, i (i)}
       <p><code title={p}>{clip(p)}</code> is running and will be stopped.</p>
     {/each}
     <div class="actions">
-      <button class="btn" onclick={onClose}>Cancel</button>
-      <button class="btn danger-fill" onclick={() => void remove()}>Remove</button>
+      <button class="btn" disabled={d.busy} onclick={onClose}>Cancel</button>
+      <button class="btn danger-fill" disabled={d.busy} onclick={async () => { if (await d.run(() => removeRepo(repo.id))) onClose(); }}>Remove</button>
     </div>
   </div>
-</div>
+  {/snippet}
+</Dialog>
 
 <style>
   .btn {
@@ -51,15 +46,6 @@
   }
   .btn:hover {
     background: var(--card-hover);
-  }
-  .scrim {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.35);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: 100;
   }
   .dialog {
     background: var(--window);
