@@ -125,10 +125,11 @@ export function view(
     switch (o.sort.key) {
       case "name":
         return sign * a.fullName.localeCompare(b.fullName);
-      case "lastCommit":
+      case "lastCommit": {
         const x = time(a);
         const y = time(b);
         return x === y ? 0 : sign * (x < y ? -1 : 1);
+      }
       case "author": {
         const x = o.authors[a.tipSha];
         const y = o.authors[b.tipSha];
