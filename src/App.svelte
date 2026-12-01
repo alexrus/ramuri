@@ -32,6 +32,7 @@ import { initCommandStatus } from "./lib/stores/commandStatus.svelte";
   import ComposeGroupDetail from "./lib/docker/ComposeGroupDetail.svelte";
   import { initContainers } from "./lib/stores/containers.svelte";
   import { initAgents, refreshHooksStatus } from "./lib/stores/agents.svelte";
+  import { startDockBadge } from "./lib/agents/dockBadge.svelte";
   import { newBranch } from "./lib/sidebar/newBranchState.svelte";
   import { isNewBranchShortcut, isTypingElsewhere, newBranchShortcutTarget } from "./lib/sidebar/switchFlow";
 
@@ -55,6 +56,7 @@ import { initCommandStatus } from "./lib/stores/commandStatus.svelte";
 
   onMount(() => {
     let destroyed = false;
+    let stopDockBadge: (() => void) | null = null;
     void (async () => {
       await on("fatal-error", (e) => (fatal = e.message));
       // Before the core is ready the backend quits at once, so these never wait on init.
@@ -76,6 +78,7 @@ import { initCommandStatus } from "./lib/stores/commandStatus.svelte";
       if (!destroyed) initTerminalPool(realXterm, terminalPoolEl);
       // Activity loads alongside the repo list: sections must not render with unknown activity.
       await Promise.all([initSelection(settings.value?.ui.lastSelection ?? null), initActivity()]);
+      if (!destroyed) stopDockBadge = startDockBadge();
       await Promise.all([initRepoStates(), initJobs(), initGitHub(), initCommandStatus()]);
     })();
     // Settings is a separate window: re-check the hooks after the user comes back from it.
@@ -83,6 +86,7 @@ import { initCommandStatus } from "./lib/stores/commandStatus.svelte";
     window.addEventListener("focus", onFocus);
     return () => {
       destroyed = true;
+      stopDockBadge?.();
       window.removeEventListener("focus", onFocus);
       disposeTerminalPool();
     };
