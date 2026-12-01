@@ -1,4 +1,6 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { activeCardRepoIds } from "../sidebar/order";
+import { activity } from "../stores/activity.svelte";
 import { allAgents } from "../stores/agents.svelte";
 import { selection } from "../stores/selection.svelte";
 import { settings } from "../stores/settings.svelte";
@@ -30,8 +32,9 @@ export async function pushBadge(value: number | undefined): Promise<void> {
 let stop: (() => void) | null = null;
 
 /**
- * Keeps the Dock badge equal to the orange agent rows the sidebar shows: same rule, same
- * show settings and defaults as the repo cards, re-counted on the shared clock tick.
+ * Keeps the Dock badge equal to the orange agent rows the sidebar shows: active cards only
+ * (inactive repos have no agent rows), same rule, show settings and defaults as the repo
+ * cards, re-counted on the shared clock tick.
  * Idempotent; returns the cleanup.
  */
 export function startDockBadge(): () => void {
@@ -42,7 +45,7 @@ export function startDockBadge(): () => void {
       const cfg = settings.value;
       const count = waitingVisibleCount(
         allAgents(),
-        selection.repos.map((r) => r.id),
+        activeCardRepoIds(selection.repos, cfg?.ui.repoOrder ?? [], (id) => activity.get(id)),
         {
           cacheWarm: cfg?.agentsShowCacheWarm ?? true,
           open: cfg?.agentsShowOpen ?? true,

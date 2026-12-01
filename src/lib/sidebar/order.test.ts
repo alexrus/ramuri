@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { RepoActivity } from "../generated/RepoActivity";
 import type { RepoInfo } from "../generated/RepoInfo";
-import { insertAt, normalizeOrder, orderedSections, reorder } from "./order";
+import { activeCardRepoIds, insertAt, normalizeOrder, orderedSections, reorder } from "./order";
 
 const repo = (id: number): RepoInfo => ({ id, root: `/r/${id}`, name: `r${id}`, identity: null, parent: null });
 const A = 1, x = 2, B = 3, y = 4, C = 5;
@@ -56,5 +56,14 @@ describe("order", () => {
   it("insert_at_skips_other_section", () => {
     // 2 is inactive; active section is [1, 3]
     expect(insertAt([1, 2, 3], [1, 3], [9], 1)).toEqual([1, 2, 9, 3]);
+  });
+});
+
+describe("activeCardRepoIds", () => {
+  it("active_cards_and_their_worktrees_only", () => {
+    const child = (id: number, parent: number): RepoInfo => ({ ...repo(id), parent });
+    const all = [repo(1), child(11, 1), repo(2), child(21, 2)];
+    const acts: Record<number, RepoActivity> = { 1: { kind: "active", reasons: [], until: null }, 2: { kind: "inactive" } };
+    expect(activeCardRepoIds(all, [], (id) => acts[id]).sort((a, b) => a - b)).toEqual([1, 11]);
   });
 });
