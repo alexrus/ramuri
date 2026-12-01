@@ -117,6 +117,51 @@ describe("FileGroups", () => {
     expect(h.patchSettings).toHaveBeenCalledWith({ fileGroups: [g[1], g[0], g[2]] });
   });
 
+  it("arrow_down_moves_group_and_keeps_focus", async () => {
+    h.state.value = {
+      ...baseSettings(),
+      fileGroups: [
+        { name: "A", patterns: [] },
+        { name: "B", patterns: [] },
+        { name: "Source", patterns: [] },
+      ],
+    };
+    const { container } = render(FileGroups);
+    const grip = screen.getByRole("button", { name: "Move A" });
+    grip.focus();
+    await fireEvent.keyDown(grip, { key: "ArrowDown" });
+    expect(h.patchSettings).toHaveBeenCalledWith({
+      fileGroups: [
+        { name: "B", patterns: [] },
+        { name: "A", patterns: [] },
+        { name: "Source", patterns: [] },
+      ],
+    });
+    await waitFor(() => expect(document.activeElement).toBe(container.querySelectorAll(".grip")[1]));
+    expect(container.querySelector("[aria-live='polite']")?.textContent).toBe("Moved A to position 2");
+  });
+
+  it("arrow_keys_stop_at_edges", async () => {
+    h.state.value = {
+      ...baseSettings(),
+      fileGroups: [
+        { name: "A", patterns: [] },
+        { name: "B", patterns: [] },
+        { name: "Source", patterns: [] },
+      ],
+    };
+    render(FileGroups);
+    await fireEvent.keyDown(screen.getByRole("button", { name: "Move A" }), { key: "ArrowUp" });
+    await fireEvent.keyDown(screen.getByRole("button", { name: "Move B" }), { key: "ArrowDown" });
+    expect(h.patchSettings).not.toHaveBeenCalled();
+  });
+
+  it("catch_all_has_no_move_button", () => {
+    render(FileGroups);
+    expect(screen.queryByRole("button", { name: "Move Source" })).toBeNull();
+    expect(screen.getAllByRole("button", { name: /^Move / }).length).toBe(2);
+  });
+
   it("pattern_chip_add_remove", async () => {
     render(FileGroups);
     await fireEvent.click(screen.getByRole("button", { name: "Remove pattern e2e/** from Tests" }));
