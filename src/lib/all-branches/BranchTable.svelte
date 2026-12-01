@@ -4,6 +4,7 @@
   import VirtualList from "../diff/VirtualList.svelte";
   import { openGithubUrl } from "../ipc";
   import { ago } from "../remote/errorText";
+  import { clock, startClock } from "../ui/clock.svelte";
   import type { Row, Section, ViewGroup } from "./rows";
 
   export type SortKey = "name" | "lastCommit" | "author";
@@ -35,7 +36,8 @@
     onMenu?: (row: Row, e: MouseEvent) => void;
   } = $props();
 
-  const now = Date.now();
+  const now = $derived(clock.now.getTime());
+  $effect(() => startClock());
   const GROUP_TITLE: Record<Section, string> = { synced: "Synced", local: "Local only", remote: "Remote only" };
   const SORT_LABEL: [SortKey, string][] = [
     ["name", "Name"],
@@ -126,7 +128,7 @@
               {#if r.isHead}<span class="badge">checked out</span>{/if}
               {#if r.worktree}<span class="wtag" title="Checked out in worktree {r.worktree}">worktree</span>{/if}
             </span>
-            <span class="c" title={new Date(r.tipTime).toLocaleString()}>{ago(r.tipTime, now)}</span>
+            <span class="c" title={Number.isNaN(Date.parse(r.tipTime)) ? undefined : new Date(r.tipTime).toLocaleString()}>{ago(r.tipTime, now)}</span>
             <span class="c" data-cell="author">
               {#if authors[r.tipSha] !== undefined}{authors[r.tipSha]}{:else}<span class="skeleton"></span>{/if}
             </span>

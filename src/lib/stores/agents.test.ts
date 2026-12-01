@@ -22,7 +22,7 @@ vi.mock("../ipc", () => ({
   agentHooksStatus: async () => h.status,
 }));
 
-import { clockRunning, stopClock } from "../agents/clock.svelte";
+import { clockRunning, stopClock } from "../ui/clock.svelte";
 import {
   agentById,
   allAgents,

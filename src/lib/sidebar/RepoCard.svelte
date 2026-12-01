@@ -20,7 +20,7 @@
   import type { ContainerInfo } from "../generated/ContainerInfo";
   import { containerAction, groupAction, openContainerShell, openInEditor, openSettings } from "../ipc";
   import { agentsForCard, cardCounts } from "../agents/logic";
-  import { clock } from "../agents/clock.svelte";
+  import { clock } from "../ui/clock.svelte";
   import { allAgents, hooksHintNeeded, hooksStatus } from "../stores/agents.svelte";
   import { patchSettings, settings } from "../stores/settings.svelte";
   import { childrenOf } from "../stores/worktrees";

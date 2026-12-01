@@ -2,7 +2,7 @@
   import type { AgentInfo } from "../generated/AgentInfo";
   import type { RepoId } from "../generated/RepoId";
   import { sortAgents } from "../agents/logic";
-  import { clock } from "../agents/clock.svelte";
+  import { clock } from "../ui/clock.svelte";
   import AgentRow from "./AgentRow.svelte";
 
   let {

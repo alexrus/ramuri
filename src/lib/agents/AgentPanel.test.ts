@@ -49,7 +49,7 @@ vi.mock("../stores/selection.svelte", () => ({
 }));
 
 import AgentPanel from "./AgentPanel.svelte";
-import { clock } from "./clock.svelte";
+import { clock } from "../ui/clock.svelte";
 
 const NOW = new Date("2026-11-28T12:00:00Z");
 const agent = (over: Partial<AgentInfo> = {}): AgentInfo => ({

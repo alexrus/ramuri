@@ -13,6 +13,7 @@ vi.mock("../ipc", async (orig) => ({ ...(await orig<object>()), ...ipc }));
 import { snapshots } from "../stores/snapshots.svelte";
 import { githubStatuses } from "../stores/github.svelte";
 import { select, selection, openAllBranches } from "../stores/selection.svelte";
+import { stopClock } from "../ui/clock.svelte";
 import AllBranchesModal from "./AllBranchesModal.svelte";
 
 const NOW = Date.now();
@@ -59,6 +60,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  stopClock();
   vi.restoreAllMocks();
 });
 
@@ -232,5 +234,31 @@ describe("AllBranchesModal", () => {
     await fireEvent.click(screen.getByText("Name"));
     expect([...rowsIn(container)].map((e) => e.getAttribute("data-row-key"))).toEqual(["l:a", "l:b", "r:origin/x"]);
     expect(screen.getByText("Name ▴")).toBeTruthy();
+  });
+
+  it("relative_time_ticks", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    try {
+      const t0 = Date.now();
+      setSnap([local("a", 0, { tipTime: new Date(t0 - 59_000).toISOString() })]);
+      const { container } = render(AllBranchesModal, { repoId: 1 });
+      const cell = () => container.querySelector("[data-row-key] .c")?.textContent;
+      expect(cell()).toBe("just now");
+      await vi.advanceTimersByTimeAsync(30_000);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(cell()).toBe("1 min ago");
+    } finally {
+      stopClock();
+      vi.useRealTimers();
+    }
+  });
+
+  it("row_title_omitted_for_bad_tip_time", async () => {
+    setSnap([local("a", 0, { tipTime: "" }), local("b", 1)]);
+    const { container } = render(AllBranchesModal, { repoId: 1 });
+    const title = (key: string) => container.querySelector(`[data-row-key='${key}'] .c`)?.getAttribute("title");
+    expect(title("l:a")).toBeNull();
+    expect(title("l:b")).toBeTruthy();
+    expect(container.innerHTML).not.toContain("Invalid Date");
   });
 });

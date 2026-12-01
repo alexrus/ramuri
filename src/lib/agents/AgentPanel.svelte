@@ -9,7 +9,7 @@
   import { settings } from "../stores/settings.svelte";
   import { allTerminals } from "../stores/terminals.svelte";
   import { closeOnOutside } from "../docker/panelMenu";
-  import { clock } from "./clock.svelte";
+  import { clock } from "../ui/clock.svelte";
   import SubagentCards from "./SubagentCards.svelte";
   import { backgroundLabel, cacheLabel, goTarget, isWaiting, stateLabel, whereLabel } from "./logic";
 

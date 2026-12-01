@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { SubagentInfo } from "../generated/SubagentInfo";
-  import { clock } from "./clock.svelte";
+  import { clock } from "../ui/clock.svelte";
   import { secondsAge, sparkBuckets, subagentHeader, subagentLine } from "./logic";
 
   let { subagents }: { subagents: SubagentInfo[] } = $props();

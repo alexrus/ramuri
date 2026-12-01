@@ -1,4 +1,4 @@
-import { startClock } from "../agents/clock.svelte";
+import { startClock } from "../ui/clock.svelte";
 import { agentHooksStatus, listAgents, on } from "../ipc";
 import type { AgentInfo } from "../generated/AgentInfo";
 import type { AgentList } from "../generated/AgentList";

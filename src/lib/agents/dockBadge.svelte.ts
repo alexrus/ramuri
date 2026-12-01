@@ -4,7 +4,7 @@ import { activity } from "../stores/activity.svelte";
 import { allAgents } from "../stores/agents.svelte";
 import { selection } from "../stores/selection.svelte";
 import { settings } from "../stores/settings.svelte";
-import { clock } from "./clock.svelte";
+import { clock } from "../ui/clock.svelte";
 import { waitingVisibleCount } from "./logic";
 
 /**
