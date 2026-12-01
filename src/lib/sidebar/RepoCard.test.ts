@@ -321,6 +321,16 @@ describe("RepoCard", () => {
     expect(container.querySelector(".card-h .acts")!.contains(b)).toBe(true);
   });
 
+  it("header_class_tracks_collapsed", () => {
+    h.state.cardCollapsed = false;
+    const { container } = render(RepoCard, { repo, onDeactivate });
+    expect(container.querySelector(".card-h")!.classList.contains("collapsed")).toBe(false);
+    cleanup();
+    h.state.cardCollapsed = true;
+    const r2 = render(RepoCard, { repo, onDeactivate });
+    expect(r2.container.querySelector(".card-h")!.classList.contains("collapsed")).toBe(true);
+  });
+
   it("quiet_filter_body_excludes_fixed_overlays", async () => {
     h.sel = { kind: "repo", repoId: 99 };
     const { container } = render(RepoCard, { repo, onDeactivate });
