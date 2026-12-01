@@ -31,7 +31,7 @@
   } = $props();
 </script>
 
-<div class="card-h" class:selected>
+<div class="card-h" class:selected class:collapsed>
   <button
     class="chev"
     class:collapsed
@@ -115,12 +115,14 @@
     text-decoration: underline;
     text-underline-offset: 3px;
   }
-  /* Actions show on hover or keyboard focus and take the place of the collapsed counters. */
+  /* Actions always show on an expanded card. On a collapsed card they show on hover or
+     keyboard focus and take the place of the counters. */
   .acts {
     display: none;
     gap: 2px;
     align-items: center;
   }
+  .card-h:not(.collapsed) .acts,
   .card-h:hover .acts,
   .card-h:focus-within .acts {
     display: inline-flex;
