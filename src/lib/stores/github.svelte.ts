@@ -26,6 +26,8 @@ export const githubHealth: { value: GitHubHealth | null } = $state({
 /** Commit checks per repo then SHA; a missing SHA was never asked. */
 const checks = new SvelteMap<RepoId, SvelteMap<string, ChecksState>>();
 const prLists = new SvelteMap<RepoId, OpenPrList>();
+/** Ids of the last `repos-changed` list: only these may be pruned, a repo not listed yet is new. */
+let knownRepos = new Set<RepoId>();
 
 export function branchGitHub(
   repoId: RepoId,
@@ -103,12 +105,14 @@ export async function initGitHub(): Promise<void> {
     on("open-prs", ({ repoId, list }) => prLists.set(repoId, list)),
     on("repos-changed", (repos) => {
       const live = new Set(repos.map((r) => r.id));
+      const gone = (id: RepoId) => knownRepos.has(id) && !live.has(id);
       for (const key of Object.keys(githubStatuses)) {
         const id = Number(key);
-        if (!live.has(id)) delete githubStatuses[id];
+        if (gone(id)) delete githubStatuses[id];
       }
-      for (const id of [...checks.keys()]) if (!live.has(id)) checks.delete(id);
-      for (const id of [...prLists.keys()]) if (!live.has(id)) prLists.delete(id);
+      for (const id of [...checks.keys()]) if (gone(id)) checks.delete(id);
+      for (const id of [...prLists.keys()]) if (gone(id)) prLists.delete(id);
+      knownRepos = live;
     }),
     on("github-health", (h) => {
       freshHealth = true;

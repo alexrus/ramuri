@@ -151,11 +151,26 @@ describe("github store", () => {
     emit("github-status", status(2, { kind: "ok" }, {}));
     emit("commit-checks", { repoId: 2, changes: { aaa: "passed" } });
     emit("open-prs", { repoId: 2, list: prList });
+    emit("repos-changed", [{ id: 1 }, { id: 2 }]);
     emit("repos-changed", [{ id: 1 }]);
     expect(githubStatuses[2]).toBeUndefined();
     expect(commitChecks(2, "aaa")).toBeUndefined();
     expect(openPrs(2)).toBeNull();
     expect(githubStatuses[1]).toBeDefined();
+  });
+
+  it("new_repo_not_pruned_before_listed", async () => {
+    const { commitChecks, openPrs, githubStatuses } = await import(
+      "./github.svelte"
+    );
+    emit("repos-changed", [{ id: 30 }]);
+    emit("github-status", status(31, { kind: "ok" }, {}));
+    emit("commit-checks", { repoId: 31, changes: { aaa: "passed" } });
+    emit("open-prs", { repoId: 31, list: prList });
+    emit("repos-changed", [{ id: 30 }]);
+    expect(githubStatuses[31]).toBeDefined();
+    expect(commitChecks(31, "aaa")).toBe("passed");
+    expect(openPrs(31)).not.toBeNull();
   });
 
   it("open_prs_replaced", async () => {
