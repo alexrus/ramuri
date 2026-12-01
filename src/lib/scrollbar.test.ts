@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import theme from "./theme.css?raw";
+import treeToolbar from "./tree/TreeToolbar.svelte?raw";
 
 describe("global scrollbar", () => {
   it("is 4px wide", () => {
@@ -12,6 +13,10 @@ describe("global scrollbar", () => {
 
   it("darkens the thumb on hover", () => {
     expect(theme).toMatch(/::-webkit-scrollbar-thumb:hover\s*\{[^}]*var\(--faint\)/);
+  });
+
+  it("keeps the tree toolbar focus row scrollbar hidden on WebKit without scrollbar-width support", () => {
+    expect(treeToolbar).toMatch(/\.focus::-webkit-scrollbar\s*\{[^}]*display:\s*none/);
   });
 
   it("does not set scrollbar-width globally (it disables ::-webkit-scrollbar)", () => {
