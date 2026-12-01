@@ -18,9 +18,6 @@ const HOST_KEY: &[&str] = &["Host key verification failed"];
 const TLS: &[&str] = &[
     "SSL certificate problem",
     "server certificate verification failed",
-    "SSL_ERROR",
-    "gnutls_handshake",
-    "SSL certificate",
     "certificate verify failed",
 ];
 
@@ -240,6 +237,20 @@ mod tests {
         assert_eq!(
             message_for(GitErrorKind::Auth, None, None, s),
             "Can't verify the remote's certificate"
+        );
+    }
+
+    #[test]
+    fn transient_tls_transport_errors_stay_network() {
+        let libressl = "fatal: unable to access 'https://github.com/a/b.git/': LibreSSL SSL_connect: SSL_ERROR_SYSCALL in connection to github.com:443\n";
+        let gnutls = "fatal: unable to access 'https://github.com/a/b.git/': gnutls_handshake() failed: The TLS connection was non-properly terminated.\n";
+        assert_eq!(
+            classify(OpKind::Fetch, libressl, false),
+            GitErrorKind::Network
+        );
+        assert_eq!(
+            classify(OpKind::Fetch, gnutls, false),
+            GitErrorKind::Network
         );
     }
 
