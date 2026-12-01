@@ -40,7 +40,10 @@ vi.mock("../stores/selection.svelte", () => ({
   select: sel.select,
   selection: {
     get repos() {
-      return [{ id: 1, root: "/w/shop", name: "shop", identity: null, parent: null }];
+      return [
+        { id: 1, root: "/w/shop", name: "shop", identity: null, parent: null },
+        { id: 2, root: "/w/shop-wt", name: "shop-wt", identity: null, parent: 1 },
+      ];
     },
   },
 }));
@@ -269,6 +272,33 @@ describe("AgentPanel", () => {
     const c = screen.getByTitle("prompt cache expired");
     expect(c.textContent).toBe("cold");
     expect(c.classList.contains("cold")).toBe(true);
+  });
+
+  it("Claude Code and the place sit in the right block, not on row 2", async () => {
+    await mount(detail({ host: { pid: 1, sid: 2, place: { kind: "terminalApp", tty: "/dev/ttys001" } } }));
+    const lines = [...document.querySelectorAll(".where .r")].map((e) => e.textContent?.trim());
+    expect(lines).toEqual(["Claude Code", "Terminal.app"]);
+    expect(document.querySelector(".where .r svg")).toBeTruthy();
+    const sub = document.querySelector(".substat")!.textContent!;
+    expect(sub).not.toContain("Claude Code");
+    expect(sub).not.toContain("Terminal.app");
+    // the block comes right before the buttons
+    expect(document.querySelector(".where")!.nextElementSibling?.classList.contains("acts")).toBe(true);
+  });
+
+  it("closed session keeps the where block and says session closed on row 2", async () => {
+    h.agent = agent({ closed: true });
+    await mount();
+    expect(screen.queryByText("Show in Terminal")).toBeNull();
+    expect([...document.querySelectorAll(".where .r")].map((e) => e.textContent?.trim())).toEqual(["Claude Code", "terminal"]);
+    expect(document.querySelector(".substat")!.textContent).toContain("session closed");
+  });
+
+  it("another repo's name stays on row 2", async () => {
+    h.agent = agent({ repoId: 2, cwd: "/w/shop-wt" });
+    await mount();
+    expect(document.querySelector(".substat")!.textContent).toContain("shop-wt");
+    expect(document.querySelector(".where")!.textContent).not.toContain("shop-wt");
   });
 
   it("closed shows session closed", async () => {

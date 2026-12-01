@@ -11,7 +11,7 @@
   import { closeOnOutside } from "../docker/panelMenu";
   import { clock } from "./clock.svelte";
   import SubagentCards from "./SubagentCards.svelte";
-  import { backgroundLabel, cacheLabel, goTarget, isWaiting, stateLabel, whereLabel } from "./logic";
+  import { backgroundLabel, cacheLabel, goTarget, isWaiting, stateLabel, whereIcon, whereLabel } from "./logic";
 
   /** One panel per session: the parent re-creates it when the session changes. */
   let { repoId, sessionId }: { repoId: RepoId; sessionId: string } = $props();
@@ -177,6 +177,13 @@
   const visibleActivity = $derived((detail?.activity ?? []).slice(-ACTIVITY_SHOWN));
 </script>
 
+{#snippet appIcon()}
+  <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3" /><path d="m8 10 2 2-2 2" /><path d="M12 14h4" /></svg>
+{/snippet}
+{#snippet termIcon()}
+  <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2" /><path d="m6 9 3 3-3 3" /><path d="M11 15h6" /></svg>
+{/snippet}
+
 <div class="panel">
   <header>
     {#if agent}
@@ -206,12 +213,14 @@
             >
           {/if}
           {#if background}<span>{background}</span>{/if}
-          <span>Claude Code</span>
           {#if agentRepoName && agent.repoId !== repoId}<span>{agentRepoName}</span>{/if}
           {#if branch}<span class="mono">{branch}</span>{/if}
-          {#if where}<span>{where}</span>{/if}
           {#if agent.closed}<span class="faint">session closed</span>{/if}
         </div>
+      </div>
+      <div class="where">
+        <span class="r">{@render appIcon()}Claude Code</span>
+        {#if where}<span class="r">{#if whereIcon(where) === "terminal"}{@render termIcon()}{:else}{@render appIcon()}{/if}{where}</span>{/if}
       </div>
       <div class="acts">
         {#if target}
@@ -367,7 +376,10 @@
   .cache { display: inline-flex; align-items: center; gap: 3px; color: var(--orange); }
   .cache .i { width: 12px; height: 12px; }
   .cache.cold { color: var(--faint); }
-  .acts { margin-left: auto; display: flex; gap: 6px; align-items: center; flex: none; }
+  .where { flex: none; display: flex; flex-direction: column; align-items: flex-end; font-size: 11.5px; line-height: 1.35; color: var(--muted); white-space: nowrap; }
+  .where .r { display: inline-flex; align-items: center; gap: 5px; }
+  .where .i { width: 12px; height: 12px; color: var(--faint); }
+  .acts { display: flex; gap: 6px; align-items: center; flex: none; }
   .btn { display: inline-flex; align-items: center; gap: 5px; font: inherit; font-size: 12px; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--border-strong); background: var(--card); color: var(--text); cursor: pointer; }
   .btn:hover { background: var(--card-hover); }
   .menu { position: absolute; right: 16px; top: 52px; background: var(--card); border: 1px solid var(--border-strong); border-radius: 8px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18); padding: 4px; min-width: 230px; z-index: 5; display: flex; flex-direction: column; }

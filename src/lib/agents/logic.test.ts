@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   agentsForCard, backgroundLabel, cacheLabel, cardCounts, isVisible, isWaiting, ramuriTerminalFor,
-  goTarget, rowMeta, sortAgents, sparkBuckets, stateLabel, subagentHeader, subagentLine, waitingVisibleCount, whereLabel,
+  goTarget, rowMeta, sortAgents, sparkBuckets, stateLabel, subagentHeader, subagentLine, waitingVisibleCount, whereIcon, whereLabel,
 } from "./logic";
 
 const NOW = new Date("2026-01-01T12:00:00Z");
@@ -292,5 +292,14 @@ describe("waitingVisibleCount", () => {
     const other = ag({ sessionId: "o", state: "asksQuestion", open: true, entrypoint: "cli", repoId: 9 });
     const working = ag({ sessionId: "w", state: "working", repoId: 1 });
     expect(waitingVisibleCount([h, other, working], [1], rule, NOW)).toBe(0);
+  });
+});
+
+describe("whereIcon", () => {
+  it("terminal places get the terminal icon", () => {
+    for (const l of ["Terminal.app", "terminal", "Ramuri terminal"]) expect(whereIcon(l)).toBe("terminal");
+  });
+  it("apps get the app icon", () => {
+    for (const l of ["VS Code", "Claude desktop", "sdk-ts"]) expect(whereIcon(l)).toBe("app");
   });
 });
