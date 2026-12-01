@@ -61,6 +61,8 @@ pub struct RunningProcess {
 pub enum TerminalError {
     #[error("unknown repo {0}")]
     UnknownRepo(RepoId),
+    #[error("Repo is deactivated; activate it first")]
+    RepoDeactivated,
     #[error("repo folder is missing: {}", .0.display())]
     RepoMissing(PathBuf),
     #[error("unknown terminal {0}")]

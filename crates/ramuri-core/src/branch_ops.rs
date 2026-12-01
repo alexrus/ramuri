@@ -12,6 +12,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::queries::branch_name::valid_branch_name;
 use crate::remote::{run_op, OpError, OpKind, OpOpts};
 use crate::runtime::{GitOutput, JobKind, QueryCtx, RepoHandle, RunError, RunOpts};
 use crate::snapshot::Operation;
@@ -117,6 +118,7 @@ pub async fn switch_branch(
     name: &str,
     mode: SwitchMode,
 ) -> Result<(), SwitchError> {
+    require_valid(h, vec![name.to_owned()]).await?;
     let stashed = prepare(h, mode, true).await?;
     run_switch(h, vec!["switch".into(), name.into()], stashed).await
 }
@@ -131,6 +133,11 @@ pub async fn checkout_remote(
     local_name: &str,
     mode: SwitchMode,
 ) -> Result<(), SwitchError> {
+    // `remote` only needs to not look like an option.
+    if remote.starts_with('-') {
+        return Err(SwitchError::git(INVALID_BRANCH_NAME));
+    }
+    require_valid(h, vec![name.to_owned(), local_name.to_owned()]).await?;
     let stashed = prepare(h, mode, true).await?;
     let remote_ref = format!("{remote}/{name}");
     let mut args: Vec<OsString> = vec!["switch".into()];
@@ -150,12 +157,41 @@ pub async fn create_branch(
     from: Option<&str>,
     mode: SwitchMode,
 ) -> Result<(), SwitchError> {
+    // `from` may be a sha or `origin/x`; it only must not look like an option.
+    if from.is_some_and(|f| f.starts_with('-')) {
+        return Err(SwitchError::git(INVALID_BRANCH_NAME));
+    }
+    require_valid(h, vec![name.to_owned()]).await?;
     let stashed = prepare(h, mode, from.is_some()).await?;
     let mut args: Vec<OsString> = vec!["switch".into(), "-c".into(), name.into()];
     if let Some(from) = from {
         args.push(from.into());
     }
     run_switch(h, args, stashed).await
+}
+
+const INVALID_BRANCH_NAME: &str = "Invalid branch name";
+
+/// Refuses names git would read as options or reject, before anything is
+/// stashed or written.
+async fn require_valid(h: &RepoHandle, names: Vec<String>) -> Result<(), SwitchError> {
+    let valid = h
+        .query(move |ctx| -> io::Result<bool> {
+            for name in &names {
+                if !valid_branch_name(ctx, name)? {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        })
+        .await?
+        .value
+        .map_err(|e| SwitchError::git(e.to_string()))?;
+    if valid {
+        Ok(())
+    } else {
+        Err(SwitchError::git(INVALID_BRANCH_NAME))
+    }
 }
 
 /// Refuses during an operation, then applies `mode` to the uncommitted

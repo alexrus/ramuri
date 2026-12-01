@@ -28,5 +28,5 @@ pub use events::{
 };
 pub use limiter::{ScanLimiter, ScanPermit};
 pub use query::{QueryCtx, Versioned};
-pub use runner::{GitOutput, RunError, RunOpts, WriteLocks};
+pub use runner::{GitOutput, LocalGit, RunError, RunOpts, WriteLocks};
 pub use tuning::Tuning;

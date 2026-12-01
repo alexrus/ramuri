@@ -670,6 +670,39 @@ fn run_local_runs_in_queue_and_scans() {
 }
 
 #[test]
+fn run_local_git_runs_git_in_queue_with_stdin() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let repo = repo_with_commit();
+    let data = tempfile::tempdir().unwrap();
+    let sink = Arc::new(TimedSink::default());
+    let handle = spawn(&ctx(data.path(), &sink), repo.path(), RepoId(32));
+    let out = rt
+        .block_on(handle.run_local_git(|g| {
+            g.git(
+                vec!["hash-object".into(), "--stdin".into()],
+                &RunOpts {
+                    stdin: Some(b"x".to_vec()),
+                    ..Default::default()
+                },
+            )
+        }))
+        .unwrap();
+    ok(&out);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        "c1b0730e0133447badcfd47fd144e254807b06e1"
+    );
+    let bad =
+        rt.block_on(handle.run_local_git(|g| {
+            g.git(vec!["rev-parse".into(), "nope".into()], &RunOpts::default())
+        }))
+        .unwrap();
+    assert!(matches!(bad.exit_code, Some(c) if c != 0), "{bad:?}");
+    rt.block_on(handle.shutdown());
+}
+
+#[test]
 fn run_local_error_maps_to_local() {
     let rt = runtime();
     let _guard = rt.enter();

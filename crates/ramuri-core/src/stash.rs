@@ -1,11 +1,13 @@
 //! Stashing uncommitted changes before a pull or merge.
 
+use std::ffi::OsString;
 use std::io;
 
 use serde::{Deserialize, Serialize};
 
 use crate::remote::{refuse_unmerged, run_op, GitErrorKind, OpError, OpKind, OpOpts};
-use crate::runtime::{QueryCtx, RepoHandle};
+use crate::runtime::runner::RunOpts;
+use crate::runtime::{QueryCtx, RepoHandle, RunError};
 
 /// One entry of `git stash list`.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -20,8 +22,9 @@ pub struct StashEntry {
     pub message: String,
     /// Branch the stash was made on, when the subject says so.
     pub branch: Option<String>,
-    /// Changed files, untracked ones included.
-    pub file_count: u32,
+    /// Changed files, untracked ones included; `None` when git could not
+    /// show this stash.
+    pub file_count: Option<u32>,
     /// Commit time, unix seconds.
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub created_at: i64,
@@ -68,7 +71,7 @@ pub fn list_stashes(ctx: &QueryCtx) -> io::Result<StashList> {
             sha: sha.to_owned(),
             message,
             branch,
-            file_count: file_count(ctx, index)?,
+            file_count: file_count(ctx, index),
             created_at: ct.parse().unwrap_or(0),
         });
     }
@@ -81,12 +84,14 @@ fn split_subject(subject: &str) -> (Option<String>, String) {
         .strip_prefix("On ")
         .or_else(|| subject.strip_prefix("WIP on "));
     match rest.and_then(|r| r.split_once(": ")) {
+        Some(("(no branch)", message)) => (None, message.to_owned()),
         Some((branch, message)) => (Some(branch.to_owned()), message.to_owned()),
         None => (None, subject.to_owned()),
     }
 }
 
-fn file_count(ctx: &QueryCtx, index: u32) -> io::Result<u32> {
+/// `None` when `stash show` fails, so one bad entry cannot fail the list.
+fn file_count(ctx: &QueryCtx, index: u32) -> Option<u32> {
     let out = ctx
         .env
         .git_read(ctx.root)
@@ -98,20 +103,20 @@ fn file_count(ctx: &QueryCtx, index: u32) -> io::Result<u32> {
             "--include-untracked",
             &format!("stash@{{{index}}}"),
         ])
-        .output()?;
+        .output()
+        .ok()?;
     if !out.status.success() {
-        return Err(io::Error::other(
-            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-        ));
+        return None;
     }
-    Ok(out
-        .stdout
-        .split(|b| *b == 0)
-        .filter(|p| !p.is_empty())
-        .count() as u32)
+    Some(
+        out.stdout
+            .split(|b| *b == 0)
+            .filter(|p| !p.is_empty())
+            .count() as u32,
+    )
 }
 
-/// `git stash apply stash@{index}` after checking it is still `sha`. The
+/// `git stash apply <sha>` after checking `stash@{index}` is still `sha`. The
 /// stash stays in the list. Conflicts return `Ok`: the `C` rows show them.
 /// Refused (kind `Other`) while the index already has unmerged entries.
 pub async fn apply(h: &RepoHandle, index: u32, sha: &str) -> Result<(), OpError> {
@@ -120,7 +125,7 @@ pub async fn apply(h: &RepoHandle, index: u32, sha: &str) -> Result<(), OpError>
     let res = run_op(
         h,
         OpKind::Other,
-        vec!["stash".into(), "apply".into(), spec(index).into()],
+        vec!["stash".into(), "apply".into(), sha.into()],
         OpOpts::default(),
     )
     .await;
@@ -135,16 +140,39 @@ pub async fn apply(h: &RepoHandle, index: u32, sha: &str) -> Result<(), OpError>
     }
 }
 
-/// `git stash drop stash@{index}` after checking it is still `sha`.
+/// `git stash drop stash@{index}` after checking it is still `sha`. The
+/// check runs again inside the write queue, so a stash pushed or dropped in
+/// between cannot make the drop hit another entry.
 pub async fn drop(h: &RepoHandle, index: u32, sha: &str) -> Result<(), OpError> {
     check_sha(h, index, sha).await?;
-    run_op(
-        h,
-        OpKind::Other,
-        vec!["stash".into(), "drop".into(), spec(index).into()],
-        OpOpts::default(),
-    )
-    .await?;
+    let expected = sha.to_owned();
+    let out = h
+        .run_local_git(move |g| {
+            let verify = g.git(
+                ["rev-parse", "-q", "--verify", &spec(index)]
+                    .map(OsString::from)
+                    .to_vec(),
+                &RunOpts::default(),
+            )?;
+            let found = String::from_utf8_lossy(&verify.stdout).trim().to_owned();
+            if verify.exit_code != Some(0) || found != expected {
+                return Err(io::Error::other("Stash list changed"));
+            }
+            g.git(
+                ["stash", "drop", &spec(index)].map(OsString::from).to_vec(),
+                &RunOpts::default(),
+            )
+        })
+        .await
+        .map_err(|e| match e {
+            RunError::Local(e) => OpError::other(e.to_string()),
+            e => e.into(),
+        })?;
+    if out.exit_code != Some(0) {
+        return Err(OpError::other(
+            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+        ));
+    }
     Ok(())
 }
 

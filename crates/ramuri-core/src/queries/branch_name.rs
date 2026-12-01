@@ -25,13 +25,7 @@ pub enum NameCheck {
 
 /// Checks `name` with `git check-ref-format --branch` and the local branches.
 pub fn check_name(ctx: &QueryCtx, name: &str) -> io::Result<NameCheck> {
-    let valid = ctx
-        .env
-        .git_read(ctx.root)
-        .args(["check-ref-format", "--branch", name])
-        .output()?
-        .status
-        .success();
+    let valid = valid_branch_name(ctx, name)?;
     if !valid {
         let base = sanitize(name);
         return Ok(NameCheck::Invalid {
@@ -45,6 +39,21 @@ pub fn check_name(ctx: &QueryCtx, name: &str) -> io::Result<NameCheck> {
         });
     }
     Ok(NameCheck::Ok)
+}
+
+/// True when git accepts `name` as a branch name. A leading `-` is refused
+/// first: git would read it as an option.
+pub(crate) fn valid_branch_name(ctx: &QueryCtx, name: &str) -> io::Result<bool> {
+    if name.starts_with('-') {
+        return Ok(false);
+    }
+    Ok(ctx
+        .env
+        .git_read(ctx.root)
+        .args(["check-ref-format", "--branch", name])
+        .output()?
+        .status
+        .success())
 }
 
 fn branch_exists(ctx: &QueryCtx, name: &str) -> io::Result<bool> {

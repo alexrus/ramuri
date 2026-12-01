@@ -143,6 +143,11 @@ pub fn on_run_event<R: Runtime>(app: &AppHandle<R>, event: &RunEvent) {
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => show_main(app),
         RunEvent::ExitRequested { .. } | RunEvent::Exit => {
+            // Hide first: shutdown blocks while terminals close, and a
+            // frozen visible window looks like a hang.
+            for w in app.webview_windows().values() {
+                let _ = w.hide();
+            }
             if let Some(state) = app.try_state::<AppState>() {
                 state.shutdown_blocking();
             }

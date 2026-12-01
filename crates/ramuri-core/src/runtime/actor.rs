@@ -48,7 +48,7 @@ use crate::runtime::events::{
 use crate::runtime::limiter::{ScanLimiter, ScanPermit};
 use crate::runtime::query::{QueryCtx, QueryInputs, QueryJob, Versioned};
 use crate::runtime::runner::{
-    next_job_id, BusyGuard, GitOutput, JobCtx, RunError, RunOpts, WriteEvent, WriteLocks,
+    next_job_id, BusyGuard, GitOutput, JobCtx, LocalGit, RunError, RunOpts, WriteEvent, WriteLocks,
     WriteQueue, WriteRequest, WriteWork,
 };
 use crate::runtime::tuning::Tuning;
@@ -287,6 +287,25 @@ impl RepoHandle {
             busy: BusyGuard::new(&self.busy),
         }));
         async move { rx.await.unwrap_or(Err(RunError::RepoRemoved)).map(|_| ()) }
+    }
+
+    /// Like [`run_local`](Self::run_local), but `f` gets a [`LocalGit`] to run
+    /// git in the repo root with the runner's environment, and returns the
+    /// output of its last step. No `GitJob` events, cannot be cancelled.
+    /// `RunError::Local` when `f` fails.
+    pub fn run_local_git(
+        &self,
+        f: impl FnOnce(&LocalGit) -> io::Result<GitOutput> + Send + 'static,
+    ) -> impl Future<Output = Result<GitOutput, RunError>> + Send + 'static {
+        let (reply, rx) = oneshot::channel();
+        self.send(ActorMsg::RunGit(WriteRequest {
+            id: next_job_id(),
+            work: WriteWork::LocalGit(Box::new(f)),
+            opts: RunOpts::default(),
+            reply,
+            busy: BusyGuard::new(&self.busy),
+        }));
+        async move { rx.await.unwrap_or(Err(RunError::RepoRemoved)) }
     }
 
     /// True while a write is queued or running: it was submitted and its

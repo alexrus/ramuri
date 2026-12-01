@@ -52,6 +52,16 @@ pub struct ActivityInputs {
     pub agent_active: bool,
 }
 
+/// Whether a manual deactivation at `d` still holds: no activity (`latest`,
+/// the later of the last activity and the last container start) beyond the
+/// grace since `d`.
+pub fn deactivation_holds(d: OffsetDateTime, latest: Option<OffsetDateTime>) -> bool {
+    match latest {
+        None => true,
+        Some(last) => last <= d + DEACTIVATION_GRACE,
+    }
+}
+
 /// Computes the activity of a repo at `now` with a window of `window_days`.
 pub fn compute_activity(
     inputs: &ActivityInputs,
@@ -60,11 +70,7 @@ pub fn compute_activity(
 ) -> RepoActivity {
     if let Some(d) = inputs.manual_deactivated_at {
         let latest = inputs.last_activity.max(inputs.container_started_at);
-        let still_deactivated = match latest {
-            None => true,
-            Some(last) => last <= d + DEACTIVATION_GRACE,
-        };
-        if still_deactivated {
+        if deactivation_holds(d, latest) {
             return RepoActivity::Inactive;
         }
     }

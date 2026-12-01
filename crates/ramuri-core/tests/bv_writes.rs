@@ -356,6 +356,34 @@ fn discard_staged_rename_restores_orig() {
 }
 
 #[test]
+fn discard_staged_rename_is_one_write() {
+    let repo = new_repo();
+    repo.write("a.txt", "a\nb\nc\n");
+    repo.commit("initial");
+    repo.git(&["mv", "a.txt", "b.txt"]);
+    let f = open(&repo);
+    let start = f.sink.len();
+    ok(&f
+        .core
+        .discard(
+            f.id,
+            "b.txt".into(),
+            Some("a.txt".into()),
+            DiscardSide::Staged,
+        )
+        .unwrap());
+    let started = f.sink.events()[start..]
+        .iter()
+        .filter(|e| matches!(e, CoreEvent::GitJob(j) if j.phase == JobPhase::Started))
+        .count();
+    assert_eq!(started, 0, "discard must be one local write");
+    assert_eq!(repo.git(&["status", "--porcelain"]), "");
+    assert_eq!(read(&repo, "a.txt"), "a\nb\nc\n");
+    assert_eq!(f.trash.holds("b.txt").as_deref(), Some("a\nb\nc\n"));
+    f.shutdown();
+}
+
+#[test]
 fn discard_conflicted_refused() {
     let repo = new_repo();
     repo.write("conf.txt", "base\n");

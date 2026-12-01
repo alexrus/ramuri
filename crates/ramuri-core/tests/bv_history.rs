@@ -370,3 +370,20 @@ fn deleted_exclude_ref_is_skipped() {
     assert_eq!(kinds(&h), [GroupKind::NotPushed]);
     assert_eq!(total(&h, GroupKind::NotPushed), 3);
 }
+
+#[test]
+fn deleted_origin_base_falls_back_to_log() {
+    let (_origin, clone) = feature_pair();
+    clone.git(&["checkout", "-q", "main"]);
+    let data = scan(&clone);
+    let input = history_input(&data, "main");
+    assert!(matches!(
+        input.mode,
+        HistoryMode::Base {
+            origin_base: Some(_)
+        }
+    ));
+    clone.git(&["update-ref", "-d", "refs/remotes/origin/main"]);
+    let h = with_ctx(&clone, |ctx| branch_history(ctx, &input, None).unwrap());
+    assert_eq!(kinds(&h), [GroupKind::Log]);
+}

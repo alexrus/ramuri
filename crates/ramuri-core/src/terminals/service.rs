@@ -42,7 +42,7 @@ use crate::env::ProcEnv;
 use crate::ids::{RepoId, TerminalId};
 use crate::providers::{TerminalInfo, TerminalList, TerminalProvider};
 use crate::runtime::events::{CoreEvent, EventSink};
-use crate::runtime::tuning::TERMINAL_DEFAULT_SIZE;
+use crate::runtime::tuning::{TERMINAL_DEFAULT_SIZE, TERMINAL_READER_JOIN};
 
 /// Shell used when `ProcEnv.shell` is not a file.
 const FALLBACK_SHELL: &str = "/bin/zsh";
@@ -693,7 +693,9 @@ fn close_term(mut term: Term, grace: Duration) {
     // Drops the PTY master; the reader then ends.
     drop(term);
     output.stop();
-    output.join();
+    // A reader blocked on a pipe held open by a detached process must not
+    // hang the closer (or app quit); it is left detached after the limit.
+    output.join_within(TERMINAL_READER_JOIN);
 }
 
 /// Waiter thread: reaps the shell, then reports its exit.
