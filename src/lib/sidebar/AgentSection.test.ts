@@ -101,6 +101,24 @@ describe("AgentSection", () => {
     expect(container.querySelector(".cache")).toBeNull();
   });
 
+  it("attention_label_has_triangle_full_and_short_text", () => {
+    const a = agent({ state: "asksQuestion" });
+    const { container } = render(AgentSection, props([a]));
+    const why = container.querySelector(".why")!;
+    expect(why.getAttribute("title")).toBe("needs your attention");
+    expect(why.querySelector('[data-icon="attention"]')).not.toBeNull();
+    expect(why.querySelector(".full")?.textContent).toBe("needs your attention");
+    expect(why.querySelector(".short")?.textContent).toBe("attention");
+  });
+
+  it("permission_label_unchanged", () => {
+    const a = agent({ state: "needsPermission" });
+    const { container } = render(AgentSection, props([a]));
+    const why = container.querySelector(".why")!;
+    expect(why.textContent).toBe("needs permission");
+    expect(why.querySelector('[data-icon="attention"]')).toBeNull();
+  });
+
   it("shows_worktree_name_for_child_agent", () => {
     const a = agent({ repoId: 9, state: "working" });
     render(AgentSection, props([a], { worktreeNames: new Map([[9, "checkout-fix"]]) }));
