@@ -94,14 +94,11 @@ import { initCommandStatus } from "./lib/stores/commandStatus.svelte";
 {#if fatal}
   <FatalError message={fatal} />
 {:else}
-  <div class="app-column">
-    <div class="app-panes">
+  <div class="app-panes">
   <TwoPane>
     {#snippet sidebar()}<Sidebar />{/snippet}
-    {#snippet detail()}{#if selection.loaded && selection.repos.length === 0}<EmptyDetail />{:else}{@const view = backdropSelection()}{#if view.kind === "repo"}{#key view.repoId}<RepoDetails repoId={view.repoId} />{/key}{:else if view.kind === "branch"}<BranchPanel repoId={view.repoId} name={view.name} />{:else if view.kind === "terminal"}{#key view.terminalId}<TerminalPanel repoId={view.repoId} terminalId={view.terminalId} />{/key}{:else if view.kind === "container"}{#key `${view.key.project}/${view.key.service}/${view.key.number}`}<ContainerPanel repoId={view.repoId} key={view.key} />{/key}{:else if view.kind === "composeGroup"}{#key view.project}<ComposeGroupDetail repoId={view.repoId} project={view.project} />{/key}{:else if view.kind === "agent"}{#key view.sessionId}<AgentPanel repoId={view.repoId} sessionId={view.sessionId} />{/key}{/if}{/if}{/snippet}
+    {#snippet detail()}<div class="detail-column"><div class="detail-content">{#if selection.loaded && selection.repos.length === 0}<EmptyDetail />{:else}{@const view = backdropSelection()}{#if view.kind === "repo"}{#key view.repoId}<RepoDetails repoId={view.repoId} />{/key}{:else if view.kind === "branch"}<BranchPanel repoId={view.repoId} name={view.name} />{:else if view.kind === "terminal"}{#key view.terminalId}<TerminalPanel repoId={view.repoId} terminalId={view.terminalId} />{/key}{:else if view.kind === "container"}{#key `${view.key.project}/${view.key.service}/${view.key.number}`}<ContainerPanel repoId={view.repoId} key={view.key} />{/key}{:else if view.kind === "composeGroup"}{#key view.project}<ComposeGroupDetail repoId={view.repoId} project={view.project} />{/key}{:else if view.kind === "agent"}{#key view.sessionId}<AgentPanel repoId={view.repoId} sessionId={view.sessionId} />{/key}{/if}{/if}</div><StatusBar /></div>{/snippet}
   </TwoPane>
-    </div>
-    <StatusBar />
   </div>
   {#if selection.value.kind === "allBranches"}
     {#key selection.value.repoId}<AllBranchesModal repoId={selection.value.repoId} />{/key}
@@ -121,11 +118,20 @@ import { initCommandStatus } from "./lib/stores/commandStatus.svelte";
 {/if}
 
 <style>
-  .app-column { display: flex; flex-direction: column; height: 100%; }
   /* Grid: TwoPane's `height: 100%` resolves against a definite grid area. */
-  /* The track is pinned to the space left above the status bar; an `auto` row would grow with
-     the content and scroll the whole window, sidebar and status bar included. */
+  /* The track is pinned to the window height; an `auto` row would grow with the content and
+     scroll the whole window, sidebar and status bar included. */
   .app-panes {
+    height: 100%;
+    min-height: 0;
+    display: grid;
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* The status bar sits only under the detail pane; the sidebar runs to the window bottom. */
+  .detail-column { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+  /* Same pinned grid track as .app-panes, so panels' `height: 100%` resolves above the status bar. */
+  .detail-content {
     flex: 1;
     min-height: 0;
     display: grid;
