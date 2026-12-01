@@ -27,7 +27,7 @@ vi.mock("../stores/snapshots.svelte", async (orig) => ({
 
 import { snapshots } from "../stores/snapshots.svelte";
 import { githubStatuses } from "../stores/github.svelte";
-import { selection, openAllBranches, select } from "../stores/selection.svelte";
+import { selection, openAllBranches, closeAllBranches, select } from "../stores/selection.svelte";
 import { remoteOps } from "../remote/remoteOps.svelte";
 import AllBranchesModal from "./AllBranchesModal.svelte";
 
@@ -331,6 +331,22 @@ describe("AllBranchesModal actions", () => {
     await waitFor(() => expect(remoteOps.error("allBranches:1", 1)).not.toBeNull());
     unmount();
     expect(remoteOps.error("allBranches:1", 1)).toBeNull();
+  });
+
+  it("modal_op_settling_after_close_errors_on_card", async () => {
+    let reject!: (e: unknown) => void;
+    ipc.pullBranch.mockReturnValue(new Promise((_, r) => (reject = r)));
+    behindTopic();
+    const { container, unmount } = render(AllBranchesModal, { repoId: 1 });
+    await fireEvent.contextMenu(row(container, "l:topic"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Pull" }));
+    expect(ipc.pullBranch).toHaveBeenCalled();
+    unmount();
+    await closeAllBranches();
+    reject({ kind: "network", message: "Can't reach origin", stderr: "x", remote: "origin" });
+    await waitFor(() => expect(remoteOps.error("card:1", 1)?.error.message).toBe("Can't reach origin"));
+    expect(remoteOps.error("allBranches:1", 1)).toBeNull();
+    remoteOps.dismiss("card:1", 1);
   });
 
   it("open_pr_failure_shows_in_modal", async () => {
