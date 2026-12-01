@@ -169,12 +169,26 @@ pub enum PullMode {
 
 impl<'de> Deserialize<'de> for PullMode {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let s = String::deserialize(d)?;
-        Ok(match s.as_str() {
-            "rebase" => PullMode::Rebase,
+        // Any other value, string or not, falls back to `Merge` so one bad
+        // field never fails (and quarantines) the whole settings file.
+        let v = serde_json::Value::deserialize(d)?;
+        Ok(match v.as_str() {
+            Some("rebase") => PullMode::Rebase,
             _ => PullMode::Merge,
         })
     }
+}
+
+/// Reads `externalEditor`; an unknown or malformed value reads as `None`
+/// (no editor) instead of failing the whole settings file.
+fn lenient_editor<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<ExternalEditor>, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    if v.is_null() {
+        return Ok(None);
+    }
+    Ok(serde_json::from_value(v).ok())
 }
 
 /// Editor used to open files externally.
@@ -260,6 +274,7 @@ pub struct Settings {
     /// How pull integrates upstream changes.
     pub pull_mode: PullMode,
     /// External editor; `None` means never set.
+    #[serde(deserialize_with = "lenient_editor")]
     pub external_editor: Option<ExternalEditor>,
     /// Whether the Docker view lists compose files before they are run.
     pub docker_show_compose_files: bool,

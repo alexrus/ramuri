@@ -1,6 +1,8 @@
 use std::fs;
 
-use ramuri_core::settings::{load_settings, update_settings, Settings, SidebarStyle, Theme};
+use ramuri_core::settings::{
+    load_settings, update_settings, ExternalEditor, PullMode, Settings, SidebarStyle, Theme,
+};
 use serde_json::json;
 
 #[test]
@@ -341,5 +343,61 @@ fn sidebar_style_default_list() {
     assert_eq!(
         serde_json::to_value(SidebarStyle::Blocks).unwrap(),
         json!("blocks")
+    );
+}
+
+#[test]
+fn bad_pull_mode_keeps_other_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    write_data(dir.path(), r#"{"pullMode":5,"ui":{"sidebarWidth":400}}"#);
+    let s = load_settings(dir.path());
+    assert_eq!(s.pull_mode, PullMode::Merge);
+    assert_eq!(s.ui.sidebar_width, 400);
+    assert!(!dir.path().join("settings.json.bak").exists());
+}
+
+#[test]
+fn bad_editor_kind_keeps_other_settings() {
+    for bad in [
+        r#"{"kind":"vim"}"#,
+        r#"{"kind":"custom"}"#,
+        r#""code""#,
+        "7",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        write_data(
+            dir.path(),
+            &format!(r#"{{"externalEditor":{bad},"pullMode":"rebase"}}"#),
+        );
+        let s = load_settings(dir.path());
+        assert_eq!(s.external_editor, None, "{bad}");
+        assert_eq!(s.pull_mode, PullMode::Rebase, "{bad}");
+        assert!(!dir.path().join("settings.json.bak").exists(), "{bad}");
+    }
+}
+
+#[test]
+fn valid_editor_still_loads() {
+    let dir = tempfile::tempdir().unwrap();
+    write_data(
+        dir.path(),
+        r#"{"externalEditor":{"kind":"custom","command":"ed {file}"}}"#,
+    );
+    assert_eq!(
+        load_settings(dir.path()).external_editor,
+        Some(ExternalEditor::Custom {
+            command: "ed {file}".into()
+        })
+    );
+    let dir = tempfile::tempdir().unwrap();
+    write_data(
+        dir.path(),
+        r#"{"externalEditor":{"kind":"known","id":"vscode"}}"#,
+    );
+    assert_eq!(
+        load_settings(dir.path()).external_editor,
+        Some(ExternalEditor::Known {
+            id: "vscode".into()
+        })
     );
 }
