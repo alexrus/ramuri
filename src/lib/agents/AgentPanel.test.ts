@@ -191,7 +191,14 @@ describe("AgentPanel", () => {
     expect(screen.queryByText("Hide from list")).toBeNull();
     expect(screen.queryByText(/transcript/)).toBeNull();
     expect(screen.getByText("Copy resume command")).toBeTruthy();
-    expect(screen.getByText("Open branch view")).toBeTruthy();
+    expect(screen.queryByText("Open branch view")).toBeNull();
+  });
+
+  it("menu never offers Open branch view", async () => {
+    await mount();
+    await openMenu();
+    expect(screen.queryByText("Open branch view")).toBeNull();
+    expect(screen.getByText("Hide from list")).toBeTruthy();
   });
 
   it("copy resume command prefixes cd", async () => {
@@ -411,7 +418,7 @@ describe("AgentPanel", () => {
     await fireEvent.click(screen.getByText("Resume in a Ramuri terminal"));
     await vi.waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
     await openMenu();
-    await fireEvent.click(screen.getByText("Open branch view"));
+    await fireEvent.click(screen.getByText("Copy resume command"));
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
