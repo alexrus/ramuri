@@ -278,7 +278,7 @@ describe("AgentPanel", () => {
     await mount(detail({ host: { pid: 1, sid: 2, place: { kind: "terminalApp", tty: "/dev/ttys001" } } }));
     const lines = [...document.querySelectorAll(".where .r")].map((e) => e.textContent?.trim());
     expect(lines).toEqual(["Claude Code", "Terminal.app"]);
-    expect(document.querySelector(".where .r svg")).toBeTruthy();
+    expect(document.querySelector(".where svg")).toBeNull();
     const sub = document.querySelector(".substat")!.textContent!;
     expect(sub).not.toContain("Claude Code");
     expect(sub).not.toContain("Terminal.app");

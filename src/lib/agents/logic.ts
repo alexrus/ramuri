@@ -185,11 +185,6 @@ export function whereLabel(a: AgentInfo, target: GoTarget, host: AgentHost | nul
   return a.entrypoint;
 }
 
-/** Icon for a `whereLabel` place: terminals get the terminal icon, apps the app icon. */
-export function whereIcon(label: string): "terminal" | "app" {
-  return label === "Terminal.app" || label === "terminal" || label === "Ramuri terminal" ? "terminal" : "app";
-}
-
 const isRunning = (s: SubagentInfo) => s.state === "running" || s.state === "needsPermission";
 
 export function subagentHeader(list: SubagentInfo[]): string {
