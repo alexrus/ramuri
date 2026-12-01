@@ -79,7 +79,7 @@ use tokio::task::AbortHandle;
 use tokio::time::Instant;
 
 use super::locate::{live_session_ids, locate, MacProcTable, ProcTable};
-use super::notify::{due_notices, waiting_count, WaitKey};
+use super::notify::{due_notices, WaitKey};
 use super::state::{
     derive, parse_hook_file, pending_background, pending_commands, Background, HookEvent, HookKind,
 };
@@ -240,9 +240,6 @@ pub struct Agents {
     /// Emit [`CoreEvent::AgentCacheExpiring`] (setting
     /// `agents_notify_cache_expiring`).
     notify_cache: AtomicBool,
-    /// Count Claude Desktop agents in [`AgentList::waiting`] (setting
-    /// `agents_show_desktop`).
-    show_desktop: AtomicBool,
 }
 
 #[derive(Default)]
@@ -559,7 +556,6 @@ impl Agents {
             task: Mutex::new(None),
             scans: Mutex::new(HashMap::new()),
             notify_cache,
-            show_desktop: AtomicBool::new(false),
         });
         let events = svc.watch(&svc.config.events_dir, RecursiveMode::NonRecursive, None);
         if let Some(w) = svc.watchers.lock().unwrap().as_mut() {
@@ -575,13 +571,6 @@ impl Agents {
     /// are still recorded, so turning it on never notices them late.
     pub fn set_notify_cache_expiring(&self, on: bool) {
         self.notify_cache.store(on, Ordering::Release);
-    }
-
-    /// Counts Claude Desktop agents in the badge count or not; re-emits the
-    /// list when the count changes.
-    pub fn set_show_desktop(&self, on: bool) {
-        self.show_desktop.store(on, Ordering::Release);
-        self.wake.notify_one();
     }
 
     /// Every registry entry (main repos and linked worktrees), canonical roots.
@@ -1149,9 +1138,7 @@ impl Agents {
             let now = self.clock.now();
             let agents = derive_all(&mut st, now);
             let notices = due_notices(&agents, &mut st.notified, now);
-            let desktop = self.show_desktop.load(Ordering::Acquire);
-            let waiting = u32::try_from(waiting_count(&agents, desktop)).unwrap_or(u32::MAX);
-            if !force && agents == st.list.agents && waiting == st.list.waiting {
+            if !force && agents == st.list.agents {
                 drop(st);
                 self.emit_notices(notices);
                 return;
@@ -1160,7 +1147,6 @@ impl Agents {
             st.list = AgentList {
                 rev: st.list.rev + 1,
                 agents,
-                waiting,
             };
             let list = st.list.clone();
             drop(st);
