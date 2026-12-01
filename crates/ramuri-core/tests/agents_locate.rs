@@ -260,6 +260,26 @@ mod focus {
     }
 
     #[test]
+    fn focus_action_terminal_unminimizes_before_raising() {
+        let place = HostPlace::TerminalApp {
+            tty: "/dev/ttys004".into(),
+        };
+        match focus_action(&place, Path::new("/repo")) {
+            Some(FocusAction::Osascript { script, .. }) => {
+                // The window is pinned by id first: un-minimizing can reorder
+                // `windows`, so a positional `w` could point elsewhere after.
+                let pin = script.find("set tw to window id (id of w)").expect(&script);
+                let unmin = script
+                    .find("set miniaturized of tw to false")
+                    .expect(&script);
+                let raise = script.find("set index of tw to 1").expect(&script);
+                assert!(pin < unmin && unmin < raise, "{script}");
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
     fn focus_action_vscode_uses_repo_root() {
         assert_eq!(
             focus_action(&HostPlace::VsCode, Path::new("/repo")),
