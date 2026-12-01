@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   agentsForCard, backgroundLabel, cacheLabel, cardCounts, isVisible, isWaiting, ramuriTerminalFor,
-  goTarget, rowMeta, sortAgents, sparkBuckets, stateLabel, subagentHeader, subagentLine, whereLabel,
+  goTarget, rowMeta, sortAgents, sparkBuckets, stateLabel, subagentHeader, subagentLine, waitingVisibleCount, whereLabel,
 } from "./logic";
 
 const NOW = new Date("2026-01-01T12:00:00Z");
@@ -271,5 +271,25 @@ describe("sparkBuckets", () => {
   });
   it("puts a slightly future time in the last bucket", () => {
     expect(sparkBuckets([secAgo(-2)], NOW)).toEqual([0, 0, 0, 0, 0, 0, 0, 1]);
+  });
+});
+
+describe("waitingVisibleCount", () => {
+  const rule = { cacheWarm: true, open: true, desktop: false };
+  const warm = ahead(20);
+  it("counts_desktop_waiting_while_cache_warm", () => {
+    const d = ag({ state: "asksQuestion", open: true, entrypoint: "claude-desktop", cacheExpiresAt: warm, repoId: 1 });
+    expect(waitingVisibleCount([d], [1], rule, NOW)).toBe(1);
+  });
+  it("counts_closed_until_cache_cold", () => {
+    const q = ag({ state: "needsPermission", open: false, entrypoint: "cli", cacheExpiresAt: warm, repoId: 1 });
+    expect(waitingVisibleCount([q], [1], rule, NOW)).toBe(1);
+    expect(waitingVisibleCount([q], [1], rule, new Date(NOW.getTime() + 21 * 60_000))).toBe(0);
+  });
+  it("skips_hidden_and_unknown_repo", () => {
+    const h = ag({ state: "asksQuestion", open: true, entrypoint: "cli", hidden: true, repoId: 1 });
+    const other = ag({ sessionId: "o", state: "asksQuestion", open: true, entrypoint: "cli", repoId: 9 });
+    const working = ag({ sessionId: "w", state: "working", repoId: 1 });
+    expect(waitingVisibleCount([h, other, working], [1], rule, NOW)).toBe(0);
   });
 });

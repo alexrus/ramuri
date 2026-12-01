@@ -1,6 +1,6 @@
 use std::fs;
 
-use ramuri_core::settings::{load_settings, update_settings, Settings, Theme};
+use ramuri_core::settings::{load_settings, update_settings, Settings, SidebarStyle, Theme};
 use serde_json::json;
 
 #[test]
@@ -324,4 +324,22 @@ fn expand_home_only_expands_leading_tilde_slash() {
     assert_eq!(expand_home("/x/~/c", home), PathBuf::from("/x/~/c"));
     assert_eq!(expand_home("~bob/c", home), PathBuf::from("~bob/c"));
     assert_eq!(expand_home("~/c", None), PathBuf::from("~/c"));
+}
+
+#[test]
+fn sidebar_style_default_list() {
+    let dir = tempfile::tempdir().unwrap();
+    write_data(dir.path(), "{}");
+    assert_eq!(load_settings(dir.path()).sidebar_style, SidebarStyle::List);
+    write_data(dir.path(), r#"{"sidebarStyle":"blocks"}"#);
+    assert_eq!(
+        load_settings(dir.path()).sidebar_style,
+        SidebarStyle::Blocks
+    );
+    write_data(dir.path(), r#"{"sidebarStyle":"cards"}"#);
+    assert_eq!(load_settings(dir.path()).sidebar_style, SidebarStyle::List);
+    assert_eq!(
+        serde_json::to_value(SidebarStyle::Blocks).unwrap(),
+        json!("blocks")
+    );
 }

@@ -40,6 +40,12 @@ export function sortAgents(list: AgentInfo[]): AgentInfo[] {
   });
 }
 
+/** Orange rows across every sidebar card: waiting and visible by `rule`. The Dock badge count. */
+export function waitingVisibleCount(list: AgentInfo[], repoIds: RepoId[], rule: ShowRule, now: Date): number {
+  const ids = new Set<RepoId>(repoIds);
+  return list.filter((a) => ids.has(a.repoId) && isWaiting(a) && isVisible(a, rule, now)).length;
+}
+
 export function agentsForCard(
   list: AgentInfo[],
   cardId: RepoId,

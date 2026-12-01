@@ -405,7 +405,6 @@ mod tests {
                     claude_dir: "/h/.claude".into(),
                     subagents_changed_at: None,
                 }],
-                waiting: 0,
             }),
             CoreEvent::Fatal {
                 message: "boom".into(),

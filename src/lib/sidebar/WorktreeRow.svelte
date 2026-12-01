@@ -78,7 +78,6 @@
     align-items: center;
     gap: 7px;
     padding: 4px 8px;
-    border: 1px solid transparent;
     border-radius: 6px;
     min-height: 28px;
     box-sizing: border-box;
@@ -88,10 +87,6 @@
   }
   .row:hover {
     background: var(--card-hover);
-  }
-  .row.selected {
-    border-color: var(--wt);
-    background: var(--wt-bg);
   }
   .row.gone {
     opacity: 0.6;

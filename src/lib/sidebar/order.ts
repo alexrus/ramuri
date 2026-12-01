@@ -63,3 +63,13 @@ export function insertAt(order: RepoId[], section: RepoId[], ids: RepoId[], k: n
   const i = k < sec.length ? rest.indexOf(sec[Math.max(0, k)]) : rest.indexOf(sec[sec.length - 1]) + 1;
   return [...rest.slice(0, i), ...ids, ...rest.slice(i)];
 }
+
+/** Ids whose agent rows the sidebar renders: each active card and its linked worktrees. */
+export function activeCardRepoIds(
+  all: RepoInfo[],
+  order: RepoId[],
+  activityOf: (id: RepoId) => RepoActivity | undefined,
+): RepoId[] {
+  const active = new Set(orderedSections(all, order, activityOf).active.map((r) => r.id));
+  return all.filter((r) => active.has(r.parent ?? r.id)).map((r) => r.id);
+}

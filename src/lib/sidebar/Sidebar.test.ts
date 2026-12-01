@@ -8,6 +8,7 @@ const h = vi.hoisted(() => ({
   inactive: new Set<number>(),
   running: {} as Record<number, { id: string; foreground: { pid: number; label: string } | null }[]>,
   ui: { repoOrder: [] as number[], inactiveCollapsed: true },
+  style: undefined as string | undefined,
   containers: {} as Record<number, string[]>,
   dragHandler: null as null | ((e: { payload: any }) => void),
   listeners: {} as Record<string, (p: any) => void>,
@@ -20,7 +21,7 @@ const select = vi.fn(async (_s: unknown) => {});
 vi.mock("../stores/settings.svelte", () => ({
   settings: {
     get value() {
-      return { ui: h.ui };
+      return { ui: h.ui, sidebarStyle: h.style };
     },
   },
   patchSettings: (p: unknown) => patchSettings(p),
@@ -97,6 +98,7 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
+  h.style = undefined;
   h.repos = [repo(1, "alpha"), repo(2, "beta"), repo(3, "gamma"), repo(4, "delta")];
   h.inactive = new Set();
   h.running = {};
@@ -107,6 +109,17 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe("Sidebar", () => {
+  it("sidebar_style_attribute_defaults_list", () => {
+    const { container } = render(Sidebar);
+    expect(container.querySelector(".sidebar")!.getAttribute("data-sidebar-style")).toBe("list");
+  });
+
+  it("sidebar_style_attribute_follows_setting", () => {
+    h.style = "blocks";
+    const { container } = render(Sidebar);
+    expect(container.querySelector(".sidebar")!.getAttribute("data-sidebar-style")).toBe("blocks");
+  });
+
   it("inactive_card_hidden_when_none", () => {
     render(Sidebar);
     expect(screen.queryByText("Inactive repositories")).toBeNull();

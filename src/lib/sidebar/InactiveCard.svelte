@@ -46,9 +46,6 @@
 
 <style>
   .card {
-    background: var(--card);
-    border: 1px solid var(--border);
-    border-radius: 8px;
     overflow: hidden;
   }
   .card-h {
@@ -58,11 +55,11 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    padding: 4px 8px;
+    padding: 6px 4px 0 8px;
     cursor: pointer;
   }
   .chev {
-    color: var(--muted);
+    color: var(--faint);
     display: inline-block;
     transition: transform 0.1s;
   }
@@ -71,18 +68,22 @@
   }
   .ttl {
     font-size: 11px;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--muted);
-    font-weight: 600;
+    color: var(--faint);
+    font-weight: 700;
     flex: 1;
   }
   .meta {
-    color: var(--muted);
-    font-size: 12px;
+    color: var(--faint);
+    font-size: 11px;
   }
   .rows {
     position: relative;
+    margin-top: 4px;
+  }
+  :global(.sidebar[data-sidebar-style="blocks"]) .rows {
+    background: var(--sidebar-block);
+    border-radius: 10px;
+    padding: 3px;
   }
   .i {
     width: 14px;
@@ -93,7 +94,7 @@
     stroke-width: 2;
     stroke-linecap: round;
     stroke-linejoin: round;
-    color: var(--muted);
+    color: var(--faint);
   }
   .btn .i {
     display: inline-block;
@@ -107,8 +108,15 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    padding: 4px 8px;
-    border-top: 1px solid var(--border);
+    padding: 0 8px;
+  }
+  /* Activate shows on hover or keyboard focus, like the active repos' header actions. */
+  .row .btn {
+    visibility: hidden;
+  }
+  .row:hover .btn,
+  .row:focus-within .btn {
+    visibility: visible;
   }
   .lbl {
     all: unset;
@@ -117,7 +125,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    color: var(--text);
+    color: var(--muted);
     cursor: pointer;
   }
   .btn {
@@ -131,6 +139,6 @@
     cursor: pointer;
   }
   .btn:hover {
-    background: var(--card-hover);
+    background: var(--sidebar-hover);
   }
 </style>

@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use ramuri_core::agents::notify::{due_notices, notice_body, waiting_count, CacheNotice, WaitKey};
+use ramuri_core::agents::notify::{due_notices, notice_body, CacheNotice, WaitKey};
 use ramuri_core::agents::{AgentInfo, AgentState, AgentWait};
 use ramuri_core::RepoId;
 use time::{Duration, OffsetDateTime};
@@ -199,52 +199,10 @@ fn body_one_line_truncated() {
 }
 
 #[test]
-fn waiting_count_counts_only_blocked_visible_open() {
-    let since = now() - Duration::minutes(40);
-    let left = Duration::minutes(30);
-    let perm = ag(AgentState::NeedsPermission, Some(3600), left, since);
-    let question = waiting(left);
-    let working = AgentInfo {
-        may_need_you: true,
-        ..ag(AgentState::Working, Some(3600), left, since)
-    };
-    let done = ag(AgentState::Done, Some(3600), left, since);
-    let closed = AgentInfo {
-        closed: true,
-        ..waiting(left)
-    };
-    let hidden = AgentInfo {
-        hidden: true,
-        ..waiting(left)
-    };
-    assert_eq!(
-        waiting_count(&[perm, question, working, done, closed, hidden], true),
-        2
-    );
-    assert_eq!(waiting_count(&[], true), 0);
-}
-
-#[test]
-fn waiting_count_skips_dead_process() {
+fn notices_skip_dead_process() {
     let dead = AgentInfo {
         open: false,
         ..waiting(Duration::minutes(5))
     };
-    assert_eq!(waiting_count(std::slice::from_ref(&dead), true), 0);
     assert!(run(&[dead], &mut HashSet::new()).is_empty());
-    assert_eq!(waiting_count(&[waiting(Duration::minutes(5))], true), 1);
-}
-
-#[test]
-fn waiting_count_skips_desktop_unless_included() {
-    let desktop = AgentInfo {
-        entrypoint: Some("claude-desktop".into()),
-        ..waiting(Duration::minutes(30))
-    };
-    let cli = AgentInfo {
-        entrypoint: Some("cli".into()),
-        ..waiting(Duration::minutes(30))
-    };
-    assert_eq!(waiting_count(&[desktop.clone(), cli.clone()], false), 1);
-    assert_eq!(waiting_count(&[desktop, cli], true), 2);
 }

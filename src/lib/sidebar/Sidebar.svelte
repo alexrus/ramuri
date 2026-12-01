@@ -25,6 +25,7 @@
   const sections = $derived(orderedSections(selection.repos, order, (id) => activity.get(id)));
   const activeIds = $derived(sections.active.map((r) => r.id));
   const collapsed = $derived(settings.value?.ui.inactiveCollapsed ?? true);
+  const style = $derived(settings.value?.sidebarStyle ?? "list");
 
   let pending = $state<{ repo: RepoInfo; processes: string[] } | null>(null);
 
@@ -144,7 +145,7 @@
 
 <div class="sb-wrap" bind:this={wrapEl}>
 {#if dropCount !== null}<DropOverlay count={dropCount} />{/if}
-<div class="sidebar">
+<div class="sidebar" data-sidebar-style={style}>
   <div class="section-h">
     Active repositories
     <button
@@ -197,12 +198,10 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 6px 4px 0;
+    padding: 6px 4px 0 8px;
     font-size: 11px;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--muted);
-    font-weight: 600;
+    color: var(--faint);
+    font-weight: 700;
   }
   .icon-btn {
     border: 0;
@@ -214,7 +213,7 @@
     display: inline-flex;
   }
   .icon-btn:hover {
-    background: var(--card-hover);
+    background: var(--sidebar-hover);
     color: var(--text);
   }
   .i {
@@ -245,6 +244,35 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
+  }
+  .sidebar[data-sidebar-style="list"] .active {
+    gap: 6px;
+  }
+  /* Native source-list rows: no chrome, translucent hover, solid accent selection pill. */
+  .sidebar :global(.row) {
+    min-height: 26px;
+    border-radius: 6px;
+  }
+  .sidebar :global(.row:hover) {
+    background: var(--sidebar-hover);
+  }
+  .sidebar :global(.row.selected),
+  .sidebar :global(.row.selected:hover) {
+    background: var(--sidebar-sel);
+    border-color: transparent;
+    box-shadow: none;
+    color: #fff;
+  }
+  /* Every descendant of the pill goes white, above any scoped `.row.x .lbl` colour. */
+  .sidebar[data-sidebar-style] :global(.row.selected) :global(*) {
+    color: #fff;
+  }
+  .sidebar :global(.row.selected .badge) {
+    background: rgba(255, 255, 255, 0.2);
+    border-color: transparent;
+  }
+  .sidebar :global(.row.selected .ci.yellow) {
+    background: #fff;
   }
   .spacer {
     flex: 1;

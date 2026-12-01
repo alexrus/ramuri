@@ -12,7 +12,13 @@
     { value: "dark", label: "Dark" },
   ] as const;
 
+  const sidebarStyles = [
+    { value: "list", label: "List" },
+    { value: "blocks", label: "Blocks" },
+  ] as const;
+
   const theme = $derived(settings.value?.theme ?? "system");
+  const sidebarStyle = $derived(settings.value?.sidebarStyle ?? "list");
   const days = $derived(settings.value?.activityWindowDays ?? 2);
 
   let error = $state<string | null>(null);
@@ -42,6 +48,19 @@
         class:on={theme === t.value}
         aria-pressed={theme === t.value}
         onclick={async () => (error = await trySave({ theme: t.value }))}>{t.label}</button>
+    {/each}
+  </span>
+</div>
+<div class="field">
+  <span class="k">Sidebar style</span>
+  <span class="d">List is a plain source list; Blocks groups each repo</span>
+  <span class="v seg">
+    {#each sidebarStyles as st (st.value)}
+      <button
+        type="button"
+        class:on={sidebarStyle === st.value}
+        aria-pressed={sidebarStyle === st.value}
+        onclick={async () => (error = await trySave({ sidebarStyle: st.value }))}>{st.label}</button>
     {/each}
   </span>
 </div>

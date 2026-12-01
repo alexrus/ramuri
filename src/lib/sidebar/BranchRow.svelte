@@ -134,14 +134,7 @@
     color: var(--muted);
     font-size: 12px;
   }
-  .row.base {
-    border: 1px solid var(--border);
-    margin: 2px 0;
-  }
   .row.active {
-    border: 1px solid var(--blue);
-    background: var(--blue-bg);
-    margin: 2px 0;
     font-weight: 600;
     /* a long name keeps priority; the counters wrap to a second line */
     flex-wrap: wrap;
@@ -152,9 +145,6 @@
   }
   .row.active .meta {
     margin-left: auto;
-  }
-  .row.active.selected {
-    box-shadow: inset 3px 0 0 var(--blue);
   }
   .indent {
     padding-left: 22px;
