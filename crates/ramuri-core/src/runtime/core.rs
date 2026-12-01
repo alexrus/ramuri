@@ -241,6 +241,9 @@ pub(crate) struct Inner {
     agent_service: Option<Arc<Agents>>,
     /// Serializes hook install and remove (they share a temp file name).
     agent_hooks_lock: Mutex<()>,
+    /// Serializes `deactivate_repo` with `open_terminal_with`, for all repos:
+    /// no terminal can open between the close and the state write.
+    terminal_gate: Mutex<()>,
     /// Set right after spawn when [`CoreOptions::github`] is given.
     github: OnceLock<GitHubHandle>,
     trash: TrashFn,
@@ -443,6 +446,7 @@ impl Core {
             agents,
             agent_service,
             agent_hooks_lock: Mutex::new(()),
+            terminal_gate: Mutex::new(()),
             github: OnceLock::new(),
             trash: options.trash,
             editor_app_dirs: options.editor_app_dirs,
@@ -733,7 +737,13 @@ impl Core {
     /// background), then marks it deactivated (clearing a manual
     /// activation). The caller confirms running processes and containers
     /// first.
+    ///
+    /// Holds `terminal_gate` from before the terminals close until the state
+    /// is written, so an `open_terminal_with` cannot land in between (it
+    /// would be refused or wait). `close_terminals` here is the provider's,
+    /// which never calls back into `open_terminal_with`.
     pub fn deactivate_repo(&self, id: RepoId) -> Result<RepoState, RepoStateError> {
+        let _gate = lock(&self.inner.terminal_gate);
         if !lock(&self.inner.repos).contains_key(&id) {
             return Err(RepoStateError::UnknownId(id));
         }
@@ -1115,6 +1125,11 @@ impl Core {
 
     /// [`Self::open_terminal`], optionally running `cmd` instead of an
     /// interactive shell.
+    ///
+    /// Holds `terminal_gate` (shared with `deactivate_repo`) around the
+    /// deactivation check, the spawn and the registry re-check. A repo that is
+    /// deactivated at that point is refused with `TerminalError::UnknownRepo`
+    /// and nothing spawns, so no terminal survives a deactivation.
     fn open_terminal_with(
         &self,
         repo_id: RepoId,
@@ -1122,6 +1137,10 @@ impl Core {
         cwd: Option<PathBuf>,
     ) -> Result<TerminalId, TerminalError> {
         let service = self.terminal_service()?;
+        let _gate = lock(&self.inner.terminal_gate);
+        if self.inner.is_deactivated(repo_id) {
+            return Err(TerminalError::UnknownRepo(repo_id));
+        }
         let root = lock(&self.inner.registry)
             .get(repo_id)
             .map(|info| info.root.clone())
@@ -1604,6 +1623,18 @@ fn rfc3339(t: OffsetDateTime) -> String {
 }
 
 impl Inner {
+    /// True while the repo's state carries a manual deactivation
+    /// (`activate_repo` clears it). Read from the state, which
+    /// `deactivate_repo` writes before it returns, not from the activity,
+    /// which follows asynchronously.
+    fn is_deactivated(&self, id: RepoId) -> bool {
+        let Some(state) = lock(&self.repos).get(&id).map(|e| e.state.clone()) else {
+            return false;
+        };
+        let deactivated = lock(&state).manual_deactivated_at.is_some();
+        deactivated
+    }
+
     fn emit(&self, e: CoreEvent) {
         self.ctx.sink.emit(e);
     }
