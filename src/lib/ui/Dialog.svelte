@@ -76,6 +76,7 @@
     padding: 0;
     border: 0;
     background: transparent;
+    color: inherit;
     max-width: none;
     max-height: none;
     overflow: visible;

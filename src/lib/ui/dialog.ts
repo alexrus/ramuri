@@ -1,6 +1,10 @@
 /** What `Dialog` hands to its children snippet. */
 export type DialogApi = {
-  /** Internal busy (a `run` in flight) OR the external `busy` prop. */
+  /**
+   * Internal busy (a `run` in flight) OR the external `busy` prop.
+   * A reactive getter: read `api.busy` inside the snippet markup. Do not
+   * destructure it (`{ busy } = api`), or the value stops updating.
+   */
   readonly busy: boolean;
   /**
    * Runs `fn` under the busy guard. A no-op returning `false` while busy;

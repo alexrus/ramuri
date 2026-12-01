@@ -57,6 +57,20 @@ describe("Dialog", () => {
     expect((screen.getByRole("button", { name: "Cancel" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it("external_busy_blocks_cancel_and_run", async () => {
+    const onCancel = vi.fn();
+    const onResult = vi.fn();
+    const fn = vi.fn();
+    render(DialogHarness, { onCancel, fn, busy: true, onResult });
+    const ev = fireCancel(screen.getByRole("dialog", { name: "Remove shop" }));
+    expect(ev.defaultPrevented).toBe(true);
+    expect(onCancel).not.toHaveBeenCalled();
+    await fireEvent.click(screen.getByRole("button", { name: "Run anyway" }));
+    await flush();
+    expect(onResult).toHaveBeenCalledWith(false);
+    expect(fn).not.toHaveBeenCalled();
+  });
+
   it("double_click_runs_once", async () => {
     const d = deferred();
     const fn = vi.fn(() => d.promise);

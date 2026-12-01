@@ -9,6 +9,7 @@ if (typeof HTMLDialogElement !== "undefined" && typeof HTMLDialogElement.prototy
   };
   HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) {
     this.removeAttribute("open");
-    this.dispatchEvent(new Event("close"));
+    // Browsers fire `close` asynchronously, after close() returns.
+    queueMicrotask(() => this.dispatchEvent(new Event("close")));
   };
 }
