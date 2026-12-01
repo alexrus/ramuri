@@ -34,25 +34,31 @@ const message = (e: unknown): string =>
 /** Results for a repo that is no longer shown are ignored. */
 const shown = (repoId: RepoId) => state.repoId === repoId;
 
+// Bumped per request; a reply counts only if it belongs to the latest request of a repo still shown.
+let statsSeq = 0;
+let stashSeq = 0;
+
 async function loadStats(repoId: RepoId): Promise<void> {
+  const seq = ++statsSeq;
   try {
     const next = await getRepoStats(repoId);
-    if (!shown(repoId)) return;
+    if (seq !== statsSeq || !shown(repoId)) return;
     state.stats = keepNewer(state.stats, next);
     state.statsError = null;
   } catch (e) {
-    if (shown(repoId)) state.statsError = message(e);
+    if (seq === statsSeq && shown(repoId)) state.statsError = message(e);
   }
 }
 
 async function loadStashes(repoId: RepoId): Promise<void> {
+  const seq = ++stashSeq;
   try {
     const next = await listStashes(repoId);
-    if (!shown(repoId)) return;
+    if (seq !== stashSeq || !shown(repoId)) return;
     state.stashes = keepNewer(state.stashes, next);
     state.stashError = null;
   } catch (e) {
-    if (shown(repoId)) state.stashError = message(e);
+    if (seq === stashSeq && shown(repoId)) state.stashError = message(e);
   }
 }
 
@@ -103,6 +109,8 @@ function hide(): void {
   if (repoId === null) return;
   stopEffects?.();
   stopEffects = null;
+  statsSeq++;
+  stashSeq++;
   Object.assign(state, empty());
   void clearGithubInterest(repoId)?.catch(() => {});
 }
