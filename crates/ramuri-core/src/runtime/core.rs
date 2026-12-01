@@ -1128,7 +1128,7 @@ impl Core {
     ///
     /// Holds `terminal_gate` (shared with `deactivate_repo`) around the
     /// deactivation check, the spawn and the registry re-check. A repo that is
-    /// deactivated at that point is refused with `TerminalError::UnknownRepo`
+    /// deactivated at that point is refused with `TerminalError::RepoDeactivated`
     /// and nothing spawns, so no terminal survives a deactivation.
     fn open_terminal_with(
         &self,
@@ -1139,7 +1139,7 @@ impl Core {
         let service = self.terminal_service()?;
         let _gate = lock(&self.inner.terminal_gate);
         if self.inner.is_deactivated(repo_id) {
-            return Err(TerminalError::UnknownRepo(repo_id));
+            return Err(TerminalError::RepoDeactivated);
         }
         let root = lock(&self.inner.registry)
             .get(repo_id)

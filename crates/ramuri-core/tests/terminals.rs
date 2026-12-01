@@ -289,12 +289,48 @@ fn open_refused_while_deactivated_allowed_after_activate() {
     f.core.deactivate_repo(id).unwrap();
     assert_eq!(
         f.core.open_terminal(id),
-        Err(TerminalError::UnknownRepo(id))
+        Err(TerminalError::RepoDeactivated)
     );
     assert!(lists(&f.sink).iter().all(|l| l.terminals.is_empty()));
 
     f.core.activate_repo(id).unwrap();
     f.core.open_terminal(id).expect("open after activate");
+    shutdown(&rt, f);
+}
+
+#[test]
+fn open_refused_on_child_entry_of_deactivated_parent() {
+    let rt = runtime();
+    let _g = rt.enter();
+    let f = start(sh_config());
+    let main = repo();
+    let siblings = tempfile::tempdir().unwrap();
+    let wt = siblings.path().canonicalize().unwrap().join("wt");
+    main.git(&["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "feat"]);
+    let parent = add(&f, main.path());
+    let deadline = Instant::now() + WAIT;
+    let child = loop {
+        if let Some(c) = f
+            .core
+            .list_repos()
+            .iter()
+            .find(|r| r.parent == Some(parent))
+        {
+            break c.id;
+        }
+        assert!(Instant::now() < deadline, "no child entry");
+        thread::sleep(Duration::from_millis(50));
+    };
+
+    f.core.deactivate_repo(parent).unwrap();
+    assert_eq!(
+        f.core.open_terminal(child),
+        Err(TerminalError::RepoDeactivated)
+    );
+    assert_eq!(
+        f.core.open_terminal(parent),
+        Err(TerminalError::RepoDeactivated)
+    );
     shutdown(&rt, f);
 }
 
