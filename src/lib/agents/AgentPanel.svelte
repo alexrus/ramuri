@@ -28,12 +28,6 @@
   const hooksOn = $derived(agent?.hooksActive ?? false);
   const showCache = $derived(settings.value?.agentsShowCacheTimer ?? true);
   const cache = $derived(agent && (done || waiting) && showCache ? cacheLabel(agent.cacheExpiresAt, clock.now) : null);
-  const cachePct = $derived.by(() => {
-    if (!agent?.cacheExpiresAt || !agent.cacheTtlSecs) return 0;
-    const left = new Date(agent.cacheExpiresAt).getTime() - clock.now.getTime();
-    return Math.max(0, Math.min(100, (left / (agent.cacheTtlSecs * 1000)) * 100));
-  });
-  const ttl = $derived(agent?.cacheTtlSecs ? (agent.cacheTtlSecs >= 3600 ? `${Math.round(agent.cacheTtlSecs / 3600)}h TTL` : `${Math.round(agent.cacheTtlSecs / 60)}m TTL`) : null);
   const target = $derived(agent ? goTarget(agent, detail?.host ?? null, allTerminals()) : null);
   const where = $derived(agent ? whereLabel(agent, target, detail?.host ?? null) : null);
   const background = $derived(agent ? backgroundLabel(agent) : null);
@@ -200,21 +194,18 @@
         </svg>
       </div>
       <div class="titles">
-        <div class="crumb">{cardName} / Agents / <b>{agent.title}</b></div>
-        <div class="substat">
+        <div class="top">
+          <div class="crumb">{cardName} / Agents / <b>{agent.title}</b></div>
           <span class="pill {waiting ? 'wait' : agent.state}">{stateLabel(agent, clock.now)}</span>
-          {#if background}<span>{background}</span>{/if}
+        </div>
+        <div class="substat">
           {#if cache !== null}
-            {#if cache === "cold"}
-              <span class="cold">cold</span>
-            {:else}
-              <span class="cachebox">
-                <span>cache warm · {cache} left</span>
-                <span class="cachebar" aria-hidden="true"><span class="fill" style="width: {cachePct}%"></span></span>
-                {#if ttl}<span class="faint">{ttl}</span>{/if}
-              </span>
-            {/if}
+            <!-- Same flame as the sidebar row. -->
+            <span class="cache" class:cold={cache === "cold"} title={cache === "cold" ? "prompt cache expired" : `prompt cache warm · ${cache} left`}
+              ><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.29 1-3a2.5 2.5 0 0 0 2.5 2.5z" /></svg>{cache}</span
+            >
           {/if}
+          {#if background}<span>{background}</span>{/if}
           <span>Claude Code</span>
           {#if agentRepoName && agent.repoId !== repoId}<span>{agentRepoName}</span>{/if}
           {#if branch}<span class="mono">{branch}</span>{/if}
@@ -362,19 +353,20 @@
   .hico.working { color: var(--blue, var(--green)); }
   .hico.wait { color: var(--orange); background: var(--orange-bg); }
   .hico.done { color: var(--green); }
-  .titles { min-width: 0; }
+  .titles { min-width: 0; flex: 1; }
+  .top { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .crumb { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .crumb b { color: var(--text); font-size: 15px; }
   .substat { font-size: 12px; color: var(--muted); display: flex; gap: 10px; align-items: center; margin-top: 1px; white-space: nowrap; overflow: hidden; }
   .mono { font-family: "SF Mono", ui-monospace, Menlo, monospace; font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; }
   .faint { color: var(--faint); }
-  .pill { font-size: 11px; padding: 1px 7px; border-radius: 10px; font-weight: 600; background: var(--badge); color: var(--muted); }
+  .pill { flex: none; font-size: 11px; padding: 1px 7px; border-radius: 10px; font-weight: 600; background: var(--badge); color: var(--muted); }
   .pill.working { background: color-mix(in srgb, var(--blue, var(--green)) 15%, transparent); color: var(--blue, var(--green)); }
   .pill.wait { background: var(--orange-bg); color: var(--orange); }
   .pill.done { background: color-mix(in srgb, var(--green) 15%, transparent); color: var(--green); }
-  .cachebox { display: inline-flex; align-items: center; gap: 6px; }
-  .cachebar { width: 90px; height: 4px; border-radius: 2px; background: var(--badge); overflow: hidden; display: inline-block; }
-  .cachebar .fill { display: block; height: 100%; background: var(--green); }
+  .cache { display: inline-flex; align-items: center; gap: 3px; color: var(--orange); }
+  .cache .i { width: 12px; height: 12px; }
+  .cache.cold { color: var(--faint); }
   .acts { margin-left: auto; display: flex; gap: 6px; align-items: center; flex: none; }
   .btn { display: inline-flex; align-items: center; gap: 5px; font: inherit; font-size: 12px; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--border-strong); background: var(--card); color: var(--text); cursor: pointer; }
   .btn:hover { background: var(--card-hover); }

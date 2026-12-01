@@ -226,30 +226,49 @@ describe("AgentPanel", () => {
     expect(ipc.hideAgent).toHaveBeenCalledWith("s1");
   });
 
-  it("cache line shown for done and waiting, hidden when setting off or working", async () => {
+  it("state pill sits on the top row after the title", async () => {
     await mount();
-    expect(screen.getByText(/cache warm · 48m left/)).toBeTruthy();
-    expect(screen.getByText("1h TTL")).toBeTruthy();
+    const pill = document.querySelector(".top .pill");
+    expect(pill?.textContent).toBe("done · 10m ago");
+    expect(document.querySelector(".substat .pill")).toBeNull();
+  });
+
+  it("cache is a flame + time for done and waiting, hidden when setting off or working", async () => {
+    await mount();
+    const c = screen.getByTitle("prompt cache warm · 48m left");
+    expect(c.textContent).toBe("48m");
+    expect(c.querySelector("svg")).toBeTruthy();
+    expect(c.closest(".substat")).toBeTruthy();
+    expect(screen.queryByText(/cache warm/)).toBeNull();
+    expect(screen.queryByText(/TTL/)).toBeNull();
+    expect(document.querySelector(".cachebar")).toBeNull();
     cleanup();
     h.agent = agent({ state: "needsPermission", wait: { kind: "permission", tool: "Bash", input: "ls" } });
     await mount();
-    expect(screen.getByText(/cache warm/)).toBeTruthy();
+    expect(screen.getByTitle("prompt cache warm · 48m left")).toBeTruthy();
     cleanup();
     h.agent = agent({ state: "working" });
     await mount();
-    expect(screen.queryByText(/cache/)).toBeNull();
+    expect(document.querySelector(".cache")).toBeNull();
     cleanup();
     h.agent = agent();
     h.showCache = false;
     await mount();
-    expect(screen.queryByText(/cache/)).toBeNull();
+    expect(document.querySelector(".cache")).toBeNull();
   });
 
-  it("cold cache shows cold and no bar", async () => {
+  it("under a minute shows <1m", async () => {
+    h.agent = agent({ cacheExpiresAt: "2026-11-28T12:00:30Z" });
+    await mount();
+    expect(screen.getByTitle("prompt cache warm · <1m left").textContent).toBe("<1m");
+  });
+
+  it("cold cache shows a faint flame with cold", async () => {
     h.agent = agent({ cacheExpiresAt: "2026-11-28T11:00:00Z" });
     await mount();
-    expect(screen.getByText("cold")).toBeTruthy();
-    expect(document.querySelector(".cachebar")).toBeNull();
+    const c = screen.getByTitle("prompt cache expired");
+    expect(c.textContent).toBe("cold");
+    expect(c.classList.contains("cold")).toBe(true);
   });
 
   it("closed shows session closed", async () => {
