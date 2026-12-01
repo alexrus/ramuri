@@ -26,7 +26,7 @@
 </script>
 
 {#each items as it (it.kind)}
-  <span class="grp">
+  <span class="grp" class:running={!!it.job}>
     <button
       class="btn"
       disabled={!!it.job || it.a.disabled}
@@ -56,6 +56,16 @@
     background: none; color: var(--muted); cursor: pointer; border-radius: 4px;
   }
   .cancel:hover { background: var(--card-hover); color: var(--text); }
+  /* Running: the group draws one shared border so the cancel X sits inside the button. */
+  .grp.running {
+    gap: 0; border: 1px solid var(--border-strong); border-radius: 6px;
+    background: var(--card); overflow: hidden;
+  }
+  .grp.running .btn { border: none; border-radius: 0; background: transparent; }
+  .grp.running .cancel {
+    border-left: 1px solid var(--border-strong); border-radius: 0; align-self: stretch;
+    padding: 0 7px; display: inline-flex; align-items: center;
+  }
   .spin {
     width: 10px; height: 10px; border: 1.5px solid var(--border-strong);
     border-top-color: var(--blue); border-radius: 50%; animation: spin 0.8s linear infinite;

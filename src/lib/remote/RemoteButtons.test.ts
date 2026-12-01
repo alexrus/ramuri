@@ -54,4 +54,28 @@ describe("RemoteButtons", () => {
     emit({ kind: "finished", exitCode: 0, cancelled: false });
     await waitFor(() => expect(screen.queryByTestId("spinner-fetch")).toBeNull());
   });
+
+  it("cancel_sits_inside_running_group", async () => {
+    render(RemoteButtons, { repoId: 1, branch: "feat", data, remotes: ["origin"] });
+    emit({ kind: "started" });
+    const cancel = await screen.findByRole("button", { name: "Cancel fetch" });
+    const grp = cancel.closest(".grp")!;
+    expect(grp.classList.contains("running")).toBe(true);
+    expect(grp.contains(screen.getByTestId("spinner-fetch"))).toBe(true);
+    emit({ kind: "finished", exitCode: 0, cancelled: false });
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Cancel fetch" })).toBeNull());
+    expect(document.querySelector(".grp.running")).toBeNull();
+  });
+
+  it("two_running_groups_each_own_cancel", async () => {
+    render(RemoteButtons, { repoId: 1, branch: "feat", data, remotes: ["origin"] });
+    emit({ kind: "started" }, 7, "fetch");
+    emit({ kind: "started" }, 8, "push");
+    const cf = await screen.findByRole("button", { name: "Cancel fetch" });
+    const cp = await screen.findByRole("button", { name: "Cancel push" });
+    expect(cf.closest(".grp")).not.toBe(cp.closest(".grp"));
+    expect(document.querySelectorAll(".grp.running").length).toBe(2);
+    await fireEvent.click(cp);
+    expect(ipc.cancelGitJob).toHaveBeenCalledWith(1, 8);
+  });
 });
