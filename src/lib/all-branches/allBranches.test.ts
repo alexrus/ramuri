@@ -87,6 +87,62 @@ describe("createAllBranchesData", () => {
     expect(d.authors.b).toBe("Bea");
   });
 
+  it("loadAuthors_resolves_after_all_chunks", async () => {
+    const calls: { s: string[]; resolve: () => void }[] = [];
+    ipc.getBranchDetails.mockImplementation(
+      (_id: number, s: string[]) =>
+        new Promise((r) =>
+          calls.push({ s, resolve: () => r({ version: 1, commits: Object.fromEntries(s.map((x) => [x, summary(`a-${x}`)])) }) }),
+        ),
+    );
+    const d = make();
+    let done = false;
+    const p = d.loadAuthors(shas(250)).then(() => (done = true));
+    expect(calls.map((c) => c.s.length)).toEqual([100, 100, 50]);
+    calls[0].resolve();
+    calls[2].resolve();
+    await vi.waitFor(() => expect(d.authors.sha249).toBeDefined());
+    expect(done).toBe(false);
+    calls[1].resolve();
+    await p;
+    expect(done).toBe(true);
+    expect(Object.keys(d.authors).length).toBe(250);
+  });
+
+  it("loadAuthors_awaits_in_flight_chunk_without_refetch", async () => {
+    let release: () => void = () => {};
+    ipc.getBranchDetails.mockImplementationOnce(
+      (_id: number, s: string[]) =>
+        new Promise((r) => (release = () => r({ version: 1, commits: Object.fromEntries(s.map((x) => [x, summary(x)])) }))),
+    );
+    const d = make();
+    const first = d.loadAuthors(["a", "b"]);
+    let second = false;
+    const p = d.loadAuthors(["b", "c"]).then(() => (second = true));
+    expect(ipc.getBranchDetails.mock.calls.map((c) => c[1])).toEqual([["a", "b"], ["c"]]);
+    await vi.waitFor(() => expect(d.authors.c).toBe("a-c"));
+    await Promise.resolve();
+    expect(second).toBe(false);
+    release();
+    await Promise.all([first, p]);
+    expect(second).toBe(true);
+    expect(d.authors.b).toBe("b");
+    expect(ipc.getBranchDetails).toHaveBeenCalledTimes(2);
+  });
+
+  it("failed_chunk_is_listed_and_retried", async () => {
+    ipc.getBranchDetails.mockRejectedValueOnce(new Error("boom"));
+    const d = make();
+    await expect(d.loadAuthors(["a", "b"])).resolves.toBeUndefined();
+    expect([...d.failed].sort()).toEqual(["a", "b"]);
+    expect(d.authors.a).toBeUndefined();
+    await d.retryFailed();
+    expect(ipc.getBranchDetails).toHaveBeenCalledTimes(2);
+    expect(ipc.getBranchDetails.mock.calls[1][1]).toEqual(["a", "b"]);
+    expect(d.failed.size).toBe(0);
+    expect(d.authors.a).toBe("a-a");
+  });
+
   it("branch_prs_refetched_when_remote_only_set_changes", async () => {
     snap(1, [["origin", "b"], ["origin", "a"]]);
     const d = make();

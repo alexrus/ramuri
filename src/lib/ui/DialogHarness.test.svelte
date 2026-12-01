@@ -21,6 +21,7 @@
 
 <Dialog {label} {onCancel} {busy}>
   {#snippet children(api)}
+    {#if api.error}<p role="alert">{api.error}</p>{/if}
     <button type="button" disabled={api.busy} onclick={onCancel}>Cancel</button>
     <button type="button" disabled={api.busy} onclick={() => api.run(fn)}>Confirm</button>
     {#if onResult}

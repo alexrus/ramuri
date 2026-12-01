@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { errorAction, fetchBannerText } from "./errorText";
+import { ago, errorAction, fetchBannerText } from "./errorText";
 
 const err = (kind: string): any => ({ kind, message: "m", stderr: "", remote: null });
 
@@ -41,5 +41,12 @@ describe("errorText", () => {
     expect(fetchBannerText(mk({ kind: "other", message: "\n\nfatal: boom\nmore lines", stderr: "", remote: null }), now)).toBe(
       "Fetch failed · fatal: boom · 2 min ago",
     );
+  });
+});
+
+describe("ago", () => {
+  it("ago_of_empty_is_dash", () => {
+    expect(ago("", Date.now())).toBe("—");
+    expect(ago("garbage", Date.now())).toBe("—");
   });
 });

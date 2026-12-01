@@ -25,6 +25,7 @@
     {#each processes as p, i (i)}
       <p><code title={p}>{clip(p)}</code> is running and will be stopped.</p>
     {/each}
+    {#if d.error}<p class="err" role="alert">{d.error}</p>{/if}
     <div class="actions">
       <button class="btn" disabled={d.busy} onclick={onClose}>Cancel</button>
       <button class="btn danger-fill" disabled={d.busy} onclick={async () => { if (await d.run(() => removeRepo(repo.id))) onClose(); }}>Remove</button>
@@ -76,4 +77,5 @@
     gap: 8px;
     margin-top: 14px;
   }
+  .err { margin: 0; font-size: 12px; color: var(--red); white-space: pre-wrap; overflow-wrap: anywhere; }
 </style>

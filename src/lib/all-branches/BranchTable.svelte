@@ -1,8 +1,10 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import Icon from "../ui/Icon.svelte";
   import VirtualList from "../diff/VirtualList.svelte";
   import { openGithubUrl } from "../ipc";
   import { ago } from "../remote/errorText";
+  import { clock, startClock } from "../ui/clock.svelte";
   import type { Row, Section, ViewGroup } from "./rows";
 
   export type SortKey = "name" | "lastCommit" | "author";
@@ -15,6 +17,9 @@
     items,
     authors,
     sort,
+    authorsLoading = false,
+    authorsFailed = false,
+    onRetryAuthors,
     onSort,
     onRange,
     actions,
@@ -24,6 +29,11 @@
     items: Item[];
     authors: Record<string, string>;
     sort: Sort;
+    /** Author sort waits for every author: the Author header says so. */
+    authorsLoading?: boolean;
+    /** Some author chunks failed: the Author header offers Retry. */
+    authorsFailed?: boolean;
+    onRetryAuthors?: () => void;
     onSort: (key: SortKey) => void;
     onRange: (start: number, end: number) => void;
     /** Row action cell (Switch / Delete / Checkout). */
@@ -34,7 +44,8 @@
     onMenu?: (row: Row, e: MouseEvent) => void;
   } = $props();
 
-  const now = Date.now();
+  const now = $derived(clock.now.getTime());
+  $effect(() => startClock());
   const GROUP_TITLE: Record<Section, string> = { synced: "Synced", local: "Local only", remote: "Remote only" };
   const SORT_LABEL: [SortKey, string][] = [
     ["name", "Name"],
@@ -93,7 +104,15 @@
   <div class="tr th" style:padding-right="{8 + gutter}px">
     <span></span>
     {#each SORT_LABEL as [key, label] (key)}
-      <button class="sortbtn" class:sorted={sort.key === key} onclick={() => onSort(key)}>{label}{mark(key)}</button>
+      {#if key === "author"}
+        <span class="hcell">
+          <button class="sortbtn" class:sorted={sort.key === key} onclick={() => onSort(key)}>{label}{mark(key)}</button>
+          {#if authorsLoading}<span class="faint">Loading…</span>
+          {:else if authorsFailed}<button class="retry" title="Load the authors that failed" onclick={() => onRetryAuthors?.()}>Retry</button>{/if}
+        </span>
+      {:else}
+        <button class="sortbtn" class:sorted={sort.key === key} onclick={() => onSort(key)}>{label}{mark(key)}</button>
+      {/if}
     {/each}
     <span>↑↓</span>
     <span>Pull request</span>
@@ -125,7 +144,7 @@
               {#if r.isHead}<span class="badge">checked out</span>{/if}
               {#if r.worktree}<span class="wtag" title="Checked out in worktree {r.worktree}">worktree</span>{/if}
             </span>
-            <span class="c" title={new Date(r.tipTime).toLocaleString()}>{ago(r.tipTime, now)}</span>
+            <span class="c" title={Number.isNaN(Date.parse(r.tipTime)) ? undefined : new Date(r.tipTime).toLocaleString()}>{ago(r.tipTime, now)}</span>
             <span class="c" data-cell="author">
               {#if authors[r.tipSha] !== undefined}{authors[r.tipSha]}{:else}<span class="skeleton"></span>{/if}
             </span>
@@ -135,7 +154,7 @@
             <span class="c" data-cell="pr">
               {#if r.pr}
                 {@const p = r.pr}
-                <button class="pill {pillColor[p.kind]}" title="Open pull request on GitHub" onclick={() => void openGithubUrl(p.url)}>{pillText(p)}</button>
+                <button class="pill {pillColor[p.kind]}" title="Open pull request on GitHub" onclick={() => void openGithubUrl(p.url)}><Icon name="pr" />{pillText(p)}</button>
               {:else}<span class="faint">—</span>{/if}
             </span>
             <span class="acts" data-slot="row-actions">{@render actions?.(r)}</span>
@@ -154,6 +173,9 @@
   .tr.th { color: var(--muted); font-size: 11.5px; height: 30px; }
   .sortbtn { all: unset; cursor: pointer; white-space: nowrap; }
   .sortbtn.sorted { color: var(--text); }
+  .hcell { display: flex; gap: 6px; align-items: baseline; min-width: 0; white-space: nowrap; overflow: hidden; }
+  .retry { all: unset; cursor: pointer; color: var(--blue); }
+  .retry:hover { text-decoration: underline; }
   .tr.data:hover { background: var(--card-hover); }
   .nm { display: flex; gap: 6px; align-items: center; min-width: 0; }
   .lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -167,7 +189,7 @@
   .grp { display: flex; align-items: center; height: 32px; padding: 8px 8px 0; box-sizing: border-box; font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
   .badge { font-size: 10.5px; font-weight: 500; padding: 1px 6px; border-radius: 4px; background: var(--badge); color: var(--muted); border: 1px solid var(--border); flex: none; }
   .skeleton { display: inline-block; width: 70px; height: 8px; border-radius: 4px; background: var(--badge); }
-  .pill { all: unset; font-size: 11px; padding: 1px 7px; border-radius: 10px; border: 1px solid var(--border); color: var(--muted); cursor: pointer; white-space: nowrap; }
+  .pill { all: unset; font-size: 11px; display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 10px; border: 1px solid var(--border); color: var(--muted); cursor: pointer; white-space: nowrap; }
   .pill.green { color: var(--green); border-color: currentColor; }
   .pill.purple { color: #8250df; border-color: currentColor; }
   .i { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }

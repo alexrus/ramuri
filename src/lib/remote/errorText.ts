@@ -23,7 +23,9 @@ export function errorAction(e: OpError): ErrorAction {
 }
 
 export function ago(at: string, now: number): string {
-  const min = Math.floor((now - Date.parse(at)) / 60_000);
+  const t = Date.parse(at);
+  if (Number.isNaN(t)) return "—";
+  const min = Math.floor((now - t) / 60_000);
   if (!(min >= 1)) return "just now";
   if (min < 60) return `${min} min ago`;
   const h = Math.floor(min / 60);

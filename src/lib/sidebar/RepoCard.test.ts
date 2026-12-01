@@ -501,6 +501,25 @@ describe("RepoCard", () => {
       }
     });
 
+    it("toast_replaced_in_place_keeps_hover_hold", async () => {
+      withUpstream(2, 0);
+      ipc.pushBranch.mockRejectedValue({ kind: "network", message: "Could not reach origin", stderr: "x", remote: "origin" });
+      render(RepoCard, { repo, onDeactivate });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        await pushViaMenu();
+        const toast = await vi.waitFor(() => screen.getByRole("alert"));
+        await fireEvent.mouseEnter(toast);
+        // A new error replaces the old one while the toast stays mounted under the pointer.
+        remoteOps.reportWorktree("card:7", 7, "feat", "Second failure");
+        await vi.waitFor(() => screen.getByText("Second failure"));
+        await vi.advanceTimersByTimeAsync(6100);
+        expect(screen.queryByText("Second failure")).not.toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("stale_marker_until_success", () => {
       withUpstream(1, 0);
       h.lastFetch = { at: "2026-11-19T10:00:00Z", ok: false, auto: true, error: null };

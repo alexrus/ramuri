@@ -13,6 +13,14 @@ const AUTH: &[&str] = &[
     "Repository not found",
 ];
 
+const HOST_KEY: &[&str] = &["Host key verification failed"];
+
+const TLS: &[&str] = &[
+    "SSL certificate problem",
+    "server certificate verification failed",
+    "certificate verify failed",
+];
+
 const NETWORK: &[&str] = &[
     "Could not resolve host",
     "Connection refused",
@@ -43,6 +51,19 @@ fn has_any(stderr: &str, needles: &[&str]) -> bool {
     needles.iter().any(|n| stderr.contains(n))
 }
 
+/// True when every `[rejected]` line is a tag that already exists on the
+/// remote and nothing else (branch behind, non-fast-forward) was rejected.
+fn tag_exists_only(stderr: &str) -> bool {
+    if stderr.contains("fetch first") || stderr.contains("non-fast-forward") {
+        return false;
+    }
+    let mut rejected = stderr
+        .lines()
+        .filter(|l| l.contains("[rejected]"))
+        .peekable();
+    rejected.peek().is_some() && rejected.all(|l| l.contains("(already exists)"))
+}
+
 /// Classifies a failed git run. `unmerged`: the index has unmerged entries
 /// after the failure (a merge or rebase stopped on conflicts); `run_op` only
 /// computes it for `Pull`, `Merge` and `Other` and passes `false` otherwise.
@@ -50,11 +71,17 @@ pub fn classify(kind: OpKind, stderr: &str, unmerged: bool) -> GitErrorKind {
     if unmerged {
         return GitErrorKind::Conflicts;
     }
+    if has_any(stderr, HOST_KEY) || has_any(stderr, TLS) {
+        return GitErrorKind::Auth;
+    }
     if has_any(stderr, AUTH) {
         return GitErrorKind::Auth;
     }
     if has_any(stderr, NETWORK) {
         return GitErrorKind::Network;
+    }
+    if kind == OpKind::Push && tag_exists_only(stderr) {
+        return GitErrorKind::Other;
     }
     if has_any(stderr, REJECTED) {
         match kind {
@@ -78,6 +105,12 @@ pub fn message_for(
 ) -> String {
     let remote = remote.unwrap_or("the remote");
     match kind {
+        GitErrorKind::Auth if has_any(stderr, HOST_KEY) => {
+            format!("Can't verify {remote}'s host key")
+        }
+        GitErrorKind::Auth if has_any(stderr, TLS) => {
+            format!("Can't verify {remote}'s certificate")
+        }
         GitErrorKind::Auth => format!("Authentication failed for {remote}"),
         GitErrorKind::Network => format!("Can't reach {remote}"),
         GitErrorKind::Rejected => "Remote has new commits".to_string(),
@@ -87,6 +120,9 @@ pub fn message_for(
             "Diverged from {}: switch to it to pull",
             upstream.unwrap_or("upstream")
         ),
+        GitErrorKind::Other if tag_exists_only(stderr) => {
+            format!("Tag already exists on {remote}")
+        }
         GitErrorKind::Other => {
             // Progress output rewrites its line with `\r`: split on both.
             let lines: Vec<&str> = stderr
@@ -176,6 +212,77 @@ mod tests {
             Some("upstream")
         );
         assert_eq!(fetch_failed_remote("nothing here"), None);
+    }
+
+    const TAG_LINE: &str = " ! [rejected]        v1.0 -> v1.0 (already exists)\n";
+
+    #[test]
+    fn host_key_failure_is_auth_with_host_key_copy() {
+        let s = "Host key verification failed.\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n";
+        assert_eq!(classify(OpKind::Fetch, s, false), GitErrorKind::Auth);
+        assert_eq!(
+            message_for(GitErrorKind::Auth, Some("origin"), None, s),
+            "Can't verify origin's host key"
+        );
+    }
+
+    #[test]
+    fn tls_failure_is_auth_with_certificate_copy() {
+        let s = "fatal: unable to access 'https://github.com/a/b.git/': SSL certificate problem: self signed certificate in certificate chain\n";
+        assert_eq!(classify(OpKind::Fetch, s, false), GitErrorKind::Auth);
+        assert_eq!(
+            message_for(GitErrorKind::Auth, Some("origin"), None, s),
+            "Can't verify origin's certificate"
+        );
+        assert_eq!(
+            message_for(GitErrorKind::Auth, None, None, s),
+            "Can't verify the remote's certificate"
+        );
+    }
+
+    #[test]
+    fn transient_tls_transport_errors_stay_network() {
+        let libressl = "fatal: unable to access 'https://github.com/a/b.git/': LibreSSL SSL_connect: SSL_ERROR_SYSCALL in connection to github.com:443\n";
+        let gnutls = "fatal: unable to access 'https://github.com/a/b.git/': gnutls_handshake() failed: The TLS connection was non-properly terminated.\n";
+        assert_eq!(
+            classify(OpKind::Fetch, libressl, false),
+            GitErrorKind::Network
+        );
+        assert_eq!(
+            classify(OpKind::Fetch, gnutls, false),
+            GitErrorKind::Network
+        );
+    }
+
+    #[test]
+    fn tag_already_exists_is_other_with_tag_copy() {
+        let s = format!(
+            "{TAG_LINE}error: failed to push some refs to 'origin'\nhint: Updates were rejected because the tag already exists in the remote.\n"
+        );
+        assert_eq!(classify(OpKind::Push, &s, false), GitErrorKind::Other);
+        assert_eq!(
+            message_for(GitErrorKind::Other, Some("origin"), None, &s),
+            "Tag already exists on origin"
+        );
+    }
+
+    #[test]
+    fn tag_and_branch_rejected_stays_rejected() {
+        let s = format!(
+            "{TAG_LINE} ! [rejected]        main -> main (fetch first)\nerror: failed to push some refs to 'origin'\n"
+        );
+        assert_eq!(classify(OpKind::Push, &s, false), GitErrorKind::Rejected);
+        assert_eq!(
+            message_for(GitErrorKind::Rejected, Some("origin"), None, &s),
+            "Remote has new commits"
+        );
+    }
+
+    #[test]
+    fn plain_network_still_network() {
+        let s =
+            "ssh: Could not resolve hostname x\nfatal: Could not read from remote repository.\n";
+        assert_eq!(classify(OpKind::Fetch, s, false), GitErrorKind::Network);
     }
 
     #[test]

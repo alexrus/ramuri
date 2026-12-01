@@ -23,6 +23,7 @@
       {/each}
     </ul>
     <p class="sub">The changes are stashed first and never applied automatically.</p>
+    {#if d.error}<p class="err" role="alert">{d.error}</p>{/if}
     <div class="actions">
       <button class="btn" disabled={d.busy} onclick={onCancel}>Cancel</button>
       <button class="btn primary" bind:this={confirmBtn} disabled={d.busy} onclick={() => void d.run(onConfirm)}>Stash changes and {op}</button>
@@ -43,4 +44,5 @@
   .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
   .btn { font: inherit; font-size: 12px; padding: 4px 12px; border-radius: 6px; border: 1px solid var(--border-strong); background: var(--card); color: var(--text); cursor: pointer; }
   .btn:hover { background: var(--card-hover); }
+  .err { margin: 0; font-size: 12px; color: var(--red); white-space: pre-wrap; overflow-wrap: anywhere; }
 </style>

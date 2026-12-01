@@ -13,6 +13,7 @@ const ipc = vi.hoisted(() => ({
   getWorktreeFiles: vi.fn(),
   addWorktree: vi.fn(),
   getDeleteImpact: vi.fn(),
+  pullBranch: vi.fn(),
 }));
 vi.mock("../ipc", async (orig) => ({ ...(await orig<object>()), ...ipc }));
 const subs = vi.hoisted(() => new Set<() => void>());
@@ -26,7 +27,8 @@ vi.mock("../stores/snapshots.svelte", async (orig) => ({
 
 import { snapshots } from "../stores/snapshots.svelte";
 import { githubStatuses } from "../stores/github.svelte";
-import { selection, openAllBranches, select } from "../stores/selection.svelte";
+import { selection, openAllBranches, closeAllBranches, select } from "../stores/selection.svelte";
+import { remoteOps } from "../remote/remoteOps.svelte";
 import AllBranchesModal from "./AllBranchesModal.svelte";
 
 const NOW = Date.now();
@@ -297,5 +299,107 @@ describe("AllBranchesModal actions", () => {
     expect(items).toContain("Switch");
     expect(items).toContain("New branch from this…");
     expect(items).toContain("Delete…");
+  });
+
+  const behindTopic = () =>
+    setSnap({
+      locals: [
+        local("main", 2),
+        local("feat", 1, { isHead: true }),
+        local("topic", 0, { upstream: { refName: "refs/remotes/origin/topic", ahead: 0, behind: 2 }, upstreamConfigured: true }),
+      ],
+    });
+
+  it("modal_pull_error_shows_in_modal_not_card", async () => {
+    ipc.pullBranch.mockRejectedValue({ kind: "network", message: "Can't reach origin", stderr: "x", remote: "origin" });
+    behindTopic();
+    const { container } = render(AllBranchesModal, { repoId: 1 });
+    await fireEvent.contextMenu(row(container, "l:topic"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Pull" }));
+    const modal = screen.getByRole("dialog", { name: "All branches" });
+    await waitFor(() => expect(within(modal).getByRole("alert").textContent).toContain("Can't reach origin"));
+    expect(remoteOps.error("card:1", 1)).toBeNull();
+    expect(remoteOps.error("allBranches:1", 1)).not.toBeNull();
+  });
+
+  it("modal_errors_cleared_on_close", async () => {
+    ipc.pullBranch.mockRejectedValue({ kind: "network", message: "Can't reach origin", stderr: "x", remote: "origin" });
+    behindTopic();
+    const { container, unmount } = render(AllBranchesModal, { repoId: 1 });
+    await fireEvent.contextMenu(row(container, "l:topic"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Pull" }));
+    await waitFor(() => expect(remoteOps.error("allBranches:1", 1)).not.toBeNull());
+    unmount();
+    expect(remoteOps.error("allBranches:1", 1)).toBeNull();
+  });
+
+  it("modal_op_settling_after_close_errors_on_card", async () => {
+    let reject!: (e: unknown) => void;
+    ipc.pullBranch.mockReturnValue(new Promise((_, r) => (reject = r)));
+    behindTopic();
+    const { container, unmount } = render(AllBranchesModal, { repoId: 1 });
+    await fireEvent.contextMenu(row(container, "l:topic"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Pull" }));
+    expect(ipc.pullBranch).toHaveBeenCalled();
+    unmount();
+    await closeAllBranches();
+    reject({ kind: "network", message: "Can't reach origin", stderr: "x", remote: "origin" });
+    await waitFor(() => expect(remoteOps.error("card:1", 1)?.error.message).toBe("Can't reach origin"));
+    expect(remoteOps.error("allBranches:1", 1)).toBeNull();
+    remoteOps.dismiss("card:1", 1);
+  });
+
+  it("open_pr_failure_shows_in_modal", async () => {
+    githubStatuses[1] = { state: { kind: "ok" }, branches: {} } as never;
+    ipc.getBranchPrs.mockResolvedValue({
+      "upstream/main": { number: 9, url: "https://gh/9", state: { kind: "open" }, isDraft: false },
+    });
+    ipc.openGithubUrl.mockRejectedValue(new Error("no browser"));
+    setSnap({ remotes: [remote("upstream", "main")] });
+    const { container } = render(AllBranchesModal, { repoId: 1 });
+    await waitFor(() => expect(row(container, "r:upstream/main").textContent).toContain("#9"));
+    await fireEvent.contextMenu(row(container, "r:upstream/main"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Open PR #9 on GitHub" }));
+    const modal = screen.getByRole("dialog", { name: "All branches" });
+    await waitFor(() => expect(within(modal).getByText(/Can't open the PR/)).toBeTruthy());
+  });
+
+  it("local_open_pr_success_clears_old_error", async () => {
+    githubStatuses[1] = {
+      state: { kind: "ok" },
+      branches: {
+        topic: {
+          pr: { number: 5, url: "https://gh/5", title: "t", state: { kind: "open" }, isDraft: false, headSha: "s", baseRef: "main" },
+          checks: { kind: "none" },
+          merged: false,
+        },
+      },
+    } as never;
+    ipc.openGithubUrl.mockRejectedValueOnce(new Error("no browser")).mockResolvedValueOnce(undefined);
+    setSnap({});
+    const { container } = render(AllBranchesModal, { repoId: 1 });
+    const modal = screen.getByRole("dialog", { name: "All branches" });
+    await fireEvent.contextMenu(row(container, "l:topic"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Open PR #5 on GitHub" }));
+    await waitFor(() => expect(within(modal).getByText(/Can't open the PR/)).toBeTruthy());
+    await fireEvent.contextMenu(row(container, "l:topic"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Open PR #5 on GitHub" }));
+    await waitFor(() => expect(ipc.openGithubUrl).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(within(modal).queryByText(/Can't open the PR/)).toBeNull());
+  });
+
+  it("open_pr_object_error_shows_reason", async () => {
+    githubStatuses[1] = { state: { kind: "ok" }, branches: {} } as never;
+    ipc.getBranchPrs.mockResolvedValue({
+      "upstream/main": { number: 9, url: "https://gh/9", state: { kind: "open" }, isDraft: false },
+    });
+    ipc.openGithubUrl.mockRejectedValue({ kind: "noUpstream", message: "No upstream branch" });
+    setSnap({ remotes: [remote("upstream", "main")] });
+    const { container } = render(AllBranchesModal, { repoId: 1 });
+    await waitFor(() => expect(row(container, "r:upstream/main").textContent).toContain("#9"));
+    await fireEvent.contextMenu(row(container, "r:upstream/main"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Open PR #9 on GitHub" }));
+    const modal = screen.getByRole("dialog", { name: "All branches" });
+    await waitFor(() => expect(within(modal).getByText("Can't open the PR: No upstream branch")).toBeTruthy());
   });
 });

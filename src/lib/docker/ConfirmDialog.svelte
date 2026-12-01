@@ -18,6 +18,7 @@
   <div class="dialog">
     <h3>{title}</h3>
     <p>{body}</p>
+    {#if d.error}<p class="err" role="alert">{d.error}</p>{/if}
     <div class="actions">
       <button class="btn" bind:this={cancelBtn} disabled={d.busy} onclick={onCancel}>Cancel</button>
       <button class="btn danger-fill" disabled={d.busy} onclick={() => void d.run(onConfirm)}>{confirmLabel}</button>
@@ -66,4 +67,5 @@
   .btn:hover {
     background: var(--card-hover);
   }
+  .err { margin: 0; font-size: 12px; color: var(--red); white-space: pre-wrap; overflow-wrap: anywhere; }
 </style>

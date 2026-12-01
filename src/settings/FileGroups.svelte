@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import { settings } from "../lib/stores/settings.svelte";
   import { trySave } from "./save";
   import { dragReorder } from "../lib/sidebar/dragReorder";
@@ -17,13 +18,15 @@
   const ready = $derived(settings.value !== null);
   const drafts = $state<Record<number, string>>({});
 
-  async function commit(patch: unknown, reset?: () => void) {
+  /** Resolves to true when the patch was saved. */
+  async function commit(patch: unknown, reset?: () => void): Promise<boolean> {
     error = await trySave(patch);
     if (error) reset?.();
+    return error === null;
   }
 
-  function save(next: FileGroup[], reset?: () => void) {
-    void commit({ fileGroups: next }, reset);
+  function save(next: FileGroup[], reset?: () => void): Promise<boolean> {
+    return commit({ fileGroups: next }, reset);
   }
 
   function onThresholdChange(e: Event) {
@@ -74,10 +77,32 @@
     save(next);
   }
 
-  function onDrop(moved: number, k: number) {
+  function onDrop(moved: number, k: number): Promise<boolean> {
     const rest = groups.filter((_, j) => j !== moved);
     rest.splice(k, 0, groups[moved]);
-    save(rest);
+    return save(rest);
+  }
+
+  let announcement = $state("");
+  let listEl: HTMLElement | undefined;
+  // `groups` changes only after the save round trip; a second move before that would use the stale order.
+  let moving = false;
+
+  async function onGripKey(i: number, e: KeyboardEvent) {
+    const to = e.key === "ArrowUp" ? i - 1 : e.key === "ArrowDown" ? i + 1 : null;
+    if (to === null) return;
+    e.preventDefault();
+    if (moving || to < 0 || to >= lastIndex) return;
+    const name = groups[i].name;
+    moving = true;
+    try {
+      if (!(await onDrop(i, to))) return;
+    } finally {
+      moving = false;
+    }
+    announcement = `Moved ${name} to position ${to + 1}`;
+    await tick();
+    listEl?.querySelectorAll<HTMLElement>(".grip")[to]?.focus();
   }
 
   // Ids are indexes of the draggable groups (everything but the catch-all).
@@ -100,11 +125,20 @@
   </span>
 </div>
 
-<div class="grps" use:dragReorder={{ ids: dragIds, onDrop }}>
+<div class="grps" bind:this={listEl} use:dragReorder={{ ids: dragIds, onDrop }}>
   {#each groups as g, i (i)}
     {@const locked = i === lastIndex}
     <div class="grp" class:locked data-repo-id={locked ? undefined : i}>
-      <span class="grip" title={locked ? "Always last" : "Drag to reorder"}>{locked ? "⏤" : "⠿"}</span>
+      {#if locked}
+        <span class="grip" title="Always last">⏤</span>
+      {:else}
+        <button
+          type="button"
+          class="grip"
+          title="Drag to reorder, or use the arrow keys"
+          aria-label={`Move ${g.name}`}
+          onkeydown={(e) => onGripKey(i, e)}>⠿</button>
+      {/if}
       <input
         class="inp g-name"
         aria-label={`Group name ${g.name}`}
@@ -145,6 +179,7 @@
     </div>
   {/each}
 </div>
+<p class="sr-only" aria-live="polite">{announcement}</p>
 <div class="grps-f">
   {#if error}<div class="err" role="alert">{error}</div>{/if}
   <button type="button" class="btn" disabled={!ready} onclick={addGroup}>Add group</button>
@@ -163,6 +198,9 @@
   .grp { display: grid; grid-template-columns: 18px 120px 1fr 24px; gap: 8px; align-items: start; padding: 6px; border-radius: 7px; }
   .grp:hover { background: var(--card-hover); }
   .grip { color: var(--faint); cursor: grab; padding-top: 5px; font-size: 12px; -webkit-user-select: none; user-select: none; }
+  button.grip { border: 0; background: transparent; font: inherit; font-size: 12px; line-height: inherit; text-align: left; }
+  button.grip:focus-visible { outline: 3px solid var(--blue-bg); border-radius: 4px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
   .grp.locked .grip { cursor: default; }
   .g-name { width: 100%; box-sizing: border-box; }
   .chips { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; padding-top: 2px; font-size: 12px; }

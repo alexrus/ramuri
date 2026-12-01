@@ -45,7 +45,10 @@ describe("FetchBanner", () => {
 
   it("banner_dismiss_until_next_failure", async () => {
     const { rerender } = render(FetchBanner, { repoId: 12, lastFetch: lf("2026-11-19T10:00:00Z") });
-    await fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    const dismiss = screen.getByRole("button", { name: "Dismiss" });
+    expect(dismiss.querySelector("svg")).toBeTruthy();
+    expect(dismiss.textContent).not.toContain("×");
+    await fireEvent.click(dismiss);
     expect(screen.queryByRole("status")).toBeNull();
     await rerender({ repoId: 12, lastFetch: lf("2026-11-19T10:05:00Z") });
     expect(screen.getByRole("status")).toBeTruthy();

@@ -184,4 +184,23 @@ describe("DeleteBranchDialog", () => {
     expect(screen.queryByRole("alert")).toBeNull();
     expect((screen.getByRole("button", { name: "Delete branch" }) as HTMLButtonElement).disabled).toBe(false);
   });
+
+  it("requery_failure_keeps_checkbox_so_untick_recovers", async () => {
+    getDeleteImpact
+      .mockResolvedValueOnce(impact())
+      .mockRejectedValueOnce({ kind: "git", message: "boom2" })
+      .mockResolvedValueOnce(impact());
+    render(DeleteBranchDialog, props());
+    await screen.findByText("Its commits stay on origin/feat/x.");
+    await fireEvent.click(screen.getByLabelText("Also delete origin/feat/x"));
+    await screen.findByRole("alert");
+    const box = screen.getByLabelText("Also delete origin/feat/x") as HTMLInputElement;
+    expect(box.checked).toBe(true);
+    expect((screen.getByRole("button", { name: "Delete branch" }) as HTMLButtonElement).disabled).toBe(true);
+    await fireEvent.click(box);
+    expect(getDeleteImpact).toHaveBeenLastCalledWith(1, "feat/x", false);
+    await waitFor(() =>
+      expect((screen.getByRole("button", { name: "Delete branch" }) as HTMLButtonElement).disabled).toBe(false),
+    );
+  });
 });

@@ -122,6 +122,16 @@ describe("Dialog", () => {
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
 
+  it("native_close_while_menu_open_reopens", () => {
+    const onCancel = vi.fn();
+    render(DialogHarness, { onCancel, fn: vi.fn(), withMenu: true });
+    const dialog = screen.getByRole("dialog", { name: "Remove shop" });
+    dialog.removeAttribute("open");
+    fireEvent(dialog, new Event("close"));
+    expect(dialog.hasAttribute("open")).toBe(true);
+    expect(onCancel).not.toHaveBeenCalled();
+  });
+
   it("cancel_ignored_while_menu_open", () => {
     const onCancel = vi.fn();
     render(DialogHarness, { onCancel, fn: vi.fn(), withMenu: true });

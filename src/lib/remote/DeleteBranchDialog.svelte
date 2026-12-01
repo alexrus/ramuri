@@ -37,7 +37,7 @@
       })
       .catch((e) => {
         if (mine === seq) {
-          result = null;
+          // Keep the last good result: the checkbox must stay so the toggle can be undone.
           impactError = (e as OpError)?.message ?? String(e);
         }
       });
@@ -89,6 +89,7 @@
           </label>
         {/if}
       {/if}
+      {#if d.error}<p class="err" role="alert">{d.error}</p>{/if}
       <div class="actions">
         <button class="btn" onclick={onClose} disabled={d.busy}>Cancel</button>
         <button class="btn danger-fill" bind:this={confirmBtn} onclick={() => void d.run(confirm)} disabled={d.busy || !impact || checking}>Delete branch</button>

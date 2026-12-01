@@ -3,10 +3,11 @@ import { fetchRepo, getWorktreeFiles, mergeIntoActive, pullBranch, pushBranch } 
 import type { OpError } from "../generated/OpError";
 import type { RepoId } from "../generated/RepoId";
 import type { WorktreeFile } from "../generated/WorktreeFile";
+import { selection } from "../stores/selection.svelte";
 import { errorAction } from "./errorText";
 
-/** Where an error shows: the branch panel, or a sidebar card. */
-export type Scope = "panel" | `card:${RepoId}`;
+/** Where an error shows: the branch panel, a sidebar card, or the All branches modal. */
+export type Scope = "panel" | `card:${RepoId}` | `allBranches:${RepoId}`;
 export type OpKind = "fetch" | "pull" | "push" | "merge" | "worktree";
 export type OpEntry = { error: OpError; op: OpKind; branch: string };
 export type StashDialogState = {
@@ -49,8 +50,15 @@ async function run(op: Exclude<OpKind, "worktree">, repoId: RepoId, branch: stri
       stashDialog = { repoId, branch, op, scope, files };
       return;
     }
-    errors.set(key(scope, repoId), { error, op, branch });
+    errors.set(key(settledScope(scope, repoId), repoId), { error, op, branch });
   }
+}
+
+/** An All branches op that settles after the modal closed shows its error on the repo's card. */
+function settledScope(scope: Scope, repoId: RepoId): Scope {
+  if (scope !== `allBranches:${repoId}`) return scope;
+  const sel = selection.value;
+  return sel.kind === "allBranches" && sel.repoId === repoId ? scope : `card:${repoId}`;
 }
 
 export const remoteOps = {

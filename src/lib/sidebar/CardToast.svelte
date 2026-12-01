@@ -18,8 +18,12 @@
     details = false;
     pinned = false;
     // The toast element can vanish without a mouseleave/focusout; do not carry the flags over.
-    hovered = false;
-    focused = false;
+    // Reset them only when it goes away: an error replaced in place stays under the pointer,
+    // and no new mouseenter would fire.
+    if (!entry) {
+      hovered = false;
+      focused = false;
+    }
   });
 
   // Auto-hides after 6 s; a new failure (or leaving it) restarts the timer.

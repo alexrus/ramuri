@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, untrack } from "svelte";
+  import { onDestroy, onMount, untrack } from "svelte";
   import type { NewWorktree } from "../generated/NewWorktree";
   import type { RepoId } from "../generated/RepoId";
   import { githubStatuses } from "../stores/github.svelte";
@@ -7,6 +7,8 @@
   import { snapshots } from "../stores/snapshots.svelte";
   import { jobs } from "../stores/jobs.svelte";
   import { openGithubUrl } from "../ipc";
+  import OpErrorLine from "../remote/OpErrorLine.svelte";
+  import Icon from "../ui/Icon.svelte";
   import DeleteBranchDialog from "../remote/DeleteBranchDialog.svelte";
   import RenameBranchDialog from "../remote/RenameBranchDialog.svelte";
   import { branchMenuItems, followRename, menuCtxFor, renameInfo, runMenuItem } from "../sidebar/branchMenuActions";
@@ -39,7 +41,10 @@
   // Filter, scope and sort live in component state: they reset on each open.
   let filter = $state("");
   let scope = $state<"all" | Section>("all");
+  // `sort` is what the user picked; `appliedSort` is what the list shows (Author waits for authors).
   let sort = $state<Sort>({ key: "lastCommit", dir: "desc" });
+  let appliedSort = $state<Sort>({ key: "lastCommit", dir: "desc" });
+  let authorsLoading = $state(false);
   let range = $state<[number, number]>([0, 0]);
   let input: HTMLInputElement | undefined = $state();
 
@@ -50,7 +55,10 @@
   const rows = $derived(
     snap?.data ? buildRows(snap.data, githubStatuses[repoId] ?? null, data.remotePrs) : [],
   );
-  const shown = $derived(view(rows, { filter, scope, sort, authors: data.authors }));
+  // Authors the Author sort orders by: a copy taken when it is applied, so authors landing later
+  // (scrolling, rows added by a fetch) never move rows one chunk at a time.
+  let sortAuthors = $state<Record<string, string>>({});
+  const shown = $derived(view(rows, { filter, scope, sort: appliedSort, authors: sortAuthors }));
   const items = $derived<Item[]>([
     ...(shown.base ? [{ kind: "row" as const, row: shown.base.row, match: shown.base.match }] : []),
     ...shown.groups.flatMap((g) => [
@@ -98,6 +106,22 @@
   const newWorktree = (spec: NewWorktree) =>
     createWorktree(repoId, spec, (text) => remoteOps.reportWorktree(`card:${repoId}`, repoId, spec.name, text));
 
+  // Errors of ops started here show here, not in the card behind the modal.
+  const modalScope = $derived(`allBranches:${repoId}` as const);
+  let prError = $state<string | null>(null);
+  const reportPrError = (e: unknown) => {
+    const message =
+      e instanceof Error
+        ? e.message
+        : typeof e === "string"
+          ? e
+          : e && typeof e === "object" && "message" in e && typeof e.message === "string"
+            ? e.message
+            : String(e);
+    prError = `Can't open the PR: ${message}`;
+  };
+  onDestroy(() => remoteOps.dismiss(`allBranches:${untrack(() => repoId)}`, untrack(() => repoId)));
+
   const localHooks = {
     switchTo: (name: string) => {
       const r = rows.find((x) => x.key === `l:${name}`);
@@ -115,8 +139,9 @@
     checkoutWorktree: (name: string) => void closeAllBranches().then(() => newWorktree({ kind: "existing", name })),
     newBranchWorktree: (name: string) => void closeAllBranches().then(() => newBranch.open(repoId, name, "worktree")),
     get scope() {
-      return `card:${repoId}` as const;
+      return modalScope;
     },
+    prError: reportPrError,
   };
   function remoteItems(r: Row): RemoteMenuItem[] {
     const items: RemoteMenuItem[] = [
@@ -135,7 +160,10 @@
       const remote = r.remote;
       void closeAllBranches().then(() => newWorktree({ kind: "remote", remote, name: r.name }));
     }
-    else if (id === "openPr" && r.pr) void openGithubUrl(r.pr.url).catch(() => {});
+    else if (id === "openPr" && r.pr) {
+      prError = null;
+      void openGithubUrl(r.pr.url).catch(reportPrError);
+    }
     else if (id === "copyName") void navigator.clipboard?.writeText(r.fullName);
   }
 
@@ -145,6 +173,41 @@
       sort.key === key
         ? { key, dir: sort.dir === "asc" ? "desc" : "asc" }
         : { key, dir: DEFAULT_DIR[key] };
+    void applySort();
+  }
+
+  // Author sort waits for every author, so rows do not jump while chunks land.
+  let sortSeq = 0;
+  // SHAs an Author sort already asked for: one with no answer is not asked again in a loop.
+  const asked = new Set<string>();
+  async function applySort() {
+    const mine = ++sortSeq;
+    if (sort.key !== "author") {
+      authorsLoading = false;
+      appliedSort = sort;
+      return;
+    }
+    authorsLoading = true;
+    const shas = rows.map((r) => r.tipSha);
+    for (const s of shas) asked.add(s);
+    await data.loadAuthors(shas);
+    // A newer pick made meanwhile wins.
+    if (mine !== sortSeq) return;
+    sortAuthors = { ...data.authors };
+    appliedSort = sort;
+    authorsLoading = false;
+  }
+
+  // Rows added while Author sort is on (a fetch): load their authors, then place them in one step.
+  $effect(() => {
+    if (appliedSort.key !== "author" || authorsLoading) return;
+    if (rows.some((r) => !asked.has(r.tipSha))) untrack(() => void applySort());
+  });
+  function retryAuthors() {
+    const done = data.retryFailed();
+    // Author sort re-applies once the retried chunks settle (it awaits the same requests).
+    if (sort.key === "author") void applySort();
+    else void done;
   }
 
   // Authors only for the rendered window; refreshed when the window or the list changes.
@@ -200,7 +263,14 @@
     {/if}
     <!-- The pinned base row keeps the table visible even when no group survives scope/filter. -->
     {#if rows.length > 0 && (!shown.empty || shown.base)}
-      <BranchTable {items} authors={data.authors} {sort} onSort={toggleSort} onRange={(s, e) => (range = [s, e])} onOpen={primary} onMenu={openMenu}>
+      <BranchTable
+        {items}
+        authors={data.authors}
+        {sort}
+        {authorsLoading}
+        authorsFailed={data.failed.size > 0}
+        onRetryAuthors={retryAuthors}
+        onSort={toggleSort} onRange={(s, e) => (range = [s, e])} onOpen={primary} onMenu={openMenu}>
         {#snippet actions(r)}
           <RowActions
             row={r}
@@ -218,6 +288,13 @@
     {:else if shown.empty}
       <p class="none">No branches in this view</p>
     {/if}
+    <OpErrorLine scope={modalScope} {repoId} />
+    {#if prError}
+      <div class="pr-err" role="alert">
+        <span class="msg">{prError}</span>
+        <button class="x" aria-label="Dismiss" onclick={() => (prError = null)}><Icon name="x" /></button>
+      </div>
+    {/if}
     <div class="foot">
       <span>{shown.total} branches</span>
       <span>Double click = switch / checkout</span>
@@ -232,7 +309,11 @@
         items={branchMenuItems(menuCtxFor(repoId, m.row.name, repoData))}
         x={m.x}
         y={m.y}
-        onPick={(id) => runMenuItem(repoId, m.row.name, id, localHooks)}
+        onPick={(id) => {
+          // A new Open / Create PR attempt replaces the last one's error.
+          if (id === "openPr" || id === "createPr") prError = null;
+          runMenuItem(repoId, m.row.name, id, localHooks);
+        }}
         onClose={() => (menu = null)}
       />
     {:else if m.row.group === "remote"}
@@ -287,5 +368,8 @@
   .icon-btn { border: 0; background: transparent; color: var(--muted); padding: 3px; border-radius: 5px; cursor: pointer; display: inline-flex; }
   .icon-btn:hover { background: var(--card-hover); color: var(--text); }
   .none { flex: 1; margin: 0; padding: 24px 16px; color: var(--muted); text-align: center; }
+  .pr-err { display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--border); background: var(--diff-del); color: var(--red); padding: 6px 16px; font-size: 12.5px; }
+  .pr-err .msg { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .pr-err .x { font: inherit; font-size: 15px; line-height: 1; border: none; background: none; color: var(--muted); cursor: pointer; padding: 0 4px; display: inline-flex; align-items: center; }
   .foot { padding: 10px 16px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; display: flex; gap: 16px; }
 </style>

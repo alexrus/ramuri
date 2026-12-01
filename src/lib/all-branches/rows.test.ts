@@ -209,6 +209,25 @@ describe("view", () => {
     expect(view(rows(), opts({ scope: "remote" })).groups.map((g) => g.group)).toEqual(["remote"]);
   });
 
+  it("equal_dates_tiebreak_by_name", () => {
+    const rs = [
+      { ...rows()[0], name: "b", fullName: "b", group: "local" as const, tipTime: "2026-01-01T00:00:00Z" },
+      { ...rows()[0], name: "a", fullName: "a", group: "local" as const, tipTime: "2026-01-01T00:00:00Z" },
+    ];
+    for (const dir of ["asc", "desc"] as const) {
+      expect(names(view(rs, opts({ sort: { key: "lastCommit", dir } })), "local")).toEqual(["a", "b"]);
+    }
+  });
+
+  it("empty_time_sorts_oldest", () => {
+    const rs = [
+      { ...rows()[0], name: "x", fullName: "x", group: "local" as const, tipTime: "" },
+      { ...rows()[0], name: "y", fullName: "y", group: "local" as const, tipTime: "2026-01-01T00:00:00Z" },
+    ];
+    expect(names(view(rs, opts({ sort: { key: "lastCommit", dir: "desc" } })), "local")).toEqual(["y", "x"]);
+    expect(names(view(rs, opts({ sort: { key: "lastCommit", dir: "asc" } })), "local")).toEqual(["x", "y"]);
+  });
+
   it("total_counts_before_filter", () => {
     expect(view(rows(), opts({ filter: "dev", scope: "local" })).total).toBe(5);
   });

@@ -188,11 +188,13 @@ describe("BranchPanel github", () => {
   it("separator_only_for_open_pr", async () => {
     h.gh = pr("open");
     const r = await mount();
-    expect(screen.getByRole("button", { name: "#12 open ↗" })).toBeTruthy();
+    const openBtn = screen.getByRole("button", { name: "#12 open" });
+    expect(openBtn.querySelectorAll("svg").length).toBe(2);
+    expect(openBtn.textContent).not.toContain("↗");
     r.unmount();
     h.gh = pr("open", true);
     const r2 = await mount();
-    await fireEvent.click(screen.getByRole("button", { name: "#12 draft ↗" }));
+    await fireEvent.click(screen.getByRole("button", { name: "#12 draft" }));
     expect(ipc.openGithubUrl).toHaveBeenCalledWith("https://github.com/o/r/pull/12");
     r2.unmount();
     h.gh = pr("merged");

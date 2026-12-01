@@ -31,6 +31,9 @@
   }
 
   const api: DialogApi = {
+    get error() {
+      return error;
+    },
     get busy() {
       return isBusy();
     },
@@ -65,7 +68,8 @@
 
   function onclose() {
     if (!mounted) return;
-    if (isBusy()) {
+    // Busy, or an open menu inside: keep the dialog, like a cancel the menu handles itself.
+    if (isBusy() || el.querySelector('[role="menu"]')) {
       if (!el.open) el.showModal();
       return;
     }
@@ -84,7 +88,6 @@
 
 <dialog bind:this={el} class="dlg" data-no-drag aria-label={label} {oncancel} {onclose}>
   {@render children(api)}
-  {#if error}<p class="dlg-err" role="alert">{error}</p>{/if}
 </dialog>
 
 <style>
@@ -93,10 +96,10 @@
     border: 0;
     background: transparent;
     color: inherit;
+    cursor: default;
     max-width: none;
     max-height: none;
     overflow: visible;
   }
   .dlg::backdrop { background: rgba(0, 0, 0, 0.35); }
-  .dlg-err { margin: 0; padding: 4px 10px; font-size: 11.5px; color: var(--red); white-space: pre-wrap; }
 </style>

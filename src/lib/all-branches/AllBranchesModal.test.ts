@@ -13,6 +13,7 @@ vi.mock("../ipc", async (orig) => ({ ...(await orig<object>()), ...ipc }));
 import { snapshots } from "../stores/snapshots.svelte";
 import { githubStatuses } from "../stores/github.svelte";
 import { select, selection, openAllBranches } from "../stores/selection.svelte";
+import { stopClock } from "../ui/clock.svelte";
 import AllBranchesModal from "./AllBranchesModal.svelte";
 
 const NOW = Date.now();
@@ -59,6 +60,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  stopClock();
   vi.restoreAllMocks();
 });
 
@@ -124,6 +126,17 @@ describe("AllBranchesModal", () => {
     setSnap([local("a")]);
     render(AllBranchesModal, { repoId: 1 });
     expect(screen.getByText("#48 open")).toBeTruthy();
+  });
+
+  it("pr_pill_has_icon", async () => {
+    githubStatuses[1] = {
+      repoId: 1, fetchedAt: null, state: { kind: "ok" }, stale: false, repo: null,
+      branches: { a: { pr: { number: 12, url: "u", state: { kind: "open" }, isDraft: false }, checks: "passed", merged: false } },
+    } as never;
+    setSnap([local("a")]);
+    render(AllBranchesModal, { repoId: 1 });
+    const pill = screen.getByText("#12 open");
+    expect(pill.querySelector("svg")).toBeTruthy();
   });
 
   it("no_match_line_shows_filter_text", async () => {
@@ -221,5 +234,113 @@ describe("AllBranchesModal", () => {
     await fireEvent.click(screen.getByText("Name"));
     expect([...rowsIn(container)].map((e) => e.getAttribute("data-row-key"))).toEqual(["l:a", "l:b", "r:origin/x"]);
     expect(screen.getByText("Name ▴")).toBeTruthy();
+  });
+
+  it("relative_time_ticks", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    try {
+      const t0 = Date.now();
+      setSnap([local("a", 0, { tipTime: new Date(t0 - 59_000).toISOString() })]);
+      const { container } = render(AllBranchesModal, { repoId: 1 });
+      const cell = () => container.querySelector("[data-row-key] .c")?.textContent;
+      expect(cell()).toBe("just now");
+      await vi.advanceTimersByTimeAsync(30_000);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(cell()).toBe("1 min ago");
+    } finally {
+      stopClock();
+      vi.useRealTimers();
+    }
+  });
+
+  it("author_sort_applies_after_load", async () => {
+    const NAMES: Record<string, string> = { "sha-a": "Zed", "sha-b": "Amy", "sha-c": "Max" };
+    const pending: (() => void)[] = [];
+    ipc.getBranchDetails.mockImplementation(
+      (_i: number, s: string[]) =>
+        new Promise((r) =>
+          pending.push(() =>
+            r({ version: 1, commits: Object.fromEntries(s.map((x) => [x, { authorName: NAMES[x], authorEmail: "e", subject: "s", authorTime: 1 }])) }),
+          ),
+        ),
+    );
+    setSnap([local("a", 0), local("b", 1), local("c", 2)]);
+    const { container } = render(AllBranchesModal, { repoId: 1 });
+    const keys = () => [...rowsIn(container)].map((e) => e.getAttribute("data-row-key"));
+    await waitFor(() => expect(pending.length).toBeGreaterThan(0));
+    expect(keys()).toEqual(["l:a", "l:b", "l:c"]);
+    await fireEvent.click(screen.getByText("Author"));
+    expect(screen.getByText("Loading…")).toBeTruthy();
+    expect(keys()).toEqual(["l:a", "l:b", "l:c"]);
+    for (const release of pending.splice(0)) release();
+    await waitFor(() => expect(keys()).toEqual(["l:b", "l:c", "l:a"]));
+    expect(screen.queryByText("Loading…")).toBeNull();
+  });
+
+  it("author_sort_with_failure_sorts_partial_and_offers_retry", async () => {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(320);
+    // Author of bN is `n(99-N)`: author order is the reverse of the time order.
+    const answer = (s: string[]) => ({
+      version: 1,
+      commits: Object.fromEntries(s.map((x) => [x, { authorName: `n${99 - Number(x.slice(5))}`, authorEmail: "e", subject: "s", authorTime: 1 }])),
+    });
+    let broken = true;
+    ipc.getBranchDetails.mockImplementation(async (_i: number, s: string[]) => {
+      if (broken && s.includes("sha-b29")) throw new Error("boom");
+      return answer(s);
+    });
+    setSnap(Array.from({ length: 30 }, (_, i) => local(`b${i}`, i)));
+    const { container } = render(AllBranchesModal, { repoId: 1 });
+    const keys = () => [...rowsIn(container)].map((e) => e.getAttribute("data-row-key"));
+    await waitFor(() => expect(screen.getByText("n99")).toBeTruthy());
+    const onMount = new Set(ipc.getBranchDetails.mock.calls.flatMap((c) => c[1] as string[]));
+    expect(onMount.has("sha-b2")).toBe(true);
+    expect(onMount.has("sha-b29")).toBe(false);
+    await fireEvent.click(screen.getByText("Author"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy());
+    expect(screen.queryByText("Loading…")).toBeNull();
+    expect(screen.getByText("Author ▴")).toBeTruthy();
+    // b2 has an author; b20..b29 sit in the failed chunk and sort last, by name.
+    await fireEvent.input(screen.getByPlaceholderText("Filter branches"), { target: { value: "b2" } });
+    await waitFor(() =>
+      expect(keys()).toEqual(["l:b2", ...Array.from({ length: 10 }, (_, i) => `l:b2${i}`)]),
+    );
+    broken = false;
+    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    // n70 (b29) < n71 (b28) < ... < n97 (b2)
+    await waitFor(() => expect(keys()[0]).toBe("l:b29"));
+    expect(keys().at(-1)).toBe("l:b2");
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
+  it("author_sort_places_rows_added_later", async () => {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(320);
+    // Rows added later have authors that sort first ("A …" < "by …").
+    ipc.getBranchDetails.mockImplementation(async (_i: number, s: string[]) => ({
+      version: 1,
+      commits: Object.fromEntries(
+        s.map((x) => [x, { authorName: x.startsWith("sha-new") ? `A ${x}` : `by ${x}`, authorEmail: "e", subject: "s", authorTime: 1 }]),
+      ),
+    }));
+    const old = Array.from({ length: 30 }, (_, i) => local(`b${i}`, i + 5));
+    setSnap(old);
+    const { container } = render(AllBranchesModal, { repoId: 1 });
+    const keys = () => [...rowsIn(container)].map((e) => e.getAttribute("data-row-key"));
+    await fireEvent.click(screen.getByText("Author"));
+    await waitFor(() => expect(screen.getByText("Author ▴")).toBeTruthy());
+    await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
+    // A fetch adds branches: their authors are not loaded yet and they sit out of the rendered window.
+    setSnap([...old, ...Array.from({ length: 5 }, (_, i) => local(`new${i}`, i))]);
+    await waitFor(() => expect(keys()[0]).toBe("l:new0"));
+    expect(screen.queryByText("Loading…")).toBeNull();
+  });
+
+  it("row_title_omitted_for_bad_tip_time", async () => {
+    setSnap([local("a", 0, { tipTime: "" }), local("b", 1)]);
+    const { container } = render(AllBranchesModal, { repoId: 1 });
+    const title = (key: string) => container.querySelector(`[data-row-key='${key}'] .c`)?.getAttribute("title");
+    expect(title("l:a")).toBeNull();
+    expect(title("l:b")).toBeTruthy();
+    expect(container.innerHTML).not.toContain("Invalid Date");
   });
 });

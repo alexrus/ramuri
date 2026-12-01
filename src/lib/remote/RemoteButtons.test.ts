@@ -38,8 +38,15 @@ describe("RemoteButtons", () => {
   it("renders_push_count_and_calls_ops", async () => {
     ipc.pushBranch.mockResolvedValue(undefined);
     render(RemoteButtons, { repoId: 1, branch: "feat", data, remotes: ["origin"] });
-    await fireEvent.click(screen.getByRole("button", { name: "Push ↑ 2" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Push 2" }));
     expect(ipc.pushBranch).toHaveBeenCalledWith(1, "feat");
+  });
+
+  it("fetch_has_icon_and_keeps_name", () => {
+    render(RemoteButtons, { repoId: 1, branch: "feat", data, remotes: ["origin"] });
+    const btn = screen.getByRole("button", { name: "Fetch" });
+    expect(btn.querySelector("svg")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Push 2" }).querySelector("svg")).toBeTruthy();
   });
 
   it("busy_from_jobs_store", async () => {

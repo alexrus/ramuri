@@ -39,7 +39,10 @@ describe("OpErrorLine", () => {
     render(OpErrorLine, { scope: "panel", repoId: 1 });
     await fireEvent.click(screen.getByRole("button", { name: "Details" }));
     expect(screen.getByText("raw stderr")).toBeTruthy();
-    await fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    const dismiss = screen.getByRole("button", { name: "Dismiss" });
+    expect(dismiss.querySelector("svg")).toBeTruthy();
+    expect(dismiss.textContent).not.toContain("×");
+    await fireEvent.click(dismiss);
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   });
 
