@@ -547,9 +547,7 @@
     min-height: 28px;
     box-sizing: border-box;
     color: var(--muted);
-    border-top: 1px solid var(--border);
-    margin-top: 6px;
-    border-radius: 0 0 6px 6px;
+    border-radius: 6px;
   }
   .allb.clickable {
     cursor: pointer;
