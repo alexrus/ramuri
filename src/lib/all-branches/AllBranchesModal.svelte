@@ -8,6 +8,7 @@
   import { jobs } from "../stores/jobs.svelte";
   import { openGithubUrl } from "../ipc";
   import OpErrorLine from "../remote/OpErrorLine.svelte";
+  import Icon from "../ui/Icon.svelte";
   import DeleteBranchDialog from "../remote/DeleteBranchDialog.svelte";
   import RenameBranchDialog from "../remote/RenameBranchDialog.svelte";
   import { branchMenuItems, followRename, menuCtxFor, renameInfo, runMenuItem } from "../sidebar/branchMenuActions";
@@ -277,7 +278,7 @@
     {#if prError}
       <div class="pr-err" role="alert">
         <span class="msg">{prError}</span>
-        <button class="x" aria-label="Dismiss" onclick={() => (prError = null)}>×</button>
+        <button class="x" aria-label="Dismiss" onclick={() => (prError = null)}><Icon name="x" /></button>
       </div>
     {/if}
     <div class="foot">
@@ -351,6 +352,6 @@
   .none { flex: 1; margin: 0; padding: 24px 16px; color: var(--muted); text-align: center; }
   .pr-err { display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--border); background: var(--diff-del); color: var(--red); padding: 6px 16px; font-size: 12.5px; }
   .pr-err .msg { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-  .pr-err .x { font: inherit; font-size: 15px; line-height: 1; border: none; background: none; color: var(--muted); cursor: pointer; padding: 0 4px; }
+  .pr-err .x { font: inherit; font-size: 15px; line-height: 1; border: none; background: none; color: var(--muted); cursor: pointer; padding: 0 4px; display: inline-flex; align-items: center; }
   .foot { padding: 10px 16px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; display: flex; gap: 16px; }
 </style>
