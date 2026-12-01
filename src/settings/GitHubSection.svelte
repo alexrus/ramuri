@@ -47,7 +47,10 @@
 {/snippet}
 
 <div class="field">
-  {#if githubAuth.value.kind === "signedIn"}
+  {#if githubAuth.value.kind === "checking"}
+    <span class="d">Checking gh…</span>
+    {#if line}<div class="d line">{line}</div>{/if}
+  {:else if githubAuth.value.kind === "signedIn"}
     <span class="k">{githubAuth.value.login}</span>
     <span class="v muted">Managed by gh</span>
     {#if line}<div class="d line">{line}</div>{/if}

@@ -110,4 +110,14 @@ describe("GitHubSection", () => {
     render(GitHubSection);
     expect(screen.getByText("Last updated 7 min ago")).toBeTruthy();
   });
+
+  it("checking_shows_neutral_line", () => {
+    githubAuth.value = { kind: "checking" };
+    githubHealth.value = { lastSuccessAt: null, lastError: { reason: "boom", at: ago(2) }, pausedUntil: null };
+    render(GitHubSection);
+    expect(screen.getByText("Checking gh…")).toBeTruthy();
+    expect(screen.queryByText(/gh is not signed in/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+    expect(screen.getByText("Last update failed: boom · 2 min ago")).toBeTruthy();
+  });
 });
