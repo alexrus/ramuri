@@ -81,7 +81,7 @@ pub fn due_notices(
 pub fn notice_body(n: &CacheNotice) -> String {
     let head = format!("Cache expires in {}m", n.minutes_left);
     let text = match &n.wait {
-        Some(AgentWait::Question { question, .. }) => format!("{head} · asks: {question}"),
+        Some(AgentWait::Question { question, .. }) => format!("{head} · needs your attention: {question}"),
         Some(AgentWait::Permission { tool, .. }) => format!("{head} · needs permission: {tool}"),
         None => head,
     };
