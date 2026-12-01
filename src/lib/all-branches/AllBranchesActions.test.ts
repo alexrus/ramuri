@@ -364,6 +364,30 @@ describe("AllBranchesModal actions", () => {
     await waitFor(() => expect(within(modal).getByText(/Can't open the PR/)).toBeTruthy());
   });
 
+  it("local_open_pr_success_clears_old_error", async () => {
+    githubStatuses[1] = {
+      state: { kind: "ok" },
+      branches: {
+        topic: {
+          pr: { number: 5, url: "https://gh/5", title: "t", state: { kind: "open" }, isDraft: false, headSha: "s", baseRef: "main" },
+          checks: { kind: "none" },
+          merged: false,
+        },
+      },
+    } as never;
+    ipc.openGithubUrl.mockRejectedValueOnce(new Error("no browser")).mockResolvedValueOnce(undefined);
+    setSnap({});
+    const { container } = render(AllBranchesModal, { repoId: 1 });
+    const modal = screen.getByRole("dialog", { name: "All branches" });
+    await fireEvent.contextMenu(row(container, "l:topic"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Open PR #5 on GitHub" }));
+    await waitFor(() => expect(within(modal).getByText(/Can't open the PR/)).toBeTruthy());
+    await fireEvent.contextMenu(row(container, "l:topic"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Open PR #5 on GitHub" }));
+    await waitFor(() => expect(ipc.openGithubUrl).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(within(modal).queryByText(/Can't open the PR/)).toBeNull());
+  });
+
   it("open_pr_object_error_shows_reason", async () => {
     githubStatuses[1] = { state: { kind: "ok" }, branches: {} } as never;
     ipc.getBranchPrs.mockResolvedValue({

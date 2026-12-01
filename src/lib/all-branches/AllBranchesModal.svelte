@@ -295,7 +295,11 @@
         items={branchMenuItems(menuCtxFor(repoId, m.row.name, repoData))}
         x={m.x}
         y={m.y}
-        onPick={(id) => runMenuItem(repoId, m.row.name, id, localHooks)}
+        onPick={(id) => {
+          // A new Open / Create PR attempt replaces the last one's error.
+          if (id === "openPr" || id === "createPr") prError = null;
+          runMenuItem(repoId, m.row.name, id, localHooks);
+        }}
         onClose={() => (menu = null)}
       />
     {:else if m.row.group === "remote"}
