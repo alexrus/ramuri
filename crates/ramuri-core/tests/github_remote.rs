@@ -76,10 +76,10 @@ fn slug_eq_ignore_case() {
 #[test]
 fn remote_urls_read() {
     let repo = TestRepo::new();
-    assert!(with_ctx(&repo, read_remote_urls).is_empty());
+    assert!(with_ctx(&repo, read_remote_urls).unwrap().is_empty());
     repo.git(&["remote", "add", "origin", "https://github.com/o/n.git"]);
     repo.git(&["remote", "add", "upstream", "git@github.com:u/n.git"]);
-    let urls = with_ctx(&repo, read_remote_urls);
+    let urls = with_ctx(&repo, read_remote_urls).unwrap();
     let want = BTreeMap::from([
         (
             "origin".to_string(),
@@ -88,6 +88,18 @@ fn remote_urls_read() {
         ("upstream".to_string(), "git@github.com:u/n.git".to_string()),
     ]);
     assert_eq!(urls, want);
+}
+
+#[test]
+fn remote_urls_error_on_broken_config() {
+    let repo = TestRepo::new();
+    let config = repo.path().join(".git/config");
+    let r = with_ctx(&repo, |ctx| {
+        // Unterminated section header: git exits 128, not 1.
+        std::fs::write(&config, "[remote \"origin\"\n\turl = x\n").unwrap();
+        read_remote_urls(ctx)
+    });
+    assert!(r.is_err(), "{r:?}");
 }
 
 #[test]

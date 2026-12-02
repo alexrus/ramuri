@@ -84,7 +84,8 @@ impl GitHubHost for CoreGitHubHost {
         let handle = self.0.upgrade().and_then(|inner| inner.repo_handle(id));
         Box::pin(async move {
             let h = handle?;
-            h.query(read_remote_urls).await.ok().map(|v| v.value)
+            // A git failure (already logged) is "unknown", not "no remote".
+            h.query(read_remote_urls).await.ok()?.value.ok()
         })
     }
 
