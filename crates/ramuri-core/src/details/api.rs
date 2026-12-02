@@ -1,10 +1,12 @@
 //! `Core` methods for the details queries (blocking, like the rest of the facade).
 
+use std::collections::HashSet;
+
 use crate::ids::RepoId;
 use crate::runtime::{Core, RunError, Versioned};
 
 use super::commits::{read_commits, BranchDetails};
-use super::stats::{read_stats, RepoStats};
+use super::stats::{read_stats, RepoStats, StatsError};
 
 /// Most SHAs one `get_branch_details` call reads.
 const MAX_SHAS: usize = 500;
@@ -30,7 +32,10 @@ impl Core {
         let base_name = base.as_ref().map(|(n, _)| n.clone());
         let got =
             self.block_on(h.query(move |ctx| read_stats(ctx, base_name.as_deref(), cached)))?;
-        let stats = got.value.map_err(RunError::Spawn)?;
+        let stats = got.value.map_err(|e| match e {
+            StatsError::Spawn(e) => RunError::Spawn(e),
+            StatsError::Git(m) => RunError::GitFailed(m),
+        })?;
         if cached.is_none() {
             if let (Some((_, tip)), Some(c), Some(n)) =
                 (base, stats.contributors, stats.base_commits)
@@ -53,13 +58,16 @@ impl Core {
         mut shas: Vec<String>,
     ) -> Result<Versioned<BranchDetails>, RunError> {
         let h = self.handle(id).ok_or(RunError::RepoRemoved)?;
+        // First-seen order, so duplicates cannot crowd real SHAs out of the cap.
+        let mut seen = HashSet::new();
+        shas.retain(|s| seen.insert(s.clone()));
         shas.truncate(MAX_SHAS);
         let missing = self.details_cache().commits_missing(id, &shas);
         let version = if missing.is_empty() {
             h.current().version
         } else {
             let got = self.block_on(h.query(move |ctx| read_commits(ctx, &missing)))?;
-            self.details_cache().put_commits(id, got.value);
+            self.details_cache().put_commits(id, got.value, &shas);
             got.version
         };
         let commits = self.details_cache().commits(id, &shas);

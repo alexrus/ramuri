@@ -46,7 +46,8 @@ struct Observable {
 /// Foreground / running / exit-marker state of one terminal.
 ///
 /// A command starts when the poll first sees a foreground group (or at
-/// OSC 133 command start, which only resets the debounce streak). It ends
+/// OSC 133 command start, which does nothing while a command is running and
+/// otherwise only resets the debounce streak). It ends
 /// at OSC 133 command end or when the poll sees the shell in front again.
 /// `running` turns on after the same group is seen on two polls in a row
 /// and turns off at once.
@@ -122,7 +123,8 @@ impl TerminalState {
                 }
             }
             Input::Mark(ShellMark::CommandStart) => {
-                if self.dead.is_none() && !self.command {
+                // A running command's own prompt-less marks must not reset it.
+                if self.dead.is_none() && !self.command && !self.running {
                     self.streak = 0;
                     self.awaiting_code = None;
                 }
@@ -441,6 +443,15 @@ mod tests {
         s.apply(poll(11, "ls"));
         s.apply(end(Some(1)));
         assert_eq!(s.exit_marker(), None);
+    }
+
+    #[test]
+    fn command_start_while_running_keeps_running() {
+        let mut s = st();
+        running_cmd(&mut s, 10, "npm run dev");
+        s.apply(Input::Mark(ShellMark::CommandStart));
+        s.apply(poll(10, "npm run dev"));
+        assert!(s.running());
     }
 
     #[test]

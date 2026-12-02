@@ -4,4 +4,9 @@ import type { TerminalInfo } from "./TerminalInfo";
 /**
  * Every terminal, with a revision that grows on each change.
  */
-export type TerminalList = { rev: number, terminals: Array<TerminalInfo>, };
+export type TerminalList = { rev: number, terminals: Array<TerminalInfo>, 
+/**
+ * The highest `TerminalId` ever issued: an id at or below it that is not in
+ * `terminals` was closed.
+ */
+lastId: number, };

@@ -125,3 +125,19 @@ fn cached_second_call_same_result() {
     assert_eq!(a.value.commits, b.value.commits);
     f.shutdown();
 }
+
+#[test]
+fn duplicate_shas_count_once() {
+    let repo = one_commit();
+    let a = repo.git(&["rev-parse", "HEAD"]);
+    repo.write("a.txt", "y\n");
+    repo.commit("second");
+    let b = repo.git(&["rev-parse", "HEAD"]);
+    let mut shas = vec![a.clone(); 600];
+    shas.push(b.clone());
+    let f = open(&repo);
+    let r = f.core.get_branch_details(f.id, shas).unwrap();
+    assert!(r.value.commits.contains_key(&a));
+    assert!(r.value.commits.contains_key(&b));
+    f.shutdown();
+}

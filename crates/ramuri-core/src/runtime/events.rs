@@ -341,6 +341,7 @@ mod tests {
                     prs: vec![],
                     truncated: false,
                     review_requested_failed: false,
+                    parent_unreachable: false,
                 },
             },
             CoreEvent::GitHubHealth(GitHubHealth {
@@ -362,6 +363,7 @@ mod tests {
                     cwd: None,
                     shell_pid: 4242,
                 }],
+                last_id: 9,
             }),
             CoreEvent::ContainersChanged(ContainerList {
                 rev: 3,

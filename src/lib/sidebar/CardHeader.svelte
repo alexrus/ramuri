@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { features } from "../features";
 
   let {
     name,
@@ -70,11 +69,9 @@
       >
     </button>
   {/if}
-  {#if features.terminals}
-    <button class="icon-btn" data-no-drag aria-label="New terminal" title="New terminal" onclick={onNewTerminal}>
-      <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m4 17 6-6-6-6" /><path d="M12 19h8" /></svg>
-    </button>
-  {/if}
+  <button class="icon-btn" data-no-drag aria-label="New terminal" title="New terminal" onclick={onNewTerminal}>
+    <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m4 17 6-6-6-6" /><path d="M12 19h8" /></svg>
+  </button>
   <button class="icon-btn" data-no-drag aria-label="Deactivate {name}" title="Deactivate" onclick={onDeactivate}>
     <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v10" /><path d="M18.4 6.6a9 9 0 1 1-12.77.04" /></svg>
   </button>

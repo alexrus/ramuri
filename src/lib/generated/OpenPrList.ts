@@ -6,4 +6,9 @@ export type OpenPrList = { fetchedAt: string, stale: boolean, viewerLogin: strin
  * The review-requested search failed: every `review_requested` is
  * `false` because it is unknown, not because nothing was requested.
  */
-reviewRequestedFailed: boolean, };
+reviewRequestedFailed: boolean, 
+/**
+ * A fork whose parent is private or gone: the list is empty because
+ * the parent can't be reached, not because it has no open PRs.
+ */
+parentUnreachable: boolean, };

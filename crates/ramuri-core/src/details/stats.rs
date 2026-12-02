@@ -40,13 +40,38 @@ pub struct RepoStats {
     pub remotes: Vec<RemoteInfo>,
 }
 
+/// Why [`read_stats`] failed: git could not start, or it ran and exited non-zero.
+#[derive(Debug)]
+pub enum StatsError {
+    Spawn(io::Error),
+    /// The stderr of the failed git command.
+    Git(String),
+}
+
+impl From<io::Error> for StatsError {
+    fn from(e: io::Error) -> Self {
+        StatsError::Spawn(e)
+    }
+}
+
+impl std::fmt::Display for StatsError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            StatsError::Spawn(e) => write!(f, "cannot start git: {e}"),
+            StatsError::Git(m) => write!(f, "git failed: {m}"),
+        }
+    }
+}
+
+impl std::error::Error for StatsError {}
+
 /// Reads the stats. `counts = Some((commits, contributors))` is a cache hit:
 /// no `rev-list` / `log` runs. `base = None` leaves both counts `None`.
 pub fn read_stats(
     ctx: &QueryCtx,
     base: Option<&str>,
     counts: Option<(u64, u64)>,
-) -> io::Result<RepoStats> {
+) -> Result<RepoStats, StatsError> {
     let (base_commits, contributors) = match (base, counts) {
         (None, _) => (None, None),
         (Some(_), Some((n, c))) => (Some(n), Some(c)),
@@ -63,26 +88,26 @@ pub fn read_stats(
     })
 }
 
-fn git_stdout(mut cmd: std::process::Command) -> io::Result<String> {
+fn git_stdout(mut cmd: std::process::Command) -> Result<String, StatsError> {
     let out = cmd.output()?;
     if !out.status.success() {
-        return Err(io::Error::other(
+        return Err(StatsError::Git(
             String::from_utf8_lossy(&out.stderr).trim().to_owned(),
         ));
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-fn count_commits(ctx: &QueryCtx, base_ref: &str) -> io::Result<u64> {
+fn count_commits(ctx: &QueryCtx, base_ref: &str) -> Result<u64, StatsError> {
     let mut cmd = ctx.env.git_read(ctx.root);
     cmd.args(["rev-list", "--count", base_ref, "--"]);
     git_stdout(cmd)?
         .trim()
         .parse()
-        .map_err(|e| io::Error::other(format!("rev-list --count: {e}")))
+        .map_err(|e| StatsError::Git(format!("rev-list --count: {e}")))
 }
 
-fn count_authors(ctx: &QueryCtx, base_ref: &str) -> io::Result<u64> {
+fn count_authors(ctx: &QueryCtx, base_ref: &str) -> Result<u64, StatsError> {
     let mut cmd = ctx.env.git_read(ctx.root);
     cmd.args(["log", "--use-mailmap", "--format=%aE", base_ref, "--"]);
     let out = git_stdout(cmd)?;
@@ -96,7 +121,7 @@ fn count_authors(ctx: &QueryCtx, base_ref: &str) -> io::Result<u64> {
 
 /// `size + size-pack + size-garbage` of `git count-objects -v`, in bytes,
 /// on the common dir (a linked worktree shares its main repo's objects).
-fn git_size(ctx: &QueryCtx) -> io::Result<u64> {
+fn git_size(ctx: &QueryCtx) -> Result<u64, StatsError> {
     let mut cmd = ctx.env.git_read(ctx.root);
     cmd.args(["rev-parse", "--git-common-dir"]);
     let rel = git_stdout(cmd)?;
@@ -117,7 +142,7 @@ pub fn parse_count_objects(stdout: &str) -> u64 {
         * 1024
 }
 
-fn read_remotes(ctx: &QueryCtx) -> io::Result<Vec<RemoteInfo>> {
+fn read_remotes(ctx: &QueryCtx) -> Result<Vec<RemoteInfo>, StatsError> {
     let mut cmd = ctx.env.git_read(ctx.root);
     cmd.args(["config", "--get-regexp", r"^remote\..*\.(url|pushurl)$"]);
     let out = cmd.output()?;
@@ -126,7 +151,7 @@ fn read_remotes(ctx: &QueryCtx) -> io::Result<Vec<RemoteInfo>> {
         return Ok(Vec::new());
     }
     if !out.status.success() {
-        return Err(io::Error::other(
+        return Err(StatsError::Git(
             String::from_utf8_lossy(&out.stderr).trim().to_owned(),
         ));
     }
@@ -180,17 +205,29 @@ pub fn host_of(url: &str) -> Option<String> {
         }
         let authority = rest.split('/').next()?;
         let host_port = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
-        match host_port.rsplit_once(':') {
-            Some((h, port)) if port.bytes().all(|b| b.is_ascii_digit()) => h,
-            _ => host_port,
+        if let Some(bracketed) = host_port.strip_prefix('[') {
+            bracketed.split_once(']')?.0
+        } else {
+            match host_port.rsplit_once(':') {
+                Some((h, port)) if port.bytes().all(|b| b.is_ascii_digit()) => h,
+                _ => host_port,
+            }
         }
     } else {
         // scp-like: [user@]host:path; a slash before the colon means a path.
-        let (authority, _) = url.split_once(':')?;
-        if authority.contains('/') {
-            return None;
+        let rest = match url.split_once('@') {
+            Some((user, after)) if !user.contains(['/', ':']) => after,
+            _ => url,
+        };
+        if let Some(bracketed) = rest.strip_prefix('[') {
+            bracketed.split_once(']')?.0
+        } else {
+            let (authority, _) = url.split_once(':')?;
+            if authority.contains('/') {
+                return None;
+            }
+            authority.rsplit_once('@').map_or(authority, |(_, h)| h)
         }
-        authority.rsplit_once('@').map_or(authority, |(_, h)| h)
     };
     (!host.is_empty()).then(|| host.to_owned())
 }
@@ -203,6 +240,16 @@ mod tests {
     fn parse_count_objects_sums_kib() {
         let out = "count: 3\nsize: 12\nin-pack: 9\npacks: 1\nsize-pack: 100\nprune-packable: 0\ngarbage: 0\nsize-garbage: 4\n";
         assert_eq!(parse_count_objects(out), 116 * 1024);
+    }
+
+    #[test]
+    fn host_of_ipv6() {
+        assert_eq!(host_of("ssh://git@[::1]:22/r.git").as_deref(), Some("::1"));
+        assert_eq!(host_of("git@[fe80::1]:r.git").as_deref(), Some("fe80::1"));
+        assert_eq!(
+            host_of("https://[2001:db8::1]/r").as_deref(),
+            Some("2001:db8::1")
+        );
     }
 
     #[test]

@@ -1,9 +1,10 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import type { ConflictFile } from "../generated/ConflictFile";
   import type { RepoId } from "../generated/RepoId";
   import type { WorktreeFile } from "../generated/WorktreeFile";
   import { getConflictFile } from "../ipc";
-  import { onSnapshotsChanged } from "../stores/snapshots.svelte";
+  import { onSnapshotsChanged, snapshots } from "../stores/snapshots.svelte";
   import { errText } from "./conflict";
 
   let { repoId, file }: { repoId: RepoId; file: WorktreeFile } = $props();
@@ -12,7 +13,17 @@
   let error = $state<string | null>(null);
   let gen = 0;
   let tick = $state(0);
-  $effect(() => onSnapshotsChanged(() => tick++));
+  // Only this repo's own snapshots count: another repo's refresh must not refetch.
+  $effect(() => {
+    // Untracked: only the subscription below reacts to snapshots, not this effect.
+    let seen = untrack(() => snapshots.get(repoId)?.version);
+    return onSnapshotsChanged(() => {
+      const v = snapshots.get(repoId)?.version;
+      if (v === seen) return;
+      seen = v;
+      tick++;
+    });
+  });
   // Reload when the file changes or a new snapshot lands (an editor saved it).
   $effect(() => {
     const path = file.path;

@@ -8,7 +8,9 @@ const h = vi.hoisted(() => ({
   buffers: new Map<string, ArrayBuffer>(),
   emit: null as null | ((list: unknown) => void),
   list: null as unknown,
+  channelSeq: 0,
 }));
+const unregisterCallback = vi.hoisted(() => vi.fn());
 const ipc = vi.hoisted(() => ({
   on: vi.fn(async (_name: string, cb: (p: unknown) => void) => {
     h.emit = cb;
@@ -30,7 +32,12 @@ const ipc = vi.hoisted(() => ({
 vi.mock("../ipc", () => ipc);
 vi.mock("@tauri-apps/api/core", () => ({
   Channel: class {
+    id = 70 + ++h.channelSeq;
     onmessage: (m: ArrayBuffer) => void = () => {};
+    // Like the real Channel: cleanupCallback releases the registration by id.
+    cleanupCallback() {
+      (window as unknown as { __TAURI_INTERNALS__: { unregisterCallback: (id: number) => void } }).__TAURI_INTERNALS__.unregisterCallback(this.id);
+    }
   },
 }));
 
@@ -38,12 +45,13 @@ import { initTerminals } from "../stores/terminals.svelte";
 import { initTerminalPool } from "./xtermPool";
 
 let rev = 0;
-const list = (...ids: string[]): TerminalList => ({ rev: ++rev, terminals: ids.map((id) => term({ id })) });
+const list = (...ids: string[]): TerminalList => ({ rev: ++rev, lastId: 100, terminals: ids.map((id) => term({ id })) });
 
 let stop: (() => void) | null = null;
 
 beforeEach(async () => {
   vi.clearAllMocks();
+  (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = { unregisterCallback };
   h.channels.clear();
   h.buffers.clear();
   h.list = list();
@@ -138,6 +146,18 @@ describe("xtermPool", () => {
     expect(ipc.ackTerminalOutput).toHaveBeenLastCalledWith("1", 9);
   });
 
+  it("load acks its end even when not above the last ack", async () => {
+    h.buffers.set("1", frame(0, "x".repeat(100)));
+    await start("1");
+    expect(ipc.ackTerminalOutput).toHaveBeenLastCalledWith("1", 100);
+    ipc.ackTerminalOutput.mockClear();
+    // The core waits for this ack before sending frames again.
+    h.buffers.set("1", frame(97, "abc"));
+    h.channels.get("1")!.onmessage(RESYNC());
+    await flush();
+    expect(ipc.ackTerminalOutput).toHaveBeenCalledWith("1", 100);
+  });
+
   it("failed_buffer_on_resync_keeps_the_screen", async () => {
     h.buffers.set("1", frame(0, "$ "));
     const { byId } = await start("1");
@@ -147,10 +167,14 @@ describe("xtermPool", () => {
     const before = t.log.length;
     h.channels.get("1")!.onmessage(RESYNC());
     await flush();
+    // The core sends no frames until the resync is acked: the UI skips to its end.
+    expect(ipc.ackTerminalOutput).toHaveBeenLastCalledWith("1", Number.MAX_SAFE_INTEGER);
     h.channels.get("1")!.onmessage(frame(2, "ok"));
     await flush();
     expect(t.log.slice(before)).toEqual(["write:ok"]);
     expect(t.text()).toBe("$ ok");
+    // The skip is not recorded as acked: the frame's own ack still goes out.
+    expect(ipc.ackTerminalOutput).toHaveBeenLastCalledWith("1", 4);
   });
 
   it("removed_terminals_are_disposed", async () => {
@@ -167,6 +191,25 @@ describe("xtermPool", () => {
     byId("1").term.binaryCb!("\x1b[M a");
     expect(ipc.writeTerminal).toHaveBeenCalledWith("1", "ls\r");
     expect(ipc.writeTerminalBinary).toHaveBeenCalledWith("1", [27, 91, 77, 32, 97]);
+  });
+
+  it("input_to_a_dead_terminal_is_dropped", async () => {
+    const { byId } = await start("1");
+    h.emit!({ rev: ++rev, lastId: 100, terminals: [term({ id: "1", dead: 0 })] });
+    await flush();
+    byId("1").term.dataCb!("ls\r");
+    byId("1").term.binaryCb!("\x1b[M a");
+    expect(ipc.writeTerminal).not.toHaveBeenCalled();
+    expect(ipc.writeTerminalBinary).not.toHaveBeenCalled();
+  });
+
+  it("disposing_an_entry_frees_its_channel_callback", async () => {
+    await start("1", "2");
+    const id = (h.channels.get("1") as unknown as { id: number }).id;
+    h.emit!(list("2"));
+    await flush();
+    expect(unregisterCallback).toHaveBeenCalledTimes(1);
+    expect(unregisterCallback).toHaveBeenCalledWith(id);
   });
 
   it("links_only_http", async () => {

@@ -14,7 +14,7 @@ import {
   writeTerminal,
   writeTerminalBinary,
 } from "../ipc";
-import { allTerminals, onTerminalsChanged } from "../stores/terminals.svelte";
+import { allTerminals, onTerminalsChanged, terminalById } from "../stores/terminals.svelte";
 import { parseFrame, trimFrame, type Frame } from "./frames";
 import { terminalKeyAction } from "./keys";
 import { rootCss, xtermTheme } from "./xtermTheme";
@@ -114,15 +114,28 @@ let cleanup: (() => void) | null = null;
 /** Called after the pool's instances changed (a panel may be waiting for its one). */
 const listeners = new Set<() => void>();
 
-function ack(e: Entry, offset: number) {
-  if (e.disposed || offset <= e.acked) return;
-  e.acked = offset;
+/** `force`: send even when not above the last ack (a reload's ack, which the core waits for). */
+function ack(e: Entry, offset: number, force = false) {
+  if (e.disposed || (!force && offset <= e.acked)) return;
+  e.acked = Math.max(e.acked, offset);
   void ackTerminalOutput(e.id, offset).catch((err) => console.error("ack_terminal_output failed", err));
 }
 
+/**
+ * Without a buffer to reload, tells the core to go on live from its end
+ * (it clamps the offset; after a resync it sends nothing until an ack).
+ * Not recorded in `e.acked`, so later frames' acks still go out.
+ */
+function skipToEnd(e: Entry) {
+  if (e.disposed) return;
+  void ackTerminalOutput(e.id, Number.MAX_SAFE_INTEGER).catch((err) =>
+    console.error("ack_terminal_output failed", err),
+  );
+}
+
 /** Writes `bytes`; once xterm has parsed them, acks `end`. */
-function write(e: Entry, bytes: Uint8Array, end: number) {
-  e.term.write(bytes, () => ack(e, end));
+function write(e: Entry, bytes: Uint8Array, end: number, force = false) {
+  e.term.write(bytes, () => ack(e, end, force));
 }
 
 function push(e: Entry, f: Frame) {
@@ -171,6 +184,7 @@ async function load(e: Entry) {
   if (e.disposed || gen !== e.gen) return;
   if (buf === null || buf === "resync") {
     // No buffer: keep the current screen and go on with the live frames.
+    skipToEnd(e);
     finishLoad(e);
     return;
   }
@@ -179,8 +193,9 @@ async function load(e: Entry) {
     if (e.disposed || gen !== e.gen) return;
     e.term.reset();
     e.heldEnd = loaded.offset + loaded.bytes.length;
-    if (loaded.bytes.length > 0) write(e, loaded.bytes, e.heldEnd);
-    else ack(e, e.heldEnd);
+    // Always acked: after a resync the core sends no frames until this ack.
+    if (loaded.bytes.length > 0) write(e, loaded.bytes, e.heldEnd, true);
+    else ack(e, e.heldEnd, true);
     finishLoad(e);
   });
 }
@@ -229,9 +244,11 @@ function create(p: Pool, id: string): Entry {
   e.channel.onmessage = (msg) => onMessage(e, msg);
   e.subs.push(
     term.onData((data) => {
+      if (terminalById(id)?.dead != null) return;
       void writeTerminal(id, data).catch((err) => console.error("write_terminal failed", err));
     }),
     term.onBinary((data) => {
+      if (terminalById(id)?.dead != null) return;
       const bytes = Array.from(data, (c) => c.charCodeAt(0) & 0xff);
       void writeTerminalBinary(id, bytes).catch((err) => console.error("write_terminal_binary failed", err));
     }),
@@ -267,6 +284,8 @@ function create(p: Pool, id: string): Entry {
 function dispose(e: Entry) {
   e.disposed = true;
   e.channel.onmessage = () => {};
+  // Channel.cleanupCallback is public at runtime (2.12) but `private` in the typings, hence the cast.
+  (e.channel as unknown as { cleanupCallback?: () => void }).cleanupCallback?.();
   e.subs.forEach((s) => s.dispose());
   e.term.dispose();
   e.host.remove();

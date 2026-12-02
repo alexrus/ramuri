@@ -1,8 +1,10 @@
 //! Foreground process inspection (macOS libc).
 
+use std::collections::{HashMap, HashSet};
 use std::ffi::{CStr, OsStr};
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 /// Longest label kept; the UI truncates further for display.
 pub const LABEL_MAX_BYTES: usize = 1024;
@@ -59,13 +61,18 @@ fn basename(arg: &str) -> &str {
 fn label_start(argv: &[String], is_file: &dyn Fn(&str) -> bool) -> usize {
     let mut start = 0;
     if argv.first().is_some_and(|a| basename(a) == "env") {
-        let cmd = argv[1..]
-            .iter()
-            .position(|a| !a.starts_with('-') && !a.contains('='));
-        match cmd {
-            Some(i) => start = i + 1,
-            None => return 0,
+        // `-u NAME` takes the next argument; `-uNAME` is a single one.
+        let mut i = 1;
+        while let Some(a) = argv.get(i) {
+            if !a.starts_with('-') && !a.contains('=') {
+                break;
+            }
+            i += if a == "-u" { 2 } else { 1 };
         }
+        if i >= argv.len() {
+            return 0;
+        }
+        start = i;
     }
     let is_interpreter = argv
         .get(start)
@@ -78,6 +85,37 @@ fn label_start(argv: &[String], is_file: &dyn Fn(&str) -> bool) -> usize {
         }
     }
     start
+}
+
+/// How long a foreground label is reused before `KERN_PROCARGS2` is read
+/// again.
+pub const LABEL_TTL: Duration = Duration::from_secs(5);
+
+/// Foreground labels by process group, so a poll does not re-read the
+/// process arguments of a long-running command every time.
+#[derive(Default)]
+pub struct LabelCache {
+    entries: HashMap<i32, (Instant, String)>,
+}
+
+impl LabelCache {
+    /// The label of `pgid`: cached if read less than `LABEL_TTL` ago, else
+    /// `read()` and stored.
+    pub fn get(&mut self, pgid: i32, now: Instant, read: impl FnOnce() -> String) -> String {
+        if let Some((at, label)) = self.entries.get(&pgid) {
+            if now.saturating_duration_since(*at) < LABEL_TTL {
+                return label.clone();
+            }
+        }
+        let label = read();
+        self.entries.insert(pgid, (now, label.clone()));
+        label
+    }
+
+    /// Forget groups that are not in front any more.
+    pub fn retain(&mut self, live: &HashSet<i32>) {
+        self.entries.retain(|pgid, _| live.contains(pgid));
+    }
 }
 
 /// The process name (`proc_name`, at most 32 bytes).
@@ -237,6 +275,31 @@ mod tests {
         );
         // Bare env: unchanged.
         assert_eq!(shown(&["env"], &[]), ["env"]);
+    }
+
+    #[test]
+    fn env_unset_option_skipped() {
+        let want = ["npm", "run", "dev"];
+        assert_eq!(shown(&["env", "-u", "FOO", "npm", "run", "dev"], &[]), want);
+        assert_eq!(shown(&["env", "-uFOO", "npm", "run", "dev"], &[]), want);
+    }
+
+    #[test]
+    fn label_cache_reuses_within_ttl() {
+        let t0 = Instant::now();
+        let mut c = LabelCache::default();
+        assert_eq!(c.get(10, t0, || "a".into()), "a");
+        assert_eq!(c.get(10, t0 + Duration::from_secs(1), || "b".into()), "a");
+        assert_eq!(c.get(10, t0 + Duration::from_secs(6), || "b".into()), "b");
+    }
+
+    #[test]
+    fn label_cache_retain_drops_gone() {
+        let t0 = Instant::now();
+        let mut c = LabelCache::default();
+        c.get(10, t0, || "a".into());
+        c.retain(&HashSet::new());
+        assert_eq!(c.get(10, t0 + Duration::from_secs(1), || "b".into()), "b");
     }
 
     #[test]

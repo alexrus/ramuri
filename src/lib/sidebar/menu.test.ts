@@ -32,13 +32,11 @@ const prOf = (state: "open" | "merged", number = 44): any => ({
 const all = {
   remote: true,
   github: true,
-  terminals: false,
   allBranchesModal: false,
 };
 const none = {
   remote: false,
   github: false,
-  terminals: false,
   allBranchesModal: false,
 };
 const ids = (c: Parameters<typeof branchMenuItems>[0], f = all) =>

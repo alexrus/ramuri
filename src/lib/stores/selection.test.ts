@@ -5,7 +5,7 @@ import { narrowSelection } from "./selection-logic";
 const handlers = new Map<string, (e: { payload: unknown }) => void>();
 let resolveList: (v: RepoInfo[]) => void = () => {};
 const calls: [string, unknown][] = [];
-let terminalList: unknown = { rev: 0, terminals: [] };
+let terminalList: unknown = { rev: 0, lastId: 0, terminals: [] };
 
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(async (name: string, h: (e: { payload: unknown }) => void) => {
@@ -70,14 +70,33 @@ describe("selection store", () => {
       id, repoId: 1, shellName: "zsh", foreground: null, running: false,
       exitMarker: null, createdAt: "1", dead: null, cwd: null,
     });
-    handlers.get("terminals-changed")!({ payload: { rev: 1, terminals: [term("5")] } });
+    handlers.get("terminals-changed")!({ payload: { rev: 1, lastId: 6, terminals: [term("5")] } });
     await select({ kind: "terminal", repoId: 1, terminalId: "5" });
-    handlers.get("terminals-changed")!({ payload: { rev: 2, terminals: [term("5"), term("6")] } });
+    handlers.get("terminals-changed")!({ payload: { rev: 2, lastId: 6, terminals: [term("5"), term("6")] } });
     expect(selection.value).toEqual({ kind: "terminal", repoId: 1, terminalId: "5" });
     calls.length = 0;
-    handlers.get("terminals-changed")!({ payload: { rev: 3, terminals: [term("6")] } });
+    handlers.get("terminals-changed")!({ payload: { rev: 3, lastId: 6, terminals: [term("6")] } });
     expect(selection.value).toEqual({ kind: "repo", repoId: 1 });
     expect(calls.some(([c]) => c === "set_selection")).toBe(true);
+  });
+
+  it("select_drops_a_closed_terminal_but_trusts_one_not_listed_yet", async () => {
+    const { selection, select, initSelection } = await import("./selection.svelte");
+    const { initTerminals } = await import("./terminals.svelte");
+    const init = initSelection(null);
+    await vi.waitFor(() => expect(calls.some(([c]) => c === "list_repos")).toBe(true));
+    resolveList([repo(1)]);
+    await init;
+    await initTerminals();
+    const term = (id: string) => ({
+      id, repoId: 1, shellName: "zsh", foreground: null, running: false,
+      exitMarker: null, createdAt: "1", dead: null, cwd: null,
+    });
+    handlers.get("terminals-changed")!({ payload: { rev: 50, lastId: 5, terminals: [term("4")] } });
+    await select({ kind: "terminal", repoId: 1, terminalId: "5" });
+    expect(selection.value).toEqual({ kind: "repo", repoId: 1 });
+    await select({ kind: "terminal", repoId: 1, terminalId: "6" });
+    expect(selection.value).toEqual({ kind: "terminal", repoId: 1, terminalId: "6" });
   });
 
   it("selection_survives_recreate", async () => {
@@ -142,7 +161,7 @@ describe("selection store", () => {
       expect(selection.value).toEqual(last);
       expect(calls.some(([c]) => c === "set_selection")).toBe(false);
     } finally {
-      terminalList = { rev: 0, terminals: [] };
+      terminalList = { rev: 0, lastId: 0, terminals: [] };
     }
   });
 

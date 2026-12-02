@@ -67,6 +67,11 @@ pub struct TerminalList {
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub rev: u64,
     pub terminals: Vec<TerminalInfo>,
+    /// The highest `TerminalId` ever issued: an id at or below it that is not in
+    /// `terminals` was closed.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub last_id: u64,
 }
 
 /// CI checks of a branch's head commit.

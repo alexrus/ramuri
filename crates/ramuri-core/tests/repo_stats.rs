@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ramuri_core::{
-    read_stats, Core, CoreEvent, CoreOptions, RepoId, RunError, SnapshotStatus, Tuning,
+    read_stats, Core, CoreEvent, CoreOptions, RepoId, RunError, SnapshotStatus, StatsError, Tuning,
 };
 use support::sink::RecordingSink;
 use support::{with_ctx, TestRepo};
@@ -244,5 +244,35 @@ fn removed_repo_errors() {
         f.core.get_repo_stats(f.id),
         Err(RunError::RepoRemoved)
     ));
+    f.shutdown();
+}
+
+#[test]
+fn stats_git_failure_is_git_failed() {
+    let repo = main_with(1);
+    // `dev` has its own commit so its tip object can be removed without
+    // touching `main`; the snapshot still names `dev` as the base.
+    repo.git(&["checkout", "-q", "-b", "dev"]);
+    repo.write("b.txt", "x\n");
+    repo.commit("dev only");
+    repo.git(&["checkout", "-q", "main"]);
+    let f = open(&repo);
+    f.core
+        .update_repo_state(f.id, serde_json::json!({ "baseOverride": "dev" }))
+        .unwrap();
+    f.rescan();
+    let tip = repo.git(&["rev-parse", "dev"]);
+    let git_dir = std::path::PathBuf::from(repo.git(&["rev-parse", "--absolute-git-dir"]));
+    let obj = git_dir.join("objects").join(&tip[..2]).join(&tip[2..]);
+    let mut perms = std::fs::metadata(&obj).unwrap().permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    perms.set_readonly(false);
+    std::fs::set_permissions(&obj, perms).unwrap();
+    std::fs::remove_file(&obj).unwrap();
+    // Direct read: a non-zero git exit is `StatsError::Git`, not `Spawn`.
+    let direct = with_ctx(&repo, |ctx| read_stats(ctx, Some("dev"), None));
+    assert!(matches!(direct, Err(StatsError::Git(_))), "{direct:?}");
+    let got = f.core.get_repo_stats(f.id);
+    assert!(matches!(got, Err(RunError::GitFailed(_))), "{got:?}");
     f.shutdown();
 }

@@ -2,7 +2,6 @@
   import type { RepoData } from "../generated/RepoData";
   import type { RepoId } from "../generated/RepoId";
   import type { RepoInfo } from "../generated/RepoInfo";
-  import { features } from "../features";
   import { pruneWorktrees } from "../ipc";
   import { branchGitHub } from "../stores/github.svelte";
   import { requestRemoveWorktree } from "../stores/removeWorktree.svelte";
@@ -76,7 +75,7 @@
         menu = { row: r, x: e.clientX, y: e.clientY };
       }}
     />
-    {#if r.repoId !== null && features.terminals}
+    {#if r.repoId !== null}
       {@const id = r.repoId}
       <div class="nested">
         {#each terminalsFor(id) as t (t.id)}

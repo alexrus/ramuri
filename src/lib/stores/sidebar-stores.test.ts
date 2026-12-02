@@ -72,7 +72,7 @@ describe("sidebar stores", () => {
     handlers.get("terminals-changed")!({
       payload: { rev: 3, terminals: [terminal("a", 1, true), terminal("b", 2, false)] },
     });
-    resolveTerminals({ rev: 2, terminals: [] });
+    resolveTerminals({ rev: 2, lastId: 0, terminals: [] });
     await init;
     expect(terminalsFor(1).map((t) => t.id)).toEqual(["a"]);
     expect(runningTerminals(1).map((t) => t.id)).toEqual(["a"]);
@@ -84,7 +84,7 @@ describe("sidebar stores", () => {
     const init = initTerminals();
     await vi.waitFor(() => expect(handlers.has("terminals-changed")).toBe(true));
     await vi.waitFor(() => expect(resolveTerminals).toBeTypeOf("function"));
-    resolveTerminals({ rev: 0, terminals: [] });
+    resolveTerminals({ rev: 0, lastId: 0, terminals: [] });
     await init;
     handlers.get("terminals-changed")!({
       payload: { rev: 10, terminals: [terminal("10", 5, false), terminal("9", 5, false)] },

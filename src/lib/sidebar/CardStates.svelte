@@ -1,7 +1,6 @@
 <script lang="ts">
   import type { RepoInfo } from "../generated/RepoInfo";
   import type { SnapshotStatus } from "../generated/SnapshotStatus";
-  import { features } from "../features";
   import { openTerminalFor } from "../terminals/actions";
   import RemoveRepoDialog from "./RemoveRepoDialog.svelte";
   import { repoRecovery } from "../repo-details/recovery.svelte";
@@ -39,7 +38,7 @@
       {#if rec.failure}<span class="fail">{rec.failure}</span>{/if}
       <span class="btns">
         <button class="btn sm" data-no-drag onclick={() => void rec.retry()}>Retry</button>
-        {#if features.terminals}<button class="btn sm" data-no-drag onclick={() => void openTerminalFor(repo.id).catch(rec.fail)}>Open terminal</button>{/if}
+        <button class="btn sm" data-no-drag onclick={() => void openTerminalFor(repo.id).catch(rec.fail)}>Open terminal</button>
       </span>
     </span>
   </div>
