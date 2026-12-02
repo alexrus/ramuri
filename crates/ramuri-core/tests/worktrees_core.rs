@@ -16,6 +16,7 @@ use ramuri_core::{repo_dir, Core, CoreOptions, ProcEnv, RepoId, RepoInfo, Tuning
 use support::fake_cli::fake_cli_streaming;
 use support::sink::RecordingSink;
 use support::terminals::FakeTerminals;
+use support::trash::{no_trash, TestTrash};
 use support::{query_env, TestRepo};
 use tempfile::TempDir;
 use tokio::runtime::Runtime;
@@ -37,6 +38,7 @@ fn options() -> CoreOptions {
             debounce_max: Duration::from_millis(80),
             ..Tuning::default()
         },
+        trash: no_trash(),
         ..CoreOptions::default()
     }
 }
@@ -54,6 +56,8 @@ struct Fx {
     main: TestRepo,
     /// Holds sibling worktree folders; deleted with the fixture.
     siblings: TempDir,
+    /// Receives removed worktree folders.
+    trash: TestTrash,
 }
 
 impl Fx {
@@ -62,7 +66,11 @@ impl Fx {
         main.write("a.txt", "a\n");
         main.commit("initial");
         let siblings = tempfile::tempdir().unwrap();
-        Fx { main, siblings }
+        Fx {
+            main,
+            siblings,
+            trash: TestTrash::new(),
+        }
     }
 
     /// Canonical path of sibling worktree `name` (not created).
@@ -411,6 +419,7 @@ fn with_child(
     fx.add_worktree(&wt, name);
     let opts = CoreOptions {
         terminals,
+        trash: fx.trash.func(),
         ..options()
     };
     let core = start_opts(data, sink, opts);
@@ -421,7 +430,7 @@ fn with_child(
 }
 
 #[test]
-fn remove_clean_worktree_deletes_folder_and_child() {
+fn remove_clean_worktree_moves_folder_to_trash_and_drops_child() {
     let rt = runtime();
     let _guard = rt.enter();
     let fx = Fx::new();
@@ -429,10 +438,21 @@ fn remove_clean_worktree_deletes_folder_and_child() {
     let sink = Arc::new(RecordingSink::new());
     let terminals = Arc::new(FakeTerminals::new());
     let (core, _main, child) = with_child(&fx, data.path(), &sink, terminals.clone(), "gone");
+    // Ignored files are not changes, but they must reach the Trash too.
+    std::fs::write(fx.main.path().join(".git/info/exclude"), "*.log\n").unwrap();
+    std::fs::write(child.root.join("debug.log"), "keep me\n").unwrap();
 
     core.remove_worktree(child.id).unwrap();
     assert!(!child.root.exists());
+    assert_eq!(*fx.trash.calls.lock().unwrap(), vec![child.root.clone()]);
+    assert_eq!(
+        fx.trash.holds("gone/debug.log").as_deref(),
+        Some("keep me\n")
+    );
     assert!(terminals.closed().contains(&child.id));
+    // The record is pruned: git no longer lists the worktree.
+    let list = fx.main.git(&["worktree", "list", "--porcelain"]);
+    assert!(!list.contains("gone"), "{list}");
     wait_until("child entry dropped", || {
         child_at(&core, &child.root).is_none()
     });
@@ -527,7 +547,7 @@ fn prune_drops_missing_folder_record() {
 }
 
 #[test]
-fn refused_remove_keeps_terminals_and_reports_git_error() {
+fn locked_worktree_is_refused_and_keeps_terminals() {
     let rt = runtime();
     let _guard = rt.enter();
     let fx = Fx::new();
@@ -535,14 +555,15 @@ fn refused_remove_keeps_terminals_and_reports_git_error() {
     let sink = Arc::new(RecordingSink::new());
     let terminals = Arc::new(FakeTerminals::new());
     let (core, _main, child) = with_child(&fx, data.path(), &sink, terminals.clone(), "locked");
-    // Pre-checks pass (clean, idle), but git refuses a locked worktree.
+    // Clean and idle, but locked: nothing goes to the Trash.
     fx.main
         .git(&["worktree", "lock", child.root.to_str().unwrap()]);
 
     let err = core.remove_worktree(child.id).unwrap_err();
-    assert!(matches!(err, WorktreeError::Git(_)), "{err:?}");
+    assert!(matches!(err, WorktreeError::Locked), "{err:?}");
     assert!(err.to_string().contains("lock"), "{err}");
     assert!(child.root.exists());
+    assert!(fx.trash.calls.lock().unwrap().is_empty());
     assert!(!terminals.closed().contains(&child.id));
     rt.block_on(core.shutdown());
 }

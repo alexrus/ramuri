@@ -4,18 +4,16 @@
 mod support;
 
 use std::fs;
-use std::io;
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use ramuri_core::branch_view::writes::DiscardSide;
-use ramuri_core::runtime::TrashFn;
 use ramuri_core::{
     Core, CoreEvent, CoreOptions, GitOutput, JobPhase, RepoId, RunError, SnapshotStatus, Tuning,
 };
 use support::sink::RecordingSink;
+use support::trash::TestTrash;
 use support::TestRepo;
 
 const WAIT: Duration = Duration::from_secs(15);
@@ -28,34 +26,6 @@ fn runtime() -> tokio::runtime::Runtime {
         .enable_all()
         .build()
         .unwrap()
-}
-
-/// A recording Trash: moves each file into its own temp dir (never deletes).
-struct TestTrash {
-    dir: tempfile::TempDir,
-    calls: Arc<Mutex<Vec<PathBuf>>>,
-}
-
-impl TestTrash {
-    fn new() -> TestTrash {
-        TestTrash {
-            dir: tempfile::tempdir().unwrap(),
-            calls: Arc::default(),
-        }
-    }
-
-    fn func(&self) -> TrashFn {
-        let dir = self.dir.path().to_path_buf();
-        let calls = self.calls.clone();
-        Arc::new(move |path: &Path| -> io::Result<()> {
-            calls.lock().unwrap().push(path.to_path_buf());
-            fs::rename(path, dir.join(path.file_name().unwrap()))
-        })
-    }
-
-    fn holds(&self, name: &str) -> Option<String> {
-        fs::read_to_string(self.dir.path().join(name)).ok()
-    }
 }
 
 struct Fixture {

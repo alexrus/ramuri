@@ -13,6 +13,7 @@ pub mod fake_cli;
 pub mod fake_github;
 pub mod sink;
 pub mod terminals;
+pub mod trash;
 
 pub struct TestRepo {
     dir: TempDir,

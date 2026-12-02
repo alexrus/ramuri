@@ -198,6 +198,8 @@ pub enum WorktreeError {
     HasChanges,
     #[error("a terminal of the worktree is running a process")]
     TerminalRunning,
+    #[error("the worktree is locked; unlock it first")]
+    Locked,
     #[error(transparent)]
     Git(#[from] RunError),
     #[error(transparent)]
@@ -999,11 +1001,13 @@ impl Core {
         Ok(())
     }
 
-    /// Removes linked worktree `child` with `git worktree remove` (no
-    /// `--force`) on its parent's write runner. Refused while a terminal of
-    /// the child runs a process, or while it has staged, unstaged, untracked
-    /// or conflicted files (ignored files do not count). Idle terminals are
-    /// closed after git succeeds. The child entry goes when the parent rescans.
+    /// Removes linked worktree `child`: its folder goes to the Trash
+    /// ([`CoreOptions::trash`]), then `git worktree prune` drops its record,
+    /// both in one job on the parent's write runner. Refused while a terminal
+    /// of the child runs a process, while it has staged, unstaged, untracked
+    /// or conflicted files (ignored files do not count and go to the Trash
+    /// with the folder), or while it is locked. Idle terminals are closed
+    /// after the folder is gone. The child entry goes when the parent rescans.
     pub fn remove_worktree(&self, child: RepoId) -> Result<(), WorktreeError> {
         let info = lock(&self.inner.registry)
             .get(child)
@@ -1016,7 +1020,8 @@ impl Core {
         if self.inner.terminals.running(child) {
             return Err(WorktreeError::TerminalRunning);
         }
-        // Without a snapshot yet, git itself still refuses a dirty tree.
+        // Without a snapshot yet the folder still goes to the Trash, so
+        // nothing is lost.
         let counts = self
             .handle(child)
             .and_then(|h| h.current().data)
@@ -1024,14 +1029,33 @@ impl Core {
         if counts.is_some_and(|c| c.staged + c.unstaged + c.untracked + c.conflicted > 0) {
             return Err(WorktreeError::HasChanges);
         }
-        let args = vec![
-            "worktree".into(),
-            "remove".into(),
-            info.root.into_os_string(),
-        ];
-        self.run_parent_write(&parent_handle, args)?;
-        // Only after git removed it: a refused remove keeps the terminals.
+        // `git worktree prune` skips a locked worktree's record, so a locked
+        // one is refused here, as `git worktree remove` would.
+        let repo = gix::open(&info.root).map_err(std::io::Error::other)?;
+        if repo.git_dir() == repo.common_dir() {
+            return Err(WorktreeError::NotAWorktree);
+        }
+        if repo.git_dir().join("locked").exists() {
+            return Err(WorktreeError::Locked);
+        }
+        let root = info.root.clone();
+        let trash = self.trash();
+        let job = parent_handle.run_local_git(move |g| {
+            trash(&root)?;
+            g.git(vec!["worktree".into(), "prune".into()], &RunOpts::default())
+        });
+        let out = self.inner.rt.block_on(job)?;
+        // Only after the folder is gone: a refused remove keeps the terminals.
         self.inner.terminals.close_idle_terminals(child);
+        // A failed prune leaves only a stale record, which Prune clears later.
+        if out.exit_code != Some(0) {
+            let text = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+            return Err(WorktreeError::Git(RunError::Refused(if text.is_empty() {
+                format!("git exited with {:?}", out.exit_code)
+            } else {
+                text
+            })));
+        }
         Ok(())
     }
 
