@@ -4,32 +4,12 @@
   import { features } from "../features";
   import { openTerminalFor } from "../terminals/actions";
   import RemoveRepoDialog from "./RemoveRepoDialog.svelte";
-  import { locateRepo, rescanRepo } from "../ipc";
-  import { open } from "@tauri-apps/plugin-dialog";
+  import { repoRecovery } from "../repo-details/recovery.svelte";
 
   let { repo, status }: { repo: RepoInfo; status: SnapshotStatus } = $props();
 
   let confirming = $state(false);
-  let failure = $state<string | null>(null);
-  const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
-
-  async function locate() {
-    failure = null;
-    try {
-      const picked = await open({ directory: true, multiple: false });
-      if (typeof picked === "string") await locateRepo(repo.id, picked);
-    } catch (e) {
-      failure = msg(e);
-    }
-  }
-  async function retry() {
-    failure = null;
-    try {
-      await rescanRepo(repo.id);
-    } catch (e) {
-      failure = msg(e);
-    }
-  }
+  const rec = repoRecovery(() => repo.id);
 </script>
 
 {#if status.kind === "firstLoad"}
@@ -44,10 +24,10 @@
     <span class="body">
       <b>Folder not found</b>
       <span class="mono muted">{repo.root}</span>
-      {#if failure}<span class="fail">{failure}</span>{/if}
+      {#if rec.failure}<span class="fail">{rec.failure}</span>{/if}
       <span class="btns">
-        <button class="btn sm" data-no-drag onclick={() => void locate()}>Locate…</button>
-        <button class="btn sm danger" data-no-drag onclick={() => ((failure = null), (confirming = true))}>Remove</button>
+        <button class="btn sm" data-no-drag onclick={() => void rec.locate()}>Locate…</button>
+        <button class="btn sm danger" data-no-drag onclick={() => (rec.clear(), (confirming = true))}>Remove</button>
       </span>
     </span>
   </div>
@@ -56,10 +36,10 @@
     <span class="body">
       <b>Couldn't read repository</b>
       <span class="muted">{status.message}</span>
-      {#if failure}<span class="fail">{failure}</span>{/if}
+      {#if rec.failure}<span class="fail">{rec.failure}</span>{/if}
       <span class="btns">
-        <button class="btn sm" data-no-drag onclick={() => void retry()}>Retry</button>
-        {#if features.terminals}<button class="btn sm" data-no-drag onclick={() => void openTerminalFor(repo.id).catch((e) => (failure = msg(e)))}>Open terminal</button>{/if}
+        <button class="btn sm" data-no-drag onclick={() => void rec.retry()}>Retry</button>
+        {#if features.terminals}<button class="btn sm" data-no-drag onclick={() => void openTerminalFor(repo.id).catch(rec.fail)}>Open terminal</button>{/if}
       </span>
     </span>
   </div>

@@ -1,46 +1,26 @@
 <script lang="ts">
-  import { open } from "@tauri-apps/plugin-dialog";
   import type { RepoInfo } from "../generated/RepoInfo";
   import type { SnapshotStatus } from "../generated/SnapshotStatus";
-  import { locateRepo, rescanRepo } from "../ipc";
+  import { repoRecovery } from "./recovery.svelte";
 
   let { repo, status }: { repo: RepoInfo; status: SnapshotStatus } = $props();
 
-  let failure = $state<string | null>(null);
-  const msg = (e: unknown) => (e instanceof Error ? e.message : String((e as { message?: string })?.message ?? e));
-
-  async function locate() {
-    failure = null;
-    try {
-      const picked = await open({ directory: true, multiple: false });
-      if (typeof picked === "string") await locateRepo(repo.id, picked);
-    } catch (e) {
-      failure = msg(e);
-    }
-  }
-  async function retry() {
-    failure = null;
-    try {
-      await rescanRepo(repo.id);
-    } catch (e) {
-      failure = msg(e);
-    }
-  }
+  const rec = repoRecovery(() => repo.id);
 </script>
 
 {#if status.kind === "error" && status.errorKind === "folderMissing"}
   <div class="err" role="alert">
     <b>Folder not found</b>
     <span class="mono muted">{repo.root}</span>
-    {#if failure}<span class="fail">{failure}</span>{/if}
-    <span class="btns"><button class="btn" onclick={() => void locate()}>Locate…</button></span>
+    {#if rec.failure}<span class="fail">{rec.failure}</span>{/if}
+    <span class="btns"><button class="btn" onclick={() => void rec.locate()}>Locate…</button></span>
   </div>
 {:else if status.kind === "error"}
   <div class="err" role="alert">
     <b>Couldn't read repository</b>
     <span class="muted">{status.message}</span>
-    {#if failure}<span class="fail">{failure}</span>{/if}
-    <span class="btns"><button class="btn" onclick={() => void retry()}>Retry</button></span>
+    {#if rec.failure}<span class="fail">{rec.failure}</span>{/if}
+    <span class="btns"><button class="btn" onclick={() => void rec.retry()}>Retry</button></span>
   </div>
 {/if}
 
