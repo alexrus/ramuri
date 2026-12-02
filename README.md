@@ -92,8 +92,6 @@ Plans, specs and mocks live in `docs/superpowers/` (start with `docs/superpowers
 - manual de utilizare
 - pagina de website pe git
 - readme frumos
-- keep session warm
-- sa putem raspunde la intrebari
 
 ```
 /superpowers:brainstorming vreau sa facem un update foarte mare si significant la readme. ma pregatesc sa invit in repo niste persoane si vreau sa am un readme foarte bine pus la punct, care sa contina descrierea proiectului, ce face si ce features sunt. fiecare feature sa vina si cu screenshot-uri, care le vei face direct tu, dar pentru asta trebuie sa creezi tu datele necesare.
