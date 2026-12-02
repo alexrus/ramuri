@@ -27,7 +27,7 @@ describe("RemoveWorktreeDialog", () => {
   it("remove_confirm_copy", () => {
     render(RemoveWorktreeDialog);
     expect(screen.getByRole("dialog").querySelector("p")?.textContent).toBe(
-      "Remove worktree login-redirect? The folder is deleted. The branch fix/login is kept.",
+      "Remove worktree login-redirect? The folder goes to the Trash. The branch fix/login is kept.",
     );
   });
 
@@ -35,7 +35,7 @@ describe("RemoveWorktreeDialog", () => {
     h.snap = { data: { head: { kind: "detached", sha: "abc1234" } } };
     render(RemoveWorktreeDialog);
     expect(screen.getByRole("dialog").querySelector("p")?.textContent).toBe(
-      "Remove worktree login-redirect? The folder is deleted.",
+      "Remove worktree login-redirect? The folder goes to the Trash.",
     );
   });
 

@@ -31,7 +31,7 @@
       await removeWorktree(id);
       close();
     } catch (e) {
-      // Git's own refusal (locked, untracked files, running terminal) stays in the dialog.
+      // A refusal (locked, uncommitted changes, running terminal) stays in the dialog.
       error = errText(e);
     } finally {
       busy = false;
@@ -43,7 +43,7 @@
   <Dialog label="Remove worktree {repo.name}" onCancel={close} {busy}>
     {#snippet children()}
     <div class="dialog">
-      <p class="q">Remove worktree <code>{repo.name}</code>? The folder is deleted.{#if branch}{" "}The branch <code>{branch}</code> is kept.{/if}</p>
+      <p class="q">Remove worktree <code>{repo.name}</code>? The folder goes to the Trash.{#if branch}{" "}The branch <code>{branch}</code> is kept.{/if}</p>
       {#if error}<p class="err" role="alert">{error}</p>{/if}
       <div class="actions">
         <button class="btn" disabled={busy} onclick={close}>Cancel</button>
