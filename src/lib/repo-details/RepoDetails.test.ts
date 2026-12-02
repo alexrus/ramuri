@@ -301,6 +301,21 @@ describe("pull requests", () => {
     await fireEvent.click(screen.getByText("Title 7"));
     expect(ipc.openGithubUrl).toHaveBeenCalledWith("https://github.com/o/r/pull/7");
   });
+
+  it("pr_row_space_and_enter_open_url", async () => {
+    h.prs = prList([pr(7, { reviewRequested: true })]);
+    mount();
+    const row = screen.getByText("Title 7").closest(".pr")!;
+    const space = new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true });
+    row.dispatchEvent(space);
+    expect(ipc.openGithubUrl).toHaveBeenCalledTimes(1);
+    expect(ipc.openGithubUrl).toHaveBeenCalledWith("https://github.com/o/r/pull/7");
+    expect(space.defaultPrevented).toBe(true);
+    await fireEvent.keyDown(row, { key: "Enter" });
+    expect(ipc.openGithubUrl).toHaveBeenCalledTimes(2);
+    await fireEvent.keyDown(row, { key: "a" });
+    expect(ipc.openGithubUrl).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("age tickers", () => {

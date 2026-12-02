@@ -29,7 +29,8 @@
   import Dialog from "../ui/Dialog.svelte";
   import { waitForHead } from "./afterSwitch";
   import { checkoutName } from "./checkoutName";
-  import RemoteRowMenu, { type RemoteMenuItem } from "./RemoteRowMenu.svelte";
+  type RemoteMenuId = "checkout" | "checkoutWorktree" | "openPr" | "copyName";
+  type RemoteMenuItem = { id: RemoteMenuId; label: string; disabled?: boolean; tooltip?: string };
   import RowActions from "./RowActions.svelte";
   import type { Row, Section } from "./rows";
   import { createAllBranchesData } from "./allBranches.svelte";
@@ -154,7 +155,7 @@
     items.push({ id: "copyName", label: "Copy name" });
     return items;
   }
-  function pickRemote(r: Row, id: RemoteMenuItem["id"]) {
+  function pickRemote(r: Row, id: RemoteMenuId) {
     if (id === "checkout") doCheckout(r);
     else if (id === "checkoutWorktree" && r.remote !== null) {
       const remote = r.remote;
@@ -317,7 +318,7 @@
         onClose={() => (menu = null)}
       />
     {:else if m.row.group === "remote"}
-      <RemoteRowMenu
+      <BranchMenu
         title={m.row.fullName}
         items={remoteItems(m.row)}
         x={m.x}

@@ -58,7 +58,7 @@
           <Stashes {repoId} />
         </div>
         <div class="stack">
-          <div class:dim={unreadable}><RepoSettings {repoId} /></div>
+          <div class:dim={unreadable}><RepoSettings {repoId} disabled={unreadable} /></div>
           <RemoveSection {repoId} />
         </div>
       </div>

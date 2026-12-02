@@ -71,4 +71,61 @@ describe("repo settings", () => {
     expect((screen.getByRole("checkbox", { name: "Auto-fetch" }) as HTMLInputElement).disabled).toBe(true);
     expect(screen.getByText("Auto-fetch is off in Settings")).toBeTruthy();
   });
+
+  it("disabled_locks_controls_with_hint", () => {
+    render(RepoSettings, { repoId: 1, disabled: true });
+    expect(select().disabled).toBe(true);
+    expect((screen.getByRole("checkbox", { name: "Auto-fetch" }) as HTMLInputElement).disabled).toBe(true);
+    expect(screen.getByText("Can't change while the repository can't be read")).toBeTruthy();
+  });
+
+  it("settings_reenable_after_recovery", async () => {
+    const r = render(RepoSettings, { repoId: 1, disabled: true });
+    await r.rerender({ repoId: 1, disabled: false });
+    expect(select().disabled).toBe(false);
+    expect((screen.getByRole("checkbox", { name: "Auto-fetch" }) as HTMLInputElement).disabled).toBe(false);
+    expect(screen.queryByText("Can't change while the repository can't be read")).toBeNull();
+  });
+
+  it("dangling_override_shows_not_found", () => {
+    h.state = { ...h.state, baseOverride: "gone" };
+    render(RepoSettings, { repoId: 1 });
+    expect(select().value).toBe("gone");
+    expect(Array.from(select().options).map((o) => o.textContent)).toContain("gone (not found)");
+    expect(screen.getByText("Branch not found · using main")).toBeTruthy();
+  });
+
+  it("dangling_override_no_base", () => {
+    h.data = data(null);
+    h.state = { ...h.state, baseOverride: "gone" };
+    render(RepoSettings, { repoId: 1 });
+    expect(screen.getByText("Branch not found · no base found")).toBeTruthy();
+  });
+
+  it("dangling_override_auto_clears", async () => {
+    h.state = { ...h.state, baseOverride: "gone" };
+    render(RepoSettings, { repoId: 1 });
+    await fireEvent.change(select(), { target: { value: "auto" } });
+    expect(h.patch).toHaveBeenCalledWith(1, { baseOverride: null });
+  });
+
+  it("no_dangling_override_without_snapshot_data", () => {
+    h.data = null;
+    h.state = { ...h.state, baseOverride: "dev" };
+    render(RepoSettings, { repoId: 1 });
+    expect(Array.from(select().options).map((o) => o.textContent)).not.toContain("dev (not found)");
+    expect(screen.queryByText(/Branch not found/)).toBeNull();
+  });
+
+  it("dangling_override_resolves_when_branch_returns", () => {
+    h.data = {
+      base: { name: "gone", source: { kind: "override" } },
+      localBranches: [{ name: "main" }, { name: "gone" }],
+    };
+    h.state = { ...h.state, baseOverride: "gone" };
+    render(RepoSettings, { repoId: 1 });
+    expect(select().value).toBe("gone");
+    expect(Array.from(select().options).map((o) => o.textContent)).not.toContain("gone (not found)");
+    expect(screen.queryByText(/Branch not found/)).toBeNull();
+  });
 });

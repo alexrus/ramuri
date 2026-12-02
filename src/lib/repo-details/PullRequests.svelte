@@ -61,7 +61,11 @@
             tabindex="0"
             title={`Open #${p.number} on GitHub`}
             onclick={() => openGithubUrl(p.url)}
-            onkeydown={(e) => e.key === "Enter" && openGithubUrl(p.url)}
+            onkeydown={(e) => {
+              if (e.key !== "Enter" && e.key !== " ") return;
+              e.preventDefault();
+              void openGithubUrl(p.url);
+            }}
           >
             <span class="n mono">#{p.number}</span>
             <span class="t">{p.title}</span>

@@ -83,8 +83,21 @@ function setAuth(a: GitHubAuth): void {
   }
 }
 
-/** Loads the snapshots, then follows the GitHub events. Events seen before a snapshot lands win. */
-export async function initGitHub(): Promise<void> {
+let initPromise: Promise<void> | null = null;
+
+/**
+ * Loads the snapshots, then follows the GitHub events. Events seen before a snapshot lands win.
+ * Idempotent: later calls share the first call's promise; a failed init can be retried.
+ */
+export function initGitHub(): Promise<void> {
+  initPromise ??= doInit().catch((e: unknown) => {
+    initPromise = null;
+    throw e;
+  });
+  return initPromise;
+}
+
+async function doInit(): Promise<void> {
   const freshStatus = new Set<RepoId>();
   let freshAuth = false;
   let freshHealth = false;

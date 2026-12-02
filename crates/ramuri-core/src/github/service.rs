@@ -3,7 +3,8 @@
 //!
 //! The task loops over one `select!`: the next due time on the injectable
 //! [`Clock`], wake, selection and activity changes, finished git jobs and
-//! published snapshots ([`GitSignal`]), handle commands and finished requests. Each request runs in a job task;
+//! published snapshots ([`GitSignal`]), handle commands and finished
+//! requests. Each request runs in a job task;
 //! at most [`tuning::MAX_IN_FLIGHT`] jobs run at once and each makes its
 //! requests one after another. Reads from [`GitHubHandle`] are sync and come
 //! from state the task publishes.

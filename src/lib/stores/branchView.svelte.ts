@@ -50,6 +50,8 @@ import { onSettingsChanged, settings } from "./settings.svelte";
 let tab = $state<Tab>("history");
 let files = $state<WorktreeFile[] | null>(null);
 let history = $state<BranchHistory | null>(null);
+// The branch `history` was loaded for; null whenever `history` is.
+let historyFor = $state<{ repoId: RepoId; name: string } | null>(null);
 let filesError = $state<string | null>(null);
 let historyError = $state<string | null>(null);
 let loadingFiles = $state(false);
@@ -134,6 +136,9 @@ export const branchView = {
   },
   get history() {
     return history;
+  },
+  get historyFor() {
+    return historyFor;
   },
   get filesError() {
     return filesError;
@@ -253,6 +258,7 @@ async function loadHistory() {
     if (!accept(heldHistory, { key: `${key}#${hKey}`, version: r.version })) return;
     heldHistory = { key: `${key}#${hKey}`, version: r.version };
     history = { groups: r.groups, nextCursor: r.nextCursor };
+    historyFor = { repoId, name };
     historyError = null;
   } catch (e) {
     if (key !== branchKey || gen !== historyGen) return;
@@ -325,6 +331,7 @@ export function openBranch(repoId: RepoId, name: string): void {
   tab = keepTree ? "tree" : d ? defaultTab(d, name) : "history";
   files = null;
   history = null;
+  historyFor = null;
   filesError = null;
   historyError = null;
   loadingFiles = false;
