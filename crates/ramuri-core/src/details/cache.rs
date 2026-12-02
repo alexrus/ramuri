@@ -6,6 +6,9 @@ use crate::ids::RepoId;
 
 use super::commits::CommitSummary;
 
+/// Most commit summaries kept per repo.
+const COMMIT_CACHE_CAP: usize = 5_000;
+
 /// `(base_commits, contributors)` keyed by the base tip they were counted at.
 #[derive(Default)]
 pub(crate) struct DetailsCache {
@@ -36,8 +39,19 @@ impl DetailsCache {
             .collect()
     }
 
-    pub(crate) fn put_commits(&mut self, id: RepoId, new: BTreeMap<String, CommitSummary>) {
-        self.commits.entry(id).or_default().extend(new);
+    /// Adds `new`. Past [`COMMIT_CACHE_CAP`] entries, everything not in `keep`
+    /// (the SHAs of the request being served) is dropped first.
+    pub(crate) fn put_commits(
+        &mut self,
+        id: RepoId,
+        new: BTreeMap<String, CommitSummary>,
+        keep: &[String],
+    ) {
+        let have = self.commits.entry(id).or_default();
+        if have.len() + new.len() > COMMIT_CACHE_CAP {
+            have.retain(|k, _| keep.contains(k));
+        }
+        have.extend(new);
     }
 
     /// The cached summaries among `shas`.
@@ -80,11 +94,31 @@ mod tests {
             subject: "s".into(),
             author_time: 1,
         };
-        c.put_commits(RepoId(1), BTreeMap::from([("a".to_string(), cs)]));
+        c.put_commits(RepoId(1), BTreeMap::from([("a".to_string(), cs)]), &[]);
         let ab = ["a".to_string(), "b".to_string()];
         assert_eq!(c.commits_missing(RepoId(1), &ab), vec!["b".to_string()]);
         assert_eq!(c.commits(RepoId(1), &ab).len(), 1);
         c.forget(RepoId(1));
         assert_eq!(c.commits_missing(RepoId(1), &ab), ab.to_vec());
+    }
+
+    #[test]
+    fn commit_cache_is_capped() {
+        let cs = CommitSummary {
+            author_name: "n".into(),
+            author_email: "e".into(),
+            subject: "s".into(),
+            author_time: 1,
+        };
+        let mut c = DetailsCache::default();
+        let full: BTreeMap<String, CommitSummary> = (0..COMMIT_CACHE_CAP)
+            .map(|i| (format!("x{i}"), cs.clone()))
+            .collect();
+        c.put_commits(RepoId(1), full, &[]);
+        let new = BTreeMap::from([("new".to_string(), cs)]);
+        c.put_commits(RepoId(1), new, &["x0".to_string(), "new".to_string()]);
+        let keep = ["x0".to_string(), "new".to_string()];
+        assert_eq!(c.commits(RepoId(1), &keep).len(), 2);
+        assert!(c.commits.get(&RepoId(1)).unwrap().len() <= COMMIT_CACHE_CAP);
     }
 }

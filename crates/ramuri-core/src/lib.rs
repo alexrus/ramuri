@@ -41,7 +41,7 @@ pub use branch_ops::{
 pub use branch_view::FileGroupMatcher;
 pub use details::{
     host_of, parse_count_objects, read_commits, read_stats, BranchDetails, CommitSummary,
-    RemoteInfo, RepoStats,
+    RemoteInfo, RepoStats, StatsError,
 };
 pub use editor::{EditorError, KnownEditor};
 pub use env::{resolve_login_env, EnvError, ProcEnv};

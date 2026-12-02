@@ -90,6 +90,9 @@ pub enum RunError {
     RepoRemoved,
     #[error("cannot start git: {0}")]
     Spawn(#[source] io::Error),
+    /// git started but exited non-zero; the text is its stderr.
+    #[error("git failed: {0}")]
+    GitFailed(String),
     /// A query closure panicked; the message is the panic payload. The
     /// actor keeps running.
     #[error("query panicked: {0}")]
