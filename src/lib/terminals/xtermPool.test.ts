@@ -34,6 +34,10 @@ vi.mock("@tauri-apps/api/core", () => ({
   Channel: class {
     id = 70 + ++h.channelSeq;
     onmessage: (m: ArrayBuffer) => void = () => {};
+    // Like the real Channel: cleanupCallback releases the registration by id.
+    cleanupCallback() {
+      (window as unknown as { __TAURI_INTERNALS__: { unregisterCallback: (id: number) => void } }).__TAURI_INTERNALS__.unregisterCallback(this.id);
+    }
   },
 }));
 

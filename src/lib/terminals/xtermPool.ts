@@ -284,8 +284,8 @@ function create(p: Pool, id: string): Entry {
 function dispose(e: Entry) {
   e.disposed = true;
   e.channel.onmessage = () => {};
-  // Tauri's own cleanup of the callback registration is private in the 2.12 typings.
-  (window as unknown as { __TAURI_INTERNALS__?: { unregisterCallback?: (id: number) => void } }).__TAURI_INTERNALS__?.unregisterCallback?.(e.channel.id);
+  // Channel.cleanupCallback is public at runtime (2.12) but `private` in the typings, hence the cast.
+  (e.channel as unknown as { cleanupCallback?: () => void }).cleanupCallback?.();
   e.subs.forEach((s) => s.dispose());
   e.term.dispose();
   e.host.remove();

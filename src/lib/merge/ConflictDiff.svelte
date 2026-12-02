@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import type { ConflictFile } from "../generated/ConflictFile";
   import type { RepoId } from "../generated/RepoId";
   import type { WorktreeFile } from "../generated/WorktreeFile";
@@ -14,7 +15,8 @@
   let tick = $state(0);
   // Only this repo's own snapshots count: another repo's refresh must not refetch.
   $effect(() => {
-    let seen = snapshots.get(repoId)?.version;
+    // Untracked: only the subscription below reacts to snapshots, not this effect.
+    let seen = untrack(() => snapshots.get(repoId)?.version);
     return onSnapshotsChanged(() => {
       const v = snapshots.get(repoId)?.version;
       if (v === seen) return;
