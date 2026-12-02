@@ -127,7 +127,8 @@
     if (!wantInterest) return;
     const history = branchView.tab === "history";
     // Wait for the data to load: nothing loaded is a branch switch in flight.
-    if (history ? !branchView.history : tree.rows.length === 0) return;
+    const loaded = branchView.historyFor?.repoId === repoId && branchView.historyFor.name === name;
+    if (history ? !loaded : tree.rows.length === 0) return;
     const shas = history ? remoteShas : treeShas;
     const key = `${branchView.tab}\n${ghId}\n${name}\n${shas.join(",")}`;
     if (key === sentKey) return;

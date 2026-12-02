@@ -51,7 +51,7 @@ vi.mock("../stores/github.svelte", () => ({
 }));
 
 import BranchPanel from "./BranchPanel.svelte";
-import { openBranch, setTab } from "../stores/branchView.svelte";
+import { branchView, openBranch, setTab } from "../stores/branchView.svelte";
 
 const sha = (s: string) => s.padEnd(40, "0");
 const cm = (s: string) => ({ sha: sha(s), parents: [], authorName: "A", authorTime: 1, subject: `subject ${s}` });
@@ -242,6 +242,41 @@ describe("BranchPanel github", () => {
       expect(ipc.getBranchHistory.mock.calls.length).toBeGreaterThan(1);
       expect(ipc.setGithubInterest).toHaveBeenCalledTimes(1);
       expect(ipc.clearGithubInterest).not.toHaveBeenCalled();
+    });
+
+    it("history_for_tracks_loaded_branch", async () => {
+      await mount("a");
+      expect(branchView.historyFor).toEqual({ repoId: 1, name: "a" });
+      let release!: (v: unknown) => void;
+      ipc.getBranchHistory.mockReturnValue(new Promise((res) => (release = res)));
+      openBranch(1, "feat");
+      expect(branchView.historyFor).toBeNull();
+      release({ version: 1, groups, nextCursor: null });
+      await waitFor(() => expect(branchView.historyFor).toEqual({ repoId: 1, name: "feat" }));
+    });
+
+    it("history_interest_waits_for_matching_branch", async () => {
+      h.snap = {
+        repoId: 1,
+        version: 1,
+        data: { ...snap, localBranches: [...snap.localBranches, { name: "b", tipSha: "b1", upstream: null }] },
+      };
+      const r = await mount("a");
+      await waitFor(() => expect(lastInterest()?.[1].history.branch).toBe("a"));
+      const aShas = new Set(lastInterest()![1].history.shas as string[]);
+      let release!: (v: unknown) => void;
+      ipc.getBranchHistory.mockReturnValue(new Promise((res) => (release = res)));
+      // The prop can change before the store reopens: history still belongs to "a".
+      await r.rerender({ repoId: 1, name: "b" });
+      await new Promise((res) => setTimeout(res, 10));
+      openBranch(1, "b");
+      await new Promise((res) => setTimeout(res, 10));
+      const forB = () => ipc.setGithubInterest.mock.calls.filter((c: any[]) => c[1].history.branch === "b");
+      expect(forB()).toHaveLength(0);
+      release({ version: 1, groups: [grp("pushed", ["b1"])], nextCursor: null });
+      await waitFor(() => expect(forB()).toHaveLength(1));
+      expect(forB()[0][1].history.shas).toEqual([sha("b1")]);
+      for (const c of forB()) for (const s of c[1].history.shas) expect(aShas.has(s)).toBe(false);
     });
 
     it("changed_shas_set_once_no_clear", async () => {
