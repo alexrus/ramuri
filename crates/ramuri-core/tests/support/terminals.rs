@@ -55,6 +55,7 @@ impl TerminalProvider for FakeTerminals {
         TerminalList {
             rev: 0,
             terminals: vec![],
+            last_id: 0,
         }
     }
 

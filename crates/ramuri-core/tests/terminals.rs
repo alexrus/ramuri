@@ -256,6 +256,24 @@ fn open_emits_and_lists_in_creation_order() {
 }
 
 #[test]
+fn list_last_id_counts_closed_terminals() {
+    let rt = runtime();
+    let _g = rt.enter();
+    let f = start(sh_config());
+    let r = repo();
+    let id = add(&f, r.path());
+
+    let a = f.core.open_terminal(id).unwrap();
+    let b = f.core.open_terminal(id).unwrap();
+    f.core.close_terminal(a).unwrap();
+    f.core.close_terminal(b).unwrap();
+    let list = wait_list(&f.sink, |l| l.terminals.is_empty() && l.rev > 0);
+    assert_eq!(list.last_id, 2);
+    assert_eq!(f.core.list_terminals().last_id, 2);
+    shutdown(&rt, f);
+}
+
+#[test]
 fn rev_strictly_increases() {
     let rt = runtime();
     let _g = rt.enter();

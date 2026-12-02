@@ -363,6 +363,7 @@ mod tests {
                     cwd: None,
                     shell_pid: 4242,
                 }],
+                last_id: 9,
             }),
             CoreEvent::ContainersChanged(ContainerList {
                 rev: 3,

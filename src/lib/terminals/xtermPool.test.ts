@@ -8,7 +8,9 @@ const h = vi.hoisted(() => ({
   buffers: new Map<string, ArrayBuffer>(),
   emit: null as null | ((list: unknown) => void),
   list: null as unknown,
+  channelSeq: 0,
 }));
+const unregisterCallback = vi.hoisted(() => vi.fn());
 const ipc = vi.hoisted(() => ({
   on: vi.fn(async (_name: string, cb: (p: unknown) => void) => {
     h.emit = cb;
@@ -30,6 +32,7 @@ const ipc = vi.hoisted(() => ({
 vi.mock("../ipc", () => ipc);
 vi.mock("@tauri-apps/api/core", () => ({
   Channel: class {
+    id = 70 + ++h.channelSeq;
     onmessage: (m: ArrayBuffer) => void = () => {};
   },
 }));
@@ -38,12 +41,13 @@ import { initTerminals } from "../stores/terminals.svelte";
 import { initTerminalPool } from "./xtermPool";
 
 let rev = 0;
-const list = (...ids: string[]): TerminalList => ({ rev: ++rev, terminals: ids.map((id) => term({ id })) });
+const list = (...ids: string[]): TerminalList => ({ rev: ++rev, lastId: 100, terminals: ids.map((id) => term({ id })) });
 
 let stop: (() => void) | null = null;
 
 beforeEach(async () => {
   vi.clearAllMocks();
+  (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = { unregisterCallback };
   h.channels.clear();
   h.buffers.clear();
   h.list = list();
@@ -183,6 +187,25 @@ describe("xtermPool", () => {
     byId("1").term.binaryCb!("\x1b[M a");
     expect(ipc.writeTerminal).toHaveBeenCalledWith("1", "ls\r");
     expect(ipc.writeTerminalBinary).toHaveBeenCalledWith("1", [27, 91, 77, 32, 97]);
+  });
+
+  it("input_to_a_dead_terminal_is_dropped", async () => {
+    const { byId } = await start("1");
+    h.emit!({ rev: ++rev, lastId: 100, terminals: [term({ id: "1", dead: 0 })] });
+    await flush();
+    byId("1").term.dataCb!("ls\r");
+    byId("1").term.binaryCb!("\x1b[M a");
+    expect(ipc.writeTerminal).not.toHaveBeenCalled();
+    expect(ipc.writeTerminalBinary).not.toHaveBeenCalled();
+  });
+
+  it("disposing_an_entry_frees_its_channel_callback", async () => {
+    await start("1", "2");
+    const id = (h.channels.get("1") as unknown as { id: number }).id;
+    h.emit!(list("2"));
+    await flush();
+    expect(unregisterCallback).toHaveBeenCalledTimes(1);
+    expect(unregisterCallback).toHaveBeenCalledWith(id);
   });
 
   it("links_only_http", async () => {

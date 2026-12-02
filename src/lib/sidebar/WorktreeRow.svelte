@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { features } from "../features";
   import type { WorktreeRow } from "./worktreeRows";
 
   let {
@@ -55,7 +54,7 @@
       {#if row.checks === "failed"}<span class="del" title="Checks failed">&#10007;</span>{/if}
     {/if}
   </span>
-  {#if features.terminals && canOpen}
+  {#if canOpen}
     <button
       class="hov"
       data-no-drag

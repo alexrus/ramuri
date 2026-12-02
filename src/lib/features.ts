@@ -2,7 +2,6 @@
 export const features = {
   remote: true,
   github: true,
-  terminals: true,
   allBranchesModal: true,
   docker: true,
   tree: true,

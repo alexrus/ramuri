@@ -14,7 +14,7 @@ import {
   writeTerminal,
   writeTerminalBinary,
 } from "../ipc";
-import { allTerminals, onTerminalsChanged } from "../stores/terminals.svelte";
+import { allTerminals, onTerminalsChanged, terminalById } from "../stores/terminals.svelte";
 import { parseFrame, trimFrame, type Frame } from "./frames";
 import { terminalKeyAction } from "./keys";
 import { rootCss, xtermTheme } from "./xtermTheme";
@@ -244,9 +244,11 @@ function create(p: Pool, id: string): Entry {
   e.channel.onmessage = (msg) => onMessage(e, msg);
   e.subs.push(
     term.onData((data) => {
+      if (terminalById(id)?.dead != null) return;
       void writeTerminal(id, data).catch((err) => console.error("write_terminal failed", err));
     }),
     term.onBinary((data) => {
+      if (terminalById(id)?.dead != null) return;
       const bytes = Array.from(data, (c) => c.charCodeAt(0) & 0xff);
       void writeTerminalBinary(id, bytes).catch((err) => console.error("write_terminal_binary failed", err));
     }),
@@ -282,6 +284,8 @@ function create(p: Pool, id: string): Entry {
 function dispose(e: Entry) {
   e.disposed = true;
   e.channel.onmessage = () => {};
+  // Tauri's own cleanup of the callback registration is private in the 2.12 typings.
+  (window as unknown as { __TAURI_INTERNALS__?: { unregisterCallback?: (id: number) => void } }).__TAURI_INTERNALS__?.unregisterCallback?.(e.channel.id);
   e.subs.forEach((s) => s.dispose());
   e.term.dispose();
   e.host.remove();

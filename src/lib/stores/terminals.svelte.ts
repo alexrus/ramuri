@@ -3,7 +3,7 @@ import type { RepoId } from "../generated/RepoId";
 import type { TerminalInfo } from "../generated/TerminalInfo";
 import type { TerminalList } from "../generated/TerminalList";
 
-let current = $state<TerminalList>({ rev: 0, terminals: [] });
+let current = $state<TerminalList>({ rev: 0, lastId: 0, terminals: [] });
 
 /** Listeners added after the store applies a list (selection re-resolve). */
 const subscribers = new Set<() => void>();
@@ -45,4 +45,12 @@ export function terminalById(id: string): TerminalInfo | undefined {
 /** Terminals with a running foreground process (Deactivate / Remove dialogs). */
 export function runningTerminals(repoId: RepoId): TerminalInfo[] {
   return terminalsFor(repoId).filter((t) => t.running && t.dead === null);
+}
+
+/**
+ * The terminal existed and is closed: its id was issued (at or below `lastId`) yet
+ * it is not listed. An id above `lastId` may just not have reached the list yet.
+ */
+export function terminalGone(id: string): boolean {
+  return terminalById(id) === undefined && Number(id) <= current.lastId;
 }

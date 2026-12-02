@@ -527,6 +527,7 @@ impl Terminals {
             let list = TerminalList {
                 rev: s.rev,
                 terminals: s.terms.iter().map(|(id, t)| self.info(*id, t)).collect(),
+                last_id: s.next_id,
             };
             s.last = list.clone();
             list

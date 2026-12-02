@@ -4,7 +4,7 @@ import type { RepoInfo } from "../generated/RepoInfo";
 import { snapshots, onSnapshotsChanged } from "./snapshots.svelte";
 import { containerByKey, groupBy, onContainersChanged } from "./containers.svelte";
 import { agentById, agentsLoaded, onAgentsChanged } from "./agents.svelte";
-import { onTerminalsChanged, terminalById } from "./terminals.svelte";
+import { onTerminalsChanged, terminalById, terminalGone } from "./terminals.svelte";
 import {
   NONE,
   narrowSelection,
@@ -94,8 +94,8 @@ export async function select(sel: Selection): Promise<void> {
   // repoList may be stale (repos-added precedes repos-changed): keep an unknown
   // repo; removal is handled by `reresolve` on repos-changed.
   // A terminal is trusted for the same reason: `terminals-changed` may trail the
-  // `open_terminal` reply; `reresolve` drops it once the list says it is gone.
-  const resolved = sel.kind === "terminal" ? sel : narrowSelection(sel, snapshots.map, hasTerminal, containerLookup, repoList, agentLookup);
+  // `open_terminal` reply. Only one the list says is gone (id issued, not listed) is narrowed.
+  const resolved = sel.kind === "terminal" && !terminalGone(sel.terminalId) ? sel : narrowSelection(sel, snapshots.map, hasTerminal, containerLookup, repoList, agentLookup);
   // Only the modal remembers where it came from; any other target forgets it, so a later
   // direct select (e.g. after a Checkout) leaves no stale restore target.
   if (resolved.kind === "allBranches") {
@@ -123,7 +123,7 @@ export function backdropSelection(): Selection {
   if (current.kind !== "allBranches") return current;
   // Same trust rule as `select`: a terminal is kept; a branch deleted meanwhile falls back to the repo.
   if (!previous) return { kind: "repo", repoId: current.repoId };
-  return previous.kind === "terminal" ? previous : narrowSelection(previous, snapshots.map, hasTerminal, containerLookup, repoList, agentLookup);
+  return previous.kind === "terminal" && !terminalGone(previous.terminalId) ? previous : narrowSelection(previous, snapshots.map, hasTerminal, containerLookup, repoList, agentLookup);
 }
 
 /**
