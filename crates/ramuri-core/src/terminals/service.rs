@@ -21,7 +21,7 @@
 //! the session is gone). [`Terminals::shutdown`] closes everything and
 //! waits for the closers.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -70,6 +70,8 @@ pub struct Terminals {
     callbacks: Mutex<Vec<Callback>>,
     closers: Mutex<Vec<JoinHandle<()>>>,
     poller: Mutex<Option<JoinHandle<()>>>,
+    /// Foreground labels, reused for `fg::LABEL_TTL`. Only the poller locks it.
+    labels: Mutex<fg::LabelCache>,
     /// Set to stop the poller; shared so the poller can wait on it without
     /// keeping the service alive.
     stop: Arc<(Mutex<bool>, Condvar)>,
@@ -157,6 +159,7 @@ impl Terminals {
             callbacks: Mutex::new(Vec::new()),
             closers: Mutex::new(Vec::new()),
             poller: Mutex::new(None),
+            labels: Mutex::new(fg::LabelCache::default()),
             stop: stop.clone(),
         });
         let weak = Arc::downgrade(&terminals);
@@ -599,6 +602,8 @@ impl Terminals {
         if targets.is_empty() {
             return;
         }
+        let now = Instant::now();
+        let mut seen = HashSet::new();
         let polls: Vec<(TerminalId, Input)> = targets
             .into_iter()
             .map(|(id, pty)| {
@@ -606,7 +611,15 @@ impl Terminals {
                 let fg = pty
                     .foreground_pgid()
                     .filter(|&g| g > 0 && g != shell)
-                    .map(|g| (g, fg::label(g)));
+                    .map(|g| {
+                        seen.insert(g);
+                        let label = self
+                            .labels
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .get(g, now, || fg::label(g));
+                        (g, label)
+                    });
                 (
                     id,
                     Input::Poll {
@@ -616,6 +629,10 @@ impl Terminals {
                 )
             })
             .collect();
+        self.labels
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(&seen);
         self.mutate(|s, change| {
             for (id, input) in polls {
                 if let Some(t) = s.terms.get_mut(&id) {
