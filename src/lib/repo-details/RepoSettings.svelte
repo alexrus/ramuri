@@ -4,7 +4,7 @@
   import { settings } from "../stores/settings.svelte";
   import { snapshots } from "../stores/snapshots.svelte";
 
-  let { repoId }: { repoId: RepoId } = $props();
+  let { repoId, disabled = false }: { repoId: RepoId; disabled?: boolean } = $props();
 
   const data = $derived(snapshots.get(repoId)?.data);
   const repoState = $derived(repoStates.get(repoId));
@@ -12,6 +12,12 @@
   let failure = $state<string | null>(null);
 
   const override = $derived(data?.base?.source.kind === "override" ? data.base.name : null);
+  // Stored override whose branch is gone: the core fell back to Auto, but the user should see it.
+  const stored = $derived(repoState?.baseOverride ?? null);
+  const dangling = $derived(
+    stored !== null && !(data?.localBranches ?? []).some((b) => b.name === stored) ? stored : null,
+  );
+  const autoBase = $derived(data?.base?.source.kind === "auto" ? data.base.name : null);
   // Plan's call: while an override is active the auto-detected name is not exposed, so plain "Auto".
   const autoLabel = $derived(
     override !== null ? "Auto" : data?.base ? `Auto (${data.base.name})` : "Auto (none found)",
@@ -34,13 +40,15 @@
       <span>Base branch</span>
       <select
         aria-label="Base branch"
-        value={override ?? "auto"}
+        value={override ?? dangling ?? "auto"}
+        {disabled}
         onchange={(e) => {
           const v = e.currentTarget.value;
           void patch({ baseOverride: v === "auto" ? null : v });
         }}
       >
         <option value="auto">{autoLabel}</option>
+        {#if dangling !== null}<option value={dangling}>{dangling} (not found)</option>{/if}
         {#each data?.localBranches ?? [] as b (b.name)}
           <option value={b.name}>{b.name}</option>
         {/each}
@@ -51,12 +59,16 @@
         type="checkbox"
         aria-label="Auto-fetch"
         checked={interval > 0 && (repoState?.autoFetchEnabled ?? false)}
-        disabled={interval === 0}
+        disabled={disabled || interval === 0}
         onchange={(e) => void patch({ autoFetchEnabled: e.currentTarget.checked })}
       />
       <span>Auto-fetch</span>
     </label>
+    {#if dangling !== null}
+      <p class="hint">Branch not found · {autoBase !== null ? `using ${autoBase}` : "no base found"}</p>
+    {/if}
     <p class="hint">{interval === 0 ? "Auto-fetch is off in Settings" : `Every ${interval} min while active (from Settings)`}</p>
+    {#if disabled}<p class="hint">Can't change while the repository can't be read</p>{/if}
     {#if failure}<p class="fail" role="alert">{failure}</p>{/if}
   </div>
 </div>
