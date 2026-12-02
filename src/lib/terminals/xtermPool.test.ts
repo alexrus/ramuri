@@ -159,10 +159,14 @@ describe("xtermPool", () => {
     const before = t.log.length;
     h.channels.get("1")!.onmessage(RESYNC());
     await flush();
+    // The core sends no frames until the resync is acked: the UI skips to its end.
+    expect(ipc.ackTerminalOutput).toHaveBeenLastCalledWith("1", Number.MAX_SAFE_INTEGER);
     h.channels.get("1")!.onmessage(frame(2, "ok"));
     await flush();
     expect(t.log.slice(before)).toEqual(["write:ok"]);
     expect(t.text()).toBe("$ ok");
+    // The skip is not recorded as acked: the frame's own ack still goes out.
+    expect(ipc.ackTerminalOutput).toHaveBeenLastCalledWith("1", 4);
   });
 
   it("removed_terminals_are_disposed", async () => {

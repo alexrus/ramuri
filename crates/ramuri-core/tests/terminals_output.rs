@@ -507,3 +507,26 @@ fn clear_resets_in_flight() {
 
     finish(&output, writer);
 }
+
+#[test]
+fn resync_ack_past_the_end_skips_to_the_end() {
+    // A UI that could not reload the buffer acks `u64`-large to go on live.
+    let (output, writer, sink) = start_small();
+    output.append(b"abcd");
+    sink.wait_until("first frame", |e| frame_total(e) >= 4);
+    output.append(&pattern(32));
+    wait_paused(&output);
+    output.ack(4);
+    sink.wait_until("resync", |e| e.contains(&Event::Resync));
+    output.append(b"lost");
+    output.ack(9_007_199_254_740_991);
+    output.append(b"live");
+    sink.wait_until("live frame", |e| matches!(e.last(), Some(Event::Frame(..))));
+    let frames = sink.frames();
+    let (offset, bytes) = frames.last().unwrap();
+    assert!(bytes.ends_with(b"live"), "{bytes:?}");
+    assert_eq!(*offset + bytes.len() as u64, 44);
+    assert!(!output.is_paused());
+
+    finish(&output, writer);
+}

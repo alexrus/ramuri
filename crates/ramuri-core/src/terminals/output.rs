@@ -232,6 +232,8 @@ impl TerminalOutput {
     pub fn clear(&self) {
         let mut s = self.lock();
         s.ring.clear();
+        // `awaiting_resync` stays: the receiver's reload is still coming and
+        // acks its end (or skips to the end when it gets no buffer).
         s.reset_to_end();
     }
 

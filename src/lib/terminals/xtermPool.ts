@@ -121,6 +121,18 @@ function ack(e: Entry, offset: number, force = false) {
   void ackTerminalOutput(e.id, offset).catch((err) => console.error("ack_terminal_output failed", err));
 }
 
+/**
+ * Without a buffer to reload, tells the core to go on live from its end
+ * (it clamps the offset; after a resync it sends nothing until an ack).
+ * Not recorded in `e.acked`, so later frames' acks still go out.
+ */
+function skipToEnd(e: Entry) {
+  if (e.disposed) return;
+  void ackTerminalOutput(e.id, Number.MAX_SAFE_INTEGER).catch((err) =>
+    console.error("ack_terminal_output failed", err),
+  );
+}
+
 /** Writes `bytes`; once xterm has parsed them, acks `end`. */
 function write(e: Entry, bytes: Uint8Array, end: number, force = false) {
   e.term.write(bytes, () => ack(e, end, force));
@@ -172,6 +184,7 @@ async function load(e: Entry) {
   if (e.disposed || gen !== e.gen) return;
   if (buf === null || buf === "resync") {
     // No buffer: keep the current screen and go on with the live frames.
+    skipToEnd(e);
     finishLoad(e);
     return;
   }
