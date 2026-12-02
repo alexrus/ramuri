@@ -22,9 +22,9 @@ use ramuri_core::runtime::clock::{BoxFuture, Clock, FakeClock};
 use ramuri_core::{BaseInfo, BaseSource, Head, Operation, WorktreeCounts};
 use ramuri_core::{
     BranchGitHub, ChecksState, CoreEvent, GitHubAuth, GitHubError, GitHubInterest,
-    GitHubRepoStatus, GitJobEvent, HistoryInterest, JobId, JobKind, JobPhase, LocalBranch, PrState,
-    ProcEnv, RemoteRef, RepoActivity, RepoActivityEntry, RepoData, RepoGitHubState, RepoId,
-    RepoSlug,
+    GitHubRepoStatus, GitJobEvent, HistoryInterest, JobId, JobKind, JobPhase, LocalBranch,
+    OpenPrList, PrState, ProcEnv, RemoteRef, RepoActivity, RepoActivityEntry, RepoData,
+    RepoGitHubState, RepoId, RepoSlug,
 };
 use serde_json::{json, Value};
 use support::fake_cli::fake_cli_streaming;
@@ -143,7 +143,11 @@ fn checks_reply(committed: OffsetDateTime, rollup: Option<&str>) -> ResponseTemp
 }
 
 fn open_prs_reply() -> ResponseTemplate {
-    ok(json!({"viewer": {"login": "octo"},
+    open_prs_reply_login("octo")
+}
+
+fn open_prs_reply_login(login: &str) -> ResponseTemplate {
+    ok(json!({"viewer": {"login": login},
         "r": {"pullRequests": {"totalCount": 0, "nodes": []}},
         "rr": {"nodes": []}, "rateLimit": rate(4990, 5000)}))
 }
@@ -1141,6 +1145,19 @@ async fn account_switch_clears_checks_and_open_prs() {
         Ok(BTreeMap::from([(sha('c'), ChecksState::None)])),
         "no old checks"
     );
+
+    // The new account's first list is published even if it equals the old one.
+    let switched = r
+        .sink
+        .events()
+        .iter()
+        .rposition(|e| matches!(e, CoreEvent::GitHubAuth(GitHubAuth::SignedIn { login }) if login == "other"))
+        .unwrap();
+    r.gh.respond(Q_OPEN, open_prs_reply());
+    r.advance(mins(5)).await;
+    assert!(r.sink.events()[switched..]
+        .iter()
+        .any(|e| matches!(e, CoreEvent::OpenPrs { repo_id, .. } if *repo_id == RepoId(1))));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1255,4 +1272,56 @@ async fn renamed_origin_matches_canonical_head_repo() {
         .unwrap()
         .unwrap();
     assert_eq!(got["origin/feat"].as_ref().map(|p| p.number), Some(7));
+}
+
+fn open_prs_events(r: &Rig) -> Vec<OpenPrList> {
+    r.sink
+        .events()
+        .into_iter()
+        .filter_map(|e| match e {
+            CoreEvent::OpenPrs { repo_id, list } if repo_id == RepoId(1) => Some(list),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn open_prs_emitted_only_on_change() {
+    let pre = prepare(vec![target(1, true, true)], 5).await;
+    let r = pre.spawn();
+    r.idle_after(0).await;
+    let interest = GitHubInterest {
+        history: None,
+        repo_details: true,
+    };
+    r.after(|r| r.handle.set_interest(RepoId(1), interest.clone()))
+        .await;
+    assert_eq!(open_prs_events(&r).len(), 1);
+
+    r.advance(mins(5)).await;
+    assert_eq!(r.count(Q_OPEN), 2);
+    assert_eq!(open_prs_events(&r).len(), 1, "same list, no event");
+    assert_eq!(
+        r.handle.open_prs(RepoId(1)).unwrap().unwrap().fetched_at,
+        r.now(),
+        "the stored list is still refreshed"
+    );
+
+    // A network error: the stale flip is published.
+    r.gh.respond_times(Q_OPEN, ResponseTemplate::new(500), 1);
+    r.advance(mins(5)).await;
+    let ev = open_prs_events(&r);
+    assert_eq!(ev.len(), 2);
+    assert!(ev[1].stale);
+
+    // Back to the same PRs: stale true -> false is published.
+    r.advance(mins(5)).await;
+    let ev = open_prs_events(&r);
+    assert_eq!(ev.len(), 3);
+    assert!(!ev[2].stale);
+
+    // A different list is published.
+    r.gh.respond(Q_OPEN, open_prs_reply_login("octo2"));
+    r.advance(mins(5)).await;
+    assert_eq!(open_prs_events(&r).len(), 4);
 }

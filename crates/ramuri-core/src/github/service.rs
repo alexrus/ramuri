@@ -416,6 +416,14 @@ fn same_status(a: &GitHubRepoStatus, b: &GitHubRepoStatus) -> bool {
         && a.branches == b.branches
 }
 
+/// Equal for publishing purposes: everything but `fetched_at`.
+fn same_open_prs(a: &OpenPrList, b: &OpenPrList) -> bool {
+    a.stale == b.stale
+        && a.viewer_login == b.viewer_login
+        && a.prs == b.prs
+        && a.truncated == b.truncated
+}
+
 fn plain_status(
     id: RepoId,
     state: RepoGitHubState,
@@ -1117,8 +1125,10 @@ impl Service {
             }
             Outcome::OpenPrs(list) => {
                 self.on_success(now);
-                self.write().open_prs.insert(id, list.clone());
-                self.sink.emit(CoreEvent::OpenPrs { repo_id: id, list });
+                let old = self.write().open_prs.insert(id, list.clone());
+                if !old.is_some_and(|o| same_open_prs(&o, &list)) {
+                    self.sink.emit(CoreEvent::OpenPrs { repo_id: id, list });
+                }
             }
             Outcome::BranchPrs => self.on_success(now),
         }
