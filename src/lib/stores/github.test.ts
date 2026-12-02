@@ -48,6 +48,7 @@ const emit = (name: string, payload: unknown) =>
 describe("github store", () => {
   beforeEach(async () => {
     handlers.clear();
+    vi.resetModules();
     const { initGitHub } = await import("./github.svelte");
     await initGitHub();
   });
@@ -161,9 +162,10 @@ describe("github store", () => {
   });
 
   it("snapshot_repo_pruned_on_first_removal", async () => {
-    const { initGitHub, githubStatuses } = await import("./github.svelte");
     statusSnapshot = [status(41, { kind: "ok" }, {}), status(42, { kind: "ok" }, {})];
     handlers.clear();
+    vi.resetModules();
+    const { initGitHub, githubStatuses } = await import("./github.svelte");
     await initGitHub();
     statusSnapshot = [];
     expect(githubStatuses[42]).toBeDefined();
@@ -202,9 +204,27 @@ describe("github store", () => {
   });
 });
 
+describe("initGitHub", () => {
+  it("init_github_is_idempotent", async () => {
+    handlers.clear();
+    vi.resetModules();
+    const { listen } = await import("@tauri-apps/api/event");
+    const { initGitHub } = await import("./github.svelte");
+    vi.mocked(listen).mockClear();
+    const p1 = initGitHub();
+    const p2 = initGitHub();
+    expect(p2).toBe(p1);
+    await Promise.all([p1, p2]);
+    await initGitHub();
+    const auth = vi.mocked(listen).mock.calls.filter(([name]) => name === "github-auth");
+    expect(auth).toHaveLength(1);
+  });
+});
+
 describe("seedOpenPrs", () => {
   it("seed_open_prs_never_overwrites_event_list", async () => {
     handlers.clear();
+    vi.resetModules();
     const { initGitHub, openPrs, seedOpenPrs } = await import("./github.svelte");
     await initGitHub();
     const list = (n: number) => ({ fetchedAt: null, stale: false, viewerLogin: "a", prs: [], truncated: false, n });
