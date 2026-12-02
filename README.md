@@ -2,10 +2,7 @@
 
 **A free, native macOS Git client for people who juggle many repos and many branches at once.**
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.png">
-  <img alt="Ramuri: several repositories in the sidebar, the checked-out branch's changes grouped by file type on the right" src="docs/images/hero.png">
-</picture>
+![Ramuri: several repositories in the sidebar, the checked-out branch's changes grouped by file type on the right](docs/images/hero-dark.png)
 
 Ramuri keeps every repo you work on in one sidebar. Each repo shows its branches, sync state, pull requests, CI, terminals, worktrees, Docker containers and Claude Code agents. Repos you stop touching move to *Inactive* on their own, so the list stays short without any upkeep.
 
@@ -41,7 +38,7 @@ Most Git clients show one repository at a time. Many developers have several rep
 
 ## Many repos at a glance
 
-![Active repositories collapsed to one line each, with three inactive repositories listed below](docs/images/repos-activity.png)
+![Active repositories collapsed to one line each, with three inactive repositories listed below](docs/images/repos-activity-dark.png)
 
 The sidebar has two parts:
 
@@ -64,7 +61,7 @@ Each card can be **collapsed** to a single line showing the checked-out branch, 
 
 ## Branch control
 
-![The acme-web card: base branch, checked-out branch with ahead/behind, agents, worktrees and in-progress branches grouped by prefix](docs/images/branch-card.png)
+![The acme-web card: base branch, checked-out branch with ahead/behind, agents, worktrees and in-progress branches grouped by prefix](docs/images/branch-card-dark.png)
 
 A repo card shows, top to bottom:
 
@@ -82,16 +79,13 @@ What you can do from the card:
 - **New branch** (`⌘⇧N`, the branch button, or *New branch from this* on any branch) opens an inline field with prefix suggestions and live name validation.
 - **Right-click** a branch for switch, merge into the checked-out branch, rename, delete, create PR, or check it out in a new worktree.
 
-![All branches window: local and remote branches with last commit, author, ahead/behind, PR state and worktree badges](docs/images/all-branches.png)
+![All branches window: local and remote branches with last commit, author, ahead/behind, PR state and worktree badges](docs/images/all-branches-dark.png)
 
 **All branches** lists local and remote-only branches with search, sync filters, last commit, author, `↑↓` and PR state. From there you can switch, delete, or check out a remote-only branch.
 
 ## Changes and file groups
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/changes-file-groups-dark.png">
-  <img alt="Changes of the checked-out branch split into Unit tests, E2E tests, Config, Docs and a collapsed Source group, with staged files below" src="docs/images/changes-file-groups.png">
-</picture>
+![Changes of the checked-out branch split into Unit tests, E2E tests, Config, Docs and a collapsed Source group, with staged files below](docs/images/changes-file-groups-dark.png)
 
 The **Changes** tab of the checked-out branch lists modified files, staged files and the diff of the selected file:
 
@@ -104,20 +98,17 @@ The **Changes** tab of the checked-out branch lists modified files, staged files
 
 ## History and Tree
 
-![History of main: every commit with its CI state dot; one failed commit in red](docs/images/history.png)
+![History of main: every commit with its CI state dot; one failed commit in red](docs/images/history-dark.png)
 
 **History** shows a branch's own commits, grouped into *Not pushed*, *Not pulled* and *Pushed*. Each commit has a CI dot, and an open PR shows as `#N open ↗` above the first pushed commit. Click a commit to see its diff.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/tree-dark.png">
-  <img alt="Tree: commit graph with lanes, branch and tag pills, PR pills and CI dots" src="docs/images/tree.png">
-</picture>
+![Tree: commit graph with lanes, branch and tag pills, PR pills and CI dots](docs/images/tree-dark.png)
 
 **Tree** is the repository's commit graph. It shows lanes, branch, tag and HEAD pills, `#N open` PR pills and CI dots. You can filter it to all, local or this branch, and focus on one branch. It is read-only.
 
 ## GitHub: pull requests and CI
 
-![Repo details: stats, pull requests waiting for your review with status badges, remotes, stashes and per-repo settings](docs/images/pull-requests.png)
+![Repo details: stats, pull requests waiting for your review with status badges, remotes, stashes and per-repo settings](docs/images/pull-requests-dark.png)
 
 Ramuri uses the token of your GitHub CLI (`gh auth login`). There is no separate login, and the token is never stored by Ramuri.
 
@@ -130,7 +121,7 @@ Repo details also shows stats (commits, contributors, branches, size on disk), r
 
 ## Fetch, pull, push, merge
 
-![A merge in progress: two conflicted files, conflict markers in the diff, Open in editor and Abort merge](docs/images/merge-conflict.png)
+![A merge in progress: two conflicted files, conflict markers in the diff, Open in editor and Abort merge](docs/images/merge-conflict-dark.png)
 
 - **Fetch, Pull and Push** sit in the branch header. Pull, Push and Publish are also in a branch's right-click menu.
 - **Auto-fetch** runs for active repos only, every 5 minutes by default. It can be turned off per repo.
@@ -141,7 +132,7 @@ Repo details also shows stats (commits, contributors, branches, size on disk), r
 
 ## Terminals
 
-![A terminal running npm run dev inside the acme-web card, shown in the right panel](docs/images/terminals.png)
+![A terminal running npm run dev inside the acme-web card, shown in the right panel](docs/images/terminals-dark.png)
 
 Each repo can have real terminals, started in the repo root from the card's `>_` button:
 
@@ -152,7 +143,7 @@ Each repo can have real terminals, started in the repo root from the card's `>_`
 
 ## Worktrees
 
-![A worktree of acme-web selected: its own changes, branch, PR and path under .worktrees/](docs/images/worktrees.png)
+![A worktree of acme-web selected: its own changes, branch, PR and path under .worktrees/](docs/images/worktrees-dark.png)
 
 Git worktrees, including ones made by coding agents (for example in `.claude/worktrees/`), appear in a **Worktrees · N** section of their repo's card. Each worktree shows its branch and status. Select one to see its changes, history and PR like any branch.
 
@@ -165,7 +156,7 @@ New worktrees go to `<repo>/.worktrees/<name>`. That folder is excluded locally 
 
 ## Docker
 
-![The acme-api Compose project: three running services with images, ports, uptime, actions and combined logs](docs/images/docker.png)
+![The acme-api Compose project: three running services with images, ports, uptime, actions and combined logs](docs/images/docker-dark.png)
 
 Docker Compose projects are shown under the repo whose folder they run from:
 
@@ -177,11 +168,11 @@ Docker Compose projects are shown under the repo whose folder they run from:
 
 This needs the `docker` CLI on `PATH`. The `docker compose` plugin and standalone `docker-compose` both work.
 
-![Logs of the db service, live, with search and timestamps](docs/images/docker-logs.png)
+![Logs of the db service, live, with search and timestamps](docs/images/docker-logs-dark.png)
 
 ## Claude Code agents
 
-![Agents section of acme-web: one agent working, one that may need you; the panel shows the prompt and its activity](docs/images/agents.png)
+![Agents section of acme-web: one agent working, one that may need you; the panel shows the prompt and its activity](docs/images/agents-dark.png)
 
 Ramuri reads Claude Code session transcripts and shows the sessions running in each repo or worktree in an **Agents · N** section:
 
@@ -195,7 +186,7 @@ Ramuri reads Claude Code session transcripts and shows the sessions running in e
 
 Settings opens from the app menu (**Ramuri → Settings…**). There is no keyboard shortcut. Everything is saved immediately.
 
-![Settings: General and File groups](docs/images/settings-general.png)
+![Settings: General and File groups](docs/images/settings-general-dark.png)
 
 <sub>The screenshots use demo values (Light theme, 7-day activity window); the defaults are in the table.</sub>
 
