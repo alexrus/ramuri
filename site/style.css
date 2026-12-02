@@ -132,6 +132,8 @@ h1 {
   box-shadow: var(--shot-shadow);
 }
 .shot.stack { display: grid; gap: 16px; }
+/* Sidebar crops are tall and narrow: keep them at sidebar width. */
+.shot.narrow, .shot .narrow { max-width: 380px; width: 100%; justify-self: center; }
 
 /* Feature tabs: the gallery is the hero's screenshot. */
 .gallery { padding: 0 0 72px; }
@@ -198,6 +200,9 @@ h1 {
   padding: 40px 0;
 }
 .feature:nth-of-type(even) .text { order: 2; }
+/* Wide, short crops read better full width, under their text. */
+.feature.wide { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+.feature.wide .text { order: 0; max-width: 720px; }
 .feature h3 { font-size: 26px; line-height: 1.2; letter-spacing: -0.015em; margin: 0 0 14px; }
 .feature p { margin: 0 0 12px; color: var(--muted); }
 .feature p strong, .feature p em { color: var(--text); }

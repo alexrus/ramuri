@@ -1,19 +1,24 @@
 // @vitest-environment jsdom
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 const SITE = resolve(__dirname, "../../site");
 const TAB_KEYS = ["changes", "pull-requests", "terminals", "worktrees", "docker", "agents"];
 
-let doc: Document;
-let css: string;
+/** Every page of the site with its stylesheet. Feature pages carry the full product content. */
+const PAGES = [
+  { file: "index.html", css: "style.css", feature: true },
+  { file: "variant-a.html", css: "variant-a.css", feature: true },
+  { file: "variant-b.html", css: "variant-b.css", feature: true },
+  { file: "variant-d.html", css: "variant-d.css", feature: true },
+  { file: "variant-e.html", css: "variant-e.css", feature: true },
+  { file: "variants.html", css: "variants.css", feature: false },
+];
 
-beforeAll(() => {
-  const html = readFileSync(join(SITE, "index.html"), "utf8");
-  doc = new DOMParser().parseFromString(html, "text/html");
-  css = readFileSync(join(SITE, "style.css"), "utf8");
-});
+function load(file: string): Document {
+  return new DOMParser().parseFromString(readFileSync(join(SITE, file), "utf8"), "text/html");
+}
 
 /** Every URL in a srcset attribute ("a.png 1x, b.png 2x" → ["a.png", "b.png"]). */
 function srcsetUrls(srcset: string): string[] {
@@ -21,6 +26,20 @@ function srcsetUrls(srcset: string): string[] {
     .split(",")
     .map((part) => part.trim().split(/\s+/)[0])
     .filter(Boolean);
+}
+
+function imageUrls(doc: Document): string[] {
+  const urls: string[] = [];
+  doc.querySelectorAll("img[src]").forEach((el) => urls.push(el.getAttribute("src")!));
+  doc.querySelectorAll("source[srcset]").forEach((el) => urls.push(...srcsetUrls(el.getAttribute("srcset")!)));
+  return urls;
+}
+
+function resourceUrls(doc: Document): string[] {
+  const urls = imageUrls(doc);
+  doc.querySelectorAll("script[src]").forEach((el) => urls.push(el.getAttribute("src")!));
+  doc.querySelectorAll("link[href]").forEach((el) => urls.push(el.getAttribute("href")!));
+  return urls;
 }
 
 /** First `--name: #rrggbb;` of each custom property in a CSS chunk. */
@@ -43,35 +62,38 @@ function contrast(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
-function resourceUrls(): string[] {
-  const urls: string[] = [];
-  doc.querySelectorAll("img[src]").forEach((el) => urls.push(el.getAttribute("src")!));
-  doc.querySelectorAll("source[srcset]").forEach((el) => urls.push(...srcsetUrls(el.getAttribute("srcset")!)));
-  doc.querySelectorAll("script[src]").forEach((el) => urls.push(el.getAttribute("src")!));
-  doc.querySelectorAll("link[href]").forEach((el) => urls.push(el.getAttribute("href")!));
-  return urls;
+function filesUnder(dir: string, prefix: string): string[] {
+  return readdirSync(dir).flatMap((f) =>
+    statSync(join(dir, f)).isDirectory() ? filesUnder(join(dir, f), `${prefix}${f}/`) : [`${prefix}${f}`],
+  );
 }
 
-describe("landing page", () => {
+describe.each(PAGES)("$file", ({ file, css: cssFile, feature }) => {
+  const doc = load(file);
+  const css = readFileSync(join(SITE, cssFile), "utf8");
+
+  it("links its own stylesheet", () => {
+    expect(doc.querySelector(`link[rel="stylesheet"][href="${cssFile}"]`)).not.toBeNull();
+  });
+
   it("every local image exists", () => {
-    const images: string[] = [];
-    doc.querySelectorAll("img[src]").forEach((el) => images.push(el.getAttribute("src")!));
-    doc.querySelectorAll("source[srcset]").forEach((el) => images.push(...srcsetUrls(el.getAttribute("srcset")!)));
-    expect(images.length).toBeGreaterThan(0);
-    const missing = images.filter((src) => !existsSync(join(SITE, src)));
+    const missing = imageUrls(doc).filter((src) => !existsSync(join(SITE, src)));
     expect(missing).toEqual([]);
   });
 
   it("uses only relative local paths", () => {
-    const absolute = resourceUrls().filter((url) => url.startsWith("/"));
-    expect(absolute).toEqual([]);
+    expect(resourceUrls(doc).filter((url) => url.startsWith("/"))).toEqual([]);
   });
 
   it("loads nothing from other hosts", () => {
-    const external = resourceUrls().filter((url) => /^(https?:)?\/\//.test(url));
-    expect(external).toEqual([]);
+    expect(resourceUrls(doc).filter((url) => /^(https?:)?\/\//.test(url))).toEqual([]);
     expect(css).not.toMatch(/@import/);
     expect(css).not.toMatch(/url\(\s*["']?(https?:)?\/\//);
+  });
+
+  it("every local script and stylesheet exists", () => {
+    const local = resourceUrls(doc).filter((u) => !/^(https?:)?\/\//.test(u));
+    expect(local.filter((u) => !existsSync(join(SITE, u)))).toEqual([]);
   });
 
   it("every in-page anchor resolves", () => {
@@ -83,10 +105,58 @@ describe("landing page", () => {
     expect(broken).toEqual([]);
   });
 
-  it("has the agreed sections", () => {
-    for (const id of ["features", "settings", "get-started"]) expect(doc.getElementById(id), id).not.toBeNull();
-    expect(doc.querySelector("h1")?.textContent?.trim()).toBe("Your repos, at a glance.");
+  it("every screenshot has a dark variant", () => {
+    const missing: string[] = [];
+    doc.querySelectorAll("img[src]").forEach((img) => {
+      const src = img.getAttribute("src")!;
+      const dark = src.replace(/\.png$/, "-dark.png");
+      const source = img.parentElement?.tagName === "PICTURE"
+        ? img.parentElement.querySelector('source[media="(prefers-color-scheme: dark)"]')
+        : null;
+      if (source?.getAttribute("srcset") !== dark) missing.push(src);
+    });
+    expect(missing).toEqual([]);
+  });
+
+  it("links and labels meet WCAG AA contrast in both themes", () => {
+    const [lightCss, darkCss] = css.split("@media (prefers-color-scheme: dark)");
+    expect(darkCss, "dark theme block").toBeDefined();
+    const light = tokens(lightCss);
+    const dark = tokens(darkCss);
+    for (const [name, t] of [["light", light], ["dark", dark]] as const) {
+      expect(contrast(t["--accent"], t["--bg"]), `${name} accent`).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(t["--muted"], t["--bg"]), `${name} muted`).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(t["--text"], t["--bg"]), `${name} text`).toBeGreaterThanOrEqual(7);
+    }
+  });
+
+  it.runIf(feature)("has the GitHub link, the sections and every settings group", () => {
     expect(doc.querySelector('a[href="https://github.com/alexrus/ramuri"]')).not.toBeNull();
+    for (const id of ["features", "settings", "get-started"]) expect(doc.getElementById(id), id).not.toBeNull();
+    const text = doc.getElementById("settings")?.textContent ?? "";
+    for (const group of ["General", "File groups", "Fetch & pull", "GitHub", "Tools", "Docker", "Agents"]) {
+      expect(text, group).toContain(group);
+    }
+  });
+
+  it.runIf(feature)("Docker copy only claims search on container logs", () => {
+    const text = doc.getElementById("features")?.textContent?.replace(/\s+/g, " ") ?? "";
+    expect(text).not.toContain("combined or per-container logs with search");
+  });
+
+  it.runIf(feature)("uses the focused crops in the feature sections", () => {
+    const shots = Array.from(doc.querySelectorAll("#features img")).map((i) => i.getAttribute("src"));
+    for (const crop of ["images/crops/changes-file-groups.png", "images/crops/repos-active.png", "images/crops/repos-inactive.png"]) {
+      expect(shots, crop).toContain(crop);
+    }
+  });
+});
+
+describe("index.html (variant C)", () => {
+  const doc = load("index.html");
+
+  it("keeps the agreed headline", () => {
+    expect(doc.querySelector("h1")?.textContent?.trim()).toBe("Your repos, at a glance.");
   });
 
   it("shows the first panel without tabs.js", () => {
@@ -104,48 +174,18 @@ describe("landing page", () => {
       expect(panel?.hasAttribute("hidden")).toBe(i !== 0);
     });
   });
+});
 
-  it("every screenshot has a dark variant", () => {
-    const missing: string[] = [];
-    doc.querySelectorAll("img[src]").forEach((img) => {
-      const src = img.getAttribute("src")!;
-      const dark = src.replace(/\.png$/, "-dark.png");
-      const source = img.parentElement?.tagName === "PICTURE"
-        ? img.parentElement.querySelector('source[media="(prefers-color-scheme: dark)"]')
-        : null;
-      if (source?.getAttribute("srcset") !== dark) missing.push(src);
-    });
-    expect(missing).toEqual([]);
+describe("site", () => {
+  it("variants.html links every page", () => {
+    const doc = load("variants.html");
+    const links = Array.from(doc.querySelectorAll("a[href]")).map((a) => a.getAttribute("href"));
+    for (const page of PAGES.filter((p) => p.feature)) expect(links, page.file).toContain(page.file);
   });
 
-  it("every copied image is used", () => {
-    const used = new Set<string>();
-    doc.querySelectorAll("img[src]").forEach((el) => used.add(el.getAttribute("src")!));
-    doc.querySelectorAll("source[srcset]").forEach((el) => srcsetUrls(el.getAttribute("srcset")!).forEach((u) => used.add(u)));
-    const orphans = readdirSync(join(SITE, "images"))
-      .map((f) => `images/${f}`)
-      .filter((f) => !used.has(f));
+  it("every copied image is used by some page", () => {
+    const used = new Set(PAGES.flatMap((p) => imageUrls(load(p.file))));
+    const orphans = filesUnder(join(SITE, "images"), "images/").filter((f) => !used.has(f));
     expect(orphans).toEqual([]);
-  });
-
-  it("links and labels meet WCAG AA contrast in both themes", () => {
-    const light = tokens(css.split("@media (prefers-color-scheme: dark)")[0]);
-    const dark = tokens(css.split("@media (prefers-color-scheme: dark)")[1]);
-    for (const [name, t] of [["light", light], ["dark", dark]] as const) {
-      expect(contrast(t["--accent"], t["--bg"]), `${name} accent`).toBeGreaterThanOrEqual(4.5);
-      expect(contrast(t["--muted"], t["--bg"]), `${name} muted`).toBeGreaterThanOrEqual(4.5);
-    }
-  });
-
-  it("Docker copy only claims search on container logs", () => {
-    const text = doc.getElementById("features")?.textContent?.replace(/\s+/g, " ") ?? "";
-    expect(text).not.toContain("combined or per-container logs with search");
-  });
-
-  it("settings section covers every settings group", () => {
-    const text = doc.getElementById("settings")?.textContent ?? "";
-    for (const group of ["General", "File groups", "Fetch & pull", "GitHub", "Tools", "Docker", "Agents"]) {
-      expect(text, group).toContain(group);
-    }
   });
 });
