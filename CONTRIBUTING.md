@@ -77,7 +77,7 @@ Commit the regenerated files. Running it on an unchanged tree must leave `git st
 
 ## Where the app keeps its data
 
-The app keeps its data in `~/Library/Application Support/Ramuri/`. On first start it is migrated once from `BranchKite/`. The folder holds:
+The app keeps its data in `~/Library/Application Support/Ramuri/`. The folder holds:
 
 - `settings.json`: theme, activity window, sidebar order, and other settings.
 - `registry.json`: the repo list.
@@ -87,30 +87,8 @@ A corrupt `settings.json` is moved to `settings.json.bak` and the defaults are u
 
 ## Feature flags
 
-Features whose spec is not built yet are hidden behind flags in `src/lib/features.ts`. Each spec flips its own flag when it is wired in.
+`src/lib/features.ts` holds on/off switches for whole feature areas (remote, GitHub, All branches, Docker, Tree). All are on today. A new feature area can start behind its own flag and turn it on once it is wired in.
 
-## Screenshots
+## Roadmap
 
-The README screenshots come from the real app running on demo data. The tooling lives on the **`demo-mode`** branch, which is never merged. It adds:
-
-- an isolated data folder (`RAMURI_DATA_DIR`);
-- a fake GitHub GraphQL server (`RAMURI_GITHUB_API_URL`);
-- fake Claude Code sessions;
-- a stage driver that the capture script uses to set up each shot.
-
-To regenerate the screenshots:
-
-```sh
-git switch demo-mode && git rebase main   # keep it current
-npm run build
-scripts/demo/seed.sh          # demo repos, remotes, Docker stack, app data in /Users/Shared/RamuriDemo
-scripts/demo/run.sh up        # fake GitHub + Ramuri in dev mode on the demo data
-scripts/demo/capture.sh       # every shot in scripts/demo/shots.json → /Users/Shared/RamuriDemo/shots
-scripts/demo/run.sh down      # stops everything and removes the demo containers
-```
-
-Capturing needs the Screen Recording permission for your terminal. Review every shot before copying it to `docs/images/` on your docs branch. Downscale the images to 1600 px wide.
-
-## Docs
-
-Plans, specs and mocks live in `docs/superpowers/`. Start with `docs/superpowers/ROADMAP.md`.
+What is built, what is next and what is out of scope: [`docs/ROADMAP.md`](docs/ROADMAP.md).

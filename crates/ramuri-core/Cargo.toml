@@ -3,6 +3,9 @@ name = "ramuri-core"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
+description = "macOS Git desktop client focused on branches, worktrees and agents"
+authors = ["Alex Rus"]
+repository = "https://github.com/alexrus/ramuri"
 publish = false
 
 [dependencies]

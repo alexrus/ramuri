@@ -2,7 +2,13 @@
   "name": "ramuri",
   "private": true,
   "version": "0.1.0",
+  "description": "macOS Git desktop client focused on branches, worktrees and agents",
+  "author": "Alex Rus",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/alexrus/ramuri"
+  },
   "type": "module",
   "scripts": {
     "dev": "vite",
