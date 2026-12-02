@@ -211,7 +211,7 @@ Settings opens from the app menu (**Ramuri → Settings…**). There is no keybo
 | Agents | **Claude Code folders** | Extra Claude Code config folders to watch (their `CLAUDE_CONFIG_DIR`), besides the default `~/.claude`. | Default only |
 | Agents | **Claude Code hooks** | Installs hooks into each folder's `settings.json` for an exact *needs permission* state. | Not installed |
 
-![Settings: Docker and Agents](docs/images/settings-docker-agents.png)
+![Settings: Docker and Agents](docs/images/settings-docker-agents-dark.png)
 
 Per-repo settings (base branch, auto-fetch on/off) live in **repo details**, not in this window.
 
