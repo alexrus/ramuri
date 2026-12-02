@@ -84,6 +84,7 @@ const prList = (prs: any[], extra: any = {}) => ({
   viewerLogin: "alex",
   prs,
   truncated: false,
+  reviewRequestedFailed: false,
   ...extra,
 });
 const stats = (extra: any = {}) => ({

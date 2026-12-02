@@ -24,6 +24,7 @@ const list = (prs: OpenPr[]): OpenPrList => ({
   viewerLogin: "me",
   prs,
   truncated: false,
+  reviewRequestedFailed: false,
 });
 const status = (state: GitHubRepoStatus["state"]): GitHubRepoStatus => ({
   repoId: 1,

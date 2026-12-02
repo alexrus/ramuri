@@ -187,6 +187,10 @@ pub struct OpenPrList {
     pub viewer_login: String,
     pub prs: Vec<OpenPr>,
     pub truncated: bool,
+    /// The review-requested search failed: every `review_requested` is
+    /// `false` because it is unknown, not because nothing was requested.
+    #[serde(default)]
+    pub review_requested_failed: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
