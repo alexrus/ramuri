@@ -566,9 +566,9 @@ impl Service {
             };
             status.repo_id = t.id;
             status.branches = self.host.apply_merged(t.id, status.branches).await;
-            if let (Some(origin), Some(repo)) = (origin, status.repo.clone()) {
-                self.repos.entry(t.id).or_default().meta = Some(Meta { origin, repo });
-            }
+            // The cached repo is shown, but not trusted as meta: the first job
+            // re-reads it, so fields added since the cache was written (e.g.
+            // `is_fork`) are filled in.
             self.repos.entry(t.id).or_default().merged_tips = None;
             self.set_status(status);
         }
