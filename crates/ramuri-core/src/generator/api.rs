@@ -42,10 +42,8 @@ impl Core {
         let Some(path) = self.env().find_executable(name) else {
             return Ok(self.not_found(id, &format!("{name} was not found on PATH")));
         };
-        let got = self
-            .block_on(h.query(move |ctx| (ctx.root.to_path_buf(), collect_prompt(ctx, amend))))?;
-        let (root, prompt) = got.value;
-        let prompt = prompt.map_err(RunError::Spawn)?;
+        let got = self.block_on(h.query(move |ctx| collect_prompt(ctx, amend)))?;
+        let prompt = got.value.map_err(RunError::Spawn)?;
         let cli = Cli {
             kind: settings.generator,
             path,
@@ -57,7 +55,6 @@ impl Core {
             &self.gen_registry(),
             self.sink(),
             self.env(),
-            &root,
             id,
             cli,
             prompt,

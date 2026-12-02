@@ -39,7 +39,7 @@ fn env_with(dir: &Path) -> ProcEnv {
     }
 }
 
-/// One generator test: a temp dir for the fake CLIs (also the job's cwd).
+/// One generator test: a temp dir for the fake CLIs (stands in for the repo).
 struct Gen {
     rt: tokio::runtime::Runtime,
     reg: Arc<GenRegistry>,
@@ -85,7 +85,6 @@ impl Gen {
             &self.reg,
             self.sink.clone(),
             &env,
-            self.dir(),
             REPO,
             cli,
             prompt.to_owned(),
@@ -254,6 +253,66 @@ echo 'stdout noise'"#;
         !Path::new(&args[o + 1]).exists(),
         "output file left behind: {}",
         args[o + 1]
+    );
+}
+
+/// The working dir a fake CLI recorded with `pwd -P > "$d/cwd.txt"`.
+fn recorded_cwd(dir: &Path) -> PathBuf {
+    let raw = std::fs::read_to_string(dir.join("cwd.txt")).expect("read cwd.txt");
+    PathBuf::from(raw.trim())
+}
+
+/// The CLI must not start inside the repo: repo-level agent settings,
+/// hooks and instructions would load from there.
+fn assert_outside_repo(g: &Gen) {
+    let repo = g.dir().canonicalize().unwrap();
+    let cwd = recorded_cwd(g.dir());
+    assert!(
+        !cwd.starts_with(&repo) && !repo.starts_with(&cwd),
+        "CLI ran in {cwd:?}, repo is {repo:?}"
+    );
+}
+
+#[test]
+fn claude_runs_outside_the_repo() {
+    let g = Gen::new();
+    let cli = g.cli(
+        CommitGenerator::Claude,
+        "",
+        r#"pwd -P > "$d/cwd.txt"; echo 'feat: ok'"#,
+    );
+    let job = g.start(cli, "p", LONG);
+    assert!(matches!(g.end(job), GenPhase::Finished { .. }));
+    assert_outside_repo(&g);
+}
+
+#[test]
+fn codex_runs_outside_the_repo() {
+    let g = Gen::new();
+    let script = r#"pwd -P > "$d/cwd.txt"; out=""; prev=""
+for a in "$@"; do [ "$prev" = "-o" ] && out="$a"; prev="$a"; done
+printf 'feat: ok\n' > "$out""#;
+    let cli = g.cli(CommitGenerator::Codex, "", script);
+    let job = g.start(cli, "p", LONG);
+    assert!(matches!(g.end(job), GenPhase::Finished { .. }));
+    assert_outside_repo(&g);
+}
+
+#[test]
+fn claude_only_loads_user_settings() {
+    let g = Gen::new();
+    let cli = g.cli(CommitGenerator::Claude, "", "echo 'feat: ok'");
+    let job = g.start(cli, "p", LONG);
+    assert!(matches!(g.end(job), GenPhase::Finished { .. }));
+    let args = recorded_args(g.dir());
+    let at = args
+        .iter()
+        .position(|a| a == "--setting-sources")
+        .expect("--setting-sources");
+    assert_eq!(
+        args.get(at + 1).map(String::as_str),
+        Some("user"),
+        "{args:?}"
     );
 }
 

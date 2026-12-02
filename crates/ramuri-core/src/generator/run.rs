@@ -65,6 +65,9 @@ pub fn cli_args(cli: &Cli, out_file: &Path) -> Vec<OsString> {
         CommitGenerator::Claude => {
             push("-p");
             push("--no-session-persistence");
+            // Only the user's own settings: no project hooks or settings.
+            push("--setting-sources");
+            push("user");
             push("--strict-mcp-config");
             if !model.is_empty() {
                 push("--model");
@@ -196,9 +199,11 @@ impl Emitter {
     }
 }
 
-/// Starts `cli` in `root` with `prompt` on stdin and returns the job id at
-/// once; the outcome comes as `GeneratorJob` events: `Started`, then one
-/// `Finished { message }` / `Failed`. When the repo already runs a
+/// Starts `cli` in an empty temp dir (never inside the repo, so repo-level
+/// agent settings, hooks and instructions are not loaded) with `prompt` on
+/// stdin and returns the job id at once; the outcome comes as `GeneratorJob`
+/// events: `Started`, then one `Finished { message }` / `Failed`. When the
+/// repo already runs a
 /// generation (`AlreadyRunning`) or the CLI cannot be started (`NotFound`)
 /// only `Failed` is emitted. Must be called within a tokio runtime context.
 #[allow(clippy::too_many_arguments)]
@@ -206,7 +211,6 @@ pub fn start(
     reg: &Arc<GenRegistry>,
     sink: Arc<dyn EventSink>,
     env: &ProcEnv,
-    root: &Path,
     repo_id: RepoId,
     cli: Cli,
     prompt: String,
@@ -224,8 +228,8 @@ pub fn start(
         emitter.failed(GenFailKind::AlreadyRunning, String::new());
         return job_id;
     }
-    let spawned = spawn_cli(env, root, &cli);
-    let (child, out_file) = match spawned {
+    let spawned = spawn_cli(env, &cli);
+    let (child, out_file, cwd) = match spawned {
         Ok(spawned) => spawned,
         Err(err) => {
             reg.release(repo_id, job_id);
@@ -247,6 +251,7 @@ pub fn start(
         child,
         prompt,
         out_file,
+        _cwd: cwd,
         cancel: cancel_rx,
         timeout,
         grace,
@@ -255,13 +260,16 @@ pub fn start(
     job_id
 }
 
-/// Spawns the CLI as the leader of a new session (its own process group).
+/// Spawns the CLI as the leader of a new session (its own process group),
+/// working in a fresh empty temp dir (returned, deleted when dropped).
 /// Codex also gets a temp file for `-o`, deleted when dropped.
 fn spawn_cli(
     env: &ProcEnv,
-    root: &Path,
     cli: &Cli,
-) -> std::io::Result<(Child, Option<tempfile::NamedTempFile>)> {
+) -> std::io::Result<(Child, Option<tempfile::NamedTempFile>, tempfile::TempDir)> {
+    let cwd = tempfile::Builder::new()
+        .prefix("ramuri-gen-cwd-")
+        .tempdir()?;
     let out_file = match cli.kind {
         CommitGenerator::Codex => Some(
             tempfile::Builder::new()
@@ -274,7 +282,7 @@ fn spawn_cli(
     let out_path = out_file.as_ref().map_or(Path::new(""), |f| f.path());
     let mut cmd = Command::new(&cli.path);
     cmd.args(cli_args(cli, out_path))
-        .current_dir(root)
+        .current_dir(cwd.path())
         .env("PATH", &env.path)
         // Inherited repo overrides would point the CLI's git reads elsewhere.
         .env_remove("GIT_DIR")
@@ -293,7 +301,7 @@ fn spawn_cli(
             Ok(())
         });
     }
-    Ok((cmd.spawn()?, out_file))
+    Ok((cmd.spawn()?, out_file, cwd))
 }
 
 struct Job {
@@ -302,6 +310,8 @@ struct Job {
     child: Child,
     prompt: String,
     out_file: Option<tempfile::NamedTempFile>,
+    /// The CLI's working dir; kept until the job ends.
+    _cwd: tempfile::TempDir,
     cancel: oneshot::Receiver<()>,
     timeout: Duration,
     grace: Duration,
