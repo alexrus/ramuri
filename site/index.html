@@ -56,23 +56,23 @@
         </div>
         <div class="panel" role="tabpanel" id="panel-pull-requests" aria-labelledby="tab-pull-requests" hidden>
           <p class="caption">Open pull requests with a readiness badge, from your existing <code>gh</code> login.</p>
-          <figure class="shot"><img src="images/pull-requests.png" width="1600" height="991" loading="lazy" alt="Repo details listing pull requests waiting for review, with status badges"></figure>
+          <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="images/pull-requests-dark.png"><img src="images/pull-requests.png" width="1600" height="991" loading="lazy" alt="Repo details listing pull requests waiting for review, with status badges"></picture></figure>
         </div>
         <div class="panel" role="tabpanel" id="panel-terminals" aria-labelledby="tab-terminals" hidden>
           <p class="caption">Real terminals that belong to a repo, and show what they are running.</p>
-          <figure class="shot"><img src="images/terminals.png" width="1600" height="991" loading="lazy" alt="A terminal running npm run dev inside a repo card"></figure>
+          <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="images/terminals-dark.png"><img src="images/terminals.png" width="1600" height="991" loading="lazy" alt="A terminal running npm run dev inside a repo card"></picture></figure>
         </div>
         <div class="panel" role="tabpanel" id="panel-worktrees" aria-labelledby="tab-worktrees" hidden>
           <p class="caption">Worktrees, including the ones your coding agents make, next to their repo.</p>
-          <figure class="shot"><img src="images/worktrees.png" width="1600" height="991" loading="lazy" alt="A selected worktree with its own changes, branch and pull request"></figure>
+          <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="images/worktrees-dark.png"><img src="images/worktrees.png" width="1600" height="991" loading="lazy" alt="A selected worktree with its own changes, branch and pull request"></picture></figure>
         </div>
         <div class="panel" role="tabpanel" id="panel-docker" aria-labelledby="tab-docker" hidden>
           <p class="caption">Docker Compose projects under the repo they run from, with logs and actions.</p>
-          <figure class="shot"><img src="images/docker.png" width="1600" height="991" loading="lazy" alt="A Compose project with three running services, ports, uptime and logs"></figure>
+          <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="images/docker-dark.png"><img src="images/docker.png" width="1600" height="991" loading="lazy" alt="A Compose project with three running services, ports, uptime and logs"></picture></figure>
         </div>
         <div class="panel" role="tabpanel" id="panel-agents" aria-labelledby="tab-agents" hidden>
           <p class="caption">Claude Code sessions per repo: working, waiting for you, or done.</p>
-          <figure class="shot"><img src="images/agents.png" width="1600" height="991" loading="lazy" alt="Agents of a repo: one working, one that may need you, with the prompt and its activity"></figure>
+          <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="images/agents-dark.png"><img src="images/agents.png" width="1600" height="991" loading="lazy" alt="Agents of a repo: one working, one that may need you, with the prompt and its activity"></picture></figure>
         </div>
       </div>
     </section>
@@ -94,7 +94,7 @@
             <p>A repo is active while you change files or run Git actions in it, while one of its terminals runs a process, while one of its containers runs, or while one of its agents works or waits for you. Ramuri reads the reflog, so work done outside Ramuri counts too.</p>
             <p>A repo you stop using drops to <em>Inactive</em> by itself once the activity window passes. New commits from teammates do not wake it up.</p>
           </div>
-          <figure class="shot"><img src="images/repos-activity.png" width="1600" height="991" loading="lazy" alt="Active repositories collapsed to one line each, with inactive repositories listed below"></figure>
+          <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="images/repos-activity-dark.png"><img src="images/repos-activity.png" width="1600" height="991" loading="lazy" alt="Active repositories collapsed to one line each, with inactive repositories listed below"></picture></figure>
         </article>
 
         <article class="feature">
@@ -105,8 +105,8 @@
             <p>Double-click to switch, right-click to merge, rename, delete, create a PR or check out in a new worktree. <strong>All branches</strong> lists local and remote branches with search, sync filters and PR state.</p>
           </div>
           <figure class="shot stack">
-            <img src="images/branch-card.png" width="1600" height="991" loading="lazy" alt="A repo card with base branch, checked-out branch, agents, worktrees and in-progress branches grouped by prefix">
-            <img src="images/all-branches.png" width="1600" height="991" loading="lazy" alt="All branches window: local and remote branches with last commit, author, ahead/behind, PR state and worktree badges">
+            <picture><source media="(prefers-color-scheme: dark)" srcset="images/branch-card-dark.png"><img src="images/branch-card.png" width="1600" height="991" loading="lazy" alt="A repo card with base branch, checked-out branch, agents, worktrees and in-progress branches grouped by prefix"></picture>
+            <picture><source media="(prefers-color-scheme: dark)" srcset="images/all-branches-dark.png"><img src="images/all-branches.png" width="1600" height="991" loading="lazy" alt="All branches window: local and remote branches with last commit, author, ahead/behind, PR state and worktree badges"></picture>
           </figure>
         </article>
 
@@ -132,7 +132,7 @@
             <p><strong>History</strong> groups a branch's commits into <em>Not pushed</em>, <em>Not pulled</em> and <em>Pushed</em>, each with a CI dot. <strong>Tree</strong> is the repository's commit graph, with branch, tag and PR pills, filters and focus on one branch.</p>
           </div>
           <figure class="shot stack">
-            <img src="images/history.png" width="1600" height="991" loading="lazy" alt="History of main: every commit with its CI state dot; one failed commit in red">
+            <picture><source media="(prefers-color-scheme: dark)" srcset="images/history-dark.png"><img src="images/history.png" width="1600" height="991" loading="lazy" alt="History of main: every commit with its CI state dot; one failed commit in red"></picture>
             <picture>
               <source media="(prefers-color-scheme: dark)" srcset="images/tree-dark.png">
               <img src="images/tree.png" width="1600" height="991" loading="lazy" alt="Commit graph with lanes, branch and tag pills, PR pills and CI dots">
@@ -147,7 +147,7 @@
             <p>Ramuri uses your GitHub CLI login. There is no separate sign-in, and it never stores the token. Each branch shows its PR and combined checks; merged PRs, squash merges included, take their branch out of <em>In progress</em>.</p>
             <p>Repo details lists open PRs filtered by <em>Review requested</em>, <em>Mine</em> or <em>All</em>, each with a readiness badge: draft, conflicts, CI failed, changes requested, ready to merge.</p>
           </div>
-          <figure class="shot"><img src="images/pull-requests.png" width="1600" height="991" loading="lazy" alt="Repo details: stats, pull requests with status badges, remotes and stashes"></figure>
+          <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="images/pull-requests-dark.png"><img src="images/pull-requests.png" width="1600" height="991" loading="lazy" alt="Repo details: stats, pull requests with status badges, remotes and stashes"></picture></figure>
         </article>
 
         <article class="feature">
@@ -156,7 +156,7 @@
             <h3>Fetch, pull, push, merge</h3>
             <p>Auto-fetch runs for active repos only. Pull merges or rebases, your choice. Conflicts show as a banner with the conflicted files, <em>Open in editor</em> and <em>Abort merge</em>. Authentication is your normal Git setup.</p>
           </div>
-          <figure class="shot"><img src="images/merge-conflict.png" width="1600" height="991" loading="lazy" alt="A merge in progress with two conflicted files, Open in editor and Abort merge"></figure>
+          <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="images/merge-conflict-dark.png"><img src="images/merge-conflict.png" width="1600" height="991" loading="lazy" alt="A merge in progress with two conflicted files, Open in editor and Abort merge"></picture></figure>
         </article>
 
         <article class="feature">
@@ -165,7 +165,7 @@
             <h3>Terminals that belong to the repo</h3>
             <p>Start real terminals in the repo root from its card. The sidebar row shows what is running, like <code>npm run dev</code>. A terminal running a process keeps its repo active, and Ramuri asks before closing one that is still busy.</p>
           </div>
-          <figure class="shot"><img src="images/terminals.png" width="1600" height="991" loading="lazy" alt="A terminal running npm run dev, shown in the right panel"></figure>
+          <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="images/terminals-dark.png"><img src="images/terminals.png" width="1600" height="991" loading="lazy" alt="A terminal running npm run dev, shown in the right panel"></picture></figure>
         </article>
 
         <article class="feature">
@@ -174,7 +174,7 @@
             <h3>Worktrees, yours and your agents'</h3>
             <p>Git worktrees, including ones made by coding agents, appear under their repo with branch and status. Select one to see its changes, history and PR. Create one from the card or with <em>Check out in new worktree</em>; it goes to <code>.worktrees/</code> and stays out of your untracked files.</p>
           </div>
-          <figure class="shot"><img src="images/worktrees.png" width="1600" height="991" loading="lazy" alt="A selected worktree with its own changes, branch, PR and path"></figure>
+          <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="images/worktrees-dark.png"><img src="images/worktrees.png" width="1600" height="991" loading="lazy" alt="A selected worktree with its own changes, branch, PR and path"></picture></figure>
         </article>
 
         <article class="feature">
@@ -183,7 +183,7 @@
             <h3>Compose projects, under their repo</h3>
             <p>Each Docker Compose project shows <code>running / total</code> and its services, colored by state. Start, restart or stop the whole project, read combined logs, or per-container logs with search, inspect, or open a shell in a Ramuri terminal.</p>
           </div>
-          <figure class="shot"><img src="images/docker-logs.png" width="1600" height="991" loading="lazy" alt="Live logs of a database service with search and timestamps"></figure>
+          <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="images/docker-logs-dark.png"><img src="images/docker-logs.png" width="1600" height="991" loading="lazy" alt="Live logs of a database service with search and timestamps"></picture></figure>
         </article>
 
         <article class="feature">
@@ -192,7 +192,7 @@
             <h3>Know which agent needs you</h3>
             <p>Ramuri reads Claude Code transcripts and shows the sessions in each repo or worktree: working, needs permission, asks a question, may need you, done. A flame shows the minutes left before the prompt cache goes cold, so you know when continuing is still cheap.</p>
           </div>
-          <figure class="shot"><img src="images/agents.png" width="1600" height="991" loading="lazy" alt="Agents of a repo with the selected agent's prompt and activity"></figure>
+          <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="images/agents-dark.png"><img src="images/agents.png" width="1600" height="991" loading="lazy" alt="Agents of a repo with the selected agent's prompt and activity"></picture></figure>
         </article>
       </div>
     </section>
@@ -211,7 +211,7 @@
             <div class="card"><h3>Docker</h3><p>Whether to list compose projects before they have ever run.</p></div>
             <div class="card"><h3>Agents</h3><p>Which waiting agents stay listed, the cache timer, a notification before a cache goes cold, extra Claude Code folders and optional hooks.</p></div>
           </div>
-          <figure class="shot settings-shot"><img src="images/settings-general.png" width="1280" height="1440" loading="lazy" alt="Settings window: General and File groups"></figure>
+          <figure class="shot settings-shot"><picture><source media="(prefers-color-scheme: dark)" srcset="images/settings-general-dark.png"><img src="images/settings-general.png" width="1280" height="1440" loading="lazy" alt="Settings window: General and File groups"></picture></figure>
         </div>
         <p class="more">Every setting with its default: <a href="https://github.com/alexrus/ramuri#settings-reference">settings reference in the README</a>.</p>
       </div>

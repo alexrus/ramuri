@@ -105,6 +105,19 @@ describe("landing page", () => {
     });
   });
 
+  it("every screenshot has a dark variant", () => {
+    const missing: string[] = [];
+    doc.querySelectorAll("img[src]").forEach((img) => {
+      const src = img.getAttribute("src")!;
+      const dark = src.replace(/\.png$/, "-dark.png");
+      const source = img.parentElement?.tagName === "PICTURE"
+        ? img.parentElement.querySelector('source[media="(prefers-color-scheme: dark)"]')
+        : null;
+      if (source?.getAttribute("srcset") !== dark) missing.push(src);
+    });
+    expect(missing).toEqual([]);
+  });
+
   it("every copied image is used", () => {
     const used = new Set<string>();
     doc.querySelectorAll("img[src]").forEach((el) => used.add(el.getAttribute("src")!));
