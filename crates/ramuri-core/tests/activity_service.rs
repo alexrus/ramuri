@@ -556,7 +556,7 @@ async fn child_manual_activation_ignored() {
 
 #[tokio::test]
 async fn child_publishes_nothing() {
-    let mut s = service_with_child(
+    let s = service_with_child(
         t0() - Duration::days(10),
         RepoState::default(),
         Some(t0()),
@@ -603,7 +603,7 @@ fn repo_info(id: RepoId, parent: Option<RepoId>) -> RepoInfo {
 
 #[tokio::test]
 async fn child_input_before_repos_event_publishes_nothing() {
-    let mut s = service(t0() - Duration::days(10), Arc::new(NoTerminals));
+    let s = service(t0() - Duration::days(10), Arc::new(NoTerminals));
     // The child's first events beat the ReposChanged that names its parent.
     s.tee.emit(CoreEvent::RepoStateChanged {
         repo_id: CHILD,

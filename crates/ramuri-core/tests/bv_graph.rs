@@ -32,7 +32,7 @@ fn linear_history_newest_first() {
     let c = repo.commit("c");
     let page = first(&repo, &GraphScope::All);
     assert_eq!(shas(&page), [c.clone(), b.clone(), a.clone()]);
-    assert_eq!(page.commits[0].parents, [b.clone()]);
+    assert_eq!(page.commits[0].parents, std::slice::from_ref(&b));
     assert_eq!(page.commits[1].parents, [a]);
     assert!(page.commits[2].parents.is_empty());
     assert_eq!(page.commits[0].subject, "c");
@@ -117,7 +117,7 @@ fn scopes_pick_tips() {
     let local = first(&clone, &GraphScope::Local);
     assert!(!shas(&local).contains(&remote_only));
     let this = first(&clone, &GraphScope::ThisBranch { name: "f".into() });
-    assert_eq!(this.tips, [f.clone()]);
+    assert_eq!(this.tips, std::slice::from_ref(&f));
     assert_eq!(this.commits[0].sha, f);
     assert_eq!(this.commits.len(), 2);
 }
