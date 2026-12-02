@@ -21,8 +21,8 @@ use ramuri_core::github::tuning;
 use ramuri_core::runtime::clock::{BoxFuture, Clock, FakeClock};
 use ramuri_core::{BaseInfo, BaseSource, Head, Operation, WorktreeCounts};
 use ramuri_core::{
-    BranchGitHub, ChecksState, CoreEvent, GitHubAuth, GitHubError, GitHubInterest,
-    GitHubRepo, GitHubRepoStatus, GitJobEvent, HistoryInterest, JobId, JobKind, JobPhase, LocalBranch,
+    BranchGitHub, ChecksState, CoreEvent, GitHubAuth, GitHubError, GitHubInterest, GitHubRepo,
+    GitHubRepoStatus, GitJobEvent, HistoryInterest, JobId, JobKind, JobPhase, LocalBranch,
     OpenPrList, PrState, ProcEnv, RemoteRef, RepoActivity, RepoActivityEntry, RepoData,
     RepoGitHubState, RepoId, RepoSlug,
 };

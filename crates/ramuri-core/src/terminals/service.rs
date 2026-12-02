@@ -614,11 +614,11 @@ impl Terminals {
                     .filter(|&g| g > 0 && g != shell)
                     .map(|g| {
                         seen.insert(g);
-                        let label = self
-                            .labels
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .get(g, now, || fg::label(g));
+                        let label = self.labels.lock().unwrap_or_else(|e| e.into_inner()).get(
+                            g,
+                            now,
+                            || fg::label(g),
+                        );
                         (g, label)
                     });
                 (

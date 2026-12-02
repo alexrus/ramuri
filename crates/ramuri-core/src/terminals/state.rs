@@ -46,7 +46,8 @@ struct Observable {
 /// Foreground / running / exit-marker state of one terminal.
 ///
 /// A command starts when the poll first sees a foreground group (or at
-/// OSC 133 command start, which only resets the debounce streak). It ends
+/// OSC 133 command start, which does nothing while a command is running and
+/// otherwise only resets the debounce streak). It ends
 /// at OSC 133 command end or when the poll sees the shell in front again.
 /// `running` turns on after the same group is seen on two polls in a row
 /// and turns off at once.
