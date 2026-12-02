@@ -8,6 +8,7 @@
   <meta name="color-scheme" content="light dark">
   <link rel="stylesheet" href="style.css">
   <script src="toc.js" defer></script>
+  <script src="hero-demo.js" defer></script>
 </head>
 <body>
   <header class="bar">
@@ -37,6 +38,10 @@
             <source media="(prefers-color-scheme: dark)" srcset="images/worktrees-dark.png">
             <img src="images/worktrees.png" width="1600" height="991" alt="Ramuri: the acme-web card with its agents and worktrees; a worktree selected, showing its own changes, branch and pull request">
           </picture>
+          <div class="live-frame" hidden>
+            <iframe data-src="demo/index.html" title="Ramuri live demo" width="1440" height="900"></iframe>
+          </div>
+          <figcaption>Live demo: click around. Demo data; actions are disabled. <a href="demo/index.html">Open the live demo</a></figcaption>
         </figure>
         <ul class="pillars">
           <li><strong>Everything active, in one place.</strong> Every repo you are working on, with its branches and their state, without switching windows.</li>

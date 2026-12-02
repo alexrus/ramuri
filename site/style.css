@@ -59,6 +59,10 @@ img { display: block; max-width: 100%; height: auto; }
 .btn.primary { background: var(--accent); color: var(--btn-text); }
 .btn.ghost { border: 1px solid var(--border); color: var(--text); }
 .hero-shot { margin: 56px 0 0; }
+.live-frame { position: relative; overflow: hidden; border-radius: var(--radius); border: 1px solid var(--border); box-shadow: var(--shadow); background: var(--bg-soft); }
+.live-frame[hidden] { display: none; }
+.live-frame iframe { position: absolute; top: 0; left: 0; width: 1440px; height: 900px; border: 0; transform-origin: 0 0; }
+.hero-shot figcaption { margin-top: 12px; font-size: 14px; color: var(--muted); }
 .hero-shot img, .shot img { border-radius: var(--radius); border: 1px solid var(--border); box-shadow: var(--shadow); }
 
 .layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 56px; padding-top: 56px; padding-bottom: 56px; }

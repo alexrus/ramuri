@@ -180,6 +180,30 @@ describe.each(PAGES)("$file", ({ file, css: cssFile }) => {
     expect(text).toContain("keeps its repo active");
   });
 
+  it("hero embeds the live demo", () => {
+    const frame = doc.querySelector(".hero-shot .live-frame iframe");
+    // data-src: hero-demo.js loads it only on wide screens, so phones skip the download.
+    expect(frame?.getAttribute("data-src")).toBe("demo/index.html");
+    expect(frame?.hasAttribute("src")).toBe(false);
+    expect(frame?.getAttribute("title")?.trim()).toBeTruthy();
+    expect(existsSync(join(SITE, "demo/index.html"))).toBe(true);
+    expect(doc.querySelector('script[src="hero-demo.js"][defer]')).not.toBeNull();
+  });
+
+  it("hero keeps the screenshot fallback with its dark source", () => {
+    const pic = doc.querySelector(".hero-shot picture");
+    expect(pic?.querySelector("img")?.getAttribute("src")).toBe("images/worktrees.png");
+    expect(pic?.querySelector('source[media="(prefers-color-scheme: dark)"]')?.getAttribute("srcset")).toBe(
+      "images/worktrees-dark.png",
+    );
+  });
+
+  it("caption links to the full-screen demo", () => {
+    const cap = doc.querySelector(".hero-shot figcaption");
+    expect(cap?.textContent).toContain("Live demo");
+    expect(cap?.querySelector('a[href="demo/index.html"]')?.textContent).toBe("Open the live demo");
+  });
+
   it("the feature list is a navigation landmark", () => {
     expect(doc.querySelector('nav.toc[aria-label="Features"]')).not.toBeNull();
   });
