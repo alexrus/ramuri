@@ -20,12 +20,18 @@ export function tabRows(list: OpenPrList, tab: PrTab): OpenPr[] {
   return list.prs.filter((p) => matches(p, tab));
 }
 
-export function tabCounts(list: OpenPrList): Record<PrTab, number> {
+/** `review` is `null` when the review-requested search failed (count unknown). */
+export function tabCounts(list: OpenPrList): Record<PrTab, number | null> {
   return {
-    review: tabRows(list, "review").length,
+    review: list.reviewRequestedFailed ? null : tabRows(list, "review").length,
     mine: tabRows(list, "mine").length,
     all: list.prs.length,
   };
+}
+
+/** Shown in place of the rows when the tab's data could not load. */
+export function failedLine(list: OpenPrList, tab: PrTab): string | null {
+  return tab === "review" && list.reviewRequestedFailed ? "Couldn't load review requests" : null;
 }
 
 export function emptyLine(tab: PrTab): string {

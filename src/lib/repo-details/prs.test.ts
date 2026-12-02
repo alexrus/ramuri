@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { OpenPr } from "../generated/OpenPr";
 import type { OpenPrList } from "../generated/OpenPrList";
 import type { GitHubRepoStatus } from "../generated/GitHubRepoStatus";
-import { emptyLine, prBoxState, tabCounts, tabRows } from "./prs";
+import { emptyLine, failedLine, prBoxState, tabCounts, tabRows } from "./prs";
 
 const pr = (number: number, extra: Partial<OpenPr> = {}): OpenPr => ({
   number,
@@ -24,6 +24,7 @@ const list = (prs: OpenPr[]): OpenPrList => ({
   viewerLogin: "me",
   prs,
   truncated: false,
+  reviewRequestedFailed: false,
 });
 const status = (state: GitHubRepoStatus["state"]): GitHubRepoStatus => ({
   repoId: 1,
@@ -42,6 +43,14 @@ describe("prs", () => {
     expect(tabRows(l, "review").map((p) => p.number)).toEqual([1, 4]);
     expect(tabRows(l, "mine").map((p) => p.number)).toEqual([2, 4]);
     expect(tabRows(l, "all").map((p) => p.number)).toEqual([1, 2, 3, 4]);
+  });
+
+  it("review_failed_line_and_count", () => {
+    const failed = { ...l, reviewRequestedFailed: true };
+    expect(tabCounts(failed)).toEqual({ review: null, mine: 2, all: 4 });
+    expect(failedLine(failed, "review")).toBe("Couldn't load review requests");
+    expect(failedLine(failed, "mine")).toBeNull();
+    expect(failedLine(l, "review")).toBeNull();
   });
 
   it("pr_empty_lines", () => {

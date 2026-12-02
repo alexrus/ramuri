@@ -3,7 +3,7 @@
   import { openGithubUrl, openSettings } from "../ipc";
   import { ago } from "../remote/errorText";
   import { githubAuth, githubStatuses, openPrs } from "../stores/github.svelte";
-  import { emptyLine, PR_STATUS_LABEL, PR_TABS, prBoxState, tabCounts, tabRows, type PrTab } from "./prs";
+  import { emptyLine, failedLine, PR_STATUS_LABEL, PR_TABS, prBoxState, tabCounts, tabRows, type PrTab } from "./prs";
 
   let { repoId }: { repoId: RepoId } = $props();
 
@@ -13,7 +13,8 @@
 
   const box = $derived(prBoxState(githubStatuses[repoId], githubAuth.value));
   const list = $derived(openPrs(repoId));
-  const counts = $derived(list ? tabCounts(list) : { review: 0, mine: 0, all: 0 });
+  const counts = $derived<Record<PrTab, number | null>>(list ? tabCounts(list) : { review: 0, mine: 0, all: 0 });
+  const failed = $derived(list ? failedLine(list, tab) : null);
   const rows = $derived(list ? tabRows(list, tab) : []);
   let now = $state(Date.now());
   $effect(() => {
@@ -30,7 +31,7 @@
       <span class="seg">
         {#each PR_TABS as k (k)}
           <button class:on={tab === k} aria-pressed={tab === k} onclick={() => (tab = k)}>
-            {TAB_LABEL[k]} · <b>{counts[k]}</b>
+            {TAB_LABEL[k]} · <b>{counts[k] ?? "–"}</b>
           </button>
         {/each}
       </span>
@@ -48,7 +49,9 @@
       <div class="empty">{box.text}</div>
     {:else}
       {#if list?.stale}<div class="note">Updated {ago(list.fetchedAt, now)}</div>{/if}
-      {#if rows.length === 0}
+      {#if failed}
+        <div class="empty">{failed}</div>
+      {:else if rows.length === 0}
         <div class="empty">{emptyLine(tab)}</div>
       {:else}
         {#each rows as p (p.number)}

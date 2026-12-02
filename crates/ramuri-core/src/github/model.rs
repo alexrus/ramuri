@@ -53,6 +53,9 @@ pub struct GitHubRepo {
     pub owner: String,
     pub name: String,
     pub parent: Option<ParentRepo>,
+    /// A fork whose `parent` is `None` has a parent the viewer can't see.
+    #[serde(default)]
+    pub is_fork: bool,
 }
 
 /// Why a repo has or lacks GitHub data.
@@ -184,6 +187,10 @@ pub struct OpenPrList {
     pub viewer_login: String,
     pub prs: Vec<OpenPr>,
     pub truncated: bool,
+    /// The review-requested search failed: every `review_requested` is
+    /// `false` because it is unknown, not because nothing was requested.
+    #[serde(default)]
+    pub review_requested_failed: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]

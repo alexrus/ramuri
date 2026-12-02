@@ -110,6 +110,7 @@ async fn mine_and_review_requested() {
     assert_eq!(list.viewer_login, "me");
     assert_eq!(list.fetched_at, now);
     assert!(!list.stale && !list.truncated);
+    assert!(!list.review_requested_failed);
     let p1 = &list.prs[0];
     assert!(p1.mine && !p1.review_requested);
     assert_eq!(p1.status, PrStatus::CiFailed);
@@ -164,4 +165,44 @@ async fn aliased_not_found_is_not_found() {
         r,
         Err(ramuri_core::github::client::GqlError::NotFound { .. })
     ));
+}
+
+#[tokio::test]
+async fn bad_node_dropped_rest_kept() {
+    let gh = FakeGitHub::start().await;
+    let mut bad = node(2, "other", None);
+    bad["createdAt"] = json!("not a date");
+    gh.respond(
+        "pullRequests",
+        reply(2, vec![node(1, "me", None), bad], vec![]),
+    );
+    let (list, _) = fetch_open_prs(&client(&gh), &token(), &target(), OffsetDateTime::now_utc())
+        .await
+        .unwrap();
+    assert_eq!(list.prs.len(), 1);
+    assert_eq!(list.prs[0].number, 1);
+}
+
+#[tokio::test]
+async fn review_search_failure_flags_list() {
+    let gh = FakeGitHub::start().await;
+    gh.respond(
+        "pullRequests",
+        ResponseTemplate::new(200).set_body_json(json!({
+            "data": {
+                "viewer": {"login": "me"},
+                "r": {"pullRequests": {"totalCount": 2,
+                    "nodes": [node(1, "me", None), node(2, "other", None)]}},
+                "rr": null,
+                "rateLimit": rate(4990, 5000)
+            },
+            "errors": [{"type": "SERVICE_UNAVAILABLE", "path": ["rr"], "message": "search down"}]
+        })),
+    );
+    let (list, _) = fetch_open_prs(&client(&gh), &token(), &target(), OffsetDateTime::now_utc())
+        .await
+        .unwrap();
+    assert!(list.review_requested_failed);
+    assert_eq!(list.prs.len(), 2);
+    assert!(list.prs.iter().all(|p| !p.review_requested));
 }

@@ -142,10 +142,12 @@ fn parse_meta(resp: &GqlResponse) -> Result<GitHubRepo, GqlError> {
             default_branch: s(p, "/defaultBranchRef/name").unwrap_or_default(),
         })
     });
+    let is_fork = r.get("isFork").and_then(Value::as_bool).unwrap_or(false);
     Ok(GitHubRepo {
         owner,
         name,
         parent,
+        is_fork,
     })
 }
 
@@ -259,6 +261,13 @@ impl RepoJob {
                 Ok(Outcome::Checks(out))
             }
             Spec::OpenPrs => {
+                // A fork whose parent is private or gone: its own PR list is
+                // not the parent's, so take the soft-failure path instead.
+                if meta.repo.is_fork && meta.parent().is_none() {
+                    return Err(GqlError::NotFound {
+                        message: "fork parent is private or gone".into(),
+                    });
+                }
                 let target = meta.parent().map_or_else(
                     || meta.canonical(),
                     |p| RepoSlug {

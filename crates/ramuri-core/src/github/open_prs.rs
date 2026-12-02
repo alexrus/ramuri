@@ -94,25 +94,53 @@ pub async fn fetch_open_prs(
     ) else {
         return Err(GqlError::Query("empty response".to_string()));
     };
-    let requested: BTreeSet<u64> = resp
-        .data
-        .pointer("/rr/nodes")
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(|n| n.get("number").and_then(Value::as_u64))
-                .collect()
-        })
-        .unwrap_or_default();
+    let rr_error = resp.errors.iter().find(|e| {
+        e.path
+            .as_ref()
+            .and_then(|p| p.first())
+            .and_then(Value::as_str)
+            == Some("rr")
+    });
+    let rr_nodes = resp.data.pointer("/rr/nodes").and_then(Value::as_array);
+    let review_requested_failed = rr_error.is_some() || rr_nodes.is_none();
+    if review_requested_failed {
+        eprintln!(
+            "Ramuri: review requests of {}/{}: {}",
+            target.owner,
+            target.name,
+            rr_error.map_or("missing", |e| e.message.as_str())
+        );
+    }
+    let requested: BTreeSet<u64> = match (review_requested_failed, rr_nodes) {
+        (false, Some(a)) => a
+            .iter()
+            .filter_map(|n| n.get("number").and_then(Value::as_u64))
+            .collect(),
+        _ => BTreeSet::new(),
+    };
     let total = resp
         .data
         .pointer("/r/pullRequests/totalCount")
         .and_then(Value::as_u64)
         .unwrap_or(0);
-    let prs = nodes
-        .iter()
-        .filter_map(|n| parse_pr(n, viewer, &requested))
-        .collect();
+    let mut prs = Vec::with_capacity(nodes.len());
+    let mut dropped = Vec::new();
+    for n in nodes {
+        match parse_pr(n, viewer, &requested) {
+            Some(pr) => prs.push(pr),
+            None => dropped.push(n.get("number").and_then(Value::as_u64)),
+        }
+    }
+    if !dropped.is_empty() {
+        let numbers: Vec<String> = dropped.iter().flatten().map(|n| format!("#{n}")).collect();
+        eprintln!(
+            "Ramuri: open PRs of {}/{}: dropped {} unreadable PR(s) [{}]",
+            target.owner,
+            target.name,
+            dropped.len(),
+            numbers.join(", ")
+        );
+    }
     Ok((
         OpenPrList {
             fetched_at: now,
@@ -120,6 +148,7 @@ pub async fn fetch_open_prs(
             viewer_login: viewer.to_string(),
             prs,
             truncated: total > 100,
+            review_requested_failed,
         },
         resp.rate,
     ))

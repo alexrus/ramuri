@@ -54,6 +54,7 @@ fn status(state: RepoGitHubState, parent: Option<ParentRepo>) -> GitHubRepoStatu
         repo: Some(GitHubRepo {
             owner: "o".into(),
             name: "n".into(),
+            is_fork: parent.is_some(),
             parent,
         }),
         branches: BTreeMap::new(),
@@ -139,6 +140,9 @@ fn open_url_rejects_non_github() {
         "https://github.com/x y",
         "https://github.com/x\\@evil.com",
         "HTTPS://github.com/x",
+        "https://github.com/o/n/pull/1\u{202E}",
+        "https://github.com/o/\u{200B}n",
+        "https://github.com/o/n\u{e9}",
         "",
     ] {
         assert!(!is_openable_github_url(bad), "{bad:?} must be rejected");

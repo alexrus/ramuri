@@ -340,6 +340,7 @@ mod tests {
                     viewer_login: "octo".into(),
                     prs: vec![],
                     truncated: false,
+                    review_requested_failed: false,
                 },
             },
             CoreEvent::GitHubHealth(GitHubHealth {

@@ -46,7 +46,9 @@ pub fn load(dir: &Path, id: RepoId) -> Option<CachedStatus> {
         LoadOutcome::Loaded(c) => Some(c),
         LoadOutcome::Missing => None,
         LoadOutcome::Corrupt => {
-            let _ = quarantine(&path);
+            if let Err(e) = quarantine(&path) {
+                eprintln!("Ramuri: could not quarantine {}: {e}", path.display());
+            }
             None
         }
     }
