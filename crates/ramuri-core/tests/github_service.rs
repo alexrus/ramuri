@@ -1279,7 +1279,10 @@ fn open_prs_events(r: &Rig) -> Vec<OpenPrList> {
         .events()
         .into_iter()
         .filter_map(|e| match e {
-            CoreEvent::OpenPrs { repo_id, list } if repo_id == RepoId(1) => Some(list),
+            CoreEvent::OpenPrs {
+                repo_id: RepoId(1),
+                list,
+            } => Some(list),
             _ => None,
         })
         .collect()
