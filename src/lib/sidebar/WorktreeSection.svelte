@@ -112,7 +112,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 10px 8px 2px;
+    padding: 10px 8px 2px calc(8px + var(--card-inset, 0px));
     font-size: 10.5px;
     letter-spacing: 0.08em;
     text-transform: uppercase;
@@ -120,6 +120,6 @@
     font-weight: 600;
   }
   .nested :global(.row) {
-    padding-left: 26px;
+    padding-left: calc(26px + var(--card-inset, 0px));
   }
 </style>

@@ -515,6 +515,10 @@
     margin-left: 18px;
   }
   /* Blocks: one soft filled block per repo, tinted when it owns the selection. */
+  /* Blocks: rows start on the package-icon column. Header icon sits at 6 + 14 (chevron) + 6 = 26px, a row icon at 8px. */
+  :global(.sidebar[data-sidebar-style="blocks"]) .body {
+    --card-inset: 18px;
+  }
   :global(.sidebar[data-sidebar-style="blocks"]) .card {
     background: var(--sidebar-block);
     padding: 3px;
@@ -535,7 +539,7 @@
     display: flex;
     align-items: center;
     gap: 7px;
-    padding: 4px 8px;
+    padding: 4px 8px 4px calc(8px + var(--card-inset, 0px));
     min-height: 28px;
     box-sizing: border-box;
     color: var(--muted);

@@ -60,7 +60,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 10px 8px 2px;
+    padding: 10px 8px 2px calc(8px + var(--card-inset, 0px));
     font-size: 10.5px;
     letter-spacing: 0.08em;
     text-transform: uppercase;
@@ -68,7 +68,7 @@
     font-weight: 600;
   }
   .hint-line {
-    padding: 2px 8px 4px;
+    padding: 2px 8px 4px calc(8px + var(--card-inset, 0px));
     font-size: 11px;
     line-height: 1.4;
     color: var(--muted);
