@@ -1,4 +1,7 @@
-# Ramuri
+<h1>
+  <img src="src-tauri/icons/128x128.png" alt="" width="40" height="40" align="center">
+  Ramuri
+</h1>
 
 **A free, native macOS Git client for people who juggle many repos and many branches at once.**
 
