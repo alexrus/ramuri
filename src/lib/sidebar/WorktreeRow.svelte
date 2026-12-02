@@ -77,7 +77,7 @@
     display: flex;
     align-items: center;
     gap: 7px;
-    padding: 4px 8px;
+    padding: 4px 8px 4px calc(8px + var(--card-inset, 0px));
     border-radius: 6px;
     min-height: 28px;
     box-sizing: border-box;

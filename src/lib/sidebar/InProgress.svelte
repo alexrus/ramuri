@@ -90,7 +90,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 10px 8px 2px;
+    padding: 10px 8px 2px calc(8px + var(--card-inset, 0px));
     font-size: 10.5px;
     letter-spacing: 0.08em;
     text-transform: uppercase;
@@ -127,7 +127,7 @@
     all: unset;
     box-sizing: border-box;
     width: 100%;
-    padding: 4px 8px 4px 22px;
+    padding: 4px 8px 4px calc(22px + var(--card-inset, 0px));
     font-size: 12px;
     color: var(--muted);
     cursor: pointer;

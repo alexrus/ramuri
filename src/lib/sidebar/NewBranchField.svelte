@@ -108,7 +108,7 @@
 
 <style>
   .newb {
-    padding: 2px 4px 4px;
+    padding: 2px 4px 4px calc(4px + var(--card-inset, 0px));
     cursor: default;
   }
   input {

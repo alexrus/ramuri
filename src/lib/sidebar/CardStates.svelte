@@ -71,7 +71,7 @@
 
 <style>
   .inline-err {
-    margin: 0 2px 4px;
+    margin: 0 2px 4px calc(2px + var(--card-inset, 0px));
     padding: 8px 10px;
     border-radius: 8px;
     border: 1px solid color-mix(in srgb, var(--red) 40%, transparent);
@@ -125,7 +125,7 @@
     display: flex;
     gap: 5px;
     align-items: center;
-    padding: 2px 8px;
+    padding: 2px 8px 2px calc(8px + var(--card-inset, 0px));
   }
   .i {
     width: 12px;
@@ -167,6 +167,6 @@
     display: flex;
     gap: 8px;
     align-items: center;
-    padding: 8px;
+    padding: 8px 8px 8px calc(8px + var(--card-inset, 0px));
   }
 </style>
