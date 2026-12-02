@@ -180,7 +180,49 @@ Ramuri reads Claude Code session transcripts and shows the sessions running in e
 - **Prompt-cache timer:** a flame with the minutes left before the cache goes cold, so you know when continuing a session is still cheap. An optional macOS notification fires when a waiting agent's 1-hour cache has 10 minutes left.
 - **Agent panel:** the prompt and the agent's recent activity (tool calls and messages), with subagents.
 - A working or waiting agent keeps its repo active.
-- Optional **Claude Code hooks**, installed from Settings, give an exact *needs permission* state. Without them Ramuri infers it.
+- Optional **Claude Code hooks**, installed from Settings, give an exact *needs permission* state and make questions show up reliably. Without them Ramuri infers both from the transcript. See [Claude Code hooks](#claude-code-hooks).
+
+### Claude Code hooks
+
+Optional. Without them Ramuri only reads session transcripts. A pending permission prompt is never written to the transcript, so Ramuri can only guess it (*may need you*). The hooks make it exact.
+
+Install them per Claude Code folder from **Settings → Agents → Claude Code hooks**. **Install…** first shows exactly what will be added; nothing is written until you confirm. Claude Code reads hooks when a session starts, so sessions already open keep the transcript-only behavior until you restart them.
+
+Install changes two files in the folder (e.g. `~/.claude`):
+
+**1. `settings.json`: five hooks.** Each event gets one entry with the same shell command. The command saves the JSON Claude Code sends on stdin as a file in `~/Library/Application Support/Ramuri/agent-events/`, then exits 0:
+
+```sh
+d='/Users/you/Library/Application Support/Ramuri/agent-events'; mkdir -p "$d" && t="$d/.$$.tmp" && cat > "$t" && mv "$t" "$d/$$-$(date +%s).json"; exit 0 # ramuri-agent-hook v1
+```
+
+It has a 5-second timeout, never blocks or changes what Claude Code does, and makes no network calls. Ramuri reads each file, then deletes it; files older than one hour are ignored.
+
+| Event | What Ramuri does with it |
+|---|---|
+| `UserPromptSubmit` | The agent is *working* (a new prompt also reopens a closed session). |
+| `Notification` | A permission prompt makes the agent *needs permission*, with the tool and its input. Other notifications are ignored. |
+| `PostToolUse` | A tool finished, so the agent is *working* again (clears *needs permission* once you approve). |
+| `Stop` | The turn ended: *done*, unless a question is pending or background subagents still run. |
+| `SessionEnd` | The session closed. |
+
+**2. `CLAUDE.md`: one short section.** It tells Claude to ask questions through a tool instead of plain text. Ramuri can show a question asked with `AskUserQuestion` (or `wrap_up` in the Claude desktop app) as *asks a question*, with the question itself. A question written as plain text at the end of a turn looks like a finished turn, so it would show as *done*. The section, added verbatim between its markers:
+
+```markdown
+<!-- ramuri:begin v1 — managed by Ramuri, removed on Remove -->
+## Asking the user
+
+When you need a decision, approval or answer from the user, ask it with the AskUserQuestion tool (or the `ask` field of `wrap_up` in the Claude desktop app). Never end a turn with a question written only as plain text: Ramuri shows the session as waiting only when the question goes through a tool.
+<!-- ramuri:end -->
+```
+
+**What stays safe:**
+
+- Your own settings, hooks and `CLAUDE.md` text are kept. Ramuri touches only hook entries whose command contains `ramuri-agent-hook`, and only the text between its markers.
+- Before each write, the old file is copied to `settings.json.bak` or `CLAUDE.md.bak`. The write is atomic and keeps the file's permissions. Symlinked files are followed.
+- If `settings.json` is not plain JSON (e.g. it has comments), Ramuri leaves it unchanged and shows an error.
+- Each folder shows its status: *Installed*, *Outdated* (an older version; **Update…** replaces it) or *Not installed*.
+- **Remove** deletes only Ramuri's hook entries (and `hooks` keys they leave empty) and the marked `CLAUDE.md` section.
 
 ## Settings reference
 
@@ -209,7 +251,7 @@ Settings opens from the app menu (**Ramuri → Settings…**). There is no keybo
 | Agents | **Show cache timer** | Flame and minutes left until the prompt cache goes cold, on rows and in the panel. | On |
 | Agents | **Notify when a waiting agent's cache has 10 minutes left** | One macOS notification per wait, only for sessions with a 1-hour cache. | On |
 | Agents | **Claude Code folders** | Extra Claude Code config folders to watch (their `CLAUDE_CONFIG_DIR`), besides the default `~/.claude`. | Default only |
-| Agents | **Claude Code hooks** | Installs hooks into each folder's `settings.json` for an exact *needs permission* state. | Not installed |
+| Agents | **Claude Code hooks** | Per folder: adds five hooks to `settings.json` and a short *Asking the user* section to `CLAUDE.md`, for an exact *needs permission* state and reliable questions. **Install…** previews both; **Remove** takes both out. Details: [Claude Code hooks](#claude-code-hooks). | Not installed |
 
 ![Settings: Docker and Agents](docs/images/settings-docker-agents-dark.png)
 
