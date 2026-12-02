@@ -18,7 +18,7 @@ export default defineConfig(({ mode }) => ({
   resolve: mode === "test" ? { conditions: ["browser"] } : undefined,
   test: {
     passWithNoTests: true,
-    include: ["src/**/*.test.ts", "scripts/site/**/*.test.ts", "web-demo/**/*.test.ts"],
+    include: ["src/**/*.test.ts"],
     setupFiles: ["src/test/dialogStub.ts"],
     // Keep theme.css text for buttonStyles.test.ts (`?raw`); other CSS stays stubbed.
     css: { include: [/theme\.css/] },

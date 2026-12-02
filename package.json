@@ -11,8 +11,7 @@
     "test": "vitest run",
     "gen:types": "cargo test -p ramuri-core --features ts",
     "gen:icon": "tauri icon src-tauri/icons/app-icon.svg && rm -rf src-tauri/icons/ios src-tauri/icons/android src-tauri/icons/Square*.png src-tauri/icons/StoreLogo.png",
-    "tauri": "tauri",
-    "build:demo": "vite build -c vite.demo.config.ts"
+    "tauri": "tauri"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.1",
