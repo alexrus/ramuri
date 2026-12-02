@@ -4,3 +4,10 @@
 /src-tauri/target
 /src-tauri/gen
 .DS_Store
+
+# Local-only tooling and internal planning docs
+/.claude/
+/.superpowers/
+/.worktrees/
+/docs/superpowers/
+/initial_resources/
