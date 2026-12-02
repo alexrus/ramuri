@@ -18,7 +18,7 @@ Ramuri is a macOS desktop app made of three parts:
   export PATH=/opt/homebrew/opt/rustup/bin:$PATH
   ```
 
-- `git` on `PATH` (the app runs the git CLI for every read and write).
+- `git` on `PATH` (the app runs the git CLI for every write and for many reads; the rest use `gix`).
 
 ## First setup (fresh clone or new worktree)
 

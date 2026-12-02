@@ -9,7 +9,7 @@
 
 Ramuri keeps every repo you work on in one sidebar. Each repo shows its branches, sync state, pull requests, CI, terminals, worktrees, Docker containers and Claude Code agents. Repos you stop touching move to *Inactive* on their own, so the list stays short without any upkeep.
 
-It is built with Rust (core), Tauri 2 (shell) and Svelte 5 (UI). It reads with `gix`, writes through the `git` CLI, and talks to GitHub through your existing `gh` login.
+It is built with Rust (core), Tauri 2 (shell) and Svelte 5 (UI). It uses `gix` and the `git` CLI (every write goes through `git`), and talks to GitHub through your existing `gh` login.
 
 ---
 
@@ -69,7 +69,7 @@ Each card can be **collapsed** to a single line showing the checked-out branch, 
 A repo card shows, top to bottom:
 
 - **Base branch** (`main`, `master` or the remote default; can be overridden per repo).
-- **Checked-out branch**, with `+N −N` changed files, `↑ ↓` against its upstream, and a CI marker.
+- **Checked-out branch**, with `+N −N` lines changed, `↑ ↓` against its upstream, and a CI marker.
 - **Terminals, Docker, Agents and Worktrees** of the repo (see below).
 - **In progress · N**: local branches not yet merged into base. A branch whose GitHub PR was merged leaves this list too, even after a squash merge.
 - **All branches · N**: opens the All branches window.
@@ -132,7 +132,7 @@ Repo details also shows stats (commits, contributors, branches, size on disk), r
 
 ![A merge in progress: two conflicted files, conflict markers in the diff, Open in editor and Abort merge](docs/images/merge-conflict.png)
 
-- **Fetch, Pull and Push** sit in the branch header. Clicking the `↑ ↓` counts in the sidebar does the same.
+- **Fetch, Pull and Push** sit in the branch header. Pull, Push and Publish are also in a branch's right-click menu.
 - **Auto-fetch** runs for active repos only, every 5 minutes by default. It can be turned off per repo.
 - **Pull** merges by default. It can be set to rebase (`git pull --rebase`) in Settings.
 - **Merge** another branch into the checked-out one from its context menu.
@@ -173,7 +173,7 @@ Docker Compose projects are shown under the repo whose folder they run from:
 - **Project panel:** the services with image, uptime and published port (clickable), plus Start all, Restart all, Stop all and combined logs.
 - **Container panel:** live logs with search and timestamps, *Inspect*, Restart, Stop, and *Shell*, which opens a Ramuri terminal.
 - Compose files that have never run can be listed too, marked *not created* (setting).
-- A running container keeps its repo active. Deactivating a repo offers to stop its containers.
+- A running container keeps its repo active. Deactivating a repo asks first, then stops its running terminals and containers.
 
 This needs the `docker` CLI on `PATH`. The `docker compose` plugin and standalone `docker-compose` both work.
 
@@ -196,6 +196,8 @@ Ramuri reads Claude Code session transcripts and shows the sessions running in e
 Settings opens from the app menu (**Ramuri → Settings…**). There is no keyboard shortcut. Everything is saved immediately.
 
 ![Settings: General and File groups](docs/images/settings-general.png)
+
+<sub>The screenshots use demo values (Light theme, 7-day activity window); the defaults are in the table.</sub>
 
 | Section | Setting | What it does | Default |
 | --- | --- | --- | --- |
