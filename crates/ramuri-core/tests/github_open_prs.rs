@@ -165,3 +165,19 @@ async fn aliased_not_found_is_not_found() {
         Err(ramuri_core::github::client::GqlError::NotFound { .. })
     ));
 }
+
+#[tokio::test]
+async fn bad_node_dropped_rest_kept() {
+    let gh = FakeGitHub::start().await;
+    let mut bad = node(2, "other", None);
+    bad["createdAt"] = json!("not a date");
+    gh.respond(
+        "pullRequests",
+        reply(2, vec![node(1, "me", None), bad], vec![]),
+    );
+    let (list, _) = fetch_open_prs(&client(&gh), &token(), &target(), OffsetDateTime::now_utc())
+        .await
+        .unwrap();
+    assert_eq!(list.prs.len(), 1);
+    assert_eq!(list.prs[0].number, 1);
+}

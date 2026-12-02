@@ -109,10 +109,24 @@ pub async fn fetch_open_prs(
         .pointer("/r/pullRequests/totalCount")
         .and_then(Value::as_u64)
         .unwrap_or(0);
-    let prs = nodes
-        .iter()
-        .filter_map(|n| parse_pr(n, viewer, &requested))
-        .collect();
+    let mut prs = Vec::with_capacity(nodes.len());
+    let mut dropped = Vec::new();
+    for n in nodes {
+        match parse_pr(n, viewer, &requested) {
+            Some(pr) => prs.push(pr),
+            None => dropped.push(n.get("number").and_then(Value::as_u64)),
+        }
+    }
+    if !dropped.is_empty() {
+        let numbers: Vec<String> = dropped.iter().flatten().map(|n| format!("#{n}")).collect();
+        eprintln!(
+            "Ramuri: open PRs of {}/{}: dropped {} unreadable PR(s) [{}]",
+            target.owner,
+            target.name,
+            dropped.len(),
+            numbers.join(", ")
+        );
+    }
     Ok((
         OpenPrList {
             fetched_at: now,
