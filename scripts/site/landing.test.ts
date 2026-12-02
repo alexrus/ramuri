@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 
@@ -21,6 +21,26 @@ function srcsetUrls(srcset: string): string[] {
     .split(",")
     .map((part) => part.trim().split(/\s+/)[0])
     .filter(Boolean);
+}
+
+/** First `--name: #rrggbb;` of each custom property in a CSS chunk. */
+function tokens(chunk: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const m of chunk.matchAll(/(--[\w-]+):\s*(#[0-9a-fA-F]{6})\s*;/g)) out[m[1]] ??= m[2];
+  return out;
+}
+
+function luminance(hex: string): number {
+  const [r, g, b] = [1, 3, 5].map((i) => {
+    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrast(a: string, b: string): number {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
 }
 
 function resourceUrls(): string[] {
@@ -83,6 +103,30 @@ describe("landing page", () => {
       expect(panel?.getAttribute("aria-labelledby")).toBe(`tab-${k}`);
       expect(panel?.hasAttribute("hidden")).toBe(i !== 0);
     });
+  });
+
+  it("every copied image is used", () => {
+    const used = new Set<string>();
+    doc.querySelectorAll("img[src]").forEach((el) => used.add(el.getAttribute("src")!));
+    doc.querySelectorAll("source[srcset]").forEach((el) => srcsetUrls(el.getAttribute("srcset")!).forEach((u) => used.add(u)));
+    const orphans = readdirSync(join(SITE, "images"))
+      .map((f) => `images/${f}`)
+      .filter((f) => !used.has(f));
+    expect(orphans).toEqual([]);
+  });
+
+  it("links and labels meet WCAG AA contrast in both themes", () => {
+    const light = tokens(css.split("@media (prefers-color-scheme: dark)")[0]);
+    const dark = tokens(css.split("@media (prefers-color-scheme: dark)")[1]);
+    for (const [name, t] of [["light", light], ["dark", dark]] as const) {
+      expect(contrast(t["--accent"], t["--bg"]), `${name} accent`).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(t["--muted"], t["--bg"]), `${name} muted`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it("Docker copy only claims search on container logs", () => {
+    const text = doc.getElementById("features")?.textContent?.replace(/\s+/g, " ") ?? "";
+    expect(text).not.toContain("combined or per-container logs with search");
   });
 
   it("settings section covers every settings group", () => {

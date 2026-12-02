@@ -6,7 +6,7 @@
   --text: #0f1720;
   --muted: #4d5966;
   --border: #d9dee5;
-  --accent: #1f6feb;
+  --accent: #1a5fd0;
   --accent-soft: rgba(31, 111, 235, 0.10);
   --glow: rgba(31, 111, 235, 0.18);
   --headline-from: #0f1720;
@@ -131,6 +131,8 @@ h1 {
   border: 1px solid var(--border);
   box-shadow: var(--shot-shadow);
 }
+.shot.stack { display: grid; gap: 16px; }
+
 /* Feature tabs: the gallery is the hero's screenshot. */
 .gallery { padding: 0 0 72px; }
 .tabs {
