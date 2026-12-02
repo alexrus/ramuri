@@ -742,6 +742,52 @@ async fn open_prs_not_found_keeps_repo_ok() {
     assert!(r.handle.health().last_error.is_none());
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn fork_with_hidden_parent_skips_open_prs() {
+    let pre = prepare(vec![target(1, true, true)], 5).await;
+    pre.gh.respond(
+        Q_META,
+        ok(json!({"repository": {"owner": {"login": "o"}, "name": "n",
+            "defaultBranchRef": {"name": "main"}, "isFork": true, "parent": null},
+            "rateLimit": rate(4990, 5000)})),
+    );
+    let r = pre.spawn();
+    r.idle_after(0).await;
+    r.after(|r| {
+        r.handle.set_interest(
+            RepoId(1),
+            GitHubInterest {
+                history: None,
+                repo_details: true,
+            },
+        )
+    })
+    .await;
+    assert_eq!(r.count(Q_OPEN), 0);
+    assert_eq!(r.handle.open_prs(RepoId(1)), Ok(None));
+    assert_eq!(r.statuses(1).last().unwrap().state, RepoGitHubState::Ok);
+    assert!(r.handle.health().last_error.is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn non_fork_null_parent_loads_open_prs() {
+    let pre = prepare(vec![target(1, true, true)], 5).await;
+    let r = pre.spawn();
+    r.idle_after(0).await;
+    r.after(|r| {
+        r.handle.set_interest(
+            RepoId(1),
+            GitHubInterest {
+                history: None,
+                repo_details: true,
+            },
+        )
+    })
+    .await;
+    assert_eq!(r.count(Q_OPEN), 1);
+    assert!(matches!(r.handle.open_prs(RepoId(1)), Ok(Some(_))));
+}
+
 // ---------- Auth ----------
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

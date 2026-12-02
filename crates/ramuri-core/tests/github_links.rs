@@ -54,6 +54,7 @@ fn status(state: RepoGitHubState, parent: Option<ParentRepo>) -> GitHubRepoStatu
         repo: Some(GitHubRepo {
             owner: "o".into(),
             name: "n".into(),
+            is_fork: parent.is_some(),
             parent,
         }),
         branches: BTreeMap::new(),

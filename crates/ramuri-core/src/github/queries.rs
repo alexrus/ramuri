@@ -19,7 +19,7 @@ pub const VIEWER: &str = concat!("query { viewer { login } ", rate_limit!(), " }
 /// Repository metadata: owner, name, default branch and fork parent.
 pub const REPO_META: &str = concat!(
     "query($owner: String!, $name: String!) { \
-repository(owner: $owner, name: $name) { owner { login } name defaultBranchRef { name } \
+repository(owner: $owner, name: $name) { owner { login } name defaultBranchRef { name } isFork \
 parent { owner { login } name defaultBranchRef { name } } } \
 ",
     rate_limit!(),

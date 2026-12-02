@@ -53,6 +53,9 @@ pub struct GitHubRepo {
     pub owner: String,
     pub name: String,
     pub parent: Option<ParentRepo>,
+    /// A fork whose `parent` is `None` has a parent the viewer can't see.
+    #[serde(default)]
+    pub is_fork: bool,
 }
 
 /// Why a repo has or lacks GitHub data.
