@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="824" height="824" viewBox="100 100 824 824">
+  <!-- Ramuri app icon master (variant B "Sprig with leaf crown", see docs/superpowers/mockups/icon-alternatives-2.html). -->
+  <!-- Regenerate the set with: npm run gen:icon -->
+  <!-- 100-unit artwork scaled into the macOS grid: 824x824 squircle, 100px transparent margin. -->
+  <defs>
+    <linearGradient id="cream" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fffaf4"/>
+      <stop offset="1" stop-color="#f6e9dc"/>
+    </linearGradient>
+    <path id="leaf" d="M0 0 C-5.5 -6 -5 -15 1.5 -21 C6.5 -14 5.5 -5.5 0 0 Z"/>
+  </defs>
+  <g transform="translate(100 100) scale(8.24)">
+    <rect width="100" height="100" rx="22.5" fill="url(#cream)"/>
+    <!-- leaf crown -->
+    <use href="#leaf" fill="#ff8a66" transform="translate(49 27) rotate(-38) scale(1.0)"/>
+    <use href="#leaf" fill="#ff5a45" transform="translate(51 26) rotate(26) scale(1.4)"/>
+    <!-- stem and shoots -->
+    <g fill="none" stroke="#22195a" stroke-width="5.5" stroke-linecap="round">
+      <path d="M50 82 V30"/>
+      <path d="M50 66 C50 54 38 52 28 50"/>
+      <path d="M50 52 C50 42 62 40 72 38"/>
+    </g>
+    <!-- commits -->
+    <g fill="#fffaf4" stroke="#22195a" stroke-width="5">
+      <circle cx="26" cy="50" r="6"/>
+      <circle cx="74" cy="38" r="6"/>
+    </g>
+    <circle cx="50" cy="84" r="6.5" fill="#ff5a45"/>
+  </g>
+</svg>

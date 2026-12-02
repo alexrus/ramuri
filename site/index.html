@@ -6,6 +6,12 @@
   <title>Ramuri — one sidebar for all your work in progress</title>
   <meta name="description" content="Ramuri is a free, native macOS Git client for people who juggle many repos and many branches at once: branches, pull requests, CI, terminals, worktrees, Docker and Claude Code agents, per repo, in one window.">
   <meta name="color-scheme" content="light dark">
+  <meta property="og:title" content="Ramuri — one sidebar for all your work in progress">
+  <meta property="og:description" content="A free, native macOS Git client for people who juggle many repos and many branches at once.">
+  <meta property="og:type" content="website">
+  <meta property="og:image" content="images/og.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" type="image/svg+xml" href="images/icon.svg">
   <link rel="stylesheet" href="style.css">
   <script src="toc.js" defer></script>
   <script src="hero-demo.js" defer></script>
@@ -13,7 +19,7 @@
 <body>
   <header class="bar">
     <div class="wrap bar-inner">
-      <a class="brand" href="#top">Ramuri</a>
+      <a class="brand" href="#top"><img src="images/icon.svg" width="26" height="26" alt="">Ramuri</a>
       <nav aria-label="Main">
         <a href="#features">Features</a>
         <a href="#settings">Settings</a>
@@ -244,11 +250,25 @@ export PATH=/opt/homebrew/opt/rustup/bin:$PATH
 npm run tauri build   # .app / .dmg in target/release/bundle/</code></pre>
       <p class="muted">Development setup, tests and conventions: <a href="https://github.com/alexrus/ramuri/blob/main/CONTRIBUTING.md">CONTRIBUTING.md</a>.</p>
     </section>
+
+    <section class="cta">
+      <div class="wrap cta-inner">
+        <img src="images/icon.svg" width="168" height="168" alt="Ramuri app icon">
+        <div>
+          <h2>Ramuri for macOS</h2>
+          <p>Free and open source. Every repo you work on, with its branches, pull requests, CI, terminals, containers and agents, in one sidebar.</p>
+          <div class="actions">
+            <a class="btn primary" href="https://github.com/alexrus/ramuri">View on GitHub</a>
+            <a class="btn ghost" href="#get-started">Build from source</a>
+          </div>
+        </div>
+      </div>
+    </section>
   </main>
 
   <footer class="footer">
     <div class="wrap footer-inner">
-      <span class="brand">Ramuri</span>
+      <span class="brand"><img src="images/icon.svg" width="26" height="26" alt="">Ramuri</span>
       <nav aria-label="Footer">
         <a href="https://github.com/alexrus/ramuri">GitHub</a>
         <a href="https://github.com/alexrus/ramuri#readme">README</a>

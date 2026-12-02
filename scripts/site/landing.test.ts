@@ -27,6 +27,7 @@ function imageUrls(doc: Document): string[] {
   const urls: string[] = [];
   doc.querySelectorAll("img[src]").forEach((el) => urls.push(el.getAttribute("src")!));
   doc.querySelectorAll("source[srcset]").forEach((el) => urls.push(...srcsetUrls(el.getAttribute("srcset")!)));
+  doc.querySelectorAll('meta[property="og:image"]').forEach((el) => urls.push(el.getAttribute("content")!));
   return urls;
 }
 
@@ -102,7 +103,7 @@ describe.each(PAGES)("$file", ({ file, css: cssFile }) => {
 
   it("every screenshot has a dark variant", () => {
     const missing: string[] = [];
-    doc.querySelectorAll("img[src]").forEach((img) => {
+    doc.querySelectorAll('img[src$=".png"]').forEach((img) => {
       const src = img.getAttribute("src")!;
       const dark = src.replace(/\.png$/, "-dark.png");
       const source = img.parentElement?.tagName === "PICTURE"
@@ -148,7 +149,7 @@ describe.each(PAGES)("$file", ({ file, css: cssFile }) => {
 
   it("every image has alt text and its real size", () => {
     const bad: string[] = [];
-    doc.querySelectorAll("img").forEach((img) => {
+    doc.querySelectorAll('img[src$=".png"]').forEach((img) => {
       const src = img.getAttribute("src")!;
       const png = readFileSync(join(SITE, src));
       const [w, h] = [png.readUInt32BE(16), png.readUInt32BE(20)];
@@ -202,6 +203,49 @@ describe.each(PAGES)("$file", ({ file, css: cssFile }) => {
     const cap = doc.querySelector(".hero-shot figcaption");
     expect(cap?.textContent).toContain("Live demo");
     expect(cap?.querySelector('a[href="demo/index.html"]')?.textContent).toBe("Open the live demo");
+  });
+
+  it("uses the app icon as favicon and next to the name", () => {
+    expect(doc.querySelector('link[rel="icon"][type="image/svg+xml"]')?.getAttribute("href")).toBe("images/icon.svg");
+    for (const where of [".bar .brand", ".footer .brand"]) {
+      const img = doc.querySelector(`${where} img`);
+      expect(img?.getAttribute("src"), where).toBe("images/icon.svg");
+      // Decorative: the name next to it already says "Ramuri".
+      expect(img?.getAttribute("alt"), where).toBe("");
+    }
+    expect(readFileSync(join(SITE, "images/icon.svg"), "utf8")).toContain("#ff5a45");
+  });
+
+  it("ends with a call to action carrying the app icon", () => {
+    const cta = doc.querySelector("main section.cta");
+    expect(cta?.querySelector('img[src="images/icon.svg"]')?.getAttribute("alt")).toBe("Ramuri app icon");
+    expect(cta?.querySelector("h2")?.textContent).toBe("Ramuri for macOS");
+    expect(cta?.querySelector('a[href="https://github.com/alexrus/ramuri"]')).not.toBeNull();
+  });
+
+  it("takes its accent from the app icon", () => {
+    const light = tokens(css.split("@media (prefers-color-scheme: dark)")[0]);
+    expect(light["--leaf"]).toBe("#ff5a45");
+    expect(light["--ink"]).toBe("#22195a");
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(light["--accent"].slice(i, i + 2), 16));
+    expect(r, "accent is the icon's coral").toBeGreaterThan(g + b);
+  });
+
+  it("button text is readable on the accent in both themes", () => {
+    for (const chunk of css.split("@media (prefers-color-scheme: dark)")) {
+      const t = tokens(chunk);
+      if (t["--btn-text"]) expect(contrast(t["--btn-text"], t["--accent"])).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it("has a social preview card", () => {
+    const meta = (p: string) => doc.querySelector(`meta[property="${p}"], meta[name="${p}"]`)?.getAttribute("content");
+    expect(meta("og:title")).toContain("Ramuri");
+    expect(meta("og:description")).toBeTruthy();
+    expect(meta("og:image")).toBe("images/og.png");
+    expect(meta("twitter:card")).toBe("summary_large_image");
+    const png = readFileSync(join(SITE, "images/og.png"));
+    expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1200, 630]);
   });
 
   it("the feature list is a navigation landmark", () => {
