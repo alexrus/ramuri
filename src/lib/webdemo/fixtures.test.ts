@@ -1,5 +1,3 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   decode,
@@ -12,7 +10,10 @@ import {
   WRITE_RESULTS,
 } from "./fixtures";
 
-const IPC = readFileSync(resolve(__dirname, "../ipc.ts"), "utf8");
+import IPC from "../ipc.ts?raw";
+
+/** Every source file of the app, as text. */
+const SOURCES = import.meta.glob<string>("/src/**/*.{ts,svelte}", { query: "?raw", import: "default", eager: true });
 
 /** Every `invoke<T>("name"` in ipc.ts, with its return type. */
 function invokes(): { name: string; ret: string }[] {
@@ -35,15 +36,11 @@ describe("command classes", () => {
 
   it("only ipc.ts invokes commands", () => {
     // The classes are checked against ipc.ts; a direct invoke elsewhere would slip past them.
-    const walk = (dir: string): string[] =>
-      readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
-        e.isDirectory() ? walk(join(dir, e.name)) : /\.(ts|svelte)$/.test(e.name) ? [join(dir, e.name)] : [],
-      );
-    const SRC = resolve(__dirname, "../..");
-    const offenders = walk(SRC).filter(
-      (f) => !f.endsWith("ipc.ts") && !/\.test\.ts$/.test(f) && !f.includes("/demo/") &&
-        /\binvoke(<[^(]*?>)?\(\s*"/.test(readFileSync(f, "utf8")),
-    );
+    expect(Object.keys(SOURCES).length).toBeGreaterThan(100);
+    const offenders = Object.entries(SOURCES)
+      .filter(([f, text]) => !f.endsWith("/ipc.ts") && !f.endsWith(".test.ts") && !f.includes("/demo/") &&
+        /\binvoke(<[^(]*?>)?\(\s*"/.test(text))
+      .map(([f]) => f);
     expect(offenders).toEqual([]);
   });
 
