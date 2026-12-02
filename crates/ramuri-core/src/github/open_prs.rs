@@ -149,6 +149,7 @@ pub async fn fetch_open_prs(
             prs,
             truncated: total > 100,
             review_requested_failed,
+            parent_unreachable: false,
         },
         resp.rate,
     ))

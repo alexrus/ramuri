@@ -22,6 +22,7 @@ export function tabRows(list: OpenPrList, tab: PrTab): OpenPr[] {
 
 /** `review` is `null` when the review-requested search failed (count unknown). */
 export function tabCounts(list: OpenPrList): Record<PrTab, number | null> {
+  if (list.parentUnreachable) return { review: null, mine: null, all: null };
   return {
     review: list.reviewRequestedFailed ? null : tabRows(list, "review").length,
     mine: tabRows(list, "mine").length,
@@ -31,6 +32,7 @@ export function tabCounts(list: OpenPrList): Record<PrTab, number | null> {
 
 /** Shown in place of the rows when the tab's data could not load. */
 export function failedLine(list: OpenPrList, tab: PrTab): string | null {
+  if (list.parentUnreachable) return "Can't reach the parent repository";
   return tab === "review" && list.reviewRequestedFailed ? "Couldn't load review requests" : null;
 }
 

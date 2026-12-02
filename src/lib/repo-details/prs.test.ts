@@ -25,6 +25,7 @@ const list = (prs: OpenPr[]): OpenPrList => ({
   prs,
   truncated: false,
   reviewRequestedFailed: false,
+  parentUnreachable: false,
 });
 const status = (state: GitHubRepoStatus["state"]): GitHubRepoStatus => ({
   repoId: 1,
@@ -51,6 +52,14 @@ describe("prs", () => {
     expect(failedLine(failed, "review")).toBe("Couldn't load review requests");
     expect(failedLine(failed, "mine")).toBeNull();
     expect(failedLine(l, "review")).toBeNull();
+  });
+
+  it("parent_unreachable_line_and_counts", () => {
+    const unreachable = { ...list([]), parentUnreachable: true };
+    expect(failedLine(unreachable, "review")).toBe("Can't reach the parent repository");
+    expect(failedLine(unreachable, "mine")).toBe("Can't reach the parent repository");
+    expect(failedLine(unreachable, "all")).toBe("Can't reach the parent repository");
+    expect(tabCounts(unreachable)).toEqual({ review: null, mine: null, all: null });
   });
 
   it("pr_empty_lines", () => {

@@ -191,6 +191,10 @@ pub struct OpenPrList {
     /// `false` because it is unknown, not because nothing was requested.
     #[serde(default)]
     pub review_requested_failed: bool,
+    /// A fork whose parent is private or gone: the list is empty because
+    /// the parent can't be reached, not because it has no open PRs.
+    #[serde(default)]
+    pub parent_unreachable: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]

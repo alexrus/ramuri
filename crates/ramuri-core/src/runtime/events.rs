@@ -341,6 +341,7 @@ mod tests {
                     prs: vec![],
                     truncated: false,
                     review_requested_failed: false,
+                    parent_unreachable: false,
                 },
             },
             CoreEvent::GitHubHealth(GitHubHealth {

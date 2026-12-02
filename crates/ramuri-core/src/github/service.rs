@@ -419,6 +419,8 @@ fn same_open_prs(a: &OpenPrList, b: &OpenPrList) -> bool {
         && a.viewer_login == b.viewer_login
         && a.prs == b.prs
         && a.truncated == b.truncated
+        && a.review_requested_failed == b.review_requested_failed
+        && a.parent_unreachable == b.parent_unreachable
 }
 
 fn plain_status(
@@ -1080,9 +1082,26 @@ impl Service {
                 self.on_soft_failure(id, kind);
             }
             // A fork's parent that is private or gone: lasting and per repo, so
-            // it is not a health error (like the Unavailable arm below).
+            // it is not a health error (like the Unavailable arm below). The
+            // list says so instead of looking like "no open PRs".
             GqlError::NotFound { .. } if kind == Kind::OpenPrs => {
-                self.on_soft_failure(id, kind);
+                let viewer_login = match self.read().auth.clone() {
+                    GitHubAuth::SignedIn { login } => login,
+                    _ => String::new(),
+                };
+                let list = OpenPrList {
+                    fetched_at: now,
+                    stale: false,
+                    viewer_login,
+                    prs: vec![],
+                    truncated: false,
+                    review_requested_failed: false,
+                    parent_unreachable: true,
+                };
+                let old = self.write().open_prs.insert(id, list.clone());
+                if !old.is_some_and(|o| same_open_prs(&o, &list)) {
+                    self.sink.emit(CoreEvent::OpenPrs { repo_id: id, list });
+                }
             }
             GqlError::NotFound { .. } => {
                 let name = origin.map_or_else(String::new, |o| format!("{}/{}", o.owner, o.name));
