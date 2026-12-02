@@ -3,19 +3,20 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Ramuri — a native macOS Git client for many repos</title>
-  <meta name="description" content="Ramuri is a free, native macOS Git client for people who juggle many repos and many branches at once: branches, pull requests, CI, terminals, worktrees, Docker and Claude Code agents in one sidebar.">
-  <meta name="color-scheme" content="dark light">
+  <title>Ramuri — one sidebar for all your work in progress</title>
+  <meta name="description" content="Ramuri is a free, native macOS Git client for people who juggle many repos and many branches at once: branches, pull requests, CI, terminals, worktrees, Docker and Claude Code agents, per repo, in one window.">
+  <meta name="color-scheme" content="light dark">
   <link rel="stylesheet" href="style.css">
-  <script src="tabs.js" defer></script>
+  <script src="toc.js" defer></script>
 </head>
 <body>
-  <header class="nav">
-    <div class="wrap nav-inner">
-      <a class="wordmark" href="#top">Ramuri</a>
+  <header class="bar">
+    <div class="wrap bar-inner">
+      <a class="brand" href="#top">Ramuri</a>
       <nav aria-label="Main">
         <a href="#features">Features</a>
         <a href="#settings">Settings</a>
+        <a href="#get-started">Get started</a>
         <a href="https://github.com/alexrus/ramuri">GitHub</a>
       </nav>
     </div>
@@ -25,216 +26,224 @@
     <section class="hero">
       <div class="wrap">
         <p class="eyebrow">Free · native macOS Git client</p>
-        <h1>Your repos, at a glance.</h1>
-        <p class="lede">Ramuri keeps every repo you work on in one sidebar, with its branches, sync state, pull requests, CI, terminals, worktrees, Docker containers and Claude Code agents. Repos you stop touching move to <em>Inactive</em> on their own.</p>
+        <h1>One sidebar for all your work in progress.</h1>
+        <p class="lede">Ramuri is for people who juggle many repos and many branches at once. Every repo you work on sits in one sidebar with its branches, sync state, pull requests, CI, terminals, worktrees, Docker containers and Claude Code agents. Repos you stop touching move to <em>Inactive</em> on their own.</p>
         <div class="actions">
           <a class="btn primary" href="https://github.com/alexrus/ramuri">View on GitHub</a>
-          <a class="btn secondary" href="#get-started">Build from source</a>
+          <a class="btn ghost" href="#get-started">Build from source</a>
         </div>
-      </div>
-    </section>
-
-    <section class="gallery" aria-label="Feature tour">
-      <div class="wrap">
-        <div class="tabs" role="tablist" aria-label="Features">
-          <button type="button" role="tab" id="tab-changes" aria-controls="panel-changes" aria-selected="true" tabindex="0">Changes</button>
-          <button type="button" role="tab" id="tab-pull-requests" aria-controls="panel-pull-requests" aria-selected="false" tabindex="-1">Pull requests</button>
-          <button type="button" role="tab" id="tab-terminals" aria-controls="panel-terminals" aria-selected="false" tabindex="-1">Terminals</button>
-          <button type="button" role="tab" id="tab-worktrees" aria-controls="panel-worktrees" aria-selected="false" tabindex="-1">Worktrees</button>
-          <button type="button" role="tab" id="tab-docker" aria-controls="panel-docker" aria-selected="false" tabindex="-1">Docker</button>
-          <button type="button" role="tab" id="tab-agents" aria-controls="panel-agents" aria-selected="false" tabindex="-1">Agents</button>
-        </div>
-
-        <div class="panel" role="tabpanel" id="panel-changes" aria-labelledby="tab-changes">
-          <p class="caption">File groups split your changes by what the files are: tests, config, docs and source.</p>
-          <figure class="shot">
-            <picture>
-              <source media="(prefers-color-scheme: dark)" srcset="images/changes-file-groups-dark.png">
-              <img src="images/changes-file-groups.png" width="1600" height="991" alt="Ramuri: repositories in the sidebar; the checked-out branch's changes split into Unit tests, E2E tests, Config, Docs and a collapsed Source group">
-            </picture>
-          </figure>
-        </div>
-        <div class="panel" role="tabpanel" id="panel-pull-requests" aria-labelledby="tab-pull-requests" hidden>
-          <p class="caption">Open pull requests with a readiness badge, from your existing <code>gh</code> login.</p>
-          <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="images/pull-requests-dark.png"><img src="images/pull-requests.png" width="1600" height="991" loading="lazy" alt="Repo details listing pull requests waiting for review, with status badges"></picture></figure>
-        </div>
-        <div class="panel" role="tabpanel" id="panel-terminals" aria-labelledby="tab-terminals" hidden>
-          <p class="caption">Real terminals that belong to a repo, and show what they are running.</p>
-          <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="images/terminals-dark.png"><img src="images/terminals.png" width="1600" height="991" loading="lazy" alt="A terminal running npm run dev inside a repo card"></picture></figure>
-        </div>
-        <div class="panel" role="tabpanel" id="panel-worktrees" aria-labelledby="tab-worktrees" hidden>
-          <p class="caption">Worktrees, including the ones your coding agents make, next to their repo.</p>
-          <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="images/worktrees-dark.png"><img src="images/worktrees.png" width="1600" height="991" loading="lazy" alt="A selected worktree with its own changes, branch and pull request"></picture></figure>
-        </div>
-        <div class="panel" role="tabpanel" id="panel-docker" aria-labelledby="tab-docker" hidden>
-          <p class="caption">Docker Compose projects under the repo they run from, with logs and actions.</p>
-          <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="images/docker-dark.png"><img src="images/docker.png" width="1600" height="991" loading="lazy" alt="A Compose project with three running services, ports, uptime and logs"></picture></figure>
-        </div>
-        <div class="panel" role="tabpanel" id="panel-agents" aria-labelledby="tab-agents" hidden>
-          <p class="caption">Claude Code sessions per repo: working, waiting for you, or done.</p>
-          <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="images/agents-dark.png"><img src="images/agents.png" width="1600" height="991" loading="lazy" alt="Agents of a repo: one working, one that may need you, with the prompt and its activity"></picture></figure>
-        </div>
-      </div>
-    </section>
-
-    <section id="features" class="features">
-      <div class="wrap">
-        <h2 class="section-title">Built for many repos and many branches</h2>
-        <p class="section-lede">Most Git clients show one repository at a time. Ramuri is built for several repos open, a few branches in flight in each, a dev server running and an agent working in a worktree.</p>
+        <figure class="hero-shot">
+          <picture>
+            <source media="(prefers-color-scheme: dark)" srcset="images/worktrees-dark.png">
+            <img src="images/worktrees.png" width="1600" height="991" alt="Ramuri: the acme-web card with its agents and worktrees; a worktree selected, showing its own changes, branch and pull request">
+          </picture>
+        </figure>
         <ul class="pillars">
           <li><strong>Everything active, in one place.</strong> Every repo you are working on, with its branches and their state, without switching windows.</li>
           <li><strong>No bookkeeping.</strong> Ramuri decides which repos are active from what you actually do.</li>
           <li><strong>Plain Git.</strong> No virtual branches, no hidden rewrites, no auto-stash. Every destructive action asks first.</li>
         </ul>
+      </div>
+    </section>
 
-        <article class="feature">
-          <div class="text">
-            <p class="tag">Many repos</p>
-            <h3>Active repos at a glance. Old ones step aside.</h3>
-            <p>A repo is active while you change files or run Git actions in it, while one of its terminals runs a process, while one of its containers runs, or while one of its agents works or waits for you. Ramuri reads the reflog, so work done outside Ramuri counts too.</p>
-            <p>A repo you stop using drops to <em>Inactive</em> by itself once the activity window passes. New commits from teammates do not wake it up.</p>
-          </div>
-          <figure class="shot stack narrow"><picture><source media="(prefers-color-scheme: dark)" srcset="images/crops/repos-active-dark.png"><img src="images/crops/repos-active.png" width="720" height="540" loading="lazy" alt="Active repositories: four repos, each collapsed to its checked-out branch"></picture><picture><source media="(prefers-color-scheme: dark)" srcset="images/crops/repos-inactive-dark.png"><img src="images/crops/repos-inactive.png" width="720" height="231" loading="lazy" alt="Inactive repositories: marketing-site, legacy-billing and infra-terraform"></picture></figure>
+    <section id="features" class="wrap layout">
+      <nav class="toc" aria-label="Features">
+        <p class="toc-title">Features</p>
+        <ol>
+          <li><a href="#f-repos">Many repos</a></li>
+          <li><a href="#f-agents">Claude Code agents</a></li>
+          <li><a href="#f-changes">File groups</a></li>
+          <li><a href="#f-branches">Branch control</a></li>
+          <li><a href="#f-history">History and Tree</a></li>
+          <li><a href="#f-github">Pull requests and CI</a></li>
+          <li><a href="#f-sync">Fetch, pull, merge</a></li>
+          <li><a href="#f-terminals">Terminals</a></li>
+          <li><a href="#f-worktrees">Worktrees</a></li>
+          <li><a href="#f-docker">Docker</a></li>
+        </ol>
+      </nav>
+
+      <div class="blocks">
+        <article id="f-repos" class="block">
+          <p class="kicker">Many repos</p>
+          <h2>Active repos at a glance. Old ones step aside.</h2>
+          <p>The sidebar has two parts: <strong>Active repositories</strong> on top, one card per repo, and <strong>Inactive repositories</strong> below, as a compact list. You never sort them by hand. A repo is active while any of these is true:</p>
+          <ul class="points">
+            <li>It had activity in the last <em>N</em> days, the <strong>activity window</strong> (2 days by default, 1–30 in Settings). Activity means changes to working-tree files or local Git actions such as commit, checkout or creating a branch. Ramuri reads them from the reflog, so work done outside Ramuri counts too.</li>
+            <li>One of its terminals is running a process.</li>
+            <li>One of its Docker containers is running.</li>
+            <li>One of its Claude Code agents is working or waiting for you.</li>
+            <li>You activated it by hand, with <em>Activate</em> in the inactive list. That lasts one activity window.</li>
+          </ul>
+          <p>New commits from teammates do <strong>not</strong> activate a repo. The power button on a card deactivates it by hand until you work in it again; if it still has running terminals or containers, Ramuri asks first, then stops them. Each card can collapse to a single line with the checked-out branch, and that is remembered across restarts. Add repos with <code>+</code> or by dropping folders from Finder onto the window.</p>
+          <figure class="shot stack narrow">
+            <picture><source media="(prefers-color-scheme: dark)" srcset="images/crops/repos-active-dark.png"><img src="images/crops/repos-active.png" width="720" height="540" loading="lazy" alt="Active repositories: four repos, each collapsed to its checked-out branch"></picture>
+            <picture><source media="(prefers-color-scheme: dark)" srcset="images/crops/repos-inactive-dark.png"><img src="images/crops/repos-inactive.png" width="720" height="231" loading="lazy" alt="Inactive repositories: marketing-site, legacy-billing and infra-terraform"></picture>
+          </figure>
         </article>
 
-        <article class="feature">
-          <div class="text">
-            <p class="tag">Branch control</p>
-            <h3>Every branch in flight, with its CI</h3>
-            <p>Each repo card shows the base branch, the checked-out branch with lines changed and <code>↑ ↓</code> against upstream, and the branches still in progress. Branch icons are colored by CI, and <code>feat/…</code>, <code>fix/…</code> prefixes fold into folders.</p>
-            <p>Double-click to switch, right-click to merge, rename, delete, create a PR or check out in a new worktree. <strong>All branches</strong> lists local and remote branches with search, sync filters and PR state.</p>
-          </div>
+        <article id="f-agents" class="block">
+          <p class="kicker">Claude Code agents</p>
+          <h2>Know which agent needs you, and get there in one click</h2>
+          <p>Ramuri reads Claude Code session transcripts and shows the sessions running in each repo or worktree in an <strong>Agents</strong> section of its card.</p>
+          <ul class="points">
+            <li><strong>Orange means it is your turn.</strong> An agent that needs permission or asks a question turns orange in the sidebar, and its panel shows the question. A tool call that has been pending for a while is marked <em>may need you</em>. The number of agents waiting for you is shown on Ramuri's Dock icon.</li>
+            <li><strong>Straight to the session.</strong> The panel opens the place the agent runs in: <em>Show terminal</em> for a Ramuri terminal, or <em>Show in Terminal</em>, <em>Open VS Code</em> or <em>Open in Claude</em> when it runs in Terminal.app, VS Code or the Claude desktop app.</li>
+            <li><strong>Warm cache timer.</strong> A flame shows the minutes left before the agent's prompt cache goes cold, on the row and in the panel, so you know when continuing a session is still cheap. An optional macOS notification fires when a waiting agent's 1-hour cache has 10 minutes left.</li>
+            <li><strong>When it is done.</strong> <em>Review changes</em> opens the agent's branch. From the menu you can resume the session in a Ramuri terminal, copy the resume command, or hide it from the list.</li>
+            <li><strong>What it is doing.</strong> The panel shows the prompt, the agent's recent activity (tool calls and messages) and its subagents.</li>
+          </ul>
+          <p>A working or waiting agent keeps its repo active. Optional Claude Code hooks, installed from Settings, give an exact <em>needs permission</em> state; without them Ramuri infers it. Extra Claude Code folders (<code>CLAUDE_CONFIG_DIR</code>) can be watched besides <code>~/.claude</code>.</p>
           <figure class="shot stack">
-            <picture class="narrow"><source media="(prefers-color-scheme: dark)" srcset="images/crops/branch-card-dark.png"><img src="images/crops/branch-card.png" width="720" height="945" loading="lazy" alt="A repo card with base branch, checked-out branch, agents, worktrees and in-progress branches grouped by prefix"></picture>
+            <picture><source media="(prefers-color-scheme: dark)" srcset="images/crops/agents-waiting-dark.png"><img src="images/crops/agents-waiting.png" width="1400" height="271" loading="lazy" alt="An agent asking where saved carts should be stored: its row is orange with a waiting badge and a 51-minute cache flame; the panel shows the question"></picture>
+            <picture><source media="(prefers-color-scheme: dark)" srcset="images/crops/agents-done-dark.png"><img src="images/crops/agents-done.png" width="1400" height="326" loading="lazy" alt="A finished agent: done 23 minutes ago, prompt cache still warm for 37 minutes, with Review changes and its last message"></picture>
+          </figure>
+        </article>
+
+        <article id="f-changes" class="block">
+          <p class="kicker">Changes</p>
+          <h2>File groups you define</h2>
+          <p>The <strong>Changes</strong> tab lists modified files, staged files and the diff of the selected file, split by what the files are.</p>
+          <ul class="points">
+            <li>Groups are a name and glob patterns in Settings: unit tests, end-to-end tests, config, docs, and <em>Source</em> for everything else. Drag to reorder; the first match wins.</li>
+            <li>Groups with more files than the auto-collapse threshold (10 by default) start collapsed, so a big refactor doesn't bury the three files you care about.</li>
+            <li>Stage or unstage a file with its checkbox, or a whole group with the group's checkbox. Commit or amend; discarding a file's changes asks first.</li>
+            <li><strong>Generate</strong> writes a commit message from the staged diff with your own <code>claude</code> or <code>codex</code> CLI. It runs only when you click, and Ramuri never commits on its own.</li>
+          </ul>
+          <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="images/crops/changes-file-groups-dark.png"><img src="images/crops/changes-file-groups.png" width="1400" height="1112" loading="lazy" alt="Changes split into Unit tests, E2E tests, Config, Docs and a collapsed Source group, with staged files below and the diff of the selected file"></picture></figure>
+        </article>
+
+        <article id="f-branches" class="block">
+          <p class="kicker">Branch control</p>
+          <h2>Every branch in flight, with its CI</h2>
+          <ul class="points">
+            <li>Each card shows the <strong>base branch</strong>, the <strong>checked-out branch</strong> with lines changed and <code>↑ ↓</code> against its upstream, and <strong>In progress</strong>: local branches not merged into base yet. A branch whose PR was merged leaves that list, even after a squash merge.</li>
+            <li>Branch icons are colored by CI: green passed, pulsing yellow running, red failed. <code>feat/…</code>, <code>fix/…</code> and other prefixes fold into folders that show the worst state inside.</li>
+            <li>Double-click to switch. With uncommitted changes, Ramuri asks whether to stash them, bring them along or cancel. <strong>New branch</strong> (<code>⌘⇧N</code>) suggests prefixes and validates the name as you type.</li>
+            <li>Right-click a branch to merge it, rename, delete, create a PR or check it out in a new worktree. <strong>All branches</strong> lists local and remote-only branches with search, sync filters, last commit, author and PR state.</li>
+          </ul>
+          <figure class="shot stack">
+            <picture class="narrow"><source media="(prefers-color-scheme: dark)" srcset="images/crops/branch-card-dark.png"><img src="images/crops/branch-card.png" width="720" height="945" loading="lazy" alt="The acme-web card: base branch, checked-out branch with ahead/behind, agents, worktrees and in-progress branches grouped by prefix"></picture>
             <picture><source media="(prefers-color-scheme: dark)" srcset="images/crops/all-branches-dark.png"><img src="images/crops/all-branches.png" width="1400" height="921" loading="lazy" alt="All branches window: local and remote branches with last commit, author, ahead/behind, PR state and worktree badges"></picture>
           </figure>
         </article>
 
-        <article class="feature">
-          <div class="text">
-            <p class="tag">Changes</p>
-            <h3>File groups you define</h3>
-            <p>Changes are split by what files are: unit tests, end-to-end tests, config, docs and source. Groups are a name and glob patterns in Settings. Large groups start collapsed, so a big refactor doesn't bury the three files you care about.</p>
-            <p>Stage a file or a whole group, commit or amend. <strong>Generate</strong> writes a commit message from the staged diff with your own <code>claude</code> or <code>codex</code> CLI, only when you click.</p>
-          </div>
-          <figure class="shot">
-            <picture>
-              <source media="(prefers-color-scheme: dark)" srcset="images/crops/changes-file-groups-dark.png">
-              <img src="images/crops/changes-file-groups.png" width="1400" height="1112" loading="lazy" alt="Changes split into file groups, with staged files below">
-            </picture>
-          </figure>
-        </article>
-
-        <article class="feature">
-          <div class="text">
-            <p class="tag">History and Tree</p>
-            <h3>See where every commit stands</h3>
-            <p><strong>History</strong> groups a branch's commits into <em>Not pushed</em>, <em>Not pulled</em> and <em>Pushed</em>, each with a CI dot. <strong>Tree</strong> is the repository's commit graph, with branch, tag and PR pills, filters and focus on one branch.</p>
-          </div>
+        <article id="f-history" class="block">
+          <p class="kicker">History and Tree</p>
+          <h2>See where every commit stands</h2>
+          <ul class="points">
+            <li><strong>History</strong> shows a branch's own commits, grouped into <em>Not pushed</em>, <em>Not pulled</em> and <em>Pushed</em>, each with a CI dot. An open PR shows as <code>#N open ↗</code> above the first pushed commit. Click a commit to see its diff.</li>
+            <li><strong>Tree</strong> is the repository's commit graph, with lanes, branch, tag and HEAD pills, PR pills and CI dots. Filter it to all, local or this branch, and focus on one branch.</li>
+          </ul>
           <figure class="shot stack">
             <picture><source media="(prefers-color-scheme: dark)" srcset="images/crops/history-dark.png"><img src="images/crops/history.png" width="1400" height="700" loading="lazy" alt="History of main: every commit with its CI state dot; one failed commit in red"></picture>
-            <picture>
-              <source media="(prefers-color-scheme: dark)" srcset="images/crops/tree-dark.png">
-              <img src="images/crops/tree.png" width="1400" height="1112" loading="lazy" alt="Commit graph with lanes, branch and tag pills, PR pills and CI dots">
-            </picture>
+            <picture><source media="(prefers-color-scheme: dark)" srcset="images/crops/tree-dark.png"><img src="images/crops/tree.png" width="1400" height="1112" loading="lazy" alt="Commit graph with lanes, branch and tag pills, PR pills and CI dots"></picture>
           </figure>
         </article>
 
-        <article class="feature wide">
-          <div class="text">
-            <p class="tag">GitHub</p>
-            <h3>Pull requests and CI, next to the branch</h3>
-            <p>Ramuri uses your GitHub CLI login. There is no separate sign-in, and it never stores the token. Each branch shows its PR and combined checks; merged PRs, squash merges included, take their branch out of <em>In progress</em>.</p>
-            <p>Repo details lists open PRs filtered by <em>Review requested</em>, <em>Mine</em> or <em>All</em>, each with a readiness badge: draft, conflicts, CI failed, changes requested, ready to merge.</p>
-          </div>
-          <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="images/crops/pull-requests-dark.png"><img src="images/crops/pull-requests.png" width="1400" height="373" loading="lazy" alt="Repo details: stats, pull requests with status badges, remotes and stashes"></picture></figure>
+        <article id="f-github" class="block">
+          <p class="kicker">GitHub</p>
+          <h2>Pull requests and CI, next to the branch</h2>
+          <p>Ramuri uses the token of your GitHub CLI (<code>gh auth login</code>). There is no separate sign-in, and Ramuri never stores the token.</p>
+          <ul class="points">
+            <li>Each branch shows its PR number and state and its combined CI checks. They drive the sidebar colors, the History dots and the Tree pills.</li>
+            <li><strong>Repo details</strong> lists open PRs filtered by <em>Review requested</em>, <em>Mine</em> or <em>All</em>. Each PR has a readiness badge: draft, conflicts, CI failed, CI running, changes requested, awaiting review or ready to merge. Click a PR to open it on GitHub.</li>
+            <li><strong>Create PR</strong> opens GitHub's compare page for the branch.</li>
+            <li>Repo details also shows stats, remotes and stashes (apply or drop), and per-repo settings for the base branch and auto-fetch.</li>
+          </ul>
+          <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="images/crops/pull-requests-dark.png"><img src="images/crops/pull-requests.png" width="1400" height="373" loading="lazy" alt="Repo stats and the pull requests waiting for your review, with Awaiting review and Conflicts badges"></picture></figure>
         </article>
 
-        <article class="feature wide">
-          <div class="text">
-            <p class="tag">Sync</p>
-            <h3>Fetch, pull, push, merge</h3>
-            <p>Auto-fetch runs for active repos only. Pull merges or rebases, your choice. Conflicts show as a banner with the conflicted files, <em>Open in editor</em> and <em>Abort merge</em>. Authentication is your normal Git setup.</p>
-          </div>
+        <article id="f-sync" class="block">
+          <p class="kicker">Sync</p>
+          <h2>Fetch, pull, push, merge</h2>
+          <ul class="points">
+            <li><strong>Fetch</strong>, <strong>Pull</strong> and <strong>Push</strong> sit in the branch header; Pull, Push and Publish are also in a branch's right-click menu.</li>
+            <li><strong>Auto-fetch</strong> runs for active repos only, every 5 minutes by default. It can be turned off per repo.</li>
+            <li><strong>Pull</strong> merges by default, or rebases (<code>git pull --rebase</code>) if you choose that in Settings.</li>
+            <li><strong>Conflicts</strong> show as a banner with the conflicted files. <em>Open in editor</em> opens a file in your external editor; <em>Abort merge</em> or <em>Abort rebase</em> undoes the operation.</li>
+            <li>Authentication is your normal Git setup: SSH keys, credential helpers.</li>
+          </ul>
           <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="images/crops/merge-conflict-dark.png"><img src="images/crops/merge-conflict.png" width="1400" height="303" loading="lazy" alt="A merge in progress with two conflicted files, Open in editor and Abort merge"></picture></figure>
         </article>
 
-        <article class="feature wide">
-          <div class="text">
-            <p class="tag">Terminals</p>
-            <h3>Terminals that belong to the repo</h3>
-            <p>Start real terminals in the repo root from its card. The sidebar row shows what is running, like <code>npm run dev</code>. A terminal running a process keeps its repo active, and Ramuri asks before closing one that is still busy.</p>
-          </div>
-          <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="images/crops/terminals-dark.png"><img src="images/crops/terminals.png" width="1400" height="245" loading="lazy" alt="A terminal running npm run dev, shown in the right panel"></picture></figure>
+        <article id="f-terminals" class="block">
+          <p class="kicker">Terminals</p>
+          <h2>Terminals that belong to the repo</h2>
+          <ul class="points">
+            <li>Start real terminals in the repo root from the card's <code>&gt;_</code> button.</li>
+            <li>The sidebar row shows what is running, like <code>npm run dev</code>, or the shell name when idle.</li>
+            <li>A terminal running a process keeps its repo active. Closing one that still runs a process asks first.</li>
+            <li>A container's <em>Shell</em> opens in a Ramuri terminal too. Terminals close with the app and are not restored on restart.</li>
+          </ul>
+          <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="images/crops/terminals-dark.png"><img src="images/crops/terminals.png" width="1400" height="245" loading="lazy" alt="A terminal running npm run dev, its row selected in the repo card"></picture></figure>
         </article>
 
-        <article class="feature wide">
-          <div class="text">
-            <p class="tag">Worktrees</p>
-            <h3>Worktrees, yours and your agents'</h3>
-            <p>Git worktrees, including ones made by coding agents, appear under their repo with branch and status. Select one to see its changes, history and PR. Create one from the card or with <em>Check out in new worktree</em>; it goes to <code>.worktrees/</code> and stays out of your untracked files.</p>
-          </div>
-          <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="images/crops/worktrees-dark.png"><img src="images/crops/worktrees.png" width="1400" height="332" loading="lazy" alt="A selected worktree with its own changes, branch, PR and path"></picture></figure>
+        <article id="f-worktrees" class="block">
+          <p class="kicker">Worktrees</p>
+          <h2>Worktrees, yours and your agents'</h2>
+          <ul class="points">
+            <li>Git worktrees, including ones made by coding agents (for example in <code>.claude/worktrees/</code>), appear in a <strong>Worktrees</strong> section of their repo's card, with branch and status.</li>
+            <li>Select one to see its changes, history and PR, like any branch.</li>
+            <li><strong>New worktree</strong> in the card header creates a branch from the base branch; <em>Check out in new worktree</em> works for local and remote branches. The new worktree is selected right away.</li>
+            <li>New worktrees go to <code>&lt;repo&gt;/.worktrees/&lt;name&gt;</code>, excluded in <code>.git/info/exclude</code>, so they never show up as untracked files in the main checkout.</li>
+          </ul>
+          <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="images/crops/worktrees-dark.png"><img src="images/crops/worktrees.png" width="1400" height="332" loading="lazy" alt="A selected worktree with its own changes, branch and pull request"></picture></figure>
         </article>
 
-        <article class="feature">
-          <div class="text">
-            <p class="tag">Docker</p>
-            <h3>Compose projects, under their repo</h3>
-            <p>Each Docker Compose project shows <code>running / total</code> and its services, colored by state. Start, restart or stop the whole project, read combined logs, or per-container logs with search, inspect, or open a shell in a Ramuri terminal.</p>
-          </div>
+        <article id="f-docker" class="block">
+          <p class="kicker">Docker</p>
+          <h2>Your Compose projects, found automatically</h2>
+          <p>There is nothing to configure. Ramuri picks up every Docker Compose project that runs from a repo's folder, or from a folder inside it, and shows it under that repo, next to its branches.</p>
+          <ul class="points">
+            <li>The sidebar shows each project with <code>running / total</code> and its services underneath, colored by state: running, starting, unhealthy, exited, error.</li>
+            <li>Compose files that have never run can be listed too, marked <em>not created</em> (on by default).</li>
+            <li><strong>Project panel:</strong> services with image, uptime and published port (clickable), plus Start all, Restart all, Stop all and combined logs.</li>
+            <li><strong>Container panel:</strong> live logs with search and timestamps, <em>Inspect</em>, Restart, Stop, and <em>Shell</em>, which opens a Ramuri terminal.</li>
+            <li>A running container keeps its repo active. Deactivating the repo asks first, then stops its containers.</li>
+          </ul>
+          <p>This needs the <code>docker</code> CLI on <code>PATH</code>; the <code>docker compose</code> plugin and standalone <code>docker-compose</code> both work.</p>
           <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="images/crops/docker-dark.png"><img src="images/crops/docker.png" width="1400" height="700" loading="lazy" alt="A Compose project: three running services with images, ports and uptime, and their combined logs"></picture></figure>
-        </article>
-
-        <article class="feature wide">
-          <div class="text">
-            <p class="tag">Claude Code agents</p>
-            <h3>Know which agent needs you</h3>
-            <p>Ramuri reads Claude Code transcripts and shows the sessions in each repo or worktree: working, needs permission, asks a question, may need you, done. A flame shows the minutes left before the prompt cache goes cold, so you know when continuing is still cheap.</p>
-          </div>
-          <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="images/crops/agents-dark.png"><img src="images/crops/agents.png" width="1400" height="262" loading="lazy" alt="Agents of a repo with the selected agent's prompt and activity"></picture></figure>
         </article>
       </div>
     </section>
 
-    <section id="settings" class="settings">
+    <section id="settings" class="band">
       <div class="wrap">
-        <h2 class="section-title">Settings</h2>
-        <p class="section-lede">One window, saved as you change it. Open it from the app menu: <strong>Ramuri → Settings…</strong></p>
+        <h2>Settings</h2>
+        <p class="muted">One window, saved as you change it. Open it from the app menu: <strong>Ramuri → Settings…</strong> Per-repo settings (base branch, auto-fetch) live in repo details.</p>
         <div class="settings-layout">
-          <div class="cards">
-            <div class="card"><h3>General</h3><p>Theme (System, Light, Dark), sidebar style, the activity window (2 days by default) and where the Staged list sits.</p></div>
-            <div class="card"><h3>File groups</h3><p>Your groups as names and glob patterns, in order, plus the size at which a group starts collapsed.</p></div>
-            <div class="card"><h3>Fetch &amp; pull</h3><p>Auto-fetch interval for active repos, and whether Pull merges or rebases.</p></div>
-            <div class="card"><h3>GitHub</h3><p>The <code>gh</code> account in use. Sign in or out with <code>gh auth login</code> / <code>gh auth logout</code>.</p></div>
-            <div class="card"><h3>Tools</h3><p>Your external editor, and the commit message generator: none, Claude CLI or Codex CLI, with an optional model.</p></div>
-            <div class="card"><h3>Docker</h3><p>Whether to list compose projects before they have ever run.</p></div>
-            <div class="card"><h3>Agents</h3><p>Which waiting agents stay listed, the cache timer, a notification before a cache goes cold, extra Claude Code folders and optional hooks.</p></div>
+          <div class="settings-grid">
+            <div><h3>General</h3><p>Theme (System, Light, Dark), sidebar style, the activity window (2 days by default) and where the Staged list sits.</p></div>
+            <div><h3>File groups</h3><p>Names and glob patterns, in order, plus the size at which a group starts collapsed (10 files by default).</p></div>
+            <div><h3>Fetch &amp; pull</h3><p>Auto-fetch interval for active repos (off, 1 to 30 min; 5 by default), and merge or rebase on pull.</p></div>
+            <div><h3>GitHub</h3><p>The <code>gh</code> account in use; sign in or out with <code>gh auth login</code> / <code>gh auth logout</code>.</p></div>
+            <div><h3>Tools</h3><p>External editor (VS Code, Cursor, Zed, Sublime Text or a custom command) and the commit message generator: none, Claude CLI or Codex CLI, with an optional model.</p></div>
+            <div><h3>Docker</h3><p>List compose projects before they have ever run.</p></div>
+            <div><h3>Agents</h3><p>Which waiting agents stay listed, the cache timer, the 10-minute cache notification, extra Claude Code folders and the optional hooks.</p></div>
           </div>
           <figure class="shot settings-shot"><picture><source media="(prefers-color-scheme: dark)" srcset="images/settings-general-dark.png"><img src="images/settings-general.png" width="1280" height="1440" loading="lazy" alt="Settings window: General and File groups"></picture></figure>
         </div>
-        <p class="more">Every setting with its default: <a href="https://github.com/alexrus/ramuri#settings-reference">settings reference in the README</a>.</p>
+        <p class="muted">Every setting with its default: <a href="https://github.com/alexrus/ramuri#settings-reference">settings reference in the README</a>.</p>
       </div>
     </section>
 
-    <section id="get-started" class="get-started">
-      <div class="wrap">
-        <h2 class="section-title">Get started</h2>
-        <p class="section-lede">Ramuri runs on macOS and is not distributed as a binary yet. Build it from source with Xcode Command Line Tools, Node.js and npm, Rust (via Homebrew's <code>rustup</code>) and <code>git</code>. Optional: <code>gh</code> for GitHub, <code>docker</code> for containers, <code>claude</code> or <code>codex</code> for commit messages.</p>
+    <section id="get-started" class="wrap get-started">
+      <h2>Get started</h2>
+      <p class="muted">Ramuri runs on macOS and is not distributed as a binary yet. Build it from source with Xcode Command Line Tools, Node.js and npm, Rust (via Homebrew's <code>rustup</code>) and <code>git</code>. Optional: <code>gh</code> for GitHub, <code>docker</code> for containers, <code>claude</code> or <code>codex</code> for commit messages.</p>
 <pre><code>git clone https://github.com/alexrus/ramuri.git
 cd ramuri
 npm ci
 npm run build
 export PATH=/opt/homebrew/opt/rustup/bin:$PATH
 npm run tauri build   # .app / .dmg in target/release/bundle/</code></pre>
-        <p class="more">Development setup, tests and conventions: <a href="https://github.com/alexrus/ramuri/blob/main/CONTRIBUTING.md">CONTRIBUTING.md</a>.</p>
-      </div>
+      <p class="muted">Development setup, tests and conventions: <a href="https://github.com/alexrus/ramuri/blob/main/CONTRIBUTING.md">CONTRIBUTING.md</a>.</p>
     </section>
   </main>
 
   <footer class="footer">
     <div class="wrap footer-inner">
-      <span class="wordmark">Ramuri</span>
+      <span class="brand">Ramuri</span>
       <nav aria-label="Footer">
         <a href="https://github.com/alexrus/ramuri">GitHub</a>
         <a href="https://github.com/alexrus/ramuri#readme">README</a>

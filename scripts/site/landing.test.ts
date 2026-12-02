@@ -4,17 +4,12 @@ import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const SITE = resolve(__dirname, "../../site");
-const TAB_KEYS = ["changes", "pull-requests", "terminals", "worktrees", "docker", "agents"];
 
-/** Every page of the site with its stylesheet. Feature pages carry the full product content. */
-const PAGES = [
-  { file: "index.html", css: "style.css", feature: true },
-  { file: "variant-a.html", css: "variant-a.css", feature: true },
-  { file: "variant-b.html", css: "variant-b.css", feature: true },
-  { file: "variant-d.html", css: "variant-d.css", feature: true },
-  { file: "variant-e.html", css: "variant-e.css", feature: true },
-  { file: "variants.html", css: "variants.css", feature: false },
-];
+/** The site's pages with their stylesheet. */
+const PAGES = [{ file: "index.html", css: "style.css" }];
+
+/** Focused crops, one per feature (see scripts/site/crops.json). */
+const CROPS = JSON.parse(readFileSync(resolve(__dirname, "crops.json"), "utf8")) as Record<string, unknown>;
 
 function load(file: string): Document {
   return new DOMParser().parseFromString(readFileSync(join(SITE, file), "utf8"), "text/html");
@@ -68,7 +63,7 @@ function filesUnder(dir: string, prefix: string): string[] {
   );
 }
 
-describe.each(PAGES)("$file", ({ file, css: cssFile, feature }) => {
+describe.each(PAGES)("$file", ({ file, css: cssFile }) => {
   const doc = load(file);
   const css = readFileSync(join(SITE, cssFile), "utf8");
 
@@ -130,7 +125,7 @@ describe.each(PAGES)("$file", ({ file, css: cssFile, feature }) => {
     }
   });
 
-  it.runIf(feature)("has the GitHub link, the sections and every settings group", () => {
+  it("has the GitHub link, the sections and every settings group", () => {
     expect(doc.querySelector('a[href="https://github.com/alexrus/ramuri"]')).not.toBeNull();
     for (const id of ["features", "settings", "get-started"]) expect(doc.getElementById(id), id).not.toBeNull();
     const text = doc.getElementById("settings")?.textContent ?? "";
@@ -139,50 +134,58 @@ describe.each(PAGES)("$file", ({ file, css: cssFile, feature }) => {
     }
   });
 
-  it.runIf(feature)("Docker copy only claims search on container logs", () => {
+  it("Docker copy only claims search on container logs", () => {
     const text = doc.getElementById("features")?.textContent?.replace(/\s+/g, " ") ?? "";
     expect(text).not.toContain("combined or per-container logs with search");
   });
 
-  it.runIf(feature)("uses the focused crops in the feature sections", () => {
+  it("uses every focused crop in the feature sections", () => {
     const shots = Array.from(doc.querySelectorAll("#features img")).map((i) => i.getAttribute("src"));
-    for (const crop of ["images/crops/changes-file-groups.png", "images/crops/repos-active.png", "images/crops/repos-inactive.png"]) {
-      expect(shots, crop).toContain(crop);
+    for (const name of Object.keys(CROPS).filter((k) => !k.startsWith("_"))) {
+      expect(shots, name).toContain(`images/crops/${name}.png`);
     }
   });
-});
 
-describe("index.html (variant C)", () => {
-  const doc = load("index.html");
-
-  it("keeps the agreed headline", () => {
-    expect(doc.querySelector("h1")?.textContent?.trim()).toBe("Your repos, at a glance.");
+  it("every image has alt text and its real size", () => {
+    const bad: string[] = [];
+    doc.querySelectorAll("img").forEach((img) => {
+      const src = img.getAttribute("src")!;
+      const png = readFileSync(join(SITE, src));
+      const [w, h] = [png.readUInt32BE(16), png.readUInt32BE(20)];
+      if (!img.getAttribute("alt")?.trim()) bad.push(`${src}: no alt`);
+      if (img.getAttribute("width") !== String(w) || img.getAttribute("height") !== String(h)) {
+        bad.push(`${src}: ${img.getAttribute("width")}x${img.getAttribute("height")} != ${w}x${h}`);
+      }
+    });
+    expect(bad).toEqual([]);
   });
 
-  it("shows the first panel without tabs.js", () => {
-    const tabs = Array.from(doc.querySelectorAll('[role="tab"]'));
-    expect(tabs.map((t) => t.id)).toEqual(TAB_KEYS.map((k) => `tab-${k}`));
-    tabs.forEach((t, i) => {
-      expect(t.getAttribute("aria-controls")).toBe(`panel-${TAB_KEYS[i]}`);
-      expect(t.getAttribute("aria-selected")).toBe(i === 0 ? "true" : "false");
-      expect(t.getAttribute("tabindex")).toBe(i === 0 ? "0" : "-1");
-    });
-    TAB_KEYS.forEach((k, i) => {
-      const panel = doc.getElementById(`panel-${k}`);
-      expect(panel?.getAttribute("role")).toBe("tabpanel");
-      expect(panel?.getAttribute("aria-labelledby")).toBe(`tab-${k}`);
-      expect(panel?.hasAttribute("hidden")).toBe(i !== 0);
-    });
+  it("explains what keeps a repo active", () => {
+    const text = doc.getElementById("f-repos")?.textContent?.replace(/\s+/g, " ") ?? "";
+    for (const rule of ["activity window", "terminals is running", "containers is running", "working or waiting", "by hand", "teammates do not"]) {
+      expect(text, rule).toContain(rule);
+    }
+  });
+
+  it("describes the agent states, cache timer and notifications", () => {
+    const text = doc.getElementById("f-agents")?.textContent?.replace(/\s+/g, " ") ?? "";
+    for (const fact of ["orange", "Dock", "Show terminal", "Open in Claude", "cache", "notification", "Review changes"]) {
+      expect(text, fact).toContain(fact);
+    }
+  });
+
+  it("says Docker projects are found automatically", () => {
+    const text = doc.getElementById("f-docker")?.textContent?.replace(/\s+/g, " ") ?? "";
+    expect(text).toContain("nothing to configure");
+    expect(text).toContain("keeps its repo active");
+  });
+
+  it("the feature list is a navigation landmark", () => {
+    expect(doc.querySelector('nav.toc[aria-label="Features"]')).not.toBeNull();
   });
 });
 
 describe("site", () => {
-  it("variants.html links every page", () => {
-    const doc = load("variants.html");
-    const links = Array.from(doc.querySelectorAll("a[href]")).map((a) => a.getAttribute("href"));
-    for (const page of PAGES.filter((p) => p.feature)) expect(links, page.file).toContain(page.file);
-  });
-
   it("every copied image is used by some page", () => {
     const used = new Set(PAGES.flatMap((p) => imageUrls(load(p.file))));
     const orphans = filesUnder(join(SITE, "images"), "images/").filter((f) => !used.has(f));

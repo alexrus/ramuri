@@ -1,4 +1,4 @@
-// Variant E: highlights the feature in the sticky list that is currently on screen.
+// Highlights the feature in the sticky list that is currently on screen.
 // A classic script on purpose: module scripts do not run when the page is opened from disk.
 (function () {
   function init() {
@@ -9,7 +9,7 @@
 
     function mark(id) {
       links.forEach(function (a) {
-        if (a === byId[id]) a.setAttribute("aria-current", "true");
+        if (a === byId[id]) a.setAttribute("aria-current", "location");
         else a.removeAttribute("aria-current");
       });
     }
