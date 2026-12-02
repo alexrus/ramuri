@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="824" height="824" viewBox="100 100 824 824">
-  <!-- Ramuri app icon master (variant B "Sprig with leaf crown", see docs/superpowers/mockups/icon-alternatives-2.html). -->
+  <!-- Ramuri app icon master (variant B "Sprig with leaf crown"). -->
   <!-- Regenerate the set with: npm run gen:icon -->
   <!-- 100-unit artwork scaled into the macOS grid: 824x824 squircle, 100px transparent margin. -->
   <defs>
