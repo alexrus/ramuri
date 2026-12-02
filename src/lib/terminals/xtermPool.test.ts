@@ -138,6 +138,18 @@ describe("xtermPool", () => {
     expect(ipc.ackTerminalOutput).toHaveBeenLastCalledWith("1", 9);
   });
 
+  it("load acks its end even when not above the last ack", async () => {
+    h.buffers.set("1", frame(0, "x".repeat(100)));
+    await start("1");
+    expect(ipc.ackTerminalOutput).toHaveBeenLastCalledWith("1", 100);
+    ipc.ackTerminalOutput.mockClear();
+    // The core waits for this ack before sending frames again.
+    h.buffers.set("1", frame(97, "abc"));
+    h.channels.get("1")!.onmessage(RESYNC());
+    await flush();
+    expect(ipc.ackTerminalOutput).toHaveBeenCalledWith("1", 100);
+  });
+
   it("failed_buffer_on_resync_keeps_the_screen", async () => {
     h.buffers.set("1", frame(0, "$ "));
     const { byId } = await start("1");

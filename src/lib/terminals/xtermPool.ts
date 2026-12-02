@@ -114,15 +114,16 @@ let cleanup: (() => void) | null = null;
 /** Called after the pool's instances changed (a panel may be waiting for its one). */
 const listeners = new Set<() => void>();
 
-function ack(e: Entry, offset: number) {
-  if (e.disposed || offset <= e.acked) return;
-  e.acked = offset;
+/** `force`: send even when not above the last ack (a reload's ack, which the core waits for). */
+function ack(e: Entry, offset: number, force = false) {
+  if (e.disposed || (!force && offset <= e.acked)) return;
+  e.acked = Math.max(e.acked, offset);
   void ackTerminalOutput(e.id, offset).catch((err) => console.error("ack_terminal_output failed", err));
 }
 
 /** Writes `bytes`; once xterm has parsed them, acks `end`. */
-function write(e: Entry, bytes: Uint8Array, end: number) {
-  e.term.write(bytes, () => ack(e, end));
+function write(e: Entry, bytes: Uint8Array, end: number, force = false) {
+  e.term.write(bytes, () => ack(e, end, force));
 }
 
 function push(e: Entry, f: Frame) {
@@ -179,8 +180,9 @@ async function load(e: Entry) {
     if (e.disposed || gen !== e.gen) return;
     e.term.reset();
     e.heldEnd = loaded.offset + loaded.bytes.length;
-    if (loaded.bytes.length > 0) write(e, loaded.bytes, e.heldEnd);
-    else ack(e, e.heldEnd);
+    // Always acked: after a resync the core sends no frames until this ack.
+    if (loaded.bytes.length > 0) write(e, loaded.bytes, e.heldEnd, true);
+    else ack(e, e.heldEnd, true);
     finishLoad(e);
   });
 }

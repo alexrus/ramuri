@@ -3,10 +3,20 @@
 //!
 //! Back-pressure: frames go out while `sent - acked <= ring_capacity`. Once
 //! the receiver falls further behind, or unsent bytes were dropped from the
-//! ring (`sent < ring.start()`), sending pauses. The next `ack` unpauses:
-//! `sent = acked = ring.end()` and the sink gets `resync()` (it reloads the
-//! buffer), then frames continue from that offset. When nothing is in flight
-//! (`sent == acked`) no ack would come, so the resync happens at once.
+//! ring (`sent < ring.start()`), sending pauses. The next `ack` that shows
+//! progress (`offset > acked`) unpauses with a resync; a stale ack changes
+//! nothing. When nothing is in flight (`sent == acked`) no ack would come, so
+//! the resync happens at once.
+//!
+//! Resync: the sink gets `resync()` (it reloads the buffer) and the core
+//! notes `resync_at = ring.end()`. No frames go out until the receiver acks
+//! an offset `>= resync_at` (the end of the buffer it loaded); acks below it
+//! predate the reload and are ignored. That ack sets `sent = acked =` the
+//! offset clamped to the ring, and frames continue from there; if the offset
+//! has meanwhile fallen out of the ring, the core resyncs again.
+//!
+//! `clear` empties the ring and sets `sent = acked = ring.end()`: the
+//! receiver cleared its screen too, so cleared bytes are not in flight.
 //!
 //! Every sink call goes through `pump`, serialized by `send_lock`, so a
 //! resync is never overtaken by a frame. After EOF the flusher drains what
@@ -40,7 +50,12 @@ struct State {
     sent: u64,
     acked: u64,
     paused: bool,
+    /// `resync()` is due to the sink.
     resync_pending: bool,
+    /// A resync was decided: no frames until an ack `>= resync_at`.
+    awaiting_resync: bool,
+    /// `ring.end()` when the current resync was decided.
+    resync_at: u64,
     eof: bool,
     stopped: bool,
     flusher_done: bool,
@@ -54,7 +69,7 @@ enum Action {
 impl State {
     /// Bytes the flusher could send now.
     fn sendable(&self) -> u64 {
-        if self.sink.is_none() || self.paused {
+        if self.sink.is_none() || self.paused || self.awaiting_resync {
             return 0;
         }
         self.ring.end().saturating_sub(self.sent)
@@ -68,6 +83,28 @@ impl State {
         self.sent = self.ring.end();
         self.acked = self.sent;
         self.paused = false;
+    }
+
+    /// Sends `resync()` next and holds frames until its ack.
+    fn start_resync(&mut self) {
+        self.paused = false;
+        self.resync_pending = true;
+        self.awaiting_resync = true;
+        self.resync_at = self.ring.end();
+    }
+
+    /// Ack while a resync waits for its ack; see the module docs.
+    fn ack_resync(&mut self, offset: u64) {
+        if offset < self.resync_at {
+            return;
+        }
+        if offset < self.ring.start() {
+            self.start_resync();
+            return;
+        }
+        self.awaiting_resync = false;
+        self.sent = offset.min(self.ring.end());
+        self.acked = self.sent;
     }
 
     /// Next sink call, with `sent` already advanced.
@@ -86,7 +123,8 @@ impl State {
         if self.sent < self.ring.start() || self.sent - self.acked > config.ring_capacity as u64 {
             if self.sent == self.acked {
                 // Nothing in flight, so no ack would ever come: resync now.
-                self.reset_to_end();
+                self.start_resync();
+                self.resync_pending = false;
                 return Some(Action::Resync(sink));
             }
             self.paused = true;
@@ -125,6 +163,8 @@ impl TerminalOutput {
                 acked: 0,
                 paused: false,
                 resync_pending: false,
+                awaiting_resync: false,
+                resync_at: 0,
                 eof: false,
                 stopped: false,
                 flusher_done: false,
@@ -155,6 +195,7 @@ impl TerminalOutput {
         let mut s = self.lock();
         s.sink = Some(sink);
         s.resync_pending = false;
+        s.awaiting_resync = false;
         s.reset_to_end();
         s.sent
     }
@@ -162,12 +203,17 @@ impl TerminalOutput {
     /// The receiver has processed everything before `offset`.
     pub fn ack(&self, offset: u64) {
         let mut s = self.lock();
-        // Clamped: the UI may ack bytes it loaded from `buffer()` that were
-        // never sent as frames; `acked > sent` would break the in-flight math.
-        s.acked = s.acked.max(offset).min(s.sent);
-        if s.paused {
-            s.reset_to_end();
-            s.resync_pending = true;
+        if s.awaiting_resync {
+            s.ack_resync(offset);
+        } else if offset > s.acked {
+            if s.paused {
+                s.start_resync();
+            } else {
+                // Clamped: the UI may ack bytes it loaded from `buffer()` that
+                // were never sent as frames; `acked > sent` would break the
+                // in-flight math.
+                s.acked = offset.min(s.sent);
+            }
         }
         self.wake(s);
     }
@@ -181,13 +227,12 @@ impl TerminalOutput {
         self.lock().ring.snapshot()
     }
 
-    /// Empties the ring; unsent bytes are dropped without a resync.
+    /// Empties the ring; unsent bytes are dropped without a resync and
+    /// nothing counts as in flight (`sent = acked = ring.end()`).
     pub fn clear(&self) {
         let mut s = self.lock();
         s.ring.clear();
-        if s.sent < s.ring.end() {
-            s.sent = s.ring.end();
-        }
+        s.reset_to_end();
     }
 
     /// Core-written text (e.g. the exit line): buffered and sent like

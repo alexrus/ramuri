@@ -225,6 +225,8 @@ fn slow_consumer_gets_resync() {
     output.ack(last_offset + last_bytes.len() as u64);
     sink.wait_until("resync", |e| e.len() > before);
     assert_eq!(sink.events()[before], Event::Resync);
+    // The UI reloads the buffer and acks its end.
+    output.ack(resync_at);
 
     writer.write_all(b"tail").unwrap();
     sink.wait_until("tail frame", |e| e.len() > before + 1);
@@ -258,6 +260,8 @@ fn dropped_with_nothing_in_flight_resyncs_without_ack() {
     // Fills the 16-byte ring past the unsent offset 0 within one batch.
     writer.write_all(&pattern(100)).unwrap();
     sink.wait_until("resync", |e| !e.is_empty());
+    // The UI reloads the buffer and acks its end.
+    output.ack(100);
     writer.write_all(b"z").unwrap();
     sink.wait_until("frame", |e| e.len() >= 2);
     assert_eq!(
@@ -408,4 +412,98 @@ fn join_within_gives_up_on_blocked_reader() {
     assert!(began.elapsed() < Duration::from_secs(1));
     drop(writer);
     assert!(output.join_within(Duration::from_secs(2)));
+}
+
+/// Small ring and batches, so a few `append`s overflow it deterministically.
+fn start_small() -> (Arc<TerminalOutput>, PipeWriter, Arc<Recorder>) {
+    let (reader, writer) = std::io::pipe().unwrap();
+    let config = TerminalsConfig {
+        ring_capacity: 16,
+        flush_bytes: 4,
+        flush_interval: Duration::from_millis(1),
+        ..TerminalsConfig::default()
+    };
+    let output = TerminalOutput::spawn(Box::new(reader), config, Box::new(|_| {}));
+    let sink = Arc::new(Recorder::default());
+    assert_eq!(output.attach(sink.clone()), 0);
+    (output, writer, sink)
+}
+
+fn wait_paused(output: &TerminalOutput) {
+    let deadline = Instant::now() + WAIT;
+    while !output.is_paused() {
+        assert!(Instant::now() < deadline, "never paused");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn no_frames_between_resync_and_its_ack() {
+    let (output, writer, sink) = start_small();
+    output.append(b"abcd");
+    sink.wait_until("first frame", |e| frame_total(e) >= 4);
+    // Drops the unsent bytes from the 16-byte ring while "abcd" is in flight.
+    output.append(&pattern(32));
+    wait_paused(&output);
+    let before = sink.events().len();
+    output.ack(4);
+    sink.wait_until("resync", |e| e.len() > before);
+    assert_eq!(sink.events()[before], Event::Resync);
+    let buffer = output.buffer();
+    let resync_at = buffer.offset + buffer.bytes.len() as u64;
+    assert_eq!(resync_at, 36);
+
+    // Until the UI acks its reload, nothing is sent (an older ack changes nothing).
+    output.append(b"more");
+    output.ack(10);
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(sink.events().len(), before + 1);
+
+    output.ack(resync_at);
+    sink.wait_until("frame after resync ack", |e| e.len() > before + 1);
+    assert_eq!(
+        sink.events()[before + 1],
+        Event::Frame(resync_at, b"more".to_vec())
+    );
+    assert!(!output.is_paused());
+
+    finish(&output, writer);
+}
+
+#[test]
+fn stale_ack_does_not_unpause() {
+    let (output, writer, sink) = start_small();
+    output.append(b"abcd");
+    sink.wait_until("first frame", |e| frame_total(e) >= 4);
+    output.append(b"efgh");
+    sink.wait_until("second frame", |e| frame_total(e) >= 8);
+    output.ack(4);
+    output.append(&pattern(32));
+    wait_paused(&output);
+
+    output.ack(4);
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(output.is_paused());
+    assert!(!sink.events().contains(&Event::Resync));
+
+    output.ack(5);
+    sink.wait_until("resync", |e| e.contains(&Event::Resync));
+    assert!(!output.is_paused());
+
+    finish(&output, writer);
+}
+
+#[test]
+fn clear_resets_in_flight() {
+    let (output, writer, sink) = start_small();
+    output.append(b"0123456789");
+    sink.wait_until("first frames", |e| frame_total(e) >= 10);
+    // Not acked: the clear drops those bytes from the in-flight count.
+    output.clear();
+    output.append(&pattern(16));
+    sink.wait_until("frames after clear", |e| frame_total(e) >= 26);
+    assert!(!output.is_paused());
+    assert!(!sink.events().contains(&Event::Resync));
+
+    finish(&output, writer);
 }
