@@ -42,18 +42,30 @@ pub enum AuthProbe {
 /// the child and counts as signed out.
 pub async fn read_token(env: &ProcEnv, timeout: Duration) -> Result<Token, AuthProbe> {
     let gh = env.find_executable("gh").ok_or(AuthProbe::GhMissing)?;
-    let mut cmd = Command::new(gh);
+    let mut cmd = Command::new(&gh);
     cmd.args(["auth", "token", "--hostname", "github.com"])
         .env("PATH", &env.path)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true);
-    let child = cmd.spawn().map_err(|_| AuthProbe::SignedOut)?;
+    let child = cmd.spawn().map_err(|e| {
+        eprintln!(
+            "Ramuri: gh auth token: could not start {}: {e}",
+            gh.display()
+        );
+        AuthProbe::SignedOut
+    })?;
     let out = tokio::time::timeout(timeout, child.wait_with_output())
         .await
-        .map_err(|_| AuthProbe::SignedOut)?
-        .map_err(|_| AuthProbe::SignedOut)?;
+        .map_err(|_| {
+            eprintln!("Ramuri: gh auth token: no answer after {timeout:?}");
+            AuthProbe::SignedOut
+        })?
+        .map_err(|e| {
+            eprintln!("Ramuri: gh auth token: {e}");
+            AuthProbe::SignedOut
+        })?;
     if !out.status.success() {
         return Err(AuthProbe::SignedOut);
     }
