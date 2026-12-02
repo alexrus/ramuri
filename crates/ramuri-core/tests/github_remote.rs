@@ -25,6 +25,7 @@ fn parses_https_scp_ssh() {
         "git@github.com:o/n",
         "ssh://git@github.com/o/n",
         "ssh://git@github.com:22/o/n.git",
+        "http://github.com/o/n.git",
     ] {
         assert_eq!(parse_github_remote(url), slug("o", "n"), "{url}");
     }
@@ -46,6 +47,9 @@ fn non_github_is_none() {
         "/tmp/x.git",
         "https://github.com/o",
         "https://github.com/o/n/extra",
+        "ssh://git@github.com:/o/n",
+        "https://github.com:/o/n",
+        "git://github.com/o/n.git",
         "",
     ] {
         assert_eq!(parse_github_remote(url), None, "{url}");

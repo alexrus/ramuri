@@ -12,11 +12,12 @@ impl RepoSlug {
     }
 }
 
-/// Parses a github.com remote URL (https, scp-like ssh, `ssh://`). Anything else is `None`.
+/// Parses a github.com remote URL (https, http, scp-like ssh, `ssh://`). Anything else
+/// (including `git://`, which GitHub no longer serves) is `None`.
 pub fn parse_github_remote(url: &str) -> Option<RepoSlug> {
     let url = url.trim();
     let path = if let Some((scheme, rest)) = url.split_once("://") {
-        if !["https", "http", "ssh", "git"]
+        if !["https", "http", "ssh"]
             .iter()
             .any(|s| scheme.eq_ignore_ascii_case(s))
         {
@@ -25,7 +26,7 @@ pub fn parse_github_remote(url: &str) -> Option<RepoSlug> {
         let (authority, path) = rest.split_once('/')?;
         let host_port = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
         let host = match host_port.rsplit_once(':') {
-            Some((h, port)) if port.bytes().all(|b| b.is_ascii_digit()) => h,
+            Some((h, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => h,
             Some(_) => return None,
             None => host_port,
         };
