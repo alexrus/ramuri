@@ -16,6 +16,8 @@ function setup(width: number, column: number): void {
   Object.defineProperty(window, "innerWidth", { value: width, configurable: true });
   const fig = document.querySelector(".hero-shot") as HTMLElement;
   Object.defineProperty(fig, "clientWidth", { value: column, configurable: true });
+  // The frame's inner width (inside its 1px border).
+  Object.defineProperty(fig.querySelector(".live-frame"), "clientWidth", { value: column, configurable: true, writable: true });
   (window as unknown as W).ResizeObserver = class {
     constructor(cb: () => void) {
       resize = cb;
@@ -31,6 +33,25 @@ afterEach(() => {
 });
 
 describe("hero-demo.js", () => {
+  it("scales to the frame's inner width, not the figure's", () => {
+    setup(1280, 720);
+    const frame = document.querySelector(".live-frame") as HTMLElement;
+    Object.defineProperty(frame, "clientWidth", { value: 718 });
+    resize!();
+    expect(frame.querySelector("iframe")!.style.transform).toBe("scale(0.498611)"); // 718 / 1440
+  });
+
+  it("overlays the screenshot while loading, then takes its place", () => {
+    setup(1280, 720);
+    const frame = document.querySelector(".live-frame") as HTMLElement;
+    const fig = document.querySelector(".hero-shot") as HTMLElement;
+    expect(fig.classList.contains("loading")).toBe(true);
+    expect(frame.style.height).toBe("");
+    document.querySelector("iframe")!.dispatchEvent(new Event("load"));
+    expect(fig.classList.contains("loading")).toBe(false);
+    expect(frame.style.height).toBe("450px");
+  });
+
   it("wide screens show the frame scaled to the column", () => {
     setup(1280, 720);
     const frame = document.querySelector(".live-frame") as HTMLElement;
@@ -38,8 +59,9 @@ describe("hero-demo.js", () => {
     expect(frame.hidden).toBe(false);
     expect(iframe.getAttribute("src")).toBe("demo/index.html");
     expect(iframe.style.transform).toBe("scale(0.5)");
+    iframe.dispatchEvent(new Event("load"));
     expect(frame.style.height).toBe("450px");
-    Object.defineProperty(document.querySelector(".hero-shot"), "clientWidth", { value: 1440 });
+    Object.defineProperty(frame, "clientWidth", { value: 1440 });
     resize!();
     expect(iframe.style.transform).toBe("scale(1)");
   });

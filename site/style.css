@@ -61,6 +61,8 @@ img { display: block; max-width: 100%; height: auto; }
 .hero-shot { margin: 56px 0 0; }
 .live-frame { position: relative; overflow: hidden; border-radius: var(--radius); border: 1px solid var(--border); box-shadow: var(--shadow); background: var(--bg-soft); }
 .live-frame[hidden] { display: none; }
+.hero-shot.loading { position: relative; }
+.hero-shot.loading .live-frame { position: absolute; top: 0; left: 0; right: 0; bottom: 0; visibility: hidden; }
 .live-frame iframe { position: absolute; top: 0; left: 0; width: 1440px; height: 900px; border: 0; transform-origin: 0 0; }
 .hero-shot figcaption { margin-top: 12px; font-size: 14px; color: var(--muted); }
 .hero-shot img, .shot img { border-radius: var(--radius); border: 1px solid var(--border); box-shadow: var(--shadow); }

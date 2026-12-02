@@ -52,8 +52,10 @@ describe("command classes", () => {
     expect(missing).toEqual([]);
   });
 
-  it("a no-op commit leaves the commit box idle", () => {
-    expect(WRITE_RESULTS.commit).toEqual({ exitCode: 0, stdout: "", stderr: "", cancelled: false, timedOut: false });
+  it("a disabled commit fails with the notice, so the typed message stays", () => {
+    expect(WRITE_RESULTS.commit).toEqual({
+      exitCode: 1, stdout: "", stderr: "Disabled in the live demo.", cancelled: false, timedOut: false,
+    });
   });
 });
 

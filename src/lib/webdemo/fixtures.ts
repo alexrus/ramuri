@@ -79,10 +79,14 @@ export const WRITE_COMMANDS: ReadonlySet<string> = new Set(
 );
 
 const NO_OUTPUT = { exitCode: 0, stdout: "", stderr: "", cancelled: false, timedOut: false };
+/** A commit that "fails" keeps the typed message in the box (a success would clear it). */
+const COMMIT_DISABLED = { ...NO_OUTPUT, exitCode: 1, stderr: "Disabled in the live demo." };
 
 /**
  * No-op result of each write that returns a value. `{ $read: cmd }` means "the recorded
- * result of that read with the same arguments" (the state the write would have returned).
+ * result of that read with the same arguments" (the state the write would have returned);
+ * `{ $reject: true }` rejects with the notice text, for callers that would otherwise wait on
+ * a job that never runs.
  */
 export const WRITE_RESULTS: Record<string, unknown> = {
   add_repos: { added: [], skipped: [], persistError: null },
@@ -97,8 +101,8 @@ export const WRITE_RESULTS: Record<string, unknown> = {
   stage: NO_OUTPUT,
   unstage: NO_OUTPUT,
   discard: NO_OUTPUT,
-  commit: NO_OUTPUT,
-  generate_commit_message: "demo",
+  commit: COMMIT_DISABLED,
+  generate_commit_message: { $reject: true },
   delete_branch: { remoteError: null },
 };
 

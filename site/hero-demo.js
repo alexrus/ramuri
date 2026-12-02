@@ -13,16 +13,22 @@
     var iframe = frame && frame.querySelector("iframe");
     if (!iframe || window.innerWidth < MIN_SCREEN) return;
 
+    // While the app loads, the frame sits invisibly over the screenshot (no empty box, no jump).
+    var loaded = false;
     function fit() {
-      var scale = fig.clientWidth / WIDTH;
+      var scale = frame.clientWidth / WIDTH;
       iframe.style.transform = "scale(" + scale + ")";
-      frame.style.height = Math.round(HEIGHT * scale) + "px";
+      if (loaded) frame.style.height = Math.round(HEIGHT * scale) + "px";
     }
 
     var picture = fig.querySelector("picture");
     iframe.addEventListener("load", function () {
+      loaded = true;
+      fig.classList.remove("loading");
       if (picture) picture.hidden = true;
+      fit();
     });
+    fig.classList.add("loading");
     iframe.setAttribute("src", iframe.getAttribute("data-src"));
     frame.hidden = false;
     fit();
