@@ -109,6 +109,14 @@ describe("repo settings", () => {
     expect(h.patch).toHaveBeenCalledWith(1, { baseOverride: null });
   });
 
+  it("no_dangling_override_without_snapshot_data", () => {
+    h.data = null;
+    h.state = { ...h.state, baseOverride: "dev" };
+    render(RepoSettings, { repoId: 1 });
+    expect(Array.from(select().options).map((o) => o.textContent)).not.toContain("dev (not found)");
+    expect(screen.queryByText(/Branch not found/)).toBeNull();
+  });
+
   it("dangling_override_resolves_when_branch_returns", () => {
     h.data = {
       base: { name: "gone", source: { kind: "override" } },

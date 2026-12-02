@@ -15,7 +15,8 @@
   // Stored override whose branch is gone: the core fell back to Auto, but the user should see it.
   const stored = $derived(repoState?.baseOverride ?? null);
   const dangling = $derived(
-    stored !== null && !(data?.localBranches ?? []).some((b) => b.name === stored) ? stored : null,
+    // No snapshot data (first scan failed, nothing cached): the branch list is unknown, not empty.
+    data && stored !== null && !data.localBranches.some((b) => b.name === stored) ? stored : null,
   );
   const autoBase = $derived(data?.base?.source.kind === "auto" ? data.base.name : null);
   // Plan's call: while an override is active the auto-detected name is not exposed, so plain "Auto".
