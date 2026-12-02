@@ -122,7 +122,8 @@ impl TerminalState {
                 }
             }
             Input::Mark(ShellMark::CommandStart) => {
-                if self.dead.is_none() && !self.command {
+                // A running command's own prompt-less marks must not reset it.
+                if self.dead.is_none() && !self.command && !self.running {
                     self.streak = 0;
                     self.awaiting_code = None;
                 }
@@ -441,6 +442,15 @@ mod tests {
         s.apply(poll(11, "ls"));
         s.apply(end(Some(1)));
         assert_eq!(s.exit_marker(), None);
+    }
+
+    #[test]
+    fn command_start_while_running_keeps_running() {
+        let mut s = st();
+        running_cmd(&mut s, 10, "npm run dev");
+        s.apply(Input::Mark(ShellMark::CommandStart));
+        s.apply(poll(10, "npm run dev"));
+        assert!(s.running());
     }
 
     #[test]
