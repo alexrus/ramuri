@@ -118,7 +118,7 @@ export function rowMeta(a: AgentInfo, worktreeName: string | null, now: Date): R
   const waiting = isWaiting(a);
   if (waiting) {
     return {
-      text: a.state === "needsPermission" ? "needs permission" : "needs your attention",
+      text: "waiting",
       kind: "why",
       cache,
     };

@@ -48,11 +48,11 @@
   <span class="lbl">{agent.title}</span>
   <span class="meta">
     {#if meta.kind === "why" && agent.state === "asksQuestion"}
-      <!-- Full text, then "⚠ attention", then only "⚠" as the row narrows (container queries below). -->
+      <!-- "⚠" always shows; the text hides as the row narrows (container queries below). -->
       <span class="why" title="needs your attention"
         ><svg class="i tri" data-icon="attention" viewBox="0 0 24 24" aria-hidden="true"
           ><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg
-        ><span class="full">needs your attention</span><span class="short">attention</span></span
+        ><span class="full">waiting</span><span class="short">waiting</span></span
       >
     {:else if meta.kind === "why"}
       <span class="why">{meta.text}</span>
@@ -149,7 +149,6 @@
     height: 13px;
     color: var(--orange);
   }
-  .tri,
   .short {
     display: none;
   }
@@ -157,7 +156,6 @@
     .full {
       display: none;
     }
-    .tri,
     .short {
       display: inline;
     }

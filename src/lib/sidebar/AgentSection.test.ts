@@ -72,7 +72,7 @@ describe("AgentSection", () => {
     const a = agent({ state: "needsPermission", cacheExpiresAt: new Date(NOW.getTime() + 48 * 60_000).toISOString() });
     const { container } = render(AgentSection, props([a]));
     expect(container.querySelector(".ag.wait")).not.toBeNull();
-    expect(screen.getByText("needs permission")).toBeTruthy();
+    expect(screen.getByText("waiting")).toBeTruthy();
     expect(container.querySelector(".cache")?.textContent).toContain("48m");
   });
 
@@ -97,7 +97,7 @@ describe("AgentSection", () => {
   it("waiting_cache_hidden_when_disabled", () => {
     const a = agent({ state: "asksQuestion", cacheExpiresAt: new Date(NOW.getTime() + 10 * 60_000).toISOString() });
     const { container } = render(AgentSection, props([a], { showCacheTimer: false }));
-    expect(screen.getByText("needs your attention")).toBeTruthy();
+    expect(screen.getAllByText("waiting").length).toBeGreaterThan(0);
     expect(container.querySelector(".cache")).toBeNull();
   });
 
@@ -107,15 +107,15 @@ describe("AgentSection", () => {
     const why = container.querySelector(".why")!;
     expect(why.getAttribute("title")).toBe("needs your attention");
     expect(why.querySelector('[data-icon="attention"]')).not.toBeNull();
-    expect(why.querySelector(".full")?.textContent).toBe("needs your attention");
-    expect(why.querySelector(".short")?.textContent).toBe("attention");
+    expect(why.querySelector(".full")?.textContent).toBe("waiting");
+    expect(why.querySelector(".short")?.textContent).toBe("waiting");
   });
 
   it("permission_label_unchanged", () => {
     const a = agent({ state: "needsPermission" });
     const { container } = render(AgentSection, props([a]));
     const why = container.querySelector(".why")!;
-    expect(why.textContent).toBe("needs permission");
+    expect(why.textContent).toBe("waiting");
     expect(why.querySelector('[data-icon="attention"]')).toBeNull();
   });
 

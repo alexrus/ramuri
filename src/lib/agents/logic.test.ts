@@ -166,9 +166,9 @@ describe("goTarget", () => {
 describe("rowMeta", () => {
   it("waiting row gives why plus cache", () => {
     const a = ag({ state: "needsPermission", cacheExpiresAt: ahead(10) });
-    expect(rowMeta(a, null, NOW)).toEqual({ text: "needs permission", kind: "why", cache: "10m" });
+    expect(rowMeta(a, null, NOW)).toEqual({ text: "waiting", kind: "why", cache: "10m" });
     const q = ag({ state: "asksQuestion", cacheExpiresAt: ago(1) });
-    expect(rowMeta(q, "wt", NOW)).toEqual({ text: "needs your attention", kind: "why", cache: "cold" });
+    expect(rowMeta(q, "wt", NOW)).toEqual({ text: "waiting", kind: "why", cache: "cold" });
   });
   it("done in worktree gives where plus cache", () => {
     expect(rowMeta(ag(), "feat-x", NOW)).toEqual({ text: "feat-x", kind: "where", cache: "10m" });
