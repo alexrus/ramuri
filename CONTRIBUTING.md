@@ -57,13 +57,13 @@ The `.app` / `.dmg` land in `target/release/bundle/`.
 ```sh
 export PATH=/opt/homebrew/opt/rustup/bin:$PATH
 cargo test --workspace                    # Rust core + app
-cargo clippy --workspace -- -D warnings   # lint, must be clean
+cargo clippy --workspace --all-targets -- -D warnings   # lint, must be clean
 cargo fmt --check                         # formatting
 npm test                                  # Vitest UI tests
 npm run check                             # svelte-check / TypeScript
 ```
 
-Every pull request runs `.github/workflows/pr-check.yml` on Linux: `cargo fmt --check` plus the full UI checks (`npm run check`, `npm test`, `npm run build`). `ramuri-core` uses macOS-only libc APIs, so Rust clippy and tests do not run in CI. Run them locally before opening a PR.
+Every pull request and every push to `main` runs `.github/workflows/pr-check.yml`. On Linux: `cargo fmt --check` plus the UI checks (`npm run check`, `npm test`, `npm run build`). On macOS: `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, and a check that the generated TypeScript types are up to date. Run them locally before opening a PR.
 
 ## Generated TypeScript types
 

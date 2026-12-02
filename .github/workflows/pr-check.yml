@@ -2,6 +2,8 @@ name: PR check
 
 on:
   pull_request:
+  push:
+    branches: [main]
 
 concurrency:
   group: pr-check-${{ github.ref }}
@@ -12,7 +14,7 @@ permissions:
 
 jobs:
   # Format only: ramuri-core uses macOS-only libc APIs (terminals/), so clippy and
-  # tests cannot compile on a Linux runner. Run those locally (see README).
+  # tests run in the macos job below.
   rust:
     name: rust (fmt)
     runs-on: ubuntu-latest
@@ -41,3 +43,33 @@ jobs:
       - run: npm run check
       - run: npm test
       - run: npm run build
+
+  macos:
+    name: macos (clippy, tests, types)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - run: npm ci
+      # src-tauri embeds dist/, so the UI is built before any cargo command.
+      - run: npm run build
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Tests
+        run: cargo test --workspace
+
+      - name: Generated TS types are up to date
+        run: |
+          npm run gen:types
+          git diff --exit-code src/lib/generated
