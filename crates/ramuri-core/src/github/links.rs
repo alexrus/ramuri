@@ -80,15 +80,18 @@ pub fn repo_url(slug: &RepoSlug) -> String {
 }
 
 /// True only for `https://github.com/` URLs: exact scheme and host (so no
-/// userinfo and no port), then only a path, query or fragment. Whitespace,
-/// control characters and backslashes are rejected anywhere.
+/// userinfo and no port), then only a path, query or fragment. Non-ASCII
+/// characters (GitHub's URLs are percent-encoded, so this also blocks
+/// invisible format characters), whitespace, control characters and
+/// backslashes are rejected anywhere.
 pub fn is_openable_github_url(url: &str) -> bool {
     let Some(rest) = url.strip_prefix(GITHUB) else {
         return false;
     };
-    if url
-        .chars()
-        .any(|c| c.is_whitespace() || c.is_control() || c == '\\')
+    if !url.is_ascii()
+        || url
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || c == '\\')
     {
         return false;
     }
