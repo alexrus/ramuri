@@ -1341,10 +1341,7 @@ impl Core {
         }
         let cmd = TerminalCommand {
             label: format!("{} shell", key.service),
-            command: format!(
-                "docker exec -it {} sh -c 'command -v bash >/dev/null && exec bash || exec sh'",
-                c.name
-            ),
+            command: crate::docker::container_shell_command(&c.name),
         };
         self.open_terminal_with(repo, Some(cmd), None)
             .map_err(|e| e.to_string())

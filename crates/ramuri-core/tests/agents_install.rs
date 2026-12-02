@@ -205,3 +205,18 @@ fn install_with_dangling_symlink_to_missing_dir_refuses() {
     );
     assert!(!tmp.path().join("nodir").exists());
 }
+
+#[test]
+fn second_install_keeps_first_backup() {
+    let tmp = tempfile::tempdir().unwrap();
+    let settings = tmp.path().join("settings.json");
+    fs::write(&settings, ORIGINAL).unwrap();
+    let events = tmp.path().join("events");
+    install(&settings, &events).unwrap();
+    remove(&settings).unwrap();
+    install(&settings, &events).unwrap();
+    assert_eq!(
+        fs::read_to_string(tmp.path().join("settings.json.bak")).unwrap(),
+        ORIGINAL
+    );
+}

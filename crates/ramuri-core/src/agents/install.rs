@@ -179,14 +179,19 @@ fn write_back(target: &Path, had_file: bool, root: Map<String, Value>) -> Result
 }
 
 /// Writes `text` to `target` atomically, keeping its permissions; when
-/// `had_file`, copies the old file to `<target>.bak` first.
+/// `had_file` and no `<target>.bak` exists yet, copies the old file there
+/// first, so the backup stays the user's file from before Ramuri's first
+/// change.
 pub(crate) fn write_text(target: &Path, had_file: bool, text: &str) -> Result<(), InstallError> {
     let dir = target.parent().unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(dir)?;
     if had_file {
         let mut bak = target.as_os_str().to_owned();
         bak.push(".bak");
-        fs::copy(target, PathBuf::from(bak))?;
+        let bak = PathBuf::from(bak);
+        if !bak.exists() {
+            fs::copy(target, bak)?;
+        }
     }
     let mut tmp_name = target.file_name().unwrap_or_default().to_owned();
     tmp_name.push(format!(".ramuri-{}.tmp", std::process::id()));

@@ -12,6 +12,16 @@ use super::DockerError;
 use crate::ids::RepoId;
 use crate::runtime::events::{CommandEvent, CommandPhase, CoreEvent, EventSink};
 use crate::runtime::runner::next_job_id;
+
+/// The shell command that opens an interactive shell in `container`
+/// (bash when it has one, else sh). The name is shell-quoted: the command
+/// runs through the user's shell.
+pub fn container_shell_command(container: &str) -> String {
+    format!(
+        "docker exec -it {} sh -c 'command -v bash >/dev/null && exec bash || exec sh'",
+        shell_words::quote(container)
+    )
+}
 use crate::terminals::OutputSink;
 
 /// Action on one container (⋯ menu of the container panel).

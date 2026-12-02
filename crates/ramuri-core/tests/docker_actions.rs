@@ -8,7 +8,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ramuri_core::docker::{
-    ContainerAction, ContainerKey, Containers, DockerConfig, DockerError, GroupAction,
+    container_shell_command, ContainerAction, ContainerKey, Containers, DockerConfig, DockerError,
+    GroupAction,
 };
 use ramuri_core::runtime::{CommandEvent, CommandPhase, CoreEvent};
 use ramuri_core::terminals::OutputSink;
@@ -198,4 +199,17 @@ fn failed_docker_step_finishes_not_ok() {
     assert_eq!(cmds[0].phase, CommandPhase::Started);
     assert_eq!(cmds[0].args.last().unwrap(), "pull");
     assert_eq!(cmds[1].phase, CommandPhase::Finished { ok: false });
+}
+
+#[test]
+fn container_shell_quotes_name() {
+    assert_eq!(
+        container_shell_command("shop-api-1"),
+        "docker exec -it shop-api-1 sh -c 'command -v bash >/dev/null && exec bash || exec sh'"
+    );
+    assert!(
+        container_shell_command("a b;rm").contains("'a b;rm'"),
+        "{}",
+        container_shell_command("a b;rm")
+    );
 }

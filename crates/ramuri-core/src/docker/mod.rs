@@ -10,7 +10,9 @@ pub mod mapping;
 pub mod model;
 pub mod service;
 
-pub use actions::{can_rebuild, container_argv, group_argv, ContainerAction, GroupAction};
+pub use actions::{
+    can_rebuild, container_argv, container_shell_command, group_argv, ContainerAction, GroupAction,
+};
 pub use cli::{parse_compose_config, ComposeConfig, ContainerStats, DockerCli};
 pub use discover::Discovered;
 pub use events::{is_relevant, parse_event, DockerEvent, StopMemory};
