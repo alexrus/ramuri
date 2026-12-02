@@ -1062,8 +1062,8 @@ impl Service {
         let now = self.clock.now();
         let id = d.id;
         let token_gen = d.token_gen;
-        if token_gen == self.token_gen && !matches!(d.outcome, Outcome::Failed { .. }) {
-            // The current token works: a later 401 gets its re-read again.
+        if token_gen == self.token_gen && d.outcome.reached_github() {
+            // The current token reached GitHub: a later 401 gets its re-read again.
             self.gen_from_reread = false;
         }
         if let Some(e) = self.repos.get_mut(&id) {

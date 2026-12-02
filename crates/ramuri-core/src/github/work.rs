@@ -94,6 +94,19 @@ pub(crate) enum Outcome {
     BranchPrs,
 }
 
+impl Outcome {
+    /// GitHub answered with data: the job's token works.
+    pub(crate) fn reached_github(&self) -> bool {
+        match self {
+            Outcome::Gone | Outcome::NoRemote | Outcome::Failed { .. } => false,
+            Outcome::Branches(_)
+            | Outcome::Checks(_)
+            | Outcome::OpenPrs(_)
+            | Outcome::BranchPrs => true,
+        }
+    }
+}
+
 pub(crate) struct RepoDone {
     pub id: RepoId,
     /// Generation of the token the job used.
@@ -330,4 +343,23 @@ pub(crate) async fn check_auth(
             .to_string();
         Ok((login, token, resp.rate))
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn outcome_reached_github() {
+        assert!(!Outcome::Gone.reached_github());
+        assert!(!Outcome::NoRemote.reached_github());
+        assert!(!Outcome::Failed {
+            error: GqlError::Unauthorized,
+            origin: None,
+        }
+        .reached_github());
+        assert!(Outcome::Branches(BTreeMap::new()).reached_github());
+        assert!(Outcome::Checks(BTreeMap::new()).reached_github());
+        assert!(Outcome::BranchPrs.reached_github());
+    }
 }
