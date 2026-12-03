@@ -506,8 +506,13 @@ impl Service {
                 r = changed(&mut activity), if act_open => act_open = r.is_some(),
                 ev = git_jobs.recv(), if jobs_open => match ev {
                     Some(GitSignal::Job(ev)) => self.on_git_job(&ev),
-                    // The turn compares the tips (see `remerge`).
-                    Some(GitSignal::Snapshot(_)) => {}
+                    // The turn compares the tips (see `remerge`); a repo
+                    // waiting for its first scan polls now.
+                    Some(GitSignal::Snapshot(id)) => {
+                        if let Some(e) = self.repos.get_mut(&id) {
+                            e.data_retry = None;
+                        }
+                    }
                     None => jobs_open = false,
                 },
                 cmd = cmds.recv(), if cmds_open => match cmd {
