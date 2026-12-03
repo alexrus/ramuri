@@ -741,7 +741,7 @@ fn rediscover_during_delay_restarts_it() {
         last = Instant::now();
         thread::sleep(Duration::from_millis(20));
     }
-    wait_until("one walk", || fx.svc.discovery_walks() >= walks + 1);
+    wait_until("one walk", || fx.svc.discovery_walks() > walks);
     thread::sleep(Duration::from_millis(300));
     let extra = fx.svc.discovery_walks() - walks;
     assert_eq!(
