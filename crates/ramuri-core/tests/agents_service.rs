@@ -965,7 +965,7 @@ fn hidden_waiting_agent_shows_again_on_hook_only_permission() {
         "2-1800000000",
         serde_json::json!({
             "session_id": "s1", "cwd": repo, "hook_event_name": "Notification",
-            "notification_type": "permission_prompt",
+            "notification_type": "permission_prompt", "agent_id": "a1",
             "message": "Claude needs your permission to use Bash"
         }),
     );

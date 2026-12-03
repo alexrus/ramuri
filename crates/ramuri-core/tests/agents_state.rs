@@ -1,7 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
 use ramuri_core::agents::state::{
-    derive, parse_hook_file, pending_background, pending_commands, Background, HookEvent, HookKind,
+    derive, parse_hook_file, pending_background, pending_commands, Background, Derived, HookEvent,
+    HookKind,
 };
 use ramuri_core::agents::transcript::{
     BackgroundAgent, BackgroundCommand, TranscriptState, TranscriptView,
@@ -458,6 +459,62 @@ fn tool_done_hook_does_not_hide_question() {
     assert_eq!(d.state, AgentState::AsksQuestion);
     assert_eq!(d.wait, v.question);
     assert_eq!(d.state_since, at(18));
+}
+
+/// The question view of `tool_done_hook_does_not_hide_question`.
+fn question_view() -> TranscriptView {
+    let mut v = view(TranscriptState::AsksQuestion, Some(20));
+    v.pending_since = Some(at(18));
+    v.state_since = Some(at(18));
+    v.question = Some(AgentWait::Question {
+        question: "Which?".into(),
+        options: vec!["A".into()],
+    });
+    v
+}
+
+fn derive_with(v: &TranscriptView, h: &HookEvent) -> Derived {
+    derive(v, Some(h), None, None, Background::default(), true, at(35)).unwrap()
+}
+
+#[test]
+fn generic_permission_hook_does_not_hide_question() {
+    // In the terminal, Claude Code shows AskUserQuestion through its
+    // permission dialog and fires this generic hook a few seconds later.
+    let v = question_view();
+    let h = hook(
+        HookKind::Permission {
+            message: "Claude needs your permission".into(),
+        },
+        30,
+    );
+    let d = derive_with(&v, &h);
+    assert_eq!(d.state, AgentState::AsksQuestion);
+    assert_eq!(d.wait, v.question);
+    assert_eq!(d.state_since, at(18));
+}
+
+#[test]
+fn permission_with_pending_tool_beats_question() {
+    let mut v = question_view();
+    v.pending_tool = Some(("Bash".into(), "ls".into()));
+    let d = derive_with(&v, &permission(30));
+    assert_eq!(d.state, AgentState::NeedsPermission);
+    assert_eq!(
+        d.wait,
+        Some(AgentWait::Permission {
+            tool: "Bash".into(),
+            input: "ls".into()
+        })
+    );
+}
+
+#[test]
+fn subagent_permission_beats_question() {
+    let v = question_view();
+    let mut h = permission(30);
+    h.agent_id = Some("a1".into());
+    assert_eq!(derive_with(&v, &h).state, AgentState::NeedsPermission);
 }
 
 #[test]

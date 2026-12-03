@@ -181,11 +181,19 @@ pub fn derive(
     // A hook counts only while no transcript entry is newer than it.
     // A tool or stop hook never hides a pending question: the transcript owns
     // that state (a `wrap_up` question is asked by a turn that has ended).
+    // Nor does the session's own permission hook while no other tool waits:
+    // in the terminal Claude Code shows AskUserQuestion through its
+    // permission dialog and fires a generic `permission_prompt` for it.
+    // A subagent's prompt (it carries `agent_id`) still wins.
+    let asks_question = view.state == TranscriptState::AsksQuestion;
     let hook = last_hook.filter(|h| {
         h.kind != HookKind::Other
             && newer_than_entry(h.at)
-            && !(matches!(h.kind, HookKind::ToolDone | HookKind::Stop)
-                && view.state == TranscriptState::AsksQuestion)
+            && !(matches!(h.kind, HookKind::ToolDone | HookKind::Stop) && asks_question)
+            && !(matches!(h.kind, HookKind::Permission { .. })
+                && asks_question
+                && view.pending_tool.is_none()
+                && h.agent_id.is_none())
     });
 
     // closed_at stays sticky until a newer entry or prompt hook.
