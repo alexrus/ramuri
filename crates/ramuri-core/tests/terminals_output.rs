@@ -134,7 +134,9 @@ fn frames_batched_by_time_and_size() {
     writer.write_all(b"x").unwrap();
     sink.wait_until("1 byte", |e| e.len() > before);
     let elapsed = started.elapsed();
-    assert!(elapsed < Duration::from_millis(50), "took {elapsed:?}");
+    // Sent by the 16ms flush interval, not held for size; the bound leaves
+    // room for CI runners, which took 84ms here.
+    assert!(elapsed < Duration::from_millis(500), "took {elapsed:?}");
     assert_eq!(sink.frames()[before], (data.len() as u64, b"x".to_vec()));
 
     finish(&output, writer);
