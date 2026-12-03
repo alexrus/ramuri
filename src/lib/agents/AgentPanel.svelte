@@ -278,7 +278,12 @@
               {#each agent.wait.options as o (o)}<span class="chip">{o}</span>{/each}
             </div>
           {/if}
-          <div class="ask">Answer it where the agent runs</div>
+          <div class="ask">
+            <span>Answer it where the agent runs</span>
+            {#if target}
+              <button class="btn" onclick={() => void goToSession(target)}>Open Agent</button>
+            {/if}
+          </div>
         </div>
       {/if}
       {#if detail && detail.subagents.length > 0}
@@ -384,7 +389,7 @@
   pre { margin: 6px 0 0; padding: 8px; border-radius: 6px; background: var(--badge); font-size: 12px; white-space: pre-wrap; word-break: break-all; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
   .chip { font-size: 12px; padding: 2px 10px; border-radius: 12px; border: 1px solid var(--border-strong); color: var(--muted); }
-  .ask { margin-top: 8px; font-size: 12px; color: var(--muted); }
+  .ask { margin-top: 8px; display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); }
   .err { margin: 8px 16px 0; padding: 6px 10px; border-radius: 6px; font-size: 12px; color: var(--red); background: color-mix(in srgb, var(--red) 10%, transparent); }
   h4 { margin: 0 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
   .msg { font-size: 13px; white-space: pre-wrap; }

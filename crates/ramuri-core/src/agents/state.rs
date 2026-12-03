@@ -7,14 +7,31 @@ use std::path::PathBuf;
 use serde_json::Value;
 use time::OffsetDateTime;
 
-use super::transcript::{TranscriptState, TranscriptView};
+use super::transcript::{pending_input, question_wait, TranscriptState, TranscriptView};
 use super::{AgentState, AgentWait, MAY_NEED_YOU_AFTER, STALE_AFTER};
 
 /// What a hook reported.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HookKind {
     PromptSubmit,
-    Permission { message: String },
+    Permission {
+        message: String,
+    },
+    /// `PreToolUse`: a tool call is about to run. Claude Code writes the
+    /// call to the transcript only once it resolves, so while a dialog is
+    /// open this is the only place that names the tool or the question.
+    ToolStart {
+        tool: String,
+        input: String,
+        /// Set for AskUserQuestion.
+        question: Option<AgentWait>,
+    },
+    /// A permission prompt for the tool of the preceding [`HookKind::ToolStart`]
+    /// (made by [`merge_hook`]; Claude Code's own message names no tool).
+    ToolPermission {
+        tool: String,
+        input: String,
+    },
     ToolDone,
     Stop,
     SessionEnd,
@@ -43,6 +60,15 @@ pub fn parse_hook_file(bytes: &[u8], at: OffsetDateTime) -> Option<HookEvent> {
     let session_id = str_of("session_id").filter(|s| !s.is_empty())?.to_string();
     let kind = match str_of("hook_event_name").unwrap_or_default() {
         "UserPromptSubmit" => HookKind::PromptSubmit,
+        "PreToolUse" => {
+            let tool = str_of("tool_name").unwrap_or_default();
+            let input = v.get("tool_input").unwrap_or(&Value::Null);
+            HookKind::ToolStart {
+                tool: tool.to_string(),
+                input: pending_input(tool, input),
+                question: question_wait(tool, input),
+            }
+        }
         "PostToolUse" => HookKind::ToolDone,
         "Stop" => HookKind::Stop,
         "SessionEnd" => HookKind::SessionEnd,
@@ -74,6 +100,50 @@ pub fn parse_hook_file(bytes: &[u8], at: OffsetDateTime) -> Option<HookEvent> {
             .filter(|s| !s.is_empty())
             .map(str::to_string),
     })
+}
+
+/// The session's state-bearing hook once `ev` (newer than `prev`, never
+/// [`HookKind::Other`]) arrives. While the main session (no `agent_id`)
+/// waits on you (a question from a [`HookKind::ToolStart`] or a permission
+/// prompt), a subagent's tool hooks keep that wait; a subagent's permission
+/// prompt still replaces it. The generic permission prompt a question
+/// dialog fires keeps the question. A main permission prompt after another
+/// main tool start becomes [`HookKind::ToolPermission`] for that tool.
+pub fn merge_hook(prev: Option<&HookEvent>, ev: HookEvent) -> HookEvent {
+    let Some(prev) = prev.filter(|p| p.agent_id.is_none()) else {
+        return ev;
+    };
+    let main_waits = matches!(
+        prev.kind,
+        HookKind::ToolStart {
+            question: Some(_),
+            ..
+        } | HookKind::Permission { .. }
+            | HookKind::ToolPermission { .. }
+    );
+    let subagent_tool =
+        ev.agent_id.is_some() && matches!(ev.kind, HookKind::ToolStart { .. } | HookKind::ToolDone);
+    if main_waits && subagent_tool {
+        return prev.clone();
+    }
+    let main_permission = matches!(ev.kind, HookKind::Permission { .. }) && ev.agent_id.is_none();
+    match &prev.kind {
+        HookKind::ToolStart {
+            question: Some(_), ..
+        } if main_permission => prev.clone(),
+        HookKind::ToolStart {
+            tool,
+            input,
+            question: None,
+        } if main_permission => HookEvent {
+            kind: HookKind::ToolPermission {
+                tool: tool.clone(),
+                input: input.clone(),
+            },
+            ..ev
+        },
+        _ => ev,
+    }
 }
 
 /// Final state of one session.
@@ -181,11 +251,22 @@ pub fn derive(
     // A hook counts only while no transcript entry is newer than it.
     // A tool or stop hook never hides a pending question: the transcript owns
     // that state (a `wrap_up` question is asked by a turn that has ended).
+    // Nor does the session's own permission hook while no other tool waits:
+    // in the terminal Claude Code shows AskUserQuestion through its
+    // permission dialog and fires a generic `permission_prompt` for it.
+    // A subagent's prompt (it carries `agent_id`) still wins.
+    let asks_question = view.state == TranscriptState::AsksQuestion;
     let hook = last_hook.filter(|h| {
         h.kind != HookKind::Other
             && newer_than_entry(h.at)
-            && !(matches!(h.kind, HookKind::ToolDone | HookKind::Stop)
-                && view.state == TranscriptState::AsksQuestion)
+            && !(matches!(
+                h.kind,
+                HookKind::ToolDone | HookKind::Stop | HookKind::ToolStart { question: None, .. }
+            ) && asks_question)
+            && !(matches!(h.kind, HookKind::Permission { .. })
+                && asks_question
+                && view.pending_tool.is_none()
+                && h.agent_id.is_none())
     });
 
     // closed_at stays sticky until a newer entry or prompt hook.
@@ -213,7 +294,21 @@ pub fn derive(
                 at,
             )
         }
-        Some((HookKind::PromptSubmit | HookKind::ToolDone, at)) => {
+        Some((HookKind::ToolPermission { tool, input }, at)) => (
+            AgentState::NeedsPermission,
+            Some(AgentWait::Permission {
+                tool: tool.clone(),
+                input: input.clone(),
+            }),
+            at,
+        ),
+        Some((
+            HookKind::ToolStart {
+                question: Some(q), ..
+            },
+            at,
+        )) => (AgentState::AsksQuestion, Some(q.clone()), at),
+        Some((HookKind::PromptSubmit | HookKind::ToolDone | HookKind::ToolStart { .. }, at)) => {
             let since = if transcript_working {
                 transcript_since()
             } else {

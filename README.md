@@ -204,7 +204,8 @@ It has a 5-second timeout, never blocks or changes what Claude Code does, and ma
 | Event | What Ramuri does with it |
 |---|---|
 | `UserPromptSubmit` | The agent is *working* (a new prompt also reopens a closed session). |
-| `Notification` | A permission prompt makes the agent *needs permission*, with the tool and its input. Other notifications are ignored. |
+| `Notification` | A permission prompt makes the agent *needs permission*, with the tool and its input. The prompt Claude Code fires for an `AskUserQuestion` dialog keeps the agent at *asks a question*. Other notifications are ignored. |
+| `PreToolUse` | A tool is about to run. Claude Code writes the call to the transcript only once it resolves, so this is how Ramuri shows an `AskUserQuestion` question (*asks a question*) and names the tool behind a permission prompt. |
 | `PostToolUse` | A tool finished, so the agent is *working* again (clears *needs permission* once you approve). |
 | `Stop` | The turn ended: *done*, unless a question is pending or background subagents still run. |
 | `SessionEnd` | The session closed. |

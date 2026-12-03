@@ -81,7 +81,8 @@ use tokio::time::Instant;
 use super::locate::{live_session_ids, locate, MacProcTable, ProcTable};
 use super::notify::{due_notices, WaitKey};
 use super::state::{
-    derive, parse_hook_file, pending_background, pending_commands, Background, HookEvent, HookKind,
+    derive, merge_hook, parse_hook_file, pending_background, pending_commands, Background,
+    HookEvent, HookKind,
 };
 use super::subagents::{merge_subagents, parse_meta, SubagentFiles, SubagentMeta, SubagentSummary};
 use super::tail::{TailRead, TailReader};
@@ -1125,7 +1126,7 @@ impl Agents {
             s.hooks_seen = true;
             s.last_hook_at = s.last_hook_at.max(Some(ev.at));
             if ev.kind != HookKind::Other && s.last_hook.as_ref().is_none_or(|h| ev.at >= h.at) {
-                s.last_hook = Some(ev);
+                s.last_hook = Some(merge_hook(s.last_hook.as_ref(), ev));
             }
         }
     }

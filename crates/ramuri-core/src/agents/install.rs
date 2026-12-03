@@ -15,9 +15,10 @@ pub const HOOK_MARKER: &str = "ramuri-agent-hook v1";
 /// Marker without the version, to find entries of older versions.
 const HOOK_FAMILY: &str = "ramuri-agent-hook";
 /// Claude Code events Ramuri listens to.
-pub const HOOK_EVENTS: [&str; 5] = [
+pub const HOOK_EVENTS: [&str; 6] = [
     "UserPromptSubmit",
     "Notification",
+    "PreToolUse",
     "PostToolUse",
     "Stop",
     "SessionEnd",
