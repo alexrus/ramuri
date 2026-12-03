@@ -25,6 +25,7 @@ It is built with Rust (core), Tauri 2 (shell) and Svelte 5 (UI). It uses `gix` a
 - [Worktrees](#worktrees)
 - [Docker](#docker)
 - [Claude Code agents](#claude-code-agents)
+- [Keyboard shortcuts](#keyboard-shortcuts)
 - [Settings reference](#settings-reference)
 - [Install and build](#install-and-build)
 - [Status and roadmap](#status-and-roadmap)
@@ -225,6 +226,24 @@ When you need a decision, approval or answer from the user, ask it with the AskU
 - If `settings.json` is not plain JSON (e.g. it has comments), Ramuri leaves it unchanged and shows an error.
 - Each folder shows its status: *Installed*, *Outdated* (an older version; **Update…** replaces it) or *Not installed*.
 - **Remove** deletes only Ramuri's hook entries (and `hooks` keys they leave empty) and the marked `CLAUDE.md` section.
+
+## Keyboard shortcuts
+
+| Shortcut | Where | What it does |
+| --- | --- | --- |
+| `⌘⇧N` | Anywhere, when a repo is selected | New branch: opens the inline field on the repo's card. Does nothing in an inactive repo or on a detached HEAD. |
+| `⌘T` | Anywhere, when a repo is selected | New terminal in the selected repo (File → New Terminal). |
+| `⌘W` | Anywhere | Closes the selected terminal (asks first if a process is running); otherwise hides the window (File → Close). |
+| `⌘Q` | Anywhere | Quits Ramuri; asks first if terminals or containers are still running. |
+| `⌘A` | Diffs, commit messages, logs | Selects only the area you last clicked in, never the whole window. Text fields keep their native behavior. |
+| `⌘K` | Terminal | Clears the terminal. |
+| `⌘C` | Terminal | Copies the selection. With no selection it does nothing. |
+| `⌘A` | Terminal | Selects all terminal output. |
+| `Enter` / `Esc` | New branch field | Create the branch / cancel. |
+| `Enter` / `⇧Enter` | Container log search | Next match / previous match. |
+| `Esc` | Container log search | Clears the search. |
+
+Without `⌘`, every key in a terminal goes to the shell. The standard macOS Edit and Window shortcuts (undo, cut, copy, paste, hide, minimize, full screen) work as usual. Settings has no shortcut; open it from the app menu.
 
 ## Settings reference
 
