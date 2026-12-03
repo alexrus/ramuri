@@ -108,6 +108,19 @@ impl Fx {
 
     /// Like [`Fx::new`], with `replay` as the output of the `--since` replay.
     fn start(edit: impl FnOnce(&mut Value), replay: &str) -> Fx {
+        Fx::build(edit, replay, |_| {})
+    }
+
+    /// Like [`Fx::new`], with `relist_debounce` set to `debounce`.
+    fn with_debounce(debounce: Duration) -> Fx {
+        Fx::build(|_| {}, "", |c| c.relist_debounce = debounce)
+    }
+
+    fn build(
+        edit: impl FnOnce(&mut Value),
+        replay: &str,
+        tune: impl FnOnce(&mut DockerConfig),
+    ) -> Fx {
         let d = tempfile::tempdir().unwrap();
         let root_dir = tempfile::tempdir().unwrap();
         let root = root_dir.path().canonicalize().unwrap();
@@ -125,7 +138,9 @@ impl Fx {
         let sink = Arc::new(RecordingSink::new());
         let svc = {
             let _g = rt.enter();
-            Containers::new(config(d.path()), env_with_path(d.path()), sink.clone())
+            let mut cfg = config(d.path());
+            tune(&mut cfg);
+            Containers::new(cfg, env_with_path(d.path()), sink.clone())
         };
         Fx {
             svc,
@@ -727,7 +742,8 @@ fn rediscover_during_run_reruns_once() {
 
 #[test]
 fn rediscover_during_delay_restarts_it() {
-    let fx = Fx::new(|_| {});
+    // Well above the calls' 20ms spacing: CI runners stretch sleeps past 100ms.
+    let fx = Fx::with_debounce(Duration::from_secs(1));
     fx.compose_project("tools", "tools", &["api"]);
     fx.set_repo();
     fx.enable_discovery();
