@@ -9,7 +9,7 @@ repository = "https://github.com/alexrus/ramuri"
 publish = false
 
 [dependencies]
-gix = { version = "0.90.0", default-features = false, features = ["sha1", "revision", "excludes"] }
+gix = { version = "0.91.0", default-features = false, features = ["sha1", "revision", "excludes"] }
 ignore = "0.4.34"
 json-patch = "5.0.0"
 libc = "0.2"
