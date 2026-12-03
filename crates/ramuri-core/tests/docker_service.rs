@@ -733,11 +733,19 @@ fn rediscover_during_delay_restarts_it() {
     fx.enable_discovery();
     fx.wait_list(0, |l| not_created(l, "tools").is_some());
     let walks = fx.svc.discovery_walks();
+    let mut max_gap = Duration::ZERO;
+    let mut last = Instant::now();
     for _ in 0..5 {
         fx.svc.rediscover(REPO);
+        max_gap = max_gap.max(last.elapsed());
+        last = Instant::now();
         thread::sleep(Duration::from_millis(20));
     }
-    wait_until("one walk", || fx.svc.discovery_walks() == walks + 1);
+    wait_until("one walk", || fx.svc.discovery_walks() >= walks + 1);
     thread::sleep(Duration::from_millis(300));
-    assert_eq!(fx.svc.discovery_walks(), walks + 1);
+    let extra = fx.svc.discovery_walks() - walks;
+    assert_eq!(
+        extra, 1,
+        "walks after rediscover: {extra} (expected 1), max gap between calls: {max_gap:?}"
+    );
 }
