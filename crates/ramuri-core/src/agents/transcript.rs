@@ -533,11 +533,11 @@ impl SessionTracker {
                 self.handoff = Some(q);
             }
         }
-        let question = (name == ASK_USER_QUESTION).then(|| question_of(input));
+        let question = question_wait(name, input);
         self.pending.push(PendingTool {
             id: id.to_string(),
             name: name.to_string(),
-            input: one_line(&input_summary(name, input), SUMMARY_MAX_CHARS),
+            input: pending_input(name, input),
             at,
             question,
             launch: AGENT_TOOLS.contains(&name).then(|| ForegroundAgent {
@@ -768,6 +768,16 @@ pub(crate) fn tag_text<'a>(s: &'a str, tag: &str) -> Option<&'a str> {
     let start = s.find(&open)? + open.len();
     let end = s[start..].find(&format!("</{tag}>"))? + start;
     Some(&s[start..end])
+}
+
+/// Question of an AskUserQuestion call; `None` for any other tool.
+pub(crate) fn question_wait(name: &str, input: &Value) -> Option<AgentWait> {
+    (name == ASK_USER_QUESTION).then(|| question_of(input))
+}
+
+/// One-line main argument of a pending tool call.
+pub(crate) fn pending_input(name: &str, input: &Value) -> String {
+    one_line(&input_summary(name, input), SUMMARY_MAX_CHARS)
 }
 
 fn question_of(input: &Value) -> AgentWait {

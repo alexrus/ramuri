@@ -1,8 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
 use ramuri_core::agents::state::{
-    derive, parse_hook_file, pending_background, pending_commands, Background, Derived, HookEvent,
-    HookKind,
+    derive, merge_hook, parse_hook_file, pending_background, pending_commands, Background, Derived,
+    HookEvent, HookKind,
 };
 use ramuri_core::agents::transcript::{
     BackgroundAgent, BackgroundCommand, TranscriptState, TranscriptView,
@@ -816,4 +816,146 @@ fn pending_commands_follow_close_and_output_activity() {
         2,
         "c1 still writes"
     );
+}
+
+// --- PreToolUse: Claude Code writes a pending tool_use to the transcript
+// only once the tool resolves, so the hook is the only live source.
+
+fn color_question() -> AgentWait {
+    AgentWait::Question {
+        question: "Ce culoare?".into(),
+        options: vec!["Rosu".into(), "Albastru".into()],
+    }
+}
+
+fn tool_start(tool: &str, input: &str, question: Option<AgentWait>, secs: i64) -> HookEvent {
+    hook(
+        HookKind::ToolStart {
+            tool: tool.into(),
+            input: input.into(),
+            question,
+        },
+        secs,
+    )
+}
+
+fn generic_permission(secs: i64) -> HookEvent {
+    hook(
+        HookKind::Permission {
+            message: "Claude needs your permission".into(),
+        },
+        secs,
+    )
+}
+
+#[test]
+fn parse_pre_tool_use_question() {
+    let json = br#"{"hook_event_name":"PreToolUse","session_id":"s1","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Ce culoare?","header":"Culoare","options":[{"label":"Rosu"},{"label":"Albastru"}]}]}}"#;
+    let ev = parse_hook_file(json, at(5)).unwrap();
+    assert_eq!(
+        ev.kind,
+        HookKind::ToolStart {
+            tool: "AskUserQuestion".into(),
+            input: String::new(),
+            question: Some(color_question()),
+        }
+    );
+}
+
+#[test]
+fn parse_pre_tool_use_bash() {
+    let json = br#"{"hook_event_name":"PreToolUse","session_id":"s1","tool_name":"Bash","tool_input":{"command":"ls -la"}}"#;
+    let ev = parse_hook_file(json, at(5)).unwrap();
+    assert_eq!(
+        ev.kind,
+        HookKind::ToolStart {
+            tool: "Bash".into(),
+            input: "ls -la".into(),
+            question: None,
+        }
+    );
+}
+
+#[test]
+fn merge_keeps_question_on_generic_permission() {
+    let q = tool_start("AskUserQuestion", "", Some(color_question()), 22);
+    assert_eq!(merge_hook(Some(&q), generic_permission(28)), q);
+}
+
+#[test]
+fn merge_names_tool_on_permission() {
+    let bash = tool_start("Bash", "ls -la", None, 22);
+    let merged = merge_hook(Some(&bash), generic_permission(28));
+    assert_eq!(
+        merged.kind,
+        HookKind::ToolPermission {
+            tool: "Bash".into(),
+            input: "ls -la".into(),
+        }
+    );
+    assert_eq!(merged.at, at(28));
+}
+
+#[test]
+fn merge_subagent_hooks_keep_question() {
+    let q = tool_start("AskUserQuestion", "", Some(color_question()), 22);
+    let mut done = hook(HookKind::ToolDone, 25);
+    done.agent_id = Some("a1".into());
+    assert_eq!(merge_hook(Some(&q), done), q);
+    let mut start = tool_start("Read", "/x", None, 26);
+    start.agent_id = Some("a1".into());
+    assert_eq!(merge_hook(Some(&q), start), q);
+    // A subagent's own permission prompt still shows.
+    let mut perm = permission(27);
+    perm.agent_id = Some("a1".into());
+    assert_eq!(merge_hook(Some(&q), perm.clone()), perm);
+}
+
+#[test]
+fn merge_prompt_replaces_question() {
+    let q = tool_start("AskUserQuestion", "", Some(color_question()), 22);
+    let prompt = hook(HookKind::PromptSubmit, 30);
+    assert_eq!(merge_hook(Some(&q), prompt.clone()), prompt);
+    let done = hook(HookKind::ToolDone, 31);
+    assert_eq!(merge_hook(Some(&q), done.clone()), done);
+}
+
+#[test]
+fn tool_start_question_asks() {
+    // Transcript ends at the user prompt (t=20); the question is only in the hook.
+    let v = view(TranscriptState::Working, Some(20));
+    let h = tool_start("AskUserQuestion", "", Some(color_question()), 22);
+    let d = derive_with(&v, &h);
+    assert_eq!(d.state, AgentState::AsksQuestion);
+    assert_eq!(d.wait, Some(color_question()));
+    assert_eq!(d.state_since, at(22));
+}
+
+#[test]
+fn tool_start_without_question_is_working() {
+    let v = view(TranscriptState::Working, Some(20));
+    let d = derive_with(&v, &tool_start("Bash", "ls -la", None, 22));
+    assert_eq!(d.state, AgentState::Working);
+}
+
+#[test]
+fn tool_permission_names_tool() {
+    let v = view(TranscriptState::Working, Some(20));
+    let h = hook(
+        HookKind::ToolPermission {
+            tool: "Bash".into(),
+            input: "ls -la".into(),
+        },
+        28,
+    );
+    let d = derive_with(&v, &h);
+    assert_eq!(d.state, AgentState::NeedsPermission);
+    assert_eq!(
+        d.wait,
+        Some(AgentWait::Permission {
+            tool: "Bash".into(),
+            input: "ls -la".into()
+        })
+    );
+    assert_eq!(d.state_since, at(28));
 }

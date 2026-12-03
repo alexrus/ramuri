@@ -220,3 +220,22 @@ fn second_install_keeps_first_backup() {
         ORIGINAL
     );
 }
+
+#[test]
+fn install_without_pre_tool_use_is_outdated() {
+    // Installs made before Ramuri listened to PreToolUse must ask for a reinstall.
+    let tmp = tempfile::tempdir().unwrap();
+    let settings = tmp.path().join("settings.json");
+    let events = tmp.path().join("events");
+    install(&settings, &events).unwrap();
+    let mut v = read(&settings);
+    v["hooks"]
+        .as_object_mut()
+        .unwrap()
+        .shift_remove("PreToolUse");
+    fs::write(&settings, v.to_string()).unwrap();
+    assert_eq!(status(&settings), HooksStatus::Outdated);
+    install(&settings, &events).unwrap();
+    assert_eq!(status(&settings), HooksStatus::Installed);
+    assert!(HOOK_EVENTS.contains(&"PreToolUse"));
+}

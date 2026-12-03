@@ -14,7 +14,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use ramuri_core::agents::locate::{ProcInfo, ProcTable};
 use ramuri_core::agents::{
-    AgentInfo, AgentList, AgentState, Agents, AgentsConfig, SubagentInfo, SubagentState,
+    AgentInfo, AgentList, AgentState, AgentWait, Agents, AgentsConfig, SubagentInfo, SubagentState,
 };
 use ramuri_core::providers::AgentProvider;
 use ramuri_core::runtime::{CoreEvent, FakeClock};
@@ -2005,4 +2005,55 @@ fn quiet_old_command_counts_only_while_output_changes() {
     let s = agent(&list, "s").unwrap();
     assert_eq!(s.state, AgentState::Done, "{list:#?}");
     assert_eq!(agent(&list, "w").unwrap().background_commands, 1);
+}
+
+#[test]
+fn pre_tool_use_question_survives_permission_notification() {
+    // Claude Code writes the AskUserQuestion call to the transcript only once
+    // it resolves: the transcript ends at the prompt.
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(60);
+    let fx = Fx::start(clock, |claude, _| {
+        write_transcript(claude, "-repo", "s1", &[user_line("s1", &repo, t0, "Ask")]);
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    fx.wait_list(|l| has(l, "s1", |a| a.state == AgentState::Working));
+
+    let start = fx.sink.len();
+    drop_hook(
+        &fx.events,
+        "1-1800000000",
+        serde_json::json!({
+            "session_id": "s1", "cwd": repo, "hook_event_name": "PreToolUse",
+            "tool_name": "AskUserQuestion", "tool_input": question_input()
+        }),
+    );
+    fx.wait_list_after(start, |l| {
+        has(l, "s1", |a| a.state == AgentState::AsksQuestion)
+    });
+
+    let file = drop_hook(
+        &fx.events,
+        "2-1800000005",
+        serde_json::json!({
+            "session_id": "s1", "cwd": repo, "hook_event_name": "Notification",
+            "notification_type": "permission_prompt",
+            "message": "Claude needs your permission"
+        }),
+    );
+    poll("drop file deleted", || !file.exists());
+    // Force a fresh list: hiding changes nothing but the hidden flag.
+    let start = fx.sink.len();
+    fx.svc.hide("s1");
+    let list = fx.wait_list_after(start, |l| has(l, "s1", |a| a.hidden));
+    let a = agent(&list, "s1").unwrap();
+    assert_eq!(a.state, AgentState::AsksQuestion);
+    assert_eq!(
+        a.wait,
+        Some(AgentWait::Question {
+            question: "Which one?".into(),
+            options: vec!["A".into(), "B".into()],
+        })
+    );
 }
