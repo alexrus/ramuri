@@ -1,4 +1,4 @@
-# ![Ramuri](src-tauri/icons/128x128.png) Ramuri
+# ![Ramuri](src-tauri/icons/64x64.png) Ramuri
 
 **A free, native macOS Git client for people who juggle many repos and many branches at once.**
 
@@ -7,6 +7,8 @@
 Ramuri keeps every repo you work on in one sidebar. Each repo shows its branches, sync state, pull requests, CI, terminals, worktrees, Docker containers and Claude Code agents. Repos you stop touching move to *Inactive* on their own, so the list stays short without any upkeep.
 
 It is built with Rust (core), Tauri 2 (shell) and Svelte 5 (UI). It uses `gix` and the `git` CLI (every write goes through `git`), and talks to GitHub through your existing `gh` login.
+
+**Website and live demo:** [alexrus.github.io/ramuri](https://alexrus.github.io/ramuri/)
 
 ---
 
