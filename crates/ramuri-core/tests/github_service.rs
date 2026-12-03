@@ -1360,6 +1360,22 @@ async fn snapshot_change_recomputes_merged() {
     assert_eq!(r.count(Q_BRANCHES), 1);
 }
 
+/// A repo whose first scan is not done yet is polled as soon as its
+/// snapshot arrives, not after the `FAST` retry.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn first_snapshot_polls_without_waiting_for_retry() {
+    let mut pending = target(1, true, false);
+    pending.data = None;
+    let pre = prepare(vec![pending], 5).await;
+    let r = pre.spawn();
+    r.idle_after(0).await;
+    assert_eq!(r.branch_requests("n"), 0, "no data yet: no poll");
+    r.host.set_targets(vec![target(1, true, false)]);
+    r.after(|r| r.jobs.send(GitSignal::Snapshot(RepoId(1))).unwrap())
+        .await;
+    assert_eq!(r.branch_requests("n"), 1, "polled on the snapshot");
+}
+
 /// `origin`'s URL says `o/n`, but the repo was renamed / transferred to
 /// `new/n`: GitHub answers with the canonical owner, PR heads included.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
