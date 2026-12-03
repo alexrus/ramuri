@@ -959,3 +959,36 @@ fn tool_permission_names_tool() {
     );
     assert_eq!(d.state_since, at(28));
 }
+
+#[test]
+fn subagent_tool_start_does_not_hide_transcript_question() {
+    let v = question_view();
+    let mut h = tool_start("Bash", "make", None, 30);
+    h.agent_id = Some("a1".into());
+    let d = derive_with(&v, &h);
+    assert_eq!(d.state, AgentState::AsksQuestion);
+    assert_eq!(d.wait, v.question);
+    assert_eq!(d.state_since, at(18));
+}
+
+#[test]
+fn merge_subagent_hooks_keep_main_permission() {
+    let named = hook(
+        HookKind::ToolPermission {
+            tool: "Bash".into(),
+            input: "ls -la".into(),
+        },
+        22,
+    );
+    for prev in [named, generic_permission(22)] {
+        let mut start = tool_start("Read", "/x", None, 25);
+        start.agent_id = Some("a1".into());
+        assert_eq!(merge_hook(Some(&prev), start), prev);
+        let mut done = hook(HookKind::ToolDone, 26);
+        done.agent_id = Some("a1".into());
+        assert_eq!(merge_hook(Some(&prev), done), prev);
+        // The main session's own tool finishing clears it.
+        let done = hook(HookKind::ToolDone, 27);
+        assert_eq!(merge_hook(Some(&prev), done.clone()), done);
+    }
+}

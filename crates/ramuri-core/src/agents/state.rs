@@ -103,42 +103,47 @@ pub fn parse_hook_file(bytes: &[u8], at: OffsetDateTime) -> Option<HookEvent> {
 }
 
 /// The session's state-bearing hook once `ev` (newer than `prev`, never
-/// [`HookKind::Other`]) arrives. While the main session (no `agent_id`) asks
-/// a question from a [`HookKind::ToolStart`], the generic permission prompt
-/// its dialog fires and a subagent's tool hooks keep that question; a
-/// subagent's permission prompt still replaces it. A main permission prompt
-/// after another tool start becomes [`HookKind::ToolPermission`] for it.
+/// [`HookKind::Other`]) arrives. While the main session (no `agent_id`)
+/// waits on you (a question from a [`HookKind::ToolStart`] or a permission
+/// prompt), a subagent's tool hooks keep that wait; a subagent's permission
+/// prompt still replaces it. The generic permission prompt a question
+/// dialog fires keeps the question. A main permission prompt after another
+/// main tool start becomes [`HookKind::ToolPermission`] for that tool.
 pub fn merge_hook(prev: Option<&HookEvent>, ev: HookEvent) -> HookEvent {
     let Some(prev) = prev.filter(|p| p.agent_id.is_none()) else {
         return ev;
     };
-    let HookKind::ToolStart {
-        tool,
-        input,
-        question,
-    } = &prev.kind
-    else {
-        return ev;
-    };
-    let main_permission = matches!(ev.kind, HookKind::Permission { .. }) && ev.agent_id.is_none();
-    if question.is_some() {
-        let subagent_tool = ev.agent_id.is_some()
-            && matches!(ev.kind, HookKind::ToolStart { .. } | HookKind::ToolDone);
-        if main_permission || subagent_tool {
-            return prev.clone();
-        }
-        return ev;
+    let main_waits = matches!(
+        prev.kind,
+        HookKind::ToolStart {
+            question: Some(_),
+            ..
+        } | HookKind::Permission { .. }
+            | HookKind::ToolPermission { .. }
+    );
+    let subagent_tool =
+        ev.agent_id.is_some() && matches!(ev.kind, HookKind::ToolStart { .. } | HookKind::ToolDone);
+    if main_waits && subagent_tool {
+        return prev.clone();
     }
-    if main_permission {
-        return HookEvent {
+    let main_permission = matches!(ev.kind, HookKind::Permission { .. }) && ev.agent_id.is_none();
+    match &prev.kind {
+        HookKind::ToolStart {
+            question: Some(_), ..
+        } if main_permission => prev.clone(),
+        HookKind::ToolStart {
+            tool,
+            input,
+            question: None,
+        } if main_permission => HookEvent {
             kind: HookKind::ToolPermission {
                 tool: tool.clone(),
                 input: input.clone(),
             },
             ..ev
-        };
+        },
+        _ => ev,
     }
-    ev
 }
 
 /// Final state of one session.
@@ -254,7 +259,10 @@ pub fn derive(
     let hook = last_hook.filter(|h| {
         h.kind != HookKind::Other
             && newer_than_entry(h.at)
-            && !(matches!(h.kind, HookKind::ToolDone | HookKind::Stop) && asks_question)
+            && !(matches!(
+                h.kind,
+                HookKind::ToolDone | HookKind::Stop | HookKind::ToolStart { question: None, .. }
+            ) && asks_question)
             && !(matches!(h.kind, HookKind::Permission { .. })
                 && asks_question
                 && view.pending_tool.is_none()
