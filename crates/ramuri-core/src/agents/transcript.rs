@@ -8,7 +8,7 @@ use time::format_description::well_known::Rfc3339;
 use time::{Duration, OffsetDateTime};
 
 use super::{
-    AgentDetail, AgentEvent, AgentEventKind, AgentWait, FileTouched, ACTIVITY_LIMIT,
+    AgentDetail, AgentEvent, AgentEventKind, AgentWait, FileTouched, SessionStats, ACTIVITY_LIMIT,
     DEFAULT_CACHE_TTL_SECS, SUMMARY_MAX_CHARS, TITLE_MAX_CHARS,
 };
 
@@ -67,6 +67,48 @@ pub struct TranscriptView {
     pub background_commands: Vec<BackgroundCommand>,
     /// Foreground `Agent` tool uses still awaiting a result, start order.
     pub foreground: Vec<ForegroundAgent>,
+    /// Model of the latest main-chain assistant message (`<synthetic>` skipped).
+    pub model: Option<String>,
+    /// Latest `permissionMode` on a user entry.
+    pub permission_mode: Option<String>,
+    /// Input + cache tokens of the latest counted assistant message.
+    pub context_tokens: Option<u64>,
+    /// Inferred window: 1M once the context went over 200k, else 200k.
+    pub context_window: Option<u64>,
+}
+
+/// Context size above which a session must run with the 1M window.
+const DEFAULT_CONTEXT_WINDOW: u64 = 200_000;
+const LARGE_CONTEXT_WINDOW: u64 = 1_000_000;
+
+/// Token sums of one or more API messages.
+#[derive(Clone, Copy, Debug, Default)]
+struct Totals {
+    input: u64,
+    output: u64,
+    cache_read: u64,
+    cache_write: u64,
+}
+
+impl Totals {
+    fn from_usage(usage: &Value) -> Self {
+        let n = |k: &str| usage[k].as_u64().unwrap_or(0);
+        Totals {
+            input: n("input_tokens"),
+            output: n("output_tokens"),
+            cache_read: n("cache_read_input_tokens"),
+            cache_write: n("cache_creation_input_tokens"),
+        }
+    }
+
+    fn add(self, o: Totals) -> Self {
+        Totals {
+            input: self.input + o.input,
+            output: self.output + o.output,
+            cache_read: self.cache_read + o.cache_read,
+            cache_write: self.cache_write + o.cache_write,
+        }
+    }
 }
 
 /// What the parent transcript says about a subagent at its launch: the
@@ -177,6 +219,20 @@ pub struct SessionTracker {
     ended_background: Vec<EndedBackground>,
     /// Pending background commands; never cleared by a prompt or interrupt.
     background_commands: Vec<BackgroundCommand>,
+    model: Option<String>,
+    permission_mode: Option<String>,
+    context_tokens: Option<u64>,
+    max_context: u64,
+    started_at: Option<OffsetDateTime>,
+    turns: u32,
+    partial: bool,
+    /// Id of the message `current` belongs to; unlike `message_id`, never
+    /// reset by a prompt, so a message is never counted twice.
+    usage_id: Option<String>,
+    /// Usage of messages before `usage_id`.
+    committed: Totals,
+    /// Latest usage of the `usage_id` message (later entries replace it).
+    current: Totals,
 }
 
 impl Default for SessionTracker {
@@ -212,7 +268,22 @@ impl SessionTracker {
             background: Vec::new(),
             ended_background: Vec::new(),
             background_commands: Vec::new(),
+            model: None,
+            permission_mode: None,
+            context_tokens: None,
+            max_context: 0,
+            started_at: None,
+            turns: 0,
+            partial: false,
+            usage_id: None,
+            committed: Totals::default(),
+            current: Totals::default(),
         }
+    }
+
+    /// Marks the transcript as read from a tail window: stats are lower bounds.
+    pub fn set_partial(&mut self) {
+        self.partial = true;
     }
 
     /// Feeds one transcript line. Lines that do not parse (for example a
@@ -252,6 +323,11 @@ impl SessionTracker {
                     }
                 }
             }
+            Some("system") if !is_sidechain(&entry) => {
+                if entry["subtype"].as_str() == Some("compact_boundary") {
+                    self.compacted(&entry["compactMetadata"]);
+                }
+            }
             Some(kind @ ("user" | "assistant")) if !is_sidechain(&entry) => {
                 if kind == "user" && is_task_notification(&entry) {
                     // Ends the subagent it names; no prompt and no state
@@ -279,8 +355,16 @@ impl SessionTracker {
         let at = entry_time(entry);
         if at.is_some() {
             self.last_entry_at = at;
+            if self.started_at.is_none() {
+                self.started_at = at;
+            }
         }
         self.has_entries = true;
+        if is_user {
+            if let Some(m) = entry["permissionMode"].as_str() {
+                self.permission_mode = Some(m.to_string());
+            }
+        }
         if let Some(s) = entry["sessionId"].as_str() {
             self.session_id = Some(s.to_string());
         }
@@ -331,6 +415,7 @@ impl SessionTracker {
             return;
         }
         // A real prompt starts a new turn.
+        self.turns += 1;
         self.pending.clear();
         self.activity.clear();
         self.files.clear();
@@ -474,6 +559,7 @@ impl SessionTracker {
             self.stop_reason = Some(sr.to_string());
         }
         self.cache_from_usage(&message["usage"], at);
+        self.session_usage(&id, message);
         let at = at.unwrap_or(OffsetDateTime::UNIX_EPOCH);
         let Some(blocks) = message["content"].as_array() else {
             return;
@@ -598,6 +684,39 @@ impl SessionTracker {
         }
     }
 
+    /// After a compaction the context holds `postTokens`; unknown until the
+    /// next reply when the entry does not say. `preTokens` still counts for
+    /// the window inference.
+    fn compacted(&mut self, meta: &Value) {
+        if let Some(pre) = meta["preTokens"].as_u64() {
+            self.max_context = self.max_context.max(pre);
+        }
+        self.context_tokens = meta["postTokens"].as_u64();
+    }
+
+    /// Model, context fill and token totals from one assistant entry.
+    fn session_usage(&mut self, id: &str, message: &Value) {
+        let model = message["model"].as_str();
+        if model == Some("<synthetic>") {
+            return;
+        }
+        if let Some(m) = model {
+            self.model = Some(m.to_string());
+        }
+        let usage = &message["usage"];
+        if !usage.is_object() {
+            return;
+        }
+        if self.usage_id.as_deref() != Some(id) {
+            self.committed = self.committed.add(self.current);
+            self.usage_id = Some(id.to_string());
+        }
+        self.current = Totals::from_usage(usage);
+        let used = self.current.input + self.current.cache_read + self.current.cache_write;
+        self.context_tokens = Some(used);
+        self.max_context = self.max_context.max(used);
+    }
+
     fn cache_from_usage(&mut self, usage: &Value, at: Option<OffsetDateTime>) {
         let Some(at) = at else { return };
         if !usage.is_object() {
@@ -669,6 +788,16 @@ impl SessionTracker {
                 .iter()
                 .filter_map(|p| p.launch.clone())
                 .collect(),
+            model: self.model.clone(),
+            permission_mode: self.permission_mode.clone(),
+            context_tokens: self.context_tokens,
+            context_window: self.context_tokens.map(|_| {
+                if self.max_context > DEFAULT_CONTEXT_WINDOW {
+                    LARGE_CONTEXT_WINDOW
+                } else {
+                    DEFAULT_CONTEXT_WINDOW
+                }
+            }),
         }
     }
 
@@ -692,6 +821,18 @@ impl SessionTracker {
             files_changed: self.files.clone(),
             subagents: Vec::new(),
             host: None,
+            stats: self.usage_id.as_ref().map(|_| {
+                let t = self.committed.add(self.current);
+                SessionStats {
+                    input_tokens: t.input,
+                    output_tokens: t.output,
+                    cache_read_tokens: t.cache_read,
+                    cache_write_tokens: t.cache_write,
+                    started_at: self.started_at,
+                    turns: self.turns,
+                    partial: self.partial,
+                }
+            }),
         }
     }
 }

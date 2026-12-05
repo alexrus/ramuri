@@ -407,6 +407,10 @@ mod tests {
                     waiting_for_background: false,
                     claude_dir: "/h/.claude".into(),
                     subagents_changed_at: None,
+                    model: None,
+                    permission_mode: None,
+                    context_tokens: None,
+                    context_window: None,
                 }],
             }),
             CoreEvent::Fatal {

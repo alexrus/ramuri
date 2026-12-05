@@ -50,6 +50,7 @@ vi.mock("../stores/selection.svelte", () => ({
 
 import AgentPanel from "./AgentPanel.svelte";
 import { clock } from "../ui/clock.svelte";
+import { sessionDetails } from "./sessionDetails.svelte";
 
 const NOW = new Date("2026-11-28T12:00:00Z");
 const agent = (over: Partial<AgentInfo> = {}): AgentInfo => ({
@@ -76,6 +77,10 @@ const agent = (over: Partial<AgentInfo> = {}): AgentInfo => ({
   waitingForBackground: false,
   claudeDir: "/h/.claude",
   subagentsChangedAt: null,
+  model: null,
+  permissionMode: null,
+  contextTokens: null,
+  contextWindow: null,
   ...over,
 });
 const detail = (over: Partial<AgentDetail> = {}): AgentDetail => ({
@@ -87,6 +92,7 @@ const detail = (over: Partial<AgentDetail> = {}): AgentDetail => ({
   filesChanged: [{ path: "src/a.ts", added: 3, removed: 1 }],
   subagents: [],
   host: null,
+  stats: null,
   ...over,
 });
 const term = (over: Partial<TerminalInfo> = {}) =>
@@ -108,6 +114,7 @@ beforeEach(() => {
   h.hooks = "installed";
   h.defaultDir = "/h/.claude";
   h.showCache = true;
+  sessionDetails.open = false;
   vi.clearAllMocks();
 });
 afterEach(cleanup);
@@ -651,5 +658,66 @@ describe("AgentPanel", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("AgentPanel session info", () => {
+  const info = { model: "claude-opus-5-5", contextTokens: 142_000, contextWindow: 200_000, permissionMode: "auto" };
+  const stats = (over = {}) => ({
+    inputTokens: 3_140_000, outputTokens: 48_000, cacheReadTokens: 2_900_000, cacheWriteTokens: 160_000,
+    startedAt: "2026-11-28T10:47:00Z", turns: 34, partial: false, ...over,
+  });
+
+  it("shows model, context and mode chips", async () => {
+    h.agent = agent(info);
+    await mount();
+    expect(screen.getByText("Opus 5.5").getAttribute("title")).toBe("claude-opus-5-5");
+    expect(screen.getByText("ctx 71%").classList.contains("warn")).toBe(true);
+    expect(screen.getByText("auto")).toBeTruthy();
+  });
+
+  it("hides chips when info is missing", async () => {
+    await mount();
+    expect(screen.queryByText(/^ctx /)).toBeNull();
+    expect(screen.queryByText("Opus 5.5")).toBeNull();
+    expect(screen.queryByRole("button", { name: /details/ })).toBeNull();
+  });
+
+  it("details toggle shows the grid and remembers it", async () => {
+    h.agent = agent(info);
+    await mount(detail({ stats: stats() }));
+    expect(screen.queryByText("in 3.1M · out 48k")).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: /details/ }));
+    expect(screen.getByText("142k / ~200k · 71%")).toBeTruthy();
+    expect(screen.getByText("in 3.1M · out 48k")).toBeTruthy();
+    expect(screen.getByText("cache read 2.9M · write 160k")).toBeTruthy();
+    expect(screen.getByText(/1h 12m/)).toBeTruthy();
+    expect(screen.getByText("34 turns")).toBeTruthy();
+    expect(screen.getByText("/h/.claude")).toBeTruthy();
+    expect(screen.getByText("s1")).toBeTruthy();
+    cleanup();
+    h.agent = agent({ ...info, sessionId: "s2" });
+    await mount(detail({ sessionId: "s2", stats: stats() }));
+    expect(screen.getByText("in 3.1M · out 48k")).toBeTruthy();
+  });
+
+  it("partial stats show lower bounds", async () => {
+    h.agent = agent(info);
+    sessionDetails.open = true;
+    await mount(detail({ stats: stats({ partial: true }) }));
+    expect(screen.getByText("in ≥ 3.1M · out ≥ 48k")).toBeTruthy();
+    expect(screen.getByText("≥ 34 turns")).toBeTruthy();
+    expect(screen.getByText("cache read ≥ 2.9M · write ≥ 160k")).toBeTruthy();
+    expect(screen.getByText(/≥ 1h 12m/)).toBeTruthy();
+    expect(screen.queryByText(/started/)).toBeNull();
+  });
+
+  it("no stats yet hides the token and time rows", async () => {
+    h.agent = agent(info);
+    sessionDetails.open = true;
+    await mount(detail({ stats: null }));
+    expect(screen.getByText("142k / ~200k · 71%")).toBeTruthy();
+    expect(screen.queryByText(/^in /)).toBeNull();
+    expect(screen.queryByText(/turns/)).toBeNull();
   });
 });

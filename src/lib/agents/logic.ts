@@ -251,3 +251,30 @@ export function sparkBuckets(times: string[], now: Date): number[] {
   }
   return out;
 }
+
+/** Short model name: `claude-opus-5-5` gives `Opus 5.5`; unknown ids stay as they are. */
+export function modelLabel(id: string): string {
+  const m = /^claude-(opus|sonnet|haiku|fable)-(\d+)-(\d+)/.exec(id);
+  if (!m) return id;
+  return `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}.${m[3]}`;
+}
+
+/** Compact token count: `950`, `142k`, `3.1M`. */
+export function formatTokens(n: number): string {
+  if (n < 1000) return String(n);
+  if (n < 1_000_000) return `${Math.round(n / 1000)}k`;
+  return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+}
+
+/** How full the context is: amber from 70%, red from 90%. */
+export function contextLevel(tokens: number, window: number): { percent: number; level: "ok" | "warn" | "high" } {
+  const percent = window > 0 ? Math.floor((tokens / window) * 100) : 0;
+  return { percent, level: percent >= 90 ? "high" : percent >= 70 ? "warn" : "ok" };
+}
+
+/** Time between two instants: `5m`, `1h 12m`. */
+export function durationLabel(fromIso: string, toIso: string): string {
+  const mins = Math.max(0, Math.floor((new Date(toIso).getTime() - new Date(fromIso).getTime()) / 60_000));
+  const h = Math.floor(mins / 60);
+  return h > 0 ? `${h}h ${mins % 60}m` : `${mins}m`;
+}

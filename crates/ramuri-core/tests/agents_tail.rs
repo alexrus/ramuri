@@ -102,3 +102,14 @@ fn missing_file_is_an_io_error() {
     std::fs::remove_file(&path).unwrap();
     assert!(r.read_new().is_err());
 }
+
+#[test]
+fn open_reports_mid_file_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("t.jsonl");
+    std::fs::write(&path, ten_byte_lines(30)).unwrap();
+    let (big, _) = TailReader::open(&path, 100, 45).unwrap();
+    assert!(big.started_mid_file());
+    let (small, _) = TailReader::open(&path, 1000, 45).unwrap();
+    assert!(!small.started_mid_file());
+}
