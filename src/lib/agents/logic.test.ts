@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   agentsForCard, backgroundLabel, cacheLabel, cardCounts, isVisible, isWaiting, ramuriTerminalFor,
-  goTarget, rowMeta, sortAgents, sparkBuckets, stateLabel, subagentHeader, subagentLine, waitingVisibleCount, whereLabel,
+  goTarget, rowMeta, sortAgents, modelLabel, formatTokens, contextLevel, durationLabel, sparkBuckets, stateLabel, subagentHeader, subagentLine, waitingVisibleCount, whereLabel,
 } from "./logic";
 
 const NOW = new Date("2026-01-01T12:00:00Z");
@@ -292,5 +292,29 @@ describe("waitingVisibleCount", () => {
     const other = ag({ sessionId: "o", state: "asksQuestion", open: true, entrypoint: "cli", repoId: 9 });
     const working = ag({ sessionId: "w", state: "working", repoId: 1 });
     expect(waitingVisibleCount([h, other, working], [1], rule, NOW)).toBe(0);
+  });
+});
+
+describe("session info", () => {
+  it("modelLabel", () => {
+    expect(modelLabel("claude-opus-5-5")).toBe("Opus 5.5");
+    expect(modelLabel("claude-sonnet-4-5-20250929")).toBe("Sonnet 4.5");
+    expect(modelLabel("claude-haiku-5-5")).toBe("Haiku 5.5");
+    expect(modelLabel("claude-fable-5-2")).toBe("Fable 5.2");
+    expect(modelLabel("gpt-x")).toBe("gpt-x");
+  });
+  it("formatTokens", () => {
+    expect(formatTokens(950)).toBe("950");
+    expect(formatTokens(142_300)).toBe("142k");
+    expect(formatTokens(3_140_000)).toBe("3.1M");
+  });
+  it("contextLevel", () => {
+    expect(contextLevel(139_999, 200_000)).toEqual({ percent: 69, level: "ok" });
+    expect(contextLevel(140_000, 200_000)).toEqual({ percent: 70, level: "warn" });
+    expect(contextLevel(180_000, 200_000)).toEqual({ percent: 90, level: "high" });
+  });
+  it("durationLabel", () => {
+    expect(durationLabel(ago(72), NOW.toISOString())).toBe("1h 12m");
+    expect(durationLabel(ago(5), NOW.toISOString())).toBe("5m");
   });
 });
