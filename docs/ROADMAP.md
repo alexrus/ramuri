@@ -59,3 +59,8 @@ servers, shells and coding agents per repo.
 ## Ideas
 
 Suggestions are welcome as issues. Anything larger than a fix starts with a short design discussion.
+
+- **Agent info panel:** when looking at a coding agent, show what it is running with: model,
+  context window size and how full it is, usage, run mode (e.g. permission mode), and other session
+  details. Before building, make HTML mockups to decide what is shown and where (sidebar row,
+  hover card, detail panel, etc.).
