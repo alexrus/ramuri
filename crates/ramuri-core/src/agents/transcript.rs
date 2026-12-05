@@ -323,6 +323,11 @@ impl SessionTracker {
                     }
                 }
             }
+            Some("system") if !is_sidechain(&entry) => {
+                if entry["subtype"].as_str() == Some("compact_boundary") {
+                    self.compacted(&entry["compactMetadata"]);
+                }
+            }
             Some(kind @ ("user" | "assistant")) if !is_sidechain(&entry) => {
                 if kind == "user" && is_task_notification(&entry) {
                     // Ends the subagent it names; no prompt and no state
@@ -677,6 +682,16 @@ impl SessionTracker {
                 removed,
             }),
         }
+    }
+
+    /// After a compaction the context holds `postTokens`; unknown until the
+    /// next reply when the entry does not say. `preTokens` still counts for
+    /// the window inference.
+    fn compacted(&mut self, meta: &Value) {
+        if let Some(pre) = meta["preTokens"].as_u64() {
+            self.max_context = self.max_context.max(pre);
+        }
+        self.context_tokens = meta["postTokens"].as_u64();
     }
 
     /// Model, context fill and token totals from one assistant entry.

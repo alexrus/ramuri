@@ -707,6 +707,7 @@ describe("AgentPanel session info", () => {
     await mount(detail({ stats: stats({ partial: true }) }));
     expect(screen.getByText("in ≥ 3.1M · out ≥ 48k")).toBeTruthy();
     expect(screen.getByText("≥ 34 turns")).toBeTruthy();
+    expect(screen.getByText("cache read ≥ 2.9M · write ≥ 160k")).toBeTruthy();
     expect(screen.getByText(/≥ 1h 12m/)).toBeTruthy();
     expect(screen.queryByText(/started/)).toBeNull();
   });

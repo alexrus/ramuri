@@ -1195,3 +1195,76 @@ fn set_partial_marks_stats() {
     t.set_partial();
     assert!(t.detail("s").stats.unwrap().partial);
 }
+
+fn compact(at: &str, meta: serde_json::Value) -> String {
+    serde_json::json!({"type":"system","subtype":"compact_boundary","isSidechain":false,
+        "timestamp":at,"compactMetadata":meta})
+    .to_string()
+}
+
+#[test]
+fn compact_boundary_sets_context_to_post_tokens() {
+    let t = load(
+        &[
+            user("2026-12-05T10:00:00Z", "a"),
+            assistant_u(
+                "2026-12-05T10:00:01Z",
+                "m1",
+                "claude-opus-5-5",
+                u(1, 0, 184_000, 1),
+            ),
+            compact(
+                "2026-12-05T10:05:00Z",
+                serde_json::json!({"trigger":"manual","preTokens":184_001,"postTokens":27_346}),
+            ),
+        ]
+        .join("\n"),
+    );
+    let v = t.view();
+    assert_eq!(v.context_tokens, Some(27_346));
+    assert_eq!(v.context_window, Some(200_000));
+}
+
+#[test]
+fn compact_boundary_pre_tokens_over_200k_mean_1m_window() {
+    let t = load(
+        &[
+            user("2026-12-05T10:00:00Z", "a"),
+            compact(
+                "2026-12-05T10:05:00Z",
+                serde_json::json!({"trigger":"auto","preTokens":447_420,"postTokens":27_346}),
+            ),
+            assistant_u(
+                "2026-12-05T10:06:00Z",
+                "m2",
+                "claude-opus-5-5",
+                u(1, 0, 30_000, 1),
+            ),
+        ]
+        .join("\n"),
+    );
+    assert_eq!(t.view().context_window, Some(1_000_000));
+}
+
+#[test]
+fn compact_boundary_without_post_tokens_hides_context() {
+    let t = load(
+        &[
+            user("2026-12-05T10:00:00Z", "a"),
+            assistant_u(
+                "2026-12-05T10:00:01Z",
+                "m1",
+                "claude-opus-5-5",
+                u(1, 0, 184_000, 1),
+            ),
+            compact(
+                "2026-12-05T10:05:00Z",
+                serde_json::json!({"trigger":"manual"}),
+            ),
+        ]
+        .join("\n"),
+    );
+    let v = t.view();
+    assert_eq!((v.context_tokens, v.context_window), (None, None));
+    assert_eq!(v.model.as_deref(), Some("claude-opus-5-5"));
+}

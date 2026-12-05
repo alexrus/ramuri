@@ -249,7 +249,7 @@
               <div>
                 <div class="k">Tokens</div>
                 <div>in {atLeast}{formatTokens(stats.inputTokens)} · out {atLeast}{formatTokens(stats.outputTokens)}</div>
-                <div class="faint">cache read {formatTokens(stats.cacheReadTokens)} · write {formatTokens(stats.cacheWriteTokens)}</div>
+                <div class="faint">cache read {atLeast}{formatTokens(stats.cacheReadTokens)} · write {atLeast}{formatTokens(stats.cacheWriteTokens)}</div>
               </div>
               <div>
                 <div class="k">Time</div>
