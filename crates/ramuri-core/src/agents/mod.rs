@@ -15,8 +15,8 @@ pub mod transcript;
 
 pub use model::{
     AgentDetail, AgentEvent, AgentEventKind, AgentHost, AgentInfo, AgentList, AgentState,
-    AgentWait, FileTouched, HooksDirStatus, HooksPreview, HooksStatus, HostPlace, SubagentInfo,
-    SubagentState,
+    AgentWait, FileTouched, HooksDirStatus, HooksPreview, HooksStatus, HostPlace, SessionStats,
+    SubagentInfo, SubagentState,
 };
 pub use notify::CacheNotice;
 pub use service::{effective_claude_dirs, resume_command, Agents, AgentsConfig};

@@ -118,6 +118,10 @@ fn empty_view() -> TranscriptView {
         ended_background: vec![],
         background_commands: vec![],
         foreground: vec![],
+        model: None,
+        permission_mode: None,
+        context_tokens: None,
+        context_window: None,
     }
 }
 

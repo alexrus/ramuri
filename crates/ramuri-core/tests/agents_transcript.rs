@@ -995,3 +995,203 @@ fn command_moved_to_background_after_timeout_is_pending() {
     assert_eq!(v.background_commands[0].task_id, "bash2");
     assert_eq!(v.background_commands[0].output, None);
 }
+
+// --- session info (model, mode, context, token totals) ---
+
+fn assistant_u(at: &str, msg: &str, model: &str, usage: serde_json::Value) -> String {
+    serde_json::json!({"type":"assistant","timestamp":at,"message":{"id":msg,"role":"assistant",
+        "model":model,"stop_reason":"end_turn","usage":usage,
+        "content":[{"type":"text","text":"ok"}]}})
+    .to_string()
+}
+
+fn user_mode(at: &str, text: &str, mode: &str) -> String {
+    serde_json::json!({"type":"user","timestamp":at,"permissionMode":mode,
+        "message":{"role":"user","content":text}})
+    .to_string()
+}
+
+fn u(i: u64, cw: u64, cr: u64, o: u64) -> serde_json::Value {
+    serde_json::json!({"input_tokens":i,"cache_creation_input_tokens":cw,
+        "cache_read_input_tokens":cr,"output_tokens":o})
+}
+
+#[test]
+fn session_info_reads_model_mode_and_context() {
+    let t = load(
+        &[
+            user_mode("2026-12-05T10:00:00Z", "hi", "auto"),
+            assistant_u(
+                "2026-12-05T10:00:05Z",
+                "m1",
+                "claude-opus-5-5",
+                u(10, 1000, 40_000, 50),
+            ),
+        ]
+        .join("\n"),
+    );
+    let v = t.view();
+    assert_eq!(v.model.as_deref(), Some("claude-opus-5-5"));
+    assert_eq!(v.permission_mode.as_deref(), Some("auto"));
+    assert_eq!(v.context_tokens, Some(41_010));
+    assert_eq!(v.context_window, Some(200_000));
+}
+
+#[test]
+fn same_message_id_counts_once_with_latest_usage() {
+    let t = load(
+        &[
+            user("2026-12-05T10:00:00Z", "hi"),
+            assistant_u(
+                "2026-12-05T10:00:01Z",
+                "m1",
+                "claude-opus-5-5",
+                u(1, 100, 1000, 5),
+            ),
+            assistant_u(
+                "2026-12-05T10:00:02Z",
+                "m1",
+                "claude-opus-5-5",
+                u(1, 100, 1000, 20),
+            ),
+            assistant_u(
+                "2026-12-05T10:00:03Z",
+                "m2",
+                "claude-opus-5-5",
+                u(2, 10, 1100, 7),
+            ),
+        ]
+        .join("\n"),
+    );
+    let s = t.detail("s").stats.unwrap();
+    assert_eq!((s.input_tokens, s.output_tokens), (3, 27));
+    assert_eq!((s.cache_read_tokens, s.cache_write_tokens), (2100, 110));
+    assert_eq!(s.turns, 1);
+    assert_eq!(s.started_at, Some(ts("2026-12-05T10:00:00Z")));
+    assert!(!s.partial);
+}
+
+#[test]
+fn new_prompt_does_not_recount_previous_message() {
+    let t = load(
+        &[
+            user("2026-12-05T10:00:00Z", "a"),
+            assistant_u(
+                "2026-12-05T10:00:01Z",
+                "m1",
+                "claude-opus-5-5",
+                u(1, 0, 0, 10),
+            ),
+            user("2026-12-05T10:01:00Z", "b"),
+            assistant_u(
+                "2026-12-05T10:01:01Z",
+                "m2",
+                "claude-opus-5-5",
+                u(1, 0, 0, 10),
+            ),
+        ]
+        .join("\n"),
+    );
+    let s = t.detail("s").stats.unwrap();
+    assert_eq!((s.output_tokens, s.turns), (20, 2));
+}
+
+#[test]
+fn synthetic_message_keeps_model_and_context() {
+    let t = load(
+        &[
+            user("2026-12-05T10:00:00Z", "a"),
+            assistant_u(
+                "2026-12-05T10:00:01Z",
+                "m1",
+                "claude-opus-5-5",
+                u(1, 0, 5000, 10),
+            ),
+            assistant_u("2026-12-05T10:00:02Z", "m2", "<synthetic>", u(0, 0, 0, 0)),
+        ]
+        .join("\n"),
+    );
+    let v = t.view();
+    assert_eq!(v.model.as_deref(), Some("claude-opus-5-5"));
+    assert_eq!(v.context_tokens, Some(5001));
+}
+
+#[test]
+fn window_turns_1m_after_crossing_200k_and_stays() {
+    let t = load(
+        &[
+            user("2026-12-05T10:00:00Z", "a"),
+            assistant_u(
+                "2026-12-05T10:00:01Z",
+                "m1",
+                "claude-opus-5-5",
+                u(1, 0, 210_000, 1),
+            ),
+            assistant_u(
+                "2026-12-05T10:00:02Z",
+                "m2",
+                "claude-opus-5-5",
+                u(1, 0, 20_000, 1),
+            ),
+        ]
+        .join("\n"),
+    );
+    assert_eq!(t.view().context_window, Some(1_000_000));
+    assert_eq!(t.view().context_tokens, Some(20_001));
+}
+
+#[test]
+fn sidechain_usage_is_not_counted() {
+    let mut side: serde_json::Value = serde_json::from_str(&assistant_u(
+        "2026-12-05T10:00:02Z",
+        "s1",
+        "claude-haiku-5-5",
+        u(1, 0, 0, 500),
+    ))
+    .unwrap();
+    side["isSidechain"] = serde_json::json!(true);
+    let t = load(
+        &[
+            user("2026-12-05T10:00:00Z", "a"),
+            assistant_u(
+                "2026-12-05T10:00:01Z",
+                "m1",
+                "claude-opus-5-5",
+                u(1, 0, 0, 10),
+            ),
+            side.to_string(),
+        ]
+        .join("\n"),
+    );
+    assert_eq!(t.detail("s").stats.unwrap().output_tokens, 10);
+    assert_eq!(t.view().model.as_deref(), Some("claude-opus-5-5"));
+}
+
+#[test]
+fn no_reply_means_no_info() {
+    let t = load(&user("2026-12-05T10:00:00Z", "a"));
+    let v = t.view();
+    assert_eq!(
+        (v.model, v.context_tokens, v.context_window),
+        (None, None, None)
+    );
+    assert_eq!(t.detail("s").stats, None);
+}
+
+#[test]
+fn set_partial_marks_stats() {
+    let mut t = load(
+        &[
+            user("2026-12-05T10:00:00Z", "a"),
+            assistant_u(
+                "2026-12-05T10:00:01Z",
+                "m1",
+                "claude-opus-5-5",
+                u(1, 0, 0, 10),
+            ),
+        ]
+        .join("\n"),
+    );
+    t.set_partial();
+    assert!(t.detail("s").stats.unwrap().partial);
+}

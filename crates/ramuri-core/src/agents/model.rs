@@ -182,6 +182,36 @@ pub struct AgentDetail {
     pub subagents: Vec<SubagentInfo>,
     /// Where the live session runs; `None` when it is not running.
     pub host: Option<AgentHost>,
+    /// Token totals and timing; `None` before the first counted assistant reply.
+    pub stats: Option<SessionStats>,
+}
+
+/// Token totals and timing of one session, from its transcript.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
+pub struct SessionStats {
+    /// Sum of `usage.input_tokens`, once per API message.
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub input_tokens: u64,
+    /// Sum of `usage.output_tokens`.
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub output_tokens: u64,
+    /// Sum of `usage.cache_read_input_tokens`.
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub cache_read_tokens: u64,
+    /// Sum of `usage.cache_creation_input_tokens`.
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub cache_write_tokens: u64,
+    /// First top-level transcript entry read.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[cfg_attr(feature = "ts", ts(type = "string | null"))]
+    pub started_at: Option<OffsetDateTime>,
+    /// Real prompts (not interrupts, local command output or tool results).
+    pub turns: u32,
+    /// Only a tail window of the transcript was read: totals are lower bounds.
+    pub partial: bool,
 }
 
 /// Where a subagent stands.
