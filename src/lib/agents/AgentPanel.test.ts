@@ -76,6 +76,10 @@ const agent = (over: Partial<AgentInfo> = {}): AgentInfo => ({
   waitingForBackground: false,
   claudeDir: "/h/.claude",
   subagentsChangedAt: null,
+  model: null,
+  permissionMode: null,
+  contextTokens: null,
+  contextWindow: null,
   ...over,
 });
 const detail = (over: Partial<AgentDetail> = {}): AgentDetail => ({
@@ -87,6 +91,7 @@ const detail = (over: Partial<AgentDetail> = {}): AgentDetail => ({
   filesChanged: [{ path: "src/a.ts", added: 3, removed: 1 }],
   subagents: [],
   host: null,
+  stats: null,
   ...over,
 });
 const term = (over: Partial<TerminalInfo> = {}) =>

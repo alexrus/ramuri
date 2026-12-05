@@ -958,8 +958,9 @@ impl Agents {
         let key = (claude_dir.to_path_buf(), id);
         let mut readers = self.readers.lock().unwrap();
         let read = readers.get_mut(&key).map(TailReader::read_new);
-        let (fresh, lines) = match read {
-            Some(Ok(TailRead::Lines(lines))) => (false, lines),
+        // `Some(partial)` when the transcript was (re)opened.
+        let (opened, lines) = match read {
+            Some(Ok(TailRead::Lines(lines))) => (None, lines),
             Some(Err(e)) if e.kind() == io::ErrorKind::NotFound => {
                 readers.remove(&key);
                 drop(readers);
@@ -970,8 +971,9 @@ impl Agents {
             Some(Ok(TailRead::Truncated)) | None => {
                 match TailReader::open(path, FULL_READ_LIMIT, TAIL_WINDOW) {
                     Ok((reader, lines)) => {
+                        let partial = reader.started_mid_file();
                         readers.insert(key.clone(), reader);
-                        (true, lines)
+                        (Some(partial), lines)
                     }
                     Err(e) if e.kind() == io::ErrorKind::NotFound => return,
                     Err(e) => return log_io("open", path, &e),
@@ -988,8 +990,12 @@ impl Agents {
         }
         let session = st.sessions.entry(key).or_default();
         session.transcript = Some(path.to_path_buf());
-        if fresh {
+        let fresh = opened.is_some();
+        if let Some(partial) = opened {
             session.tracker = SessionTracker::new();
+            if partial {
+                session.tracker.set_partial();
+            }
         }
         for line in &lines {
             session.tracker.apply_line(line);
@@ -1353,6 +1359,10 @@ fn derive_all(st: &mut State, now: OffsetDateTime) -> Vec<AgentInfo> {
             claude_dir: dir.clone(),
             // Whole seconds: subagent writes change the list at most once a second.
             subagents_changed_at: s.subagent_at.and_then(|t| t.replace_nanosecond(0).ok()),
+            model: view.model,
+            permission_mode: view.permission_mode,
+            context_tokens: view.context_tokens,
+            context_window: view.context_window,
         });
     }
     let order = |d: &Path| dirs.iter().position(|x| x == d);

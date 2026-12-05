@@ -45,4 +45,20 @@ claudeDir: string,
  * Newest mtime of the session's subagent files; changes on every subagent file event so
  * the UI refetches the detail (its subagents).
  */
-subagentsChangedAt: string | null, };
+subagentsChangedAt: string | null, 
+/**
+ * Model of the latest main-chain reply, e.g. `claude-opus-5-5`.
+ */
+model: string | null, 
+/**
+ * Latest permission mode, e.g. `auto`, `plan`.
+ */
+permissionMode: string | null, 
+/**
+ * Input + cache tokens of the latest reply: how full the context is.
+ */
+contextTokens: number | null, 
+/**
+ * Inferred context window size (200k, or 1M once the context went over 200k).
+ */
+contextWindow: number | null, };

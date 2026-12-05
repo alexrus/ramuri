@@ -113,6 +113,16 @@ pub struct AgentInfo {
     #[serde(with = "time::serde::rfc3339::option")]
     #[cfg_attr(feature = "ts", ts(type = "string | null"))]
     pub subagents_changed_at: Option<OffsetDateTime>,
+    /// Model of the latest main-chain reply, e.g. `claude-opus-5-5`.
+    pub model: Option<String>,
+    /// Latest permission mode, e.g. `auto`, `plan`.
+    pub permission_mode: Option<String>,
+    /// Input + cache tokens of the latest reply: how full the context is.
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+    pub context_tokens: Option<u64>,
+    /// Inferred context window size (200k, or 1M once the context went over 200k).
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+    pub context_window: Option<u64>,
 }
 
 /// Every agent, with a revision that grows on each change.

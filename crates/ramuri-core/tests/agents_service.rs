@@ -2057,3 +2057,37 @@ fn pre_tool_use_question_survives_permission_notification() {
         })
     );
 }
+
+#[test]
+fn agent_info_carries_session_info() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let fx = Fx::start(clock, |claude, _| {
+        let mut user: serde_json::Value =
+            serde_json::from_str(&user_line("s1", &repo, t0, "Plan it")).unwrap();
+        user["permissionMode"] = serde_json::json!("plan");
+        let reply = serde_json::json!({
+            "type": "assistant", "isSidechain": false, "sessionId": "s1",
+            "cwd": &repo, "timestamp": ts(t0 + time::Duration::seconds(1)),
+            "message": {"id": "msg_1", "role": "assistant", "model": "claude-sonnet-5-5",
+                "stop_reason": "end_turn",
+                "usage": {"input_tokens": 1, "cache_creation_input_tokens": 0,
+                    "cache_read_input_tokens": 999, "output_tokens": 1},
+                "content": [{"type": "text", "text": "ok"}]}
+        });
+        write_transcript(
+            claude,
+            "-tmp-repo",
+            "s1",
+            &[user.to_string(), reply.to_string()],
+        );
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    let list = fx.wait_list(|l| has(l, "s1", |a| a.model.is_some()));
+    let a = agent(&list, "s1").unwrap();
+    assert_eq!(a.model.as_deref(), Some("claude-sonnet-5-5"));
+    assert_eq!(a.permission_mode.as_deref(), Some("plan"));
+    assert_eq!(a.context_tokens, Some(1000));
+    assert_eq!(a.context_window, Some(200_000));
+}

@@ -42,6 +42,10 @@ fn ag(state: AgentState, ttl: Option<u32>, left: Duration, since: OffsetDateTime
         background_commands: 0,
         waiting_for_background: false,
         subagents_changed_at: None,
+        model: None,
+        permission_mode: None,
+        context_tokens: None,
+        context_window: None,
         claude_dir: PathBuf::from("/h/.claude"),
     }
 }
