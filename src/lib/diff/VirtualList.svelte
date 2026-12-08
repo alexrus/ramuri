@@ -34,29 +34,47 @@
   const heights = new Map<number, number>();
   const slots = new Map<number, HTMLElement>();
   let heightsVersion = $state(0);
+  // Top visible row and how far into it the view starts; kept so height changes don't move the content.
+  let anchorRow = 0;
+  let anchorDelta = 0;
 
-  function record(i: number, el: HTMLElement) {
+  /** `adjust`: a row above the anchor that changes height shifts the scroll by the same amount. */
+  function record(i: number, el: HTMLElement, adjust = true) {
     const h = el.getBoundingClientRect().height;
+    const old = heights.get(i) ?? rowHeight;
     // 0 means not laid out (hidden): keep the estimate.
     if (h > 0 && heights.get(i) !== h) {
       heights.set(i, h);
       heightsVersion++;
+      if (adjust && measured && scroller && i < anchorRow) {
+        scroller.scrollTop += h - old;
+        scrollTop = scroller.scrollTop;
+      }
     }
+  }
+
+  /** Drop every known height, remeasure what is mounted, and bring the anchor row back to the top. */
+  function invalidate() {
+    heights.clear();
+    heightsVersion++;
+    slots.forEach((el, i) => record(i, el, false));
+    if (!scroller) return;
+    const row = Math.min(anchorRow, count);
+    scroller.scrollTop = Math.max(0, top(row) + anchorDelta);
+    measure();
   }
 
   function measure() {
     if (!scroller) return;
     scrollTop = scroller.scrollTop;
     viewport = scroller.clientHeight;
+    anchorRow = offsets ? rowAt(offsets, scrollTop) : Math.floor(scrollTop / rowHeight);
+    anchorDelta = scrollTop - top(anchorRow);
     const w = scroller.clientWidth;
     if (w !== width) {
       width = w;
       // Wrap points moved: every known height is stale.
-      if (measured && heights.size > 0) {
-        heights.clear();
-        heightsVersion++;
-        slots.forEach((el, i) => record(i, el));
-      }
+      if (measured && heights.size > 0) invalidate();
     }
   }
 
@@ -80,15 +98,19 @@
     };
   }
 
-  // A different row count means different rows: drop stale heights.
+  // A different row count means different rows, and a mode switch means different layout:
+  // drop stale heights and keep the same row at the top.
   let knownCount = untrack(() => count);
+  let knownMeasured = untrack(() => measured);
   $effect(() => {
     const c = count;
+    const m = measured;
     untrack(() => {
-      if (c === knownCount) return;
+      if (c === knownCount && m === knownMeasured) return;
+      const modeChanged = m !== knownMeasured;
       knownCount = c;
-      heights.clear();
-      heightsVersion++;
+      knownMeasured = m;
+      if (m || modeChanged) invalidate();
     });
   });
 

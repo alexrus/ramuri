@@ -34,7 +34,7 @@ import { initCommandStatus } from "./lib/stores/commandStatus.svelte";
   import { initAgents, refreshHooksStatus } from "./lib/stores/agents.svelte";
   import { startDockBadge } from "./lib/agents/dockBadge.svelte";
   import { newBranch } from "./lib/sidebar/newBranchState.svelte";
-  import { isNewBranchShortcut, isTypingElsewhere, isWrapShortcut, newBranchShortcutTarget } from "./lib/sidebar/switchFlow";
+  import { isNewBranchShortcut, isTyping, isTypingElsewhere, isWrapShortcut, newBranchShortcutTarget } from "./lib/sidebar/switchFlow";
   import { toggleLineWrap } from "./lib/stores/lineWrap.svelte";
 
   let fatal = $state<string | null>(null);
@@ -42,7 +42,7 @@ import { initCommandStatus } from "./lib/stores/commandStatus.svelte";
   let terminalPoolEl = $state<HTMLDivElement>();
 
   function onKeydown(e: KeyboardEvent) {
-    if (isWrapShortcut(e) && !isTypingElsewhere(document.activeElement)) {
+    if (isWrapShortcut(e) && !isTyping(document.activeElement)) {
       e.preventDefault();
       toggleLineWrap();
       return;

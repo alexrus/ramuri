@@ -69,8 +69,8 @@
   .note.err { color: var(--red); }
   .lines { flex: 1; min-height: 0; overflow: auto; font-family: ui-monospace, monospace; font-size: 12px; }
   .cl { display: flex; white-space: pre; line-height: 20px; }
-  .wrap .cl { white-space: pre-wrap; overflow-wrap: anywhere; }
-  .wrap .c { min-width: 0; }
+  /* Only the code wraps; line numbers stay on one line. */
+  .wrap .c { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
   .ln { width: 44px; flex: none; text-align: right; padding-right: 10px; color: var(--faint); -webkit-user-select: none; user-select: none; }
   .ours { background: var(--conflict-ours); }
   .theirs { background: var(--conflict-theirs); }

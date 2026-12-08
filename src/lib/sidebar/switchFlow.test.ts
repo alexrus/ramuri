@@ -9,7 +9,7 @@ const ipc = vi.hoisted(() => ({
 }));
 vi.mock("../ipc", () => ipc);
 
-import { confirmSwitch, isTypingElsewhere, isWrapShortcut, newBranchShortcutTarget, startCheckout, startCreate, startSwitch, type SwitchUi } from "./switchFlow";
+import { confirmSwitch, isTyping, isTypingElsewhere, isWrapShortcut, newBranchShortcutTarget, startCheckout, startCreate, startSwitch, type SwitchUi } from "./switchFlow";
 
 const data = (changed: number): any => ({
   head: { kind: "branch", name: "feat" },
@@ -184,5 +184,16 @@ describe("isWrapShortcut", () => {
 
   it("ignored while typing (terminal textarea)", () => {
     expect(isTypingElsewhere(document.createElement("textarea"))).toBe(true);
+  });
+});
+
+describe("isTyping", () => {
+  it("counts the new-branch field as typing", () => {
+    const wrap = document.createElement("div");
+    wrap.className = "newb";
+    const input = document.createElement("input");
+    wrap.appendChild(input);
+    expect(isTyping(input)).toBe(true);
+    expect(isTyping(document.createElement("div"))).toBe(false);
   });
 });

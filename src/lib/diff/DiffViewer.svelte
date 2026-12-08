@@ -169,9 +169,12 @@
   .wrap .dl {
     grid-template-columns: 44px 44px minmax(0, 1fr);
     height: auto;
+    align-items: start;
+  }
+  /* Only the code wraps; line numbers stay on one line. */
+  .wrap .dl .c {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-    align-items: start;
   }
   .ln {
     color: var(--faint);

@@ -162,3 +162,58 @@ describe("VirtualList measured", () => {
     expect(idsOf(container)[0]).toBe(50);
   });
 });
+
+describe("VirtualList measured invalidation and anchoring", () => {
+  function stubSlotHeight(h: () => number) {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return { height: this.classList.contains("slot") ? h() : 0 } as DOMRect;
+    });
+  }
+  const settle = async () => {
+    for (let k = 0; k < 4; k++) await tick();
+  };
+  const idsOf = (c: HTMLElement) => [...c.querySelectorAll("[data-row]")].map((e) => Number(e.getAttribute("data-row")));
+
+  it("remeasures mounted rows when the row count changes", async () => {
+    stubViewport(200);
+    stubSlotHeight(() => 40);
+    const { container, rerender } = render(VirtualList, { count: 100, rowHeight: 20, overscan: 0, row, measured: true });
+    await settle();
+    await rerender({ count: 101 });
+    await settle();
+    const slot3 = container.querySelector('[data-row="3"]')!.parentElement as HTMLElement;
+    // still-mounted wrapped rows keep their real height instead of the 20px estimate
+    expect(slot3.style.top).toBe("120px");
+  });
+
+  it("keeps the top row when switching from measured to fixed", async () => {
+    stubViewport(200);
+    stubSlotHeight(() => 40);
+    const { container, rerender } = render(VirtualList, { count: 1000, rowHeight: 20, overscan: 0, row, measured: true });
+    await settle();
+    const scroller = container.querySelector(".scroller") as HTMLElement;
+    for (let y = 200; y <= 2000; y += 200) {
+      scroller.scrollTop = y;
+      await fireEvent.scroll(scroller);
+      await settle();
+    }
+    expect(idsOf(container)[0]).toBe(50);
+    await rerender({ measured: false });
+    await settle();
+    expect(scroller.scrollTop).toBe(1000);
+    expect(idsOf(container)[0]).toBe(50);
+  });
+
+  it("keeps the top row when rows above it get measured", async () => {
+    stubViewport(200);
+    stubSlotHeight(() => 40);
+    const { container } = render(VirtualList, { count: 1000, rowHeight: 20, overscan: 5, row, measured: true });
+    await settle();
+    const scroller = container.querySelector(".scroller") as HTMLElement;
+    scroller.scrollTop = 2000; // row 100 at the 20px estimate
+    await fireEvent.scroll(scroller);
+    await settle();
+    // overscan rows 95..99 measured at 40 above the anchor: scroll shifts by their growth
+    expect(scroller.scrollTop).toBe(2100);
+  });
+});
