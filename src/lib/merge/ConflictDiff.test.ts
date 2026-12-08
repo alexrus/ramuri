@@ -17,6 +17,7 @@ vi.mock("../stores/snapshots.svelte", () => ({
 }));
 
 import ConflictDiff from "./ConflictDiff.svelte";
+import { resetLineWrapOverride, toggleLineWrap } from "../stores/lineWrap.svelte";
 
 const fire = () => h.subs.forEach((f) => f());
 const tick = () => new Promise((r) => setTimeout(r, 20));
@@ -26,6 +27,20 @@ afterEach(() => {
   h.subs.clear();
   h.snaps = {};
   vi.clearAllMocks();
+  resetLineWrapOverride();
+});
+
+describe("ConflictDiff line wrap", () => {
+  it("wraps when lineWrap is on", async () => {
+    h.snaps = { 1: { version: 1 } };
+    ipc.getConflictFile.mockResolvedValue({ lines: [{ region: "ours", text: "x", truncated: false }], tooLarge: false });
+    const { container } = render(ConflictDiff, { repoId: 1, file: { path: "a.txt" } as any });
+    await waitFor(() => expect(container.querySelector(".lines")).not.toBeNull());
+    expect(container.querySelector(".lines")!.classList.contains("wrap")).toBe(true);
+    toggleLineWrap();
+    await tick();
+    expect(container.querySelector(".lines")!.classList.contains("wrap")).toBe(false);
+  });
 });
 
 describe("ConflictDiff", () => {

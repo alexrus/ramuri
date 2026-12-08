@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import type { FileDiff } from "../generated/FileDiff";
   import VirtualList from "./VirtualList.svelte";
+  import { lineWrap } from "../stores/lineWrap.svelte";
   import { flattenDiff, largeLabel, specialState } from "./rows";
   import {
     ensureLang,
@@ -46,6 +47,7 @@
     };
   });
 
+  const wrap = $derived(lineWrap.value);
   const rows = $derived(diff && !diff.tooLarge ? flattenDiff(diff) : []);
   const special = $derived(diff ? specialState(diff) : null);
   // File identity: a refresh of the same file keeps the scroll position, a new file resets it.
@@ -108,7 +110,7 @@
   const mark = { add: "+", del: "−", context: " ", noNewline: " " } as const;
 </script>
 
-<div class="diff selectable">
+<div class="diff selectable" class:wrap>
   {#if loading && !diff}
     <div class="skeleton" data-skeleton>
       {#each Array(12) as _, i}
@@ -126,7 +128,7 @@
     <div class="note">{special}</div>
   {:else}
     {#key fileKey}
-    <VirtualList count={rows.length} rowHeight={ROW_HEIGHT}>
+    <VirtualList count={rows.length} rowHeight={ROW_HEIGHT} measured={wrap}>
       {#snippet row(i)}
         {@const r = rows[i]}
         {#if r.kind === "hunk"}
@@ -163,6 +165,13 @@
     white-space: pre;
     line-height: 20px;
     height: 20px;
+  }
+  .wrap .dl {
+    grid-template-columns: 44px 44px minmax(0, 1fr);
+    height: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    align-items: start;
   }
   .ln {
     color: var(--faint);

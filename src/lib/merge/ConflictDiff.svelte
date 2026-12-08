@@ -6,6 +6,7 @@
   import { getConflictFile } from "../ipc";
   import { onSnapshotsChanged, snapshots } from "../stores/snapshots.svelte";
   import { errText } from "./conflict";
+  import { lineWrap } from "../stores/lineWrap.svelte";
 
   let { repoId, file }: { repoId: RepoId; file: WorktreeFile } = $props();
 
@@ -53,7 +54,7 @@
   {:else if content.tooLarge}
     <div class="note">File too large to show here. Open it in your editor.</div>
   {:else}
-    <div class="lines">
+    <div class="lines" class:wrap={lineWrap.value}>
       {#each content.lines as l, i (i)}
         <div class="cl {l.region}"><span class="ln">{i + 1}</span><span class="c">{l.text}{l.truncated ? "..." : ""}</span></div>
       {/each}
@@ -68,6 +69,8 @@
   .note.err { color: var(--red); }
   .lines { flex: 1; min-height: 0; overflow: auto; font-family: ui-monospace, monospace; font-size: 12px; }
   .cl { display: flex; white-space: pre; line-height: 20px; }
+  .wrap .cl { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .wrap .c { min-width: 0; }
   .ln { width: 44px; flex: none; text-align: right; padding-right: 10px; color: var(--faint); -webkit-user-select: none; user-select: none; }
   .ours { background: var(--conflict-ours); }
   .theirs { background: var(--conflict-theirs); }

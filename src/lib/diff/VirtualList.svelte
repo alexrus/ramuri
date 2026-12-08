@@ -190,6 +190,10 @@
   .spacer.measured {
     width: 100%;
   }
+  /* Absolute slots shrink to their content; span the row so text can wrap. */
+  .spacer.measured .slot {
+    right: 0;
+  }
   .slot {
     position: absolute;
     left: 0;
