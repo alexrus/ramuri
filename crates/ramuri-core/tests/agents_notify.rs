@@ -46,6 +46,7 @@ fn ag(state: AgentState, ttl: Option<u32>, left: Duration, since: OffsetDateTime
         permission_mode: None,
         context_tokens: None,
         context_window: None,
+        auto_compact_at: None,
         claude_dir: PathBuf::from("/h/.claude"),
     }
 }

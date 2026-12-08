@@ -78,6 +78,7 @@ use tokio::sync::{mpsc, Notify};
 use tokio::task::AbortHandle;
 use tokio::time::Instant;
 
+use super::compact::{self, CompactConfig};
 use super::locate::{live_session_ids, locate, MacProcTable, ProcTable};
 use super::notify::{due_notices, WaitKey};
 use super::state::{
@@ -267,6 +268,8 @@ struct State {
     canon: HashMap<PathBuf, PathBuf>,
     /// Claude dirs whose `settings.json` has the hooks installed.
     hooks_installed: HashSet<PathBuf>,
+    /// Auto-compact settings per Claude dir, re-read when a file's stamp changes.
+    compact: HashMap<PathBuf, (compact::Stamp, CompactConfig)>,
     /// The last emitted list.
     list: AgentList,
     /// Waits already given a cache-expiry notice.
@@ -1294,9 +1297,19 @@ fn derive_all(st: &mut State, now: OffsetDateTime) -> Vec<AgentInfo> {
         sessions,
         canon,
         hooks_installed,
+        compact,
         live,
         ..
     } = st;
+    // shortcut: a settings edit shows on the next derive (any session event), not at once.
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    compact.retain(|d, _| dirs.contains(d));
+    for d in dirs.iter() {
+        let now_stamp = compact::stamp(d, home.as_deref());
+        if compact.get(d).map(|(s, _)| s) != Some(&now_stamp) {
+            compact.insert(d.clone(), (now_stamp, compact::read(d, home.as_deref())));
+        }
+    }
     let mut agents = Vec::new();
     for ((dir, id), s) in sessions.iter_mut() {
         let view = s.tracker.view();
@@ -1334,6 +1347,10 @@ fn derive_all(st: &mut State, now: OffsetDateTime) -> Vec<AgentInfo> {
         let Some(repo_id) = map_cwd(repos, canon, &cwd) else {
             continue;
         };
+        let auto_compact_at = match (&view.model, view.context_window, compact.get(dir)) {
+            (Some(m), Some(w), Some((_, c))) => c.limit(m, w),
+            _ => None,
+        };
         agents.push(AgentInfo {
             session_id: id.clone(),
             repo_id,
@@ -1363,6 +1380,7 @@ fn derive_all(st: &mut State, now: OffsetDateTime) -> Vec<AgentInfo> {
             permission_mode: view.permission_mode,
             context_tokens: view.context_tokens,
             context_window: view.context_window,
+            auto_compact_at,
         });
     }
     let order = |d: &Path| dirs.iter().position(|x| x == d);

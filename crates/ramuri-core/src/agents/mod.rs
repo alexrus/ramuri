@@ -2,6 +2,7 @@
 //! transcript parser, hook events and the service that watches them.
 
 pub mod claude_md;
+pub mod compact;
 pub mod focus;
 pub mod install;
 pub mod locate;

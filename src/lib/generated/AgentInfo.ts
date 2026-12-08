@@ -59,6 +59,11 @@ permissionMode: string | null,
  */
 contextTokens: number | null, 
 /**
- * Inferred context window size (200k, or 1M once the context went over 200k).
+ * Context window of the model (1M also once the context went over 200k).
  */
-contextWindow: number | null, };
+contextWindow: number | null, 
+/**
+ * Explicit auto-compact window from the Claude dir's settings, capped by
+ * `context_window`; `None` when auto-compact is off, `"auto"` or unset.
+ */
+autoCompactAt: number | null, };

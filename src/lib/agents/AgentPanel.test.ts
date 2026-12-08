@@ -81,6 +81,7 @@ const agent = (over: Partial<AgentInfo> = {}): AgentInfo => ({
   permissionMode: null,
   contextTokens: null,
   contextWindow: null,
+  autoCompactAt: null,
   ...over,
 });
 const detail = (over: Partial<AgentDetail> = {}): AgentDetail => ({
@@ -683,8 +684,17 @@ describe("AgentPanel session info", () => {
     expect(screen.queryByRole("button", { name: /details/ })).toBeNull();
   });
 
-  it("1M window: percent of the 400k auto-compact limit", async () => {
+  it("1M window, no auto-compact window set: percent of the model window", async () => {
     h.agent = agent({ ...info, contextTokens: 93_200, contextWindow: 1_000_000 });
+    sessionDetails.open = true;
+    await mount(detail({ stats: stats() }));
+    expect(screen.getByText("ctx 9%")).toBeTruthy();
+    expect(screen.getByText("93k / 1M · 9%")).toBeTruthy();
+    expect(screen.getByText("window 1M")).toBeTruthy();
+  });
+
+  it("explicit auto-compact window: percent of it", async () => {
+    h.agent = agent({ ...info, contextTokens: 93_200, contextWindow: 1_000_000, autoCompactAt: 400_000 });
     sessionDetails.open = true;
     await mount(detail({ stats: stats() }));
     expect(screen.getByText("ctx 23%")).toBeTruthy();

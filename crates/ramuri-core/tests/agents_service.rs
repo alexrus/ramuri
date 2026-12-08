@@ -2076,6 +2076,11 @@ fn agent_info_carries_session_info() {
                     "cache_read_input_tokens": 999, "output_tokens": 1},
                 "content": [{"type": "text", "text": "ok"}]}
         });
+        std::fs::write(
+            claude.join("settings.json"),
+            r#"{"modelSettings": {"sonnet": {"autoCompactWindow": 300000}}}"#,
+        )
+        .unwrap();
         write_transcript(
             claude,
             "-tmp-repo",
@@ -2090,4 +2095,5 @@ fn agent_info_carries_session_info() {
     assert_eq!(a.permission_mode.as_deref(), Some("plan"));
     assert_eq!(a.context_tokens, Some(1000));
     assert_eq!(a.context_window, Some(1_000_000));
+    assert_eq!(a.auto_compact_at, Some(300_000));
 }

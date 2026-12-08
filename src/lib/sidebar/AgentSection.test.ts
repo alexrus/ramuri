@@ -35,6 +35,7 @@ const agent = (over: Partial<AgentInfo>): AgentInfo => ({
   permissionMode: null,
   contextTokens: null,
   contextWindow: null,
+  autoCompactAt: null,
   ...over,
 });
 

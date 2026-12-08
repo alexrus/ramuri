@@ -120,9 +120,13 @@ pub struct AgentInfo {
     /// Input + cache tokens of the latest reply: how full the context is.
     #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub context_tokens: Option<u64>,
-    /// Inferred context window size (200k, or 1M once the context went over 200k).
+    /// Context window of the model (1M also once the context went over 200k).
     #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub context_window: Option<u64>,
+    /// Explicit auto-compact window from the Claude dir's settings, capped by
+    /// `context_window`; `None` when auto-compact is off, `"auto"` or unset.
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+    pub auto_compact_at: Option<u64>,
 }
 
 /// Every agent, with a revision that grows on each change.

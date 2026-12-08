@@ -411,6 +411,7 @@ mod tests {
                     permission_mode: None,
                     context_tokens: None,
                     context_window: None,
+                    auto_compact_at: None,
                 }],
             }),
             CoreEvent::Fatal {
