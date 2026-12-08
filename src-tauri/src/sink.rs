@@ -1,6 +1,6 @@
 //! Forwards core events to every window.
 
-use ramuri_core::agents::notify::notice_body;
+use ramuri_core::agents::notify::{notice_body, wait_body};
 use ramuri_core::{CoreEvent, EventSink};
 use serde_json::json;
 use tauri::{AppHandle, Emitter, Runtime};
@@ -56,6 +56,18 @@ impl<R: Runtime> EventSink for TauriSink<R> {
                     .builder()
                     .title(&n.title)
                     .body(notice_body(&n))
+                    .show();
+                if let Err(err) = shown {
+                    eprintln!("Ramuri: notification failed: {err}");
+                }
+                Ok(())
+            }
+            CoreEvent::AgentWaiting(n) => {
+                let shown = app
+                    .notification()
+                    .builder()
+                    .title(&n.title)
+                    .body(wait_body(&n))
                     .show();
                 if let Err(err) = shown {
                     eprintln!("Ramuri: notification failed: {err}");

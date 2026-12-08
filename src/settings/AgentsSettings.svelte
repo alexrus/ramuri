@@ -12,6 +12,7 @@
   const showDesktop = $derived(settings.value?.agentsShowDesktop ?? false);
   const showTimer = $derived(settings.value?.agentsShowCacheTimer ?? true);
   const notifyCache = $derived(settings.value?.agentsNotifyCacheExpiring ?? true);
+  const notifyWaiting = $derived(settings.value?.agentsNotifyWaiting ?? false);
   const extraDirs = $derived<string[]>(settings.value?.agentsClaudeDirs ?? []);
 
   let error = $state<string | null>(null);
@@ -232,6 +233,22 @@
         const input = e.currentTarget;
         error = await trySave({ agentsNotifyCacheExpiring: input.checked });
         if (error) input.checked = notifyCache;
+      }} />
+  </span>
+</label>
+
+<label class="field">
+  <span class="k">Notify me when an agent asks a question</span>
+  <span class="d">One macOS notification each time an agent needs your attention or permission.</span>
+  <span class="v">
+    <input
+      type="checkbox"
+      aria-label="Notify when an agent asks a question"
+      checked={notifyWaiting}
+      onchange={async (e) => {
+        const input = e.currentTarget;
+        error = await trySave({ agentsNotifyWaiting: input.checked });
+        if (error) input.checked = notifyWaiting;
       }} />
   </span>
 </label>

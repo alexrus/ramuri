@@ -19,7 +19,7 @@ pub use model::{
     AgentWait, FileTouched, HooksDirStatus, HooksPreview, HooksStatus, HostPlace, SessionStats,
     SubagentInfo, SubagentState,
 };
-pub use notify::CacheNotice;
+pub use notify::{CacheNotice, WaitNotice};
 pub use service::{effective_claude_dirs, resume_command, Agents, AgentsConfig};
 
 /// Most events kept in [`AgentDetail::activity`].

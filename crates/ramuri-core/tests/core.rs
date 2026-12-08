@@ -762,6 +762,7 @@ fn resume_agent_refuses_working() {
             tick: Duration::from_secs(1),
             startup_window: Duration::from_secs(24 * 3600),
             notify_cache_expiring: true,
+            notify_waiting: false,
         }),
         ..options()
     };
@@ -815,6 +816,7 @@ fn agent_hooks_status_resyncs_service_after_external_edit() {
             tick: Duration::from_secs(1),
             startup_window: Duration::from_secs(24 * 3600),
             notify_cache_expiring: true,
+            notify_waiting: false,
         }),
         ..options()
     };
@@ -907,6 +909,7 @@ fn agent_hooks_per_claude_dir() {
             tick: Duration::from_secs(1),
             startup_window: Duration::from_secs(24 * 3600),
             notify_cache_expiring: true,
+            notify_waiting: false,
         }),
         ..options()
     };
@@ -1031,6 +1034,7 @@ fn focus_dead_session_errors() {
             tick: Duration::from_secs(1),
             startup_window: Duration::from_secs(24 * 3600),
             notify_cache_expiring: true,
+            notify_waiting: false,
         }),
         ..options()
     };

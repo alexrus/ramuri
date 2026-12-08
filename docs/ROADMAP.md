@@ -60,7 +60,6 @@ servers, shells and coding agents per repo.
 
 Suggestions are welcome as issues. Anything larger than a fix starts with a short design discussion.
 
-- **Question notifications:** notify when a coding agent asks a question.
 - **Font size:** let the user change the font size.
 - **Line wrapping:** add line wrapping, toggled with Option+Z.
 - **File browser:** browse the files of a repo.

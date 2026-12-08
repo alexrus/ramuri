@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 
-const BASE = { agentsShowCacheWarm: true, agentsShowOpen: true, agentsShowDesktop: false, agentsShowCacheTimer: true, agentsNotifyCacheExpiring: true, agentsClaudeDirs: [] as string[] };
+const BASE = { agentsShowCacheWarm: true, agentsShowOpen: true, agentsShowDesktop: false, agentsShowCacheTimer: true, agentsNotifyCacheExpiring: true, agentsNotifyWaiting: false, agentsClaudeDirs: [] as string[] };
 const state = vi.hoisted(() => ({ value: {} as Record<string, unknown> }));
 const patchSettings = vi.fn(async (_patch: unknown) => {});
 vi.mock("../lib/stores/settings.svelte", () => ({
@@ -67,6 +67,14 @@ describe("AgentsSettings", () => {
     render(AgentsSettings);
     await fireEvent.click(screen.getByRole("checkbox", { name: "Notify when cache is about to expire" }));
     expect(patchSettings).toHaveBeenCalledWith({ agentsNotifyCacheExpiring: false });
+  });
+
+  it("notify_waiting_checkbox_saves", async () => {
+    render(AgentsSettings);
+    const box = screen.getByRole("checkbox", { name: "Notify when an agent asks a question" }) as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    await fireEvent.click(box);
+    expect(patchSettings).toHaveBeenCalledWith({ agentsNotifyWaiting: true });
   });
 
   it("install_calls_ipc_only_after_confirm", async () => {

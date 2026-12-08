@@ -255,6 +255,7 @@ impl Fx {
             tick: Duration::from_secs(1),
             startup_window: Duration::from_secs(24 * 3600),
             notify_cache_expiring,
+            notify_waiting: false,
         };
         let svc = {
             let _g = rt.enter();
@@ -1624,6 +1625,69 @@ fn setting_off_at_start_never_notifies_startup_wait() {
     fx.wait_list(|l| has(l, "q", |a| a.state == AgentState::AsksQuestion));
     ticks(&fx, 2);
     assert_eq!(expiring_count(&fx, "q"), 0);
+}
+
+fn waiting_count(fx: &Fx, session: &str) -> usize {
+    fx.sink
+        .events()
+        .iter()
+        .filter(|e| matches!(e, CoreEvent::AgentWaiting(n) if n.session_id == session))
+        .count()
+}
+
+/// Writes a session `q` that asks a question now.
+fn ask_now(fx: &Fx, repo: &Path) {
+    let t0 = clock_now(&fx.clock);
+    write_transcript(
+        &fx.claude[0],
+        "-repo",
+        "q",
+        &[
+            user_line("q", repo, t0, "Ask"),
+            tool_line("q", repo, t0, "AskUserQuestion", question_input()),
+        ],
+    );
+}
+
+#[test]
+fn waiting_notice_on_new_question() {
+    let (_r, repo) = canon_dir();
+    let fx = Fx::start(now_clock(), |claude, _| {
+        write_session_proc(claude, 42, "q", "cli")
+    });
+    fx.procs.set_alive(42, true);
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    fx.svc.set_notify_waiting(true);
+    let start = fx.sink.len();
+    ask_now(&fx, &repo);
+    let e = fx.sink.wait_for_after(
+        start,
+        |e| matches!(e, CoreEvent::AgentWaiting(n) if n.session_id == "q"),
+        WAIT,
+    );
+    let CoreEvent::AgentWaiting(n) = e else {
+        unreachable!()
+    };
+    assert!(matches!(n.wait, Some(AgentWait::Question { .. })));
+    ticks(&fx, 3);
+    assert_eq!(waiting_count(&fx, "q"), 1);
+}
+
+#[test]
+fn waiting_notice_off_by_default_and_recorded() {
+    let (_r, repo) = canon_dir();
+    let fx = Fx::start(now_clock(), |claude, _| {
+        write_session_proc(claude, 42, "q", "cli")
+    });
+    fx.procs.set_alive(42, true);
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    ask_now(&fx, &repo);
+    fx.wait_list(|l| has(l, "q", |a| a.state == AgentState::AsksQuestion));
+    ticks(&fx, 2);
+    assert_eq!(waiting_count(&fx, "q"), 0);
+    fx.svc.set_notify_waiting(true);
+    ticks(&fx, 2);
+    assert_eq!(waiting_count(&fx, "q"), 0, "same wait stays recorded");
 }
 
 // Subagent cards (spec 2026-11-30).

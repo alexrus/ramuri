@@ -80,7 +80,7 @@ use tokio::time::Instant;
 
 use super::compact::{self, CompactConfig};
 use super::locate::{live_session_ids, locate, MacProcTable, ProcTable};
-use super::notify::{due_notices, WaitKey};
+use super::notify::{due_notices, new_waits, WaitKey};
 use super::state::{
     derive, merge_hook, parse_hook_file, pending_background, pending_commands, Background,
     HookEvent, HookKind,
@@ -89,7 +89,8 @@ use super::subagents::{merge_subagents, parse_meta, SubagentFiles, SubagentMeta,
 use super::tail::{TailRead, TailReader};
 use super::transcript::SessionTracker;
 use super::{
-    AgentDetail, AgentInfo, AgentList, AgentState, CacheNotice, FULL_READ_LIMIT, TAIL_WINDOW,
+    AgentDetail, AgentInfo, AgentList, AgentState, CacheNotice, WaitNotice, FULL_READ_LIMIT,
+    TAIL_WINDOW,
 };
 use crate::env::ProcEnv;
 use crate::ids::RepoId;
@@ -126,6 +127,8 @@ pub struct AgentsConfig {
     /// Initial value of [`Agents::set_notify_cache_expiring`], applied
     /// before the first scan.
     pub notify_cache_expiring: bool,
+    /// Initial value of [`Agents::set_notify_waiting`].
+    pub notify_waiting: bool,
 }
 
 impl AgentsConfig {
@@ -155,6 +158,7 @@ impl AgentsConfig {
             tick: AGENTS_TICK,
             startup_window: AGENTS_STARTUP_WINDOW,
             notify_cache_expiring: true,
+            notify_waiting: false,
         }
     }
 }
@@ -242,6 +246,10 @@ pub struct Agents {
     /// Emit [`CoreEvent::AgentCacheExpiring`] (setting
     /// `agents_notify_cache_expiring`).
     notify_cache: AtomicBool,
+    /// Emit [`CoreEvent::AgentWaiting`] (setting `agents_notify_waiting`).
+    notify_waiting: AtomicBool,
+    /// When the service started; earlier waits are never noticed.
+    started_at: OffsetDateTime,
 }
 
 #[derive(Default)]
@@ -274,6 +282,8 @@ struct State {
     list: AgentList,
     /// Waits already given a cache-expiry notice.
     notified: HashSet<WaitKey>,
+    /// Waits already seen by [`new_waits`].
+    seen_waits: HashSet<WaitKey>,
     /// Sessions whose `claude` process runs (from each dir's `sessions`).
     live: HashSet<Key>,
 }
@@ -545,6 +555,8 @@ impl Agents {
             ..State::default()
         };
         let notify_cache = AtomicBool::new(config.notify_cache_expiring);
+        let notify_waiting = AtomicBool::new(config.notify_waiting);
+        let started_at = clock.now();
         let svc = Arc::new(Agents {
             config,
             clock,
@@ -560,6 +572,8 @@ impl Agents {
             task: Mutex::new(None),
             scans: Mutex::new(HashMap::new()),
             notify_cache,
+            notify_waiting,
+            started_at,
         });
         let events = svc.watch(&svc.config.events_dir, RecursiveMode::NonRecursive, None);
         if let Some(w) = svc.watchers.lock().unwrap().as_mut() {
@@ -575,6 +589,12 @@ impl Agents {
     /// are still recorded, so turning it on never notices them late.
     pub fn set_notify_cache_expiring(&self, on: bool) {
         self.notify_cache.store(on, Ordering::Release);
+    }
+
+    /// Turns new-wait notices on or off. Waits that start while off are
+    /// still recorded, so turning it on never notices them late.
+    pub fn set_notify_waiting(&self, on: bool) {
+        self.notify_waiting.store(on, Ordering::Release);
     }
 
     /// Every registry entry (main repos and linked worktrees), canonical roots.
@@ -1148,9 +1168,10 @@ impl Agents {
             let now = self.clock.now();
             let agents = derive_all(&mut st, now);
             let notices = due_notices(&agents, &mut st.notified, now);
+            let waits = new_waits(&agents, &mut st.seen_waits, self.started_at);
             if !force && agents == st.list.agents {
                 drop(st);
-                self.emit_notices(notices);
+                self.emit_notices(notices, waits);
                 return;
             }
             let before = active_repos(&st.list.agents);
@@ -1162,7 +1183,7 @@ impl Agents {
             drop(st);
             let after = active_repos(&list.agents);
             self.sink.emit(CoreEvent::AgentsChanged(list));
-            self.emit_notices(notices);
+            self.emit_notices(notices, waits);
             before.symmetric_difference(&after).copied().collect()
         };
         if flipped.is_empty() {
@@ -1176,7 +1197,12 @@ impl Agents {
         }
     }
 
-    fn emit_notices(&self, notices: Vec<CacheNotice>) {
+    fn emit_notices(&self, notices: Vec<CacheNotice>, waits: Vec<WaitNotice>) {
+        if self.notify_waiting.load(Ordering::Acquire) {
+            for n in waits {
+                self.sink.emit(CoreEvent::AgentWaiting(n));
+            }
+        }
         if !self.notify_cache.load(Ordering::Acquire) {
             return;
         }
