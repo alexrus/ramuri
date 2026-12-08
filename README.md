@@ -181,6 +181,7 @@ Ramuri reads Claude Code session transcripts and shows the sessions running in e
 
 - **States:** working, needs permission, asks a question, may need you, done.
 - **Prompt-cache timer:** a flame with the minutes left before the cache goes cold, so you know when continuing a session is still cheap. An optional macOS notification fires when a waiting agent's 1-hour cache has 10 minutes left.
+- **Question notifications:** an optional macOS notification each time an agent asks a question or needs permission.
 - **Agent panel:** the prompt and the agent's recent activity (tool calls and messages), with subagents.
 - A working or waiting agent keeps its repo active.
 - Optional **Claude Code hooks**, installed from Settings, give an exact *needs permission* state and make questions show up reliably. Without them Ramuri infers both from the transcript. See [Claude Code hooks](#claude-code-hooks).
@@ -272,6 +273,7 @@ Settings opens from the app menu (**Ramuri → Settings…**). There is no keybo
 | Agents | **Show finished and waiting agents** | Keep a non-working agent listed: while its prompt cache is warm; while it is still open in a terminal or editor; while it is active in Claude Desktop. Working agents always show. | On, on, off |
 | Agents | **Show cache timer** | Flame and minutes left until the prompt cache goes cold, on rows and in the panel. | On |
 | Agents | **Notify when a waiting agent's cache has 10 minutes left** | One macOS notification per wait, only for sessions with a 1-hour cache. | On |
+| Agents | **Notify me when an agent asks a question** | One macOS notification each time an agent needs your attention or permission. | Off |
 | Agents | **Claude Code folders** | Extra Claude Code config folders to watch (their `CLAUDE_CONFIG_DIR`), besides the default `~/.claude`. | Default only |
 | Agents | **Claude Code hooks** | Per folder: adds five hooks to `settings.json` and a short *Asking the user* section to `CLAUDE.md`, for an exact *needs permission* state and reliable questions. **Install…** previews both; **Remove** takes both out. Details: [Claude Code hooks](#claude-code-hooks). | Not installed |
 
