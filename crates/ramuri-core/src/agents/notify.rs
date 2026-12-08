@@ -1,6 +1,6 @@
-//! Cache-expiry notices: which waiting agents are about to lose a 1 h prompt
-//! cache, once per wait. Pure: the service feeds it the derived list and the
-//! clock.
+//! Agent notices: waiting agents about to lose a 1 h prompt cache, and
+//! agents that just started waiting; each once per wait. Pure: the service
+//! feeds it the derived list and the clock.
 
 use std::collections::HashSet;
 
@@ -87,6 +87,11 @@ pub fn notice_body(n: &CacheNotice) -> String {
         Some(AgentWait::Permission { tool, .. }) => format!("{head} · needs permission: {tool}"),
         None => head,
     };
+    one_line(&text)
+}
+
+/// `text` on one line, at most [`SUMMARY_MAX_CHARS`] characters.
+fn one_line(text: &str) -> String {
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if line.chars().count() <= SUMMARY_MAX_CHARS {
         return line;
@@ -94,4 +99,44 @@ pub fn notice_body(n: &CacheNotice) -> String {
     let mut cut: String = line.chars().take(SUMMARY_MAX_CHARS - 1).collect();
     cut.push('…');
     cut
+}
+
+/// An agent that just started waiting on the user (question or permission).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WaitNotice {
+    pub session_id: String,
+    pub title: String,
+    pub wait: Option<AgentWait>,
+}
+
+/// Waits that are new since the last call. Every live wait is recorded in
+/// `seen` (ended ones dropped), so each wait is noticed once; waits that
+/// began before `started_at` are recorded without a notice.
+pub fn new_waits(
+    agents: &[AgentInfo],
+    seen: &mut HashSet<WaitKey>,
+    started_at: OffsetDateTime,
+) -> Vec<WaitNotice> {
+    let live: HashSet<WaitKey> = agents.iter().filter(|a| is_waiting(a)).map(key).collect();
+    seen.retain(|k| live.contains(k));
+    agents
+        .iter()
+        .filter(|a| is_waiting(a) && seen.insert(key(a)) && a.state_since >= started_at)
+        .map(|a| WaitNotice {
+            session_id: a.session_id.clone(),
+            title: a.title.clone(),
+            wait: a.wait.clone(),
+        })
+        .collect()
+}
+
+/// One-line notification body for a new wait.
+pub fn wait_body(n: &WaitNotice) -> String {
+    let text = match &n.wait {
+        Some(AgentWait::Question { question, .. }) => format!("Needs your attention: {question}"),
+        Some(AgentWait::Permission { tool, .. }) => format!("Needs permission: {tool}"),
+        None => "Needs your attention".to_string(),
+    };
+    one_line(&text)
 }

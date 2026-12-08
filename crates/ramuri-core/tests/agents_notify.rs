@@ -1,7 +1,9 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use ramuri_core::agents::notify::{due_notices, notice_body, CacheNotice, WaitKey};
+use ramuri_core::agents::notify::{
+    due_notices, new_waits, notice_body, wait_body, CacheNotice, WaitKey, WaitNotice,
+};
 use ramuri_core::agents::{AgentInfo, AgentState, AgentWait};
 use ramuri_core::RepoId;
 use time::{Duration, OffsetDateTime};
@@ -210,4 +212,116 @@ fn notices_skip_dead_process() {
         ..waiting(Duration::minutes(5))
     };
     assert!(run(&[dead], &mut HashSet::new()).is_empty());
+}
+
+/// Service start time used by the new-wait tests.
+fn started() -> OffsetDateTime {
+    now() - Duration::hours(1)
+}
+
+fn new_wait(since: OffsetDateTime) -> AgentInfo {
+    ag(
+        AgentState::AsksQuestion,
+        Some(3600),
+        Duration::minutes(30),
+        since,
+    )
+}
+
+#[test]
+fn new_wait_noticed_once() {
+    let mut seen = HashSet::new();
+    let a = new_wait(now() - Duration::minutes(1));
+    let out = new_waits(&[a.clone()], &mut seen, started());
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].session_id, "s1");
+    assert_eq!(out[0].title, "Fix login");
+    assert_eq!(out[0].wait, Some(question("Which approach?")));
+    assert!(new_waits(&[a], &mut seen, started()).is_empty());
+}
+
+#[test]
+fn wait_before_start_not_noticed() {
+    let mut seen = HashSet::new();
+    let a = new_wait(started() - Duration::minutes(1));
+    assert!(new_waits(&[a.clone()], &mut seen, started()).is_empty());
+    assert!(new_waits(&[a], &mut seen, started()).is_empty());
+}
+
+#[test]
+fn new_wait_after_answer_noticed_again() {
+    let mut seen = HashSet::new();
+    let first = new_wait(now() - Duration::minutes(5));
+    assert_eq!(new_waits(&[first], &mut seen, started()).len(), 1);
+    let working = ag(
+        AgentState::Working,
+        Some(3600),
+        Duration::minutes(30),
+        now() - Duration::minutes(2),
+    );
+    assert!(new_waits(&[working], &mut seen, started()).is_empty());
+    let again = new_wait(now() - Duration::minutes(1));
+    assert_eq!(new_waits(&[again], &mut seen, started()).len(), 1);
+}
+
+#[test]
+fn permission_wait_noticed() {
+    let a = ag(
+        AgentState::NeedsPermission,
+        Some(3600),
+        Duration::minutes(30),
+        now(),
+    );
+    assert_eq!(new_waits(&[a], &mut HashSet::new(), started()).len(), 1);
+}
+
+#[test]
+fn hidden_or_closed_wait_not_noticed() {
+    let hidden = AgentInfo {
+        hidden: true,
+        ..new_wait(now())
+    };
+    let closed = AgentInfo {
+        closed: true,
+        ..new_wait(now())
+    };
+    assert!(new_waits(&[hidden], &mut HashSet::new(), started()).is_empty());
+    assert!(new_waits(&[closed], &mut HashSet::new(), started()).is_empty());
+}
+
+#[test]
+fn wait_notice_ignores_cache_ttl() {
+    for ttl in [Some(300), None] {
+        let a = ag(AgentState::AsksQuestion, ttl, Duration::minutes(3), now());
+        assert_eq!(new_waits(&[a], &mut HashSet::new(), started()).len(), 1);
+    }
+}
+
+fn wn(wait: Option<AgentWait>) -> WaitNotice {
+    WaitNotice {
+        session_id: "s1".to_string(),
+        title: "Fix login".to_string(),
+        wait,
+    }
+}
+
+#[test]
+fn wait_body_text() {
+    assert_eq!(
+        wait_body(&wn(Some(question("Which approach?")))),
+        "Needs your attention: Which approach?"
+    );
+    let perm = AgentWait::Permission {
+        tool: "Bash".to_string(),
+        input: "ls".to_string(),
+    };
+    assert_eq!(wait_body(&wn(Some(perm))), "Needs permission: Bash");
+    assert_eq!(wait_body(&wn(None)), "Needs your attention");
+    assert_eq!(
+        wait_body(&wn(Some(question("a\nb  c")))),
+        "Needs your attention: a b c"
+    );
+    let long = wait_body(&wn(Some(question(&"x".repeat(500)))));
+    assert_eq!(long.chars().count(), 160);
+    assert!(long.ends_with('…'));
 }
