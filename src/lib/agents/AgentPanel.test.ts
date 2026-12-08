@@ -126,7 +126,6 @@ describe("AgentPanel", () => {
     await mount(detail());
     expect(screen.getByText("Wants to run a command")).toBeTruthy();
     expect(screen.getByText("rm -rf dist")).toBeTruthy();
-    expect(screen.getByText("Answer it where the agent runs")).toBeTruthy();
     expect(screen.queryByText(/^Allow/)).toBeNull();
     expect(screen.queryByText(/^Deny/)).toBeNull();
     expect(screen.queryByText(/Interrupt/)).toBeNull();
@@ -165,18 +164,17 @@ describe("AgentPanel", () => {
     expect(ipc.focusAgent).toHaveBeenCalledWith("s1");
   });
 
-  it("waiting box has Open Agent next to the hint, same as the header button", async () => {
+  it("waiting box has Open agent to answer, same target as the header button", async () => {
     h.agent = agent({ state: "asksQuestion", wait: { kind: "question", question: "Which db?", options: ["pg"] } });
     await mount(detail({ host: { pid: 1, sid: 2, place: { kind: "terminalApp", tty: "/dev/ttys001" } } }));
-    await fireEvent.click(screen.getByRole("button", { name: "Open Agent" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Open agent to answer" }));
     expect(ipc.focusAgent).toHaveBeenCalledWith("s1");
   });
 
-  it("waiting box has no Open Agent without a target", async () => {
+  it("waiting box has no open button without a target", async () => {
     h.agent = agent({ state: "needsPermission", wait: { kind: "permission", tool: "Bash", input: "ls" } });
     await mount(detail());
-    expect(screen.getByText("Answer it where the agent runs")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Open Agent" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Open agent to answer" })).toBeNull();
   });
 
   it("focusAgent error shows in the error slot", async () => {
