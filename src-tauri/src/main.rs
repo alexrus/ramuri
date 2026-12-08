@@ -20,6 +20,11 @@ fn main() {
             ramuri_app::setup_core(app.handle(), data_dir);
             // Dock → Quit confirms like ⌘Q (no-op outside macOS).
             quit::install_should_terminate(app.handle().clone());
+            // Tell a dev instance apart from an installed release build.
+            #[cfg(debug_assertions)]
+            if let Some(window) = app.get_webview_window(windows::MAIN) {
+                window.set_title("Ramuri dev")?;
+            }
             Ok(())
         })
         .build(tauri::generate_context!())
