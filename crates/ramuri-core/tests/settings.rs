@@ -160,6 +160,13 @@ mod branch_view {
         assert!(s.agents_notify_waiting);
     }
 
+    #[test]
+    fn line_wrap_defaults_true() {
+        assert!(Settings::default().line_wrap);
+        let s = patched(&Settings::default(), json!({ "lineWrap": false }));
+        assert!(!s.line_wrap);
+    }
+
     fn names(s: &Settings) -> Vec<&str> {
         s.file_groups.iter().map(|g| g.name.as_str()).collect()
     }

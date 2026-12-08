@@ -91,4 +91,8 @@ agentsNotifyWaiting: boolean,
  * Extra Claude Code config dirs watched besides the default one, as
  * typed (a leading `~/` expands at use, see [`expand_home`]).
  */
-agentsClaudeDirs: Array<string>, };
+agentsClaudeDirs: Array<string>, 
+/**
+ * Whether diffs and conflict views wrap long lines.
+ */
+lineWrap: boolean, };

@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 
 const patchSettings = vi.fn(async (_patch: unknown) => {});
 vi.mock("../lib/stores/settings.svelte", () => ({
-  settings: { value: { theme: "system", sidebarStyle: "list", activityWindowDays: 2 } },
+  settings: { value: { theme: "system", sidebarStyle: "list", activityWindowDays: 2, lineWrap: true } },
   patchSettings: (p: unknown) => patchSettings(p),
 }));
 
@@ -14,6 +14,16 @@ beforeEach(() => patchSettings.mockClear());
 afterEach(cleanup);
 
 describe("General", () => {
+  it("line_wrap_checkbox_saves_line_wrap", async () => {
+    render(General);
+    const box = screen.getByLabelText("Line wrapping") as HTMLInputElement;
+    expect(box.checked).toBe(true);
+
+    await fireEvent.click(box);
+
+    expect(patchSettings).toHaveBeenCalledWith({ lineWrap: false });
+  });
+
   it("theme_segment_patches_setting", async () => {
     render(General);
 
