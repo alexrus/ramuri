@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   agentsForCard, backgroundLabel, cacheLabel, cardCounts, isVisible, isWaiting, ramuriTerminalFor,
-  goTarget, rowMeta, sortAgents, modelLabel, formatTokens, contextLevel, durationLabel, sparkBuckets, stateLabel, subagentHeader, subagentLine, waitingVisibleCount, whereLabel,
+  goTarget, rowMeta, sortAgents, modelLabel, formatTokens, contextLevel, autoCompactAt, durationLabel, sparkBuckets, stateLabel, subagentHeader, subagentLine, waitingVisibleCount, whereLabel,
 } from "./logic";
 
 const NOW = new Date("2026-01-01T12:00:00Z");
@@ -308,6 +308,11 @@ describe("session info", () => {
     expect(formatTokens(142_300)).toBe("142k");
     expect(formatTokens(3_140_000)).toBe("3.1M");
   });
+  it("autoCompactAt", () => {
+    expect(autoCompactAt(1_000_000)).toBe(400_000);
+    expect(autoCompactAt(200_000)).toBe(200_000);
+  });
+
   it("contextLevel", () => {
     expect(contextLevel(139_999, 200_000)).toEqual({ percent: 69, level: "ok" });
     expect(contextLevel(140_000, 200_000)).toEqual({ percent: 70, level: "warn" });

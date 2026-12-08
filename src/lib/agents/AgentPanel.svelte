@@ -12,7 +12,7 @@
   import { clock } from "../ui/clock.svelte";
   import SubagentCards from "./SubagentCards.svelte";
   import {
-    backgroundLabel, cacheLabel, contextLevel, durationLabel, formatTokens, goTarget, isWaiting, modelLabel, stateLabel, whereLabel,
+    autoCompactAt, backgroundLabel, cacheLabel, contextLevel, durationLabel, formatTokens, goTarget, isWaiting, modelLabel, stateLabel, whereLabel,
   } from "./logic";
   import { sessionDetails } from "./sessionDetails.svelte";
 
@@ -37,7 +37,12 @@
   const branch = $derived(agent?.gitBranch ?? null);
   const ctx = $derived(
     agent && agent.contextTokens !== null && agent.contextWindow !== null
-      ? { used: agent.contextTokens, window: agent.contextWindow, ...contextLevel(agent.contextTokens, agent.contextWindow) }
+      ? {
+          used: agent.contextTokens,
+          window: agent.contextWindow,
+          limit: autoCompactAt(agent.contextWindow),
+          ...contextLevel(agent.contextTokens, autoCompactAt(agent.contextWindow)),
+        }
       : null,
   );
   const hasInfo = $derived(!!agent && (agent.model !== null || ctx !== null || agent.permissionMode !== null));
@@ -212,7 +217,7 @@
         </div>
         <div class="substat">
           {#if agent.model}<span class="chip" title={agent.model}>{modelLabel(agent.model)}</span>{/if}
-          {#if ctx}<span class="chip {ctx.level}" title="context used, window size inferred">ctx {ctx.percent}%</span>{/if}
+          {#if ctx}<span class="chip {ctx.level}" title="context used, of the auto-compact limit">ctx {ctx.percent}%</span>{/if}
           {#if agent.permissionMode}<span class="chip" title="permission mode">{agent.permissionMode}</span>{/if}
           {#if cache !== null}
             <!-- Same flame as the sidebar row. -->
@@ -264,8 +269,9 @@
           {#if ctx}
             <div>
               <div class="k">Context</div>
-              <div>{formatTokens(ctx.used)} / ~{formatTokens(ctx.window)} · {ctx.percent}%</div>
+              <div>{formatTokens(ctx.used)} / {formatTokens(ctx.limit)} · {ctx.percent}%</div>
               <div class="bar {ctx.level}"><i style="width: {Math.min(ctx.percent, 100)}%"></i></div>
+              <div class="faint">auto-compact at {formatTokens(ctx.limit)} · window {formatTokens(ctx.window)}</div>
             </div>
           {/if}
           {#if agent.permissionMode}

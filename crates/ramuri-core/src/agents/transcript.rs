@@ -73,13 +73,41 @@ pub struct TranscriptView {
     pub permission_mode: Option<String>,
     /// Input + cache tokens of the latest counted assistant message.
     pub context_tokens: Option<u64>,
-    /// Inferred window: 1M once the context went over 200k, else 200k.
+    /// Window of the model (see [`model_window`]), 1M once the context went over 200k.
     pub context_window: Option<u64>,
 }
 
 /// Context size above which a session must run with the 1M window.
 const DEFAULT_CONTEXT_WINDOW: u64 = 200_000;
 const LARGE_CONTEXT_WINDOW: u64 = 1_000_000;
+
+/// Context window of a model id: 200k for Claude 3 and Claude 4 up to 4.5, 1M for 4.6 and
+/// later (Opus, Sonnet, Haiku 5.5, Fable, Mythos). Ids without `claude-` count as 200k.
+/// shortcut: hardcoded from the model table, revisit when a new model ships with another window.
+fn model_window(model: &str) -> u64 {
+    let Some(at) = model.find("claude-") else {
+        return DEFAULT_CONTEXT_WINDOW;
+    };
+    let mut parts = model[at + "claude-".len()..].split('-');
+    let family = parts.next().unwrap_or("");
+    // Claude 3 ids put the version first (`claude-3-5-sonnet-…`).
+    if family.parse::<u32>().is_ok() {
+        return DEFAULT_CONTEXT_WINDOW;
+    }
+    let major: Option<u32> = parts.next().and_then(|p| p.parse().ok());
+    // A date suffix (`claude-opus-4-20250514`) is not a minor version.
+    let minor: u32 = parts
+        .next()
+        .and_then(|p| p.parse().ok())
+        .filter(|m| *m < 100)
+        .unwrap_or(0);
+    match major {
+        Some(m) if m < 4 => DEFAULT_CONTEXT_WINDOW,
+        Some(4) if minor <= 5 => DEFAULT_CONTEXT_WINDOW,
+        Some(_) => LARGE_CONTEXT_WINDOW,
+        None => DEFAULT_CONTEXT_WINDOW,
+    }
+}
 
 /// Token sums of one or more API messages.
 #[derive(Clone, Copy, Debug, Default)]
@@ -795,7 +823,9 @@ impl SessionTracker {
                 if self.max_context > DEFAULT_CONTEXT_WINDOW {
                     LARGE_CONTEXT_WINDOW
                 } else {
-                    DEFAULT_CONTEXT_WINDOW
+                    self.model
+                        .as_deref()
+                        .map_or(DEFAULT_CONTEXT_WINDOW, model_window)
                 }
             }),
         }
@@ -1005,4 +1035,34 @@ fn one_line(s: &str, max: usize) -> String {
 fn first_line(s: &str, max: usize) -> String {
     let line = s.lines().map(str::trim).find(|l| !l.is_empty());
     line.unwrap_or_default().chars().take(max).collect()
+}
+
+#[cfg(test)]
+mod window_tests {
+    use super::*;
+
+    #[test]
+    fn model_window_by_id() {
+        for id in [
+            "claude-opus-5-5",
+            "claude-sonnet-5-5",
+            "claude-haiku-5-5",
+            "claude-opus-4-6",
+            "claude-sonnet-4-6",
+            "claude-fable-5-2",
+            "us.anthropic.claude-opus-4-8-v1",
+        ] {
+            assert_eq!(model_window(id), LARGE_CONTEXT_WINDOW, "{id}");
+        }
+        for id in [
+            "claude-haiku-4-5",
+            "claude-sonnet-4-5-20250929",
+            "claude-opus-4-20250514",
+            "claude-3-5-sonnet-20241022",
+            "<synthetic>",
+            "gpt-x",
+        ] {
+            assert_eq!(model_window(id), DEFAULT_CONTEXT_WINDOW, "{id}");
+        }
+    }
 }

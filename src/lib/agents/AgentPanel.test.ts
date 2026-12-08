@@ -683,12 +683,21 @@ describe("AgentPanel session info", () => {
     expect(screen.queryByRole("button", { name: /details/ })).toBeNull();
   });
 
+  it("1M window: percent of the 400k auto-compact limit", async () => {
+    h.agent = agent({ ...info, contextTokens: 93_200, contextWindow: 1_000_000 });
+    sessionDetails.open = true;
+    await mount(detail({ stats: stats() }));
+    expect(screen.getByText("ctx 23%")).toBeTruthy();
+    expect(screen.getByText("93k / 400k · 23%")).toBeTruthy();
+    expect(screen.getByText("auto-compact at 400k · window 1M")).toBeTruthy();
+  });
+
   it("details toggle shows the grid and remembers it", async () => {
     h.agent = agent(info);
     await mount(detail({ stats: stats() }));
     expect(screen.queryByText("in 3.1M · out 48k")).toBeNull();
     await fireEvent.click(screen.getByRole("button", { name: /details/ }));
-    expect(screen.getByText("142k / ~200k · 71%")).toBeTruthy();
+    expect(screen.getByText("142k / 200k · 71%")).toBeTruthy();
     expect(screen.getByText("in 3.1M · out 48k")).toBeTruthy();
     expect(screen.getByText("cache read 2.9M · write 160k")).toBeTruthy();
     expect(screen.getByText(/1h 12m/)).toBeTruthy();
@@ -716,7 +725,7 @@ describe("AgentPanel session info", () => {
     h.agent = agent(info);
     sessionDetails.open = true;
     await mount(detail({ stats: null }));
-    expect(screen.getByText("142k / ~200k · 71%")).toBeTruthy();
+    expect(screen.getByText("142k / 200k · 71%")).toBeTruthy();
     expect(screen.queryByText(/^in /)).toBeNull();
     expect(screen.queryByText(/turns/)).toBeNull();
   });

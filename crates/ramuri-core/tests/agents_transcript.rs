@@ -1034,7 +1034,7 @@ fn session_info_reads_model_mode_and_context() {
     assert_eq!(v.model.as_deref(), Some("claude-opus-5-5"));
     assert_eq!(v.permission_mode.as_deref(), Some("auto"));
     assert_eq!(v.context_tokens, Some(41_010));
-    assert_eq!(v.context_window, Some(200_000));
+    assert_eq!(v.context_window, Some(1_000_000));
 }
 
 #[test]
@@ -1124,13 +1124,13 @@ fn window_turns_1m_after_crossing_200k_and_stays() {
             assistant_u(
                 "2026-12-05T10:00:01Z",
                 "m1",
-                "claude-opus-5-5",
+                "claude-sonnet-4-5",
                 u(1, 0, 210_000, 1),
             ),
             assistant_u(
                 "2026-12-05T10:00:02Z",
                 "m2",
-                "claude-opus-5-5",
+                "claude-sonnet-4-5",
                 u(1, 0, 20_000, 1),
             ),
         ]
@@ -1210,7 +1210,7 @@ fn compact_boundary_sets_context_to_post_tokens() {
             assistant_u(
                 "2026-12-05T10:00:01Z",
                 "m1",
-                "claude-opus-5-5",
+                "claude-sonnet-4-5",
                 u(1, 0, 184_000, 1),
             ),
             compact(
@@ -1237,7 +1237,7 @@ fn compact_boundary_pre_tokens_over_200k_mean_1m_window() {
             assistant_u(
                 "2026-12-05T10:06:00Z",
                 "m2",
-                "claude-opus-5-5",
+                "claude-sonnet-4-5",
                 u(1, 0, 30_000, 1),
             ),
         ]

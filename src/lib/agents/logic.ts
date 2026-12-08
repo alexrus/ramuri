@@ -266,6 +266,14 @@ export function formatTokens(n: number): string {
   return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
 }
 
+/**
+ * Where Claude Code auto-compacts by default: 400k on a 1M window, the window itself below.
+ * shortcut: mirrors Claude Code's "Auto (400K)", ignores a user-set compact window; read it once Claude Code stores it.
+ */
+export function autoCompactAt(window: number): number {
+  return window >= 1_000_000 ? 400_000 : window;
+}
+
 /** How full the context is: amber from 70%, red from 90%. */
 export function contextLevel(tokens: number, window: number): { percent: number; level: "ok" | "warn" | "high" } {
   const percent = window > 0 ? Math.floor((tokens / window) * 100) : 0;

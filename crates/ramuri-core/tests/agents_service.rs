@@ -2089,5 +2089,5 @@ fn agent_info_carries_session_info() {
     assert_eq!(a.model.as_deref(), Some("claude-sonnet-5-5"));
     assert_eq!(a.permission_mode.as_deref(), Some("plan"));
     assert_eq!(a.context_tokens, Some(1000));
-    assert_eq!(a.context_window, Some(200_000));
+    assert_eq!(a.context_window, Some(1_000_000));
 }
