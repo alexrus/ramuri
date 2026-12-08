@@ -65,3 +65,7 @@ Suggestions are welcome as issues. Anything larger than a fix starts with a shor
 - **Line wrapping:** add line wrapping, toggled with Option+Z.
 - **File browser:** browse the files of a repo.
 - **Collapsible sections:** agents, worktrees and in-progress branches get collapse support in the sidebar.
+- **Codex sessions:** support Codex coding agent sessions.
+- **Pi sessions:** support Pi coding agent sessions.
+- **OpenCode sessions:** support OpenCode coding agent sessions.
+- **Better settings page:** rework the settings page.
