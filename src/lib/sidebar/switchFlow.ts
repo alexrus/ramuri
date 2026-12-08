@@ -172,3 +172,8 @@ export function isTypingElsewhere(el: Element | null): boolean {
 export function isNewBranchShortcut(e: Pick<KeyboardEvent, "key" | "metaKey" | "shiftKey" | "ctrlKey" | "altKey">): boolean {
   return e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === "n";
 }
+
+/** Option+Z; matched by `code` because macOS turns Option+Z into `Ω` in `key`. */
+export function isWrapShortcut(e: Pick<KeyboardEvent, "code" | "metaKey" | "shiftKey" | "ctrlKey" | "altKey">): boolean {
+  return e.altKey && !e.metaKey && !e.shiftKey && !e.ctrlKey && e.code === "KeyZ";
+}

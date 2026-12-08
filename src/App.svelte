@@ -34,13 +34,19 @@ import { initCommandStatus } from "./lib/stores/commandStatus.svelte";
   import { initAgents, refreshHooksStatus } from "./lib/stores/agents.svelte";
   import { startDockBadge } from "./lib/agents/dockBadge.svelte";
   import { newBranch } from "./lib/sidebar/newBranchState.svelte";
-  import { isNewBranchShortcut, isTypingElsewhere, newBranchShortcutTarget } from "./lib/sidebar/switchFlow";
+  import { isNewBranchShortcut, isTypingElsewhere, isWrapShortcut, newBranchShortcutTarget } from "./lib/sidebar/switchFlow";
+  import { toggleLineWrap } from "./lib/stores/lineWrap.svelte";
 
   let fatal = $state<string | null>(null);
   /** Hidden home of the xterm.js instances of terminals not shown in the panel. */
   let terminalPoolEl = $state<HTMLDivElement>();
 
   function onKeydown(e: KeyboardEvent) {
+    if (isWrapShortcut(e) && !isTypingElsewhere(document.activeElement)) {
+      e.preventDefault();
+      toggleLineWrap();
+      return;
+    }
     if (!isNewBranchShortcut(e)) return;
     if (isTypingElsewhere(document.activeElement)) return;
     const sel = selection.value;

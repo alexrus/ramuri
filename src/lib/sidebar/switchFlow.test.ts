@@ -9,7 +9,7 @@ const ipc = vi.hoisted(() => ({
 }));
 vi.mock("../ipc", () => ipc);
 
-import { confirmSwitch, isTypingElsewhere, newBranchShortcutTarget, startCheckout, startCreate, startSwitch, type SwitchUi } from "./switchFlow";
+import { confirmSwitch, isTypingElsewhere, isWrapShortcut, newBranchShortcutTarget, startCheckout, startCreate, startSwitch, type SwitchUi } from "./switchFlow";
 
 const data = (changed: number): any => ({
   head: { kind: "branch", name: "feat" },
@@ -164,5 +164,25 @@ describe("switchFlow", () => {
     await confirmSwitch(ui.open.mock.calls[0][0], "stash", ui);
     expect(ipc.checkoutRemoteBranch).toHaveBeenCalledWith(1, "upstream", "main", "upstream-main", "stash");
     expect(ui.close).toHaveBeenCalled();
+  });
+});
+
+describe("isWrapShortcut", () => {
+  const base = { code: "KeyZ", altKey: true, metaKey: false, shiftKey: false, ctrlKey: false };
+
+  it("matches Option+Z", () => {
+    expect(isWrapShortcut(base)).toBe(true);
+  });
+
+  it("rejects extra modifiers", () => {
+    expect(isWrapShortcut({ ...base, shiftKey: true })).toBe(false);
+    expect(isWrapShortcut({ ...base, metaKey: true })).toBe(false);
+    expect(isWrapShortcut({ ...base, ctrlKey: true })).toBe(false);
+    expect(isWrapShortcut({ ...base, altKey: false })).toBe(false);
+    expect(isWrapShortcut({ ...base, code: "KeyX" })).toBe(false);
+  });
+
+  it("ignored while typing (terminal textarea)", () => {
+    expect(isTypingElsewhere(document.createElement("textarea"))).toBe(true);
   });
 });
