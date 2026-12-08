@@ -237,6 +237,7 @@ When you need a decision, approval or answer from the user, ask it with the AskU
 | `⌘T` | Anywhere, when a repo is selected | New terminal in the selected repo (File → New Terminal). |
 | `⌘W` | Anywhere | Closes the selected terminal (asks first if a process is running); otherwise hides the window (File → Close). |
 | `⌘Q` | Anywhere | Quits Ramuri; asks first if terminals or containers are still running. |
+| `⌥Z` | Anywhere except text fields and terminals | Toggles line wrapping in diffs and conflicts until you quit. The **Line wrapping** setting is not changed. |
 | `⌘A` | Diffs, commit messages, logs | Selects only the area you last clicked in, never the whole window. Text fields keep their native behavior. |
 | `⌘K` | Terminal | Clears the terminal. |
 | `⌘C` | Terminal | Copies the selection. With no selection it does nothing. |
@@ -260,6 +261,7 @@ Settings opens from the app menu (**Ramuri → Settings…**). There is no keybo
 | General | **Theme** | System (follows macOS), Light or Dark. | System |
 | General | **Sidebar style** | *List*: a plain source list. *Blocks*: one soft block per repo. | List |
 | General | **Activity window** | Days a repo stays active after your last change or Git action (1–30). | 2 days |
+| General | **Line wrapping** | Wrap long lines in diffs and conflicts. `⌥Z` flips it until you quit, without changing this setting. | On |
 | General | **Staged files** | Show the Staged list below or above Changes. | Below changes |
 | File groups | **Auto-collapse** | Groups with more files than this start collapsed in Changes and Staged (1–999). | 10 files |
 | File groups | **Groups** | Name and glob patterns per group, e.g. `*.test.*`, `e2e/`. Drag to reorder; the first match wins. *Source* is always last and catches the rest. | Unit tests, E2E tests, Config, Docs, Source |
