@@ -69,3 +69,4 @@ Suggestions are welcome as issues. Anything larger than a fix starts with a shor
 - **Pi sessions:** support Pi coding agent sessions.
 - **OpenCode sessions:** support OpenCode coding agent sessions.
 - **Better settings page:** rework the settings page.
+- **History view refactor:** too many columns; simplify the layout.
