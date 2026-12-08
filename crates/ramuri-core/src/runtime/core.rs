@@ -375,6 +375,7 @@ impl Core {
         // Agent events also go straight to the app sink.
         let agent_service = options.agents_config.clone().map(|mut cfg| {
             cfg.notify_cache_expiring = settings.agents_notify_cache_expiring;
+            cfg.notify_waiting = settings.agents_notify_waiting;
             let _context = rt.enter();
             let service = Agents::new(cfg, options.clock.clone(), sink.clone());
             service.set_claude_dirs(effective_agent_dirs(&service, &settings.agents_claude_dirs));
@@ -671,6 +672,7 @@ impl Core {
             let claude_dirs_changed = next.agents_claude_dirs != current.agents_claude_dirs;
             let notify_changed =
                 next.agents_notify_cache_expiring != current.agents_notify_cache_expiring;
+            let waiting_changed = next.agents_notify_waiting != current.agents_notify_waiting;
             *current = next.clone();
             // Under the settings lock, so concurrent toggles reach the
             // service in the order they were stored (it never takes this lock).
@@ -682,6 +684,11 @@ impl Core {
             if notify_changed {
                 if let Some(service) = &self.inner.agent_service {
                     service.set_notify_cache_expiring(next.agents_notify_cache_expiring);
+                }
+            }
+            if waiting_changed {
+                if let Some(service) = &self.inner.agent_service {
+                    service.set_notify_waiting(next.agents_notify_waiting);
                 }
             }
             if claude_dirs_changed {

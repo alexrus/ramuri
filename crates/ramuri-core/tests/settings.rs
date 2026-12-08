@@ -153,6 +153,13 @@ mod branch_view {
         assert!(!s.agents_notify_cache_expiring);
     }
 
+    #[test]
+    fn notify_waiting_defaults_false() {
+        assert!(!Settings::default().agents_notify_waiting);
+        let s = patched(&Settings::default(), json!({ "agentsNotifyWaiting": true }));
+        assert!(s.agents_notify_waiting);
+    }
+
     fn names(s: &Settings) -> Vec<&str> {
         s.file_groups.iter().map(|g| g.name.as_str()).collect()
     }

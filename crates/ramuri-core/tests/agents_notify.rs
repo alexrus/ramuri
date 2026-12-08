@@ -232,7 +232,7 @@ fn new_wait(since: OffsetDateTime) -> AgentInfo {
 fn new_wait_noticed_once() {
     let mut seen = HashSet::new();
     let a = new_wait(now() - Duration::minutes(1));
-    let out = new_waits(&[a.clone()], &mut seen, started());
+    let out = new_waits(std::slice::from_ref(&a), &mut seen, started());
     assert_eq!(out.len(), 1);
     assert_eq!(out[0].session_id, "s1");
     assert_eq!(out[0].title, "Fix login");
@@ -244,7 +244,7 @@ fn new_wait_noticed_once() {
 fn wait_before_start_not_noticed() {
     let mut seen = HashSet::new();
     let a = new_wait(started() - Duration::minutes(1));
-    assert!(new_waits(&[a.clone()], &mut seen, started()).is_empty());
+    assert!(new_waits(std::slice::from_ref(&a), &mut seen, started()).is_empty());
     assert!(new_waits(&[a], &mut seen, started()).is_empty());
 }
 

@@ -83,6 +83,11 @@ agentsShowCacheTimer: boolean,
  */
 agentsNotifyCacheExpiring: boolean, 
 /**
+ * Whether each new agent wait (question or permission) shows a
+ * notification.
+ */
+agentsNotifyWaiting: boolean, 
+/**
  * Extra Claude Code config dirs watched besides the default one, as
  * typed (a leading `~/` expands at use, see [`expand_home`]).
  */

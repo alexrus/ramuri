@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
-use crate::agents::{AgentList, CacheNotice};
+use crate::agents::{AgentList, CacheNotice, WaitNotice};
 use crate::docker::ContainerList;
 use crate::github::{GitHubAuth, GitHubHealth, GitHubRepoStatus, OpenPrList};
 use crate::ids::RepoId;
@@ -245,6 +245,9 @@ pub enum CoreEvent {
     /// A waiting agent's 1 h prompt cache is about to go cold (once per wait,
     /// only while `agents_notify_cache_expiring` is on).
     AgentCacheExpiring(CacheNotice),
+    /// An agent started waiting on the user (once per wait, only while
+    /// `agents_notify_waiting` is on).
+    AgentWaiting(WaitNotice),
     Fatal {
         message: String,
     },
