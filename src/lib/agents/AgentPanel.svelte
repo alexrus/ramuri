@@ -230,47 +230,6 @@
             >
           {/if}
         </div>
-        {#if hasInfo && sessionDetails.open}
-          <div class="det">
-            {#if agent.model}
-              <div><div class="k">Model</div><div>{modelLabel(agent.model)} <span class="mono faint">{agent.model}</span></div></div>
-            {/if}
-            {#if ctx}
-              <div>
-                <div class="k">Context</div>
-                <div>{formatTokens(ctx.used)} / ~{formatTokens(ctx.window)} · {ctx.percent}%</div>
-                <div class="bar {ctx.level}"><i style="width: {Math.min(ctx.percent, 100)}%"></i></div>
-              </div>
-            {/if}
-            {#if agent.permissionMode}
-              <div><div class="k">Permission mode</div><div>{agent.permissionMode}</div></div>
-            {/if}
-            {#if stats}
-              <div>
-                <div class="k">Tokens</div>
-                <div>in {atLeast}{formatTokens(stats.inputTokens)} · out {atLeast}{formatTokens(stats.outputTokens)}</div>
-                <div class="faint">cache read {atLeast}{formatTokens(stats.cacheReadTokens)} · write {atLeast}{formatTokens(stats.cacheWriteTokens)}</div>
-              </div>
-              <div>
-                <div class="k">Time</div>
-                {#if stats.startedAt && agent.lastEntryAt}
-                  <div>
-                    {#if !stats.partial}started {time(stats.startedAt)} · {/if}{atLeast}{durationLabel(stats.startedAt, agent.lastEntryAt)}
-                  </div>
-                {/if}
-                <div class="faint">{atLeast}{stats.turns} turns</div>
-              </div>
-            {/if}
-            <div><div class="k">Claude dir</div><div class="mono">{agent.claudeDir}</div></div>
-            <div class="wide">
-              <div class="k">Session id</div>
-              <div class="sid">
-                <span class="mono faint">{agent.sessionId}</span>
-                <button class="tog" title="Copy session id" onclick={() => copy(agent.sessionId)}>copy</button>
-              </div>
-            </div>
-          </div>
-        {/if}
       </div>
       <div class="where">
         <span class="r">Claude Code</span>
@@ -297,6 +256,47 @@
           <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /></svg>
         </button>
       </div>
+      {#if hasInfo && sessionDetails.open}
+        <div class="det">
+          {#if agent.model}
+            <div><div class="k">Model</div><div>{modelLabel(agent.model)} <span class="mono faint">{agent.model}</span></div></div>
+          {/if}
+          {#if ctx}
+            <div>
+              <div class="k">Context</div>
+              <div>{formatTokens(ctx.used)} / ~{formatTokens(ctx.window)} · {ctx.percent}%</div>
+              <div class="bar {ctx.level}"><i style="width: {Math.min(ctx.percent, 100)}%"></i></div>
+            </div>
+          {/if}
+          {#if agent.permissionMode}
+            <div><div class="k">Permission mode</div><div>{agent.permissionMode}</div></div>
+          {/if}
+          {#if stats}
+            <div>
+              <div class="k">Tokens</div>
+              <div>in {atLeast}{formatTokens(stats.inputTokens)} · out {atLeast}{formatTokens(stats.outputTokens)}</div>
+              <div class="faint">cache read {atLeast}{formatTokens(stats.cacheReadTokens)} · write {atLeast}{formatTokens(stats.cacheWriteTokens)}</div>
+            </div>
+            <div>
+              <div class="k">Time</div>
+              {#if stats.startedAt && agent.lastEntryAt}
+                <div>
+                  {#if !stats.partial}started {time(stats.startedAt)} · {/if}{atLeast}{durationLabel(stats.startedAt, agent.lastEntryAt)}
+                </div>
+              {/if}
+              <div class="faint">{atLeast}{stats.turns} turns</div>
+            </div>
+          {/if}
+          <div><div class="k">Claude dir</div><div class="mono">{agent.claudeDir}</div></div>
+          <div class="wide">
+            <div class="k">Session id</div>
+            <div class="sid">
+              <span class="mono faint">{agent.sessionId}</span>
+              <button class="tog" title="Copy session id" onclick={() => copy(agent.sessionId)}>copy</button>
+            </div>
+          </div>
+        </div>
+      {/if}
       {#if menuOpen}
         <!-- svelte-ignore a11y_click_events_have_key_events -->
         <div class="menu" role="menu" tabindex="-1" onclick={(e) => e.stopPropagation()}>
@@ -408,6 +408,7 @@
     position: relative;
     flex: none;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 10px;
     padding: 10px 16px;
@@ -433,7 +434,7 @@
   .chip.high { background: color-mix(in srgb, var(--red) 15%, transparent); color: var(--red); }
   .tog { flex: none; font: inherit; font-size: 12px; padding: 0; border: 0; background: none; color: var(--blue, var(--muted)); cursor: pointer; }
   .tog:hover { text-decoration: underline; }
-  .det { margin-top: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 16px; font-size: 12px; }
+  .det { flex-basis: 100%; margin: -2px 0 0 40px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 16px; font-size: 12px; }
   .det .k { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-bottom: 1px; }
   .det .wide { grid-column: 1 / -1; }
   .det .sid { display: flex; gap: 8px; align-items: center; min-width: 0; }
