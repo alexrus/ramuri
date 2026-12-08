@@ -111,15 +111,24 @@ pub struct WaitNotice {
 }
 
 /// Waits that are new since the last call. Every live wait is recorded in
-/// `seen` (ended ones dropped), so each wait is noticed once; waits that
-/// began before `started_at` are recorded without a notice.
+/// `seen`, so each wait is noticed once; waits that began before
+/// `started_at` are recorded without a notice. A wait is forgotten only once
+/// its session is listed in another state or with another `state_since`, so
+/// a session briefly missing, closed or hidden is not noticed twice.
 pub fn new_waits(
     agents: &[AgentInfo],
     seen: &mut HashSet<WaitKey>,
     started_at: OffsetDateTime,
 ) -> Vec<WaitNotice> {
-    let live: HashSet<WaitKey> = agents.iter().filter(|a| is_waiting(a)).map(key).collect();
-    seen.retain(|k| live.contains(k));
+    seen.retain(|(id, since)| {
+        agents.iter().filter(|a| &a.session_id == id).all(|a| {
+            a.state_since == *since
+                && matches!(
+                    a.state,
+                    AgentState::NeedsPermission | AgentState::AsksQuestion
+                )
+        })
+    });
     agents
         .iter()
         .filter(|a| is_waiting(a) && seen.insert(key(a)) && a.state_since >= started_at)

@@ -325,3 +325,23 @@ fn wait_body_text() {
     assert_eq!(long.chars().count(), 160);
     assert!(long.ends_with('…'));
 }
+
+#[test]
+fn flicker_does_not_renotify_same_wait() {
+    let mut seen = HashSet::new();
+    let a = new_wait(now() - Duration::minutes(1));
+    assert_eq!(
+        new_waits(std::slice::from_ref(&a), &mut seen, started()).len(),
+        1
+    );
+    let gone = AgentInfo {
+        open: false,
+        ..a.clone()
+    };
+    assert!(new_waits(&[gone], &mut seen, started()).is_empty());
+    assert!(new_waits(&[], &mut seen, started()).is_empty());
+    assert!(
+        new_waits(&[a], &mut seen, started()).is_empty(),
+        "same wait after flicker"
+    );
+}
