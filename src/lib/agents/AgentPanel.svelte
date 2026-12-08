@@ -11,7 +11,10 @@
   import { closeOnOutside } from "../docker/panelMenu";
   import { clock } from "../ui/clock.svelte";
   import SubagentCards from "./SubagentCards.svelte";
-  import { backgroundLabel, cacheLabel, goTarget, isWaiting, stateLabel, whereLabel } from "./logic";
+  import {
+    backgroundLabel, cacheLabel, contextLevel, durationLabel, formatTokens, goTarget, isWaiting, modelLabel, stateLabel, whereLabel,
+  } from "./logic";
+  import { sessionDetails } from "./sessionDetails.svelte";
 
   /** One panel per session: the parent re-creates it when the session changes. */
   let { repoId, sessionId }: { repoId: RepoId; sessionId: string } = $props();
@@ -32,6 +35,21 @@
   const where = $derived(agent ? whereLabel(agent, target, detail?.host ?? null) : null);
   const background = $derived(agent ? backgroundLabel(agent) : null);
   const branch = $derived(agent?.gitBranch ?? null);
+  const ctx = $derived(
+    agent && agent.contextTokens !== null && agent.contextWindow !== null
+      ? {
+          used: agent.contextTokens,
+          window: agent.contextWindow,
+          // Claude Code's explicit auto-compact window when set, else the model window.
+          limit: agent.autoCompactAt,
+          ...contextLevel(agent.contextTokens, agent.autoCompactAt ?? agent.contextWindow),
+        }
+      : null,
+  );
+  const hasInfo = $derived(!!agent && (agent.model !== null || ctx !== null || agent.permissionMode !== null));
+  const stats = $derived(detail?.stats ?? null);
+  /** `≥ ` before values that are lower bounds (only a tail of the transcript was read). */
+  const atLeast = $derived(stats?.partial ? "≥ " : "");
 
   let menuOpen = $state(false);
   let error = $state<string | null>(null);
@@ -199,6 +217,9 @@
           <span class="pill {waiting ? 'wait' : agent.state}">{stateLabel(agent, clock.now)}</span>
         </div>
         <div class="substat">
+          {#if agent.model}<span class="chip" title={agent.model}>{modelLabel(agent.model)}</span>{/if}
+          {#if ctx}<span class="chip {ctx.level}" title={ctx.limit !== null ? "context used, of the auto-compact window" : "context used, of the model window"}>ctx {ctx.percent}%</span>{/if}
+          {#if agent.permissionMode}<span class="chip" title="permission mode">{agent.permissionMode}</span>{/if}
           {#if cache !== null}
             <!-- Same flame as the sidebar row. -->
             <span class="cache" class:cold={cache === "cold"} title={cache === "cold" ? "prompt cache expired" : `prompt cache warm · ${cache} left`}
@@ -209,6 +230,11 @@
           {#if agentRepoName && agent.repoId !== repoId}<span>{agentRepoName}</span>{/if}
           {#if branch}<span class="mono">{branch}</span>{/if}
           {#if agent.closed}<span class="faint">session closed</span>{/if}
+          {#if hasInfo}
+            <button class="tog" aria-expanded={sessionDetails.open} onclick={() => (sessionDetails.open = !sessionDetails.open)}
+              >details {sessionDetails.open ? "▴" : "▾"}</button
+            >
+          {/if}
         </div>
       </div>
       <div class="where">
@@ -236,6 +262,48 @@
           <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /></svg>
         </button>
       </div>
+      {#if hasInfo && sessionDetails.open}
+        <div class="det">
+          {#if agent.model}
+            <div><div class="k">Model</div><div>{modelLabel(agent.model)} <span class="mono faint">{agent.model}</span></div></div>
+          {/if}
+          {#if ctx}
+            <div>
+              <div class="k">Context</div>
+              <div>{formatTokens(ctx.used)} / {formatTokens(ctx.limit ?? ctx.window)} · {ctx.percent}%</div>
+              <div class="bar {ctx.level}"><i style="width: {Math.min(ctx.percent, 100)}%"></i></div>
+              <div class="faint">{ctx.limit !== null ? `auto-compact at ${formatTokens(ctx.limit)} · ` : ""}window {formatTokens(ctx.window)}</div>
+            </div>
+          {/if}
+          {#if agent.permissionMode}
+            <div><div class="k">Permission mode</div><div>{agent.permissionMode}</div></div>
+          {/if}
+          {#if stats}
+            <div>
+              <div class="k">Tokens</div>
+              <div>in {atLeast}{formatTokens(stats.inputTokens)} · out {atLeast}{formatTokens(stats.outputTokens)}</div>
+              <div class="faint">cache read {atLeast}{formatTokens(stats.cacheReadTokens)} · write {atLeast}{formatTokens(stats.cacheWriteTokens)}</div>
+            </div>
+            <div>
+              <div class="k">Time</div>
+              {#if stats.startedAt && agent.lastEntryAt}
+                <div>
+                  {#if !stats.partial}started {time(stats.startedAt)} · {/if}{atLeast}{durationLabel(stats.startedAt, agent.lastEntryAt)}
+                </div>
+              {/if}
+              <div class="faint">{atLeast}{stats.turns} turns</div>
+            </div>
+          {/if}
+          <div><div class="k">Claude dir</div><div class="mono">{agent.claudeDir}</div></div>
+          <div class="wide">
+            <div class="k">Session id</div>
+            <div class="sid">
+              <span class="mono faint">{agent.sessionId}</span>
+              <button class="tog" title="Copy session id" onclick={() => copy(agent.sessionId)}>copy</button>
+            </div>
+          </div>
+        </div>
+      {/if}
       {#if menuOpen}
         <!-- svelte-ignore a11y_click_events_have_key_events -->
         <div class="menu" role="menu" tabindex="-1" onclick={(e) => e.stopPropagation()}>
@@ -347,6 +415,7 @@
     position: relative;
     flex: none;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 10px;
     padding: 10px 16px;
@@ -367,6 +436,19 @@
   .substat { font-size: 12px; color: var(--muted); display: flex; gap: 10px; align-items: center; margin-top: 1px; white-space: nowrap; overflow: hidden; }
   .mono { font-family: "SF Mono", ui-monospace, Menlo, monospace; font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; }
   .faint { color: var(--faint); }
+  .chip { flex: none; font-size: 11px; padding: 0 7px; border-radius: 10px; background: var(--badge); color: var(--text); }
+  .chip.warn { background: var(--orange-bg); color: var(--orange); }
+  .chip.high { background: color-mix(in srgb, var(--red) 15%, transparent); color: var(--red); }
+  .tog { flex: none; font: inherit; font-size: 12px; padding: 0; border: 0; background: none; color: var(--blue, var(--muted)); cursor: pointer; }
+  .tog:hover { text-decoration: underline; }
+  .det { flex-basis: 100%; margin: -2px 0 0 40px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 16px; font-size: 12px; }
+  .det .k { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-bottom: 1px; }
+  .det .wide { grid-column: 1 / -1; }
+  .det .sid { display: flex; gap: 8px; align-items: center; min-width: 0; }
+  .bar { height: 5px; border-radius: 3px; background: var(--badge); overflow: hidden; margin-top: 3px; }
+  .bar i { display: block; height: 100%; background: var(--green); }
+  .bar.warn i { background: var(--orange); }
+  .bar.high i { background: var(--red); }
   .pill { flex: none; font-size: 11px; padding: 1px 7px; border-radius: 10px; font-weight: 600; background: var(--badge); color: var(--muted); }
   .pill.working { background: color-mix(in srgb, var(--blue, var(--green)) 15%, transparent); color: var(--blue, var(--green)); }
   .pill.wait { background: var(--orange-bg); color: var(--orange); }

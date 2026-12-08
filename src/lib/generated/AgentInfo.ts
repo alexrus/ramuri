@@ -45,4 +45,25 @@ claudeDir: string,
  * Newest mtime of the session's subagent files; changes on every subagent file event so
  * the UI refetches the detail (its subagents).
  */
-subagentsChangedAt: string | null, };
+subagentsChangedAt: string | null, 
+/**
+ * Model of the latest main-chain reply, e.g. `claude-opus-5-5`.
+ */
+model: string | null, 
+/**
+ * Latest permission mode, e.g. `auto`, `plan`.
+ */
+permissionMode: string | null, 
+/**
+ * Input + cache tokens of the latest reply: how full the context is.
+ */
+contextTokens: number | null, 
+/**
+ * Context window of the model (1M also once the context went over 200k).
+ */
+contextWindow: number | null, 
+/**
+ * Explicit auto-compact window from the Claude dir's settings, capped by
+ * `context_window`; `None` when auto-compact is off, `"auto"` or unset.
+ */
+autoCompactAt: number | null, };

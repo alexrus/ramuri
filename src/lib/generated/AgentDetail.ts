@@ -2,6 +2,7 @@
 import type { AgentEvent } from "./AgentEvent";
 import type { AgentHost } from "./AgentHost";
 import type { FileTouched } from "./FileTouched";
+import type { SessionStats } from "./SessionStats";
 import type { SubagentInfo } from "./SubagentInfo";
 
 /**
@@ -27,4 +28,8 @@ subagents: Array<SubagentInfo>,
 /**
  * Where the live session runs; `None` when it is not running.
  */
-host: AgentHost | null, };
+host: AgentHost | null, 
+/**
+ * Token totals and timing; `None` before the first counted assistant reply.
+ */
+stats: SessionStats | null, };

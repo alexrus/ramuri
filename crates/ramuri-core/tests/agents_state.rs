@@ -37,6 +37,10 @@ fn view(state: TranscriptState, last_entry: Option<i64>) -> TranscriptView {
         ended_background: vec![],
         background_commands: vec![],
         foreground: vec![],
+        model: None,
+        permission_mode: None,
+        context_tokens: None,
+        context_window: None,
     }
 }
 

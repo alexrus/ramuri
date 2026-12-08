@@ -22,6 +22,8 @@ pub struct TailReader {
     partial: Vec<u8>,
     /// Still inside a line whose start was not read; drop up to its newline.
     skip_to_newline: bool,
+    /// `open` started at `len - window`: the start of the file was not read.
+    mid_file: bool,
 }
 
 impl TailReader {
@@ -39,6 +41,7 @@ impl TailReader {
             offset: 0,
             partial: Vec::new(),
             skip_to_newline: false,
+            mid_file: false,
         };
         if len > full_limit && window < len {
             let start = len - window;
@@ -48,11 +51,17 @@ impl TailReader {
             file.read_exact(&mut prev)?;
             reader.skip_to_newline = prev[0] != b'\n';
             reader.offset = start;
+            reader.mid_file = true;
         } else {
             file.seek(SeekFrom::Start(0))?;
         }
         let lines = reader.consume(&mut file, len)?;
         Ok((reader, lines))
+    }
+
+    /// `open` skipped the start of the file (read only the tail window).
+    pub fn started_mid_file(&self) -> bool {
+        self.mid_file
     }
 
     /// Complete new lines since the last read.
