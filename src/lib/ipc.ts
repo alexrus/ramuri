@@ -46,6 +46,9 @@ import type { RunningProcess } from "./generated/RunningProcess";
 import type { TerminalId } from "./generated/TerminalId";
 import type { TerminalList } from "./generated/TerminalList";
 import type { WorktreeFiles } from "./generated/WorktreeFiles";
+import type { FileListing } from "./generated/FileListing";
+import type { FileView } from "./generated/FileView";
+import type { WriteOutcome } from "./generated/WriteOutcome";
 import type { CreatePrBlocked } from "./generated/CreatePrBlocked";
 import type { ChecksState } from "./generated/ChecksState";
 import type { GitHubAuth } from "./generated/GitHubAuth";
@@ -133,6 +136,17 @@ export const rescanRepo = (repoId: RepoId) =>
   invoke<void>("rescan_repo", { repoId });
 export const getWorktreeFiles = (repoId: RepoId) =>
   invoke<{ version: number } & WorktreeFiles>("get_worktree_files", { repoId });
+export const getFileListing = (repoId: RepoId) =>
+  invoke<{ version: number } & FileListing>("get_file_listing", { repoId });
+export const getFileView = (repoId: RepoId, path: string) =>
+  invoke<{ version: number } & FileView>("get_file_view", { repoId, path });
+export const writeFile = (
+  repoId: RepoId,
+  path: string,
+  text: string,
+  expectedStamp: string,
+) =>
+  invoke<WriteOutcome>("write_file", { repoId, path, text, expectedStamp });
 export const checkBranchName = (repoId: RepoId, name: string) =>
   invoke<NameCheck>("check_branch_name", { repoId, name });
 /** Rejects with a `SwitchError` object (tagged by `kind`). */
