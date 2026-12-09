@@ -9,7 +9,7 @@ use super::model::{AgentHost, HostPlace};
 /// Most parent hops followed when looking for the host app.
 const MAX_CHAIN: usize = 32;
 /// Slack between process start and the session's `startedAt`.
-const START_SLACK_SECS: i64 = 5;
+pub(crate) const START_SLACK_SECS: i64 = 5;
 
 /// What the OS tells about one process.
 #[derive(Clone, Debug, PartialEq, Eq)]

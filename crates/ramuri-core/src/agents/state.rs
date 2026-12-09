@@ -50,6 +50,8 @@ pub struct HookEvent {
     pub at: OffsetDateTime,
     /// The subagent the hook ran for (`agent_id`), when Claude Code sends one.
     pub agent_id: Option<String>,
+    /// The process that ran the hook (Codex: `$PPID` from the file name).
+    pub pid: Option<u32>,
 }
 
 /// Parses a drop file (the hook's stdin JSON). `at` is the file's mtime.
@@ -99,6 +101,53 @@ pub fn parse_hook_file(bytes: &[u8], at: OffsetDateTime) -> Option<HookEvent> {
         agent_id: str_of("agent_id")
             .filter(|s| !s.is_empty())
             .map(str::to_string),
+        pid: None,
+    })
+}
+
+/// Parses a Codex drop file (the hook's stdin JSON). `at` is the file's
+/// mtime, `pid` the process named in the file name. `PermissionRequest`
+/// names its tool, `Interrupt` ends the turn like `Stop`; `SessionStart`
+/// is [`HookKind::Other`] (it only carries the pid). `None` for invalid
+/// JSON or a missing session id.
+pub fn parse_codex_hook_file(
+    bytes: &[u8],
+    at: OffsetDateTime,
+    pid: Option<u32>,
+) -> Option<HookEvent> {
+    let v: Value = serde_json::from_slice(bytes).ok()?;
+    let str_of = |key: &str| v.get(key).and_then(Value::as_str);
+    let session_id = str_of("session_id").filter(|s| !s.is_empty())?.to_string();
+    let tool = str_of("tool_name").unwrap_or_default();
+    let input = v.get("tool_input").unwrap_or(&Value::Null);
+    let kind = match str_of("hook_event_name").unwrap_or_default() {
+        "UserPromptSubmit" => HookKind::PromptSubmit,
+        "PreToolUse" => HookKind::ToolStart {
+            tool: tool.to_string(),
+            input: pending_input(tool, input),
+            question: None,
+        },
+        "PermissionRequest" => HookKind::ToolPermission {
+            tool: tool.to_string(),
+            input: pending_input(tool, input),
+        },
+        "PostToolUse" => HookKind::ToolDone,
+        "Stop" | "Interrupt" => HookKind::Stop,
+        "SessionEnd" => HookKind::SessionEnd,
+        _ => HookKind::Other,
+    };
+    Some(HookEvent {
+        session_id,
+        cwd: str_of("cwd").filter(|s| !s.is_empty()).map(PathBuf::from),
+        transcript_path: str_of("transcript_path")
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from),
+        kind,
+        at,
+        agent_id: str_of("agent_id")
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
+        pid,
     })
 }
 
@@ -386,5 +435,70 @@ fn done(since: OffsetDateTime, closed: bool) -> Derived {
         background_agents: 0,
         background_commands: 0,
         waiting_for_background: false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at() -> OffsetDateTime {
+        OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap()
+    }
+
+    #[test]
+    fn codex_permission_request_maps_to_tool_permission() {
+        let json = serde_json::json!({
+            "session_id": "t1", "transcript_path": null, "cwd": "/w/repo",
+            "hook_event_name": "PermissionRequest", "turn_id": "u1",
+            "tool_name": "Bash", "tool_input": {"command": "rm -rf build"}
+        });
+        let ev = parse_codex_hook_file(json.to_string().as_bytes(), at(), Some(42)).unwrap();
+        assert_eq!(ev.session_id, "t1");
+        assert_eq!(ev.transcript_path, None);
+        assert_eq!(ev.cwd, Some(PathBuf::from("/w/repo")));
+        assert_eq!(ev.pid, Some(42));
+        assert_eq!(
+            ev.kind,
+            HookKind::ToolPermission {
+                tool: "Bash".into(),
+                input: pending_input("Bash", &serde_json::json!({"command": "rm -rf build"})),
+            }
+        );
+    }
+
+    #[test]
+    fn codex_interrupt_is_stop() {
+        for name in ["Interrupt", "Stop"] {
+            let json = serde_json::json!({"session_id": "t1", "hook_event_name": name});
+            let ev = parse_codex_hook_file(json.to_string().as_bytes(), at(), None).unwrap();
+            assert_eq!(ev.kind, HookKind::Stop, "{name}");
+        }
+        let kind = |name: &str| {
+            let json = serde_json::json!({"session_id": "t1", "hook_event_name": name,
+                "tool_name": "exec_command", "tool_input": {"cmd": "ls"}});
+            parse_codex_hook_file(json.to_string().as_bytes(), at(), None).map(|e| e.kind)
+        };
+        assert_eq!(kind("UserPromptSubmit"), Some(HookKind::PromptSubmit));
+        assert!(matches!(
+            kind("PreToolUse"),
+            Some(HookKind::ToolStart { question: None, .. })
+        ));
+        assert_eq!(kind("PostToolUse"), Some(HookKind::ToolDone));
+        assert_eq!(kind("SessionEnd"), Some(HookKind::SessionEnd));
+        assert_eq!(kind("Notification"), Some(HookKind::Other));
+    }
+
+    #[test]
+    fn codex_session_start_is_other_with_pid() {
+        let json = serde_json::json!({"session_id": "t1", "hook_event_name": "SessionStart",
+            "agent_id": "a1"});
+        let ev = parse_codex_hook_file(json.to_string().as_bytes(), at(), Some(7)).unwrap();
+        assert_eq!(ev.kind, HookKind::Other);
+        assert_eq!(ev.pid, Some(7));
+        assert_eq!(ev.at, at());
+        assert_eq!(ev.agent_id.as_deref(), Some("a1"));
+        assert!(parse_codex_hook_file(b"{\"hook_event_name\":\"Stop\"}", at(), None).is_none());
+        assert!(parse_codex_hook_file(b"not json", at(), None).is_none());
     }
 }

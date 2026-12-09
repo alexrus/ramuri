@@ -52,6 +52,7 @@ fn hook(kind: HookKind, secs: i64) -> HookEvent {
         kind,
         at: at(secs),
         agent_id: None,
+        pid: None,
     }
 }
 
@@ -198,6 +199,7 @@ fn old_permission_replayed_on_startup_is_overridden() {
         },
         at: old,
         agent_id: None,
+        pid: None,
     };
     let mut v = view(TranscriptState::Done, None);
     v.last_entry_at = Some(old + Duration::minutes(5));

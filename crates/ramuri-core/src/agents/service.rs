@@ -40,6 +40,14 @@
 //!   whether any hook was seen and the latest `SessionEnd` time are kept.
 //!   A session's hooks count only while its dir has them installed
 //!   ([`Agents::set_hooks_installed_dirs`]).
+//! - Codex hook drop files `<events dir>/codex/<hash of the home>/<pid>-<n>-
+//!   <epoch>.json`: same age, temp-file and merge rules. The folder alone
+//!   names the home ([`codex_events_dir`]); a folder of no watched home is
+//!   left unread and cleaned once its files are stale, and no Claude
+//!   fallback ever applies. The pid in the name (the `codex` process) is
+//!   recorded per session until `SessionEnd`; while that process runs (and
+//!   started no later than the hook, with slack) the session is
+//!   [`AgentInfo::open`]. Codex `open` never comes from a lock probe.
 //! - Session files `<claude dir>/sessions/<pid>.json`: on every rescan and
 //!   tick, the sessions whose pid still runs as that session
 //!   ([`live_session_ids`]) give [`AgentInfo::open`]; startup also opens a
@@ -54,7 +62,7 @@
 //!
 //! Watching: per Claude dir one recursive `notify` watcher on `projects`
 //! (per Codex home on `sessions`, plus the home itself, non-recursive, for
-//! `session_index.jsonl`), and one on the events dir. The callbacks send
+//! `session_index.jsonl`), and one recursive on the events dir. The callbacks send
 //! [`Msg`]s over a bounded channel; a full channel sets `overflow`, which the task turns into a
 //! full rescan. When `projects` does not exist yet, nothing is created in
 //! the Claude dir: the Claude dir itself is watched (non-recursive, only
@@ -86,12 +94,13 @@ use tokio::sync::{mpsc, Notify};
 use tokio::task::AbortHandle;
 use tokio::time::Instant;
 
+use super::codex_install::codex_events_dir;
 use super::compact::{self, CompactConfig};
-use super::locate::{live_session_ids, locate, MacProcTable, ProcTable};
+use super::locate::{live_session_ids, locate, MacProcTable, ProcTable, START_SLACK_SECS};
 use super::notify::{due_notices, new_waits, WaitKey};
 use super::state::{
-    derive, merge_hook, parse_hook_file, pending_background, pending_commands, Background,
-    HookEvent, HookKind,
+    derive, merge_hook, parse_codex_hook_file, parse_hook_file, pending_background,
+    pending_commands, Background, HookEvent, HookKind,
 };
 use super::subagents::{merge_subagents, parse_meta, SubagentFiles, SubagentMeta, SubagentSummary};
 use super::tail::{TailRead, TailReader};
@@ -306,7 +315,7 @@ struct State {
     sessions: HashMap<Key, Session>,
     /// Canonical form of each cwd seen (the path itself when that fails).
     canon: HashMap<PathBuf, PathBuf>,
-    /// Claude dirs whose `settings.json` has the hooks installed.
+    /// Claude dirs and Codex homes that have the hooks installed.
     hooks_installed: HashSet<PathBuf>,
     /// Auto-compact settings per Claude dir, re-read when a file's stamp changes.
     compact: HashMap<PathBuf, (compact::Stamp, CompactConfig)>,
@@ -318,6 +327,11 @@ struct State {
     seen_waits: HashSet<WaitKey>,
     /// Sessions whose `claude` process runs (from each dir's `sessions`).
     live: HashSet<Key>,
+    /// Codex sessions: the `codex` process named by their latest hook file
+    /// and that hook's time.
+    codex_pids: HashMap<Key, (u32, OffsetDateTime)>,
+    /// Codex sessions whose recorded process still runs.
+    codex_live: HashSet<Key>,
     /// Per Codex home, the latest `thread_name` of each thread id in its
     /// `session_index.jsonl`.
     codex_titles: HashMap<PathBuf, HashMap<String, String>>,
@@ -633,7 +647,7 @@ impl Agents {
             notify_waiting,
             started_at,
         });
-        let events = svc.watch(&svc.config.events_dir, RecursiveMode::NonRecursive, None);
+        let events = svc.watch(&svc.config.events_dir, RecursiveMode::Recursive, None);
         if let Some(w) = svc.watchers.lock().unwrap().as_mut() {
             w.events = events;
         }
@@ -788,7 +802,8 @@ impl Agents {
         self.wake.notify_one();
     }
 
-    /// The Claude dirs whose `settings.json` has the hooks installed.
+    /// The Claude dirs (`settings.json`) and Codex homes (`config.toml`)
+    /// that have the hooks installed.
     pub fn set_hooks_installed_dirs(&self, dirs: HashSet<PathBuf>) {
         let mut st = self.lock_state();
         if st.hooks_installed != dirs {
@@ -848,6 +863,8 @@ impl Agents {
             let all = st.all_dirs();
             st.sessions.retain(|(d, _), _| all.contains(d));
             st.codex_titles.retain(|d, _| all.contains(d));
+            st.codex_pids.retain(|(d, _), _| all.contains(d));
+            st.codex_live.retain(|(d, _)| all.contains(d));
             drop(st);
             self.readers
                 .lock()
@@ -971,9 +988,39 @@ impl Agents {
         if work.rescan || work.hooks {
             self.read_hooks();
         }
+        if work.rescan || work.live || work.hooks {
+            self.refresh_codex_live();
+        }
         if work.rescan || work.commands {
             self.refresh_command_files();
         }
+    }
+
+    /// Marks live the Codex sessions whose recorded `codex` process still
+    /// runs and started no later than [`START_SLACK_SECS`] after the hook
+    /// that named it (an older pid reused by a newer process does not
+    /// count); forgets the others. No lock probe: `open` comes only from
+    /// hooks.
+    fn refresh_codex_live(&self) {
+        let pids: Vec<(Key, (u32, OffsetDateTime))> = self
+            .lock_state()
+            .codex_pids
+            .iter()
+            .map(|(k, v)| (k.clone(), *v))
+            .collect();
+        let (alive, gone): (Vec<_>, Vec<_>) = pids.into_iter().partition(|(_, (pid, at))| {
+            self.procs
+                .info(*pid)
+                .and_then(|i| i.start_secs)
+                .is_some_and(|s| s <= at.unix_timestamp() + START_SLACK_SECS)
+        });
+        let mut st = self.lock_state();
+        for (key, rec) in gone {
+            if st.codex_pids.get(&key) == Some(&rec) {
+                st.codex_pids.remove(&key);
+            }
+        }
+        st.codex_live = alive.into_iter().map(|(k, _)| k).collect();
     }
 
     /// Stats the output file of every pending background command (its sign
@@ -1298,41 +1345,23 @@ impl Agents {
         }
     }
 
-    /// Replays the drop folder: stale files deleted unread, others parsed and deleted.
+    /// Replays the drop folders: stale files deleted unread, others parsed
+    /// and deleted. Claude files lie in the events dir itself, Codex ones in
+    /// `codex/<hash>/`, which names their home (see [`Self::read_codex_hooks`]).
     fn read_hooks(&self) {
         let dir = &self.config.events_dir;
-        let entries = match fs::read_dir(dir) {
-            Ok(e) => e,
-            Err(e) => return log_io("list", dir, &e),
-        };
         let now = self.clock.now();
-        let mut events = Vec::new();
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            if name.starts_with('.') || !name.ends_with(".json") {
-                continue;
+        let mut events: Vec<HookEvent> = match drain_drop_files(dir, now, false) {
+            Ok(files) => files
+                .into_iter()
+                .filter_map(|f| parse_hook_file(&f.bytes, f.at))
+                .collect(),
+            Err(e) => {
+                log_io("list", dir, &e);
+                Vec::new()
             }
-            let path = entry.path();
-            let Ok(meta) = entry.metadata() else {
-                continue;
-            };
-            if !meta.is_file() {
-                continue;
-            }
-            let at = meta.modified().map(OffsetDateTime::from).unwrap_or(now);
-            if at + HOOK_FILE_MAX_AGE >= now {
-                match fs::read(&path) {
-                    Ok(bytes) => events.extend(parse_hook_file(&bytes, at)),
-                    Err(e) => log_io("read", &path, &e),
-                }
-            }
-            if let Err(e) = fs::remove_file(&path) {
-                if e.kind() != io::ErrorKind::NotFound {
-                    log_io("delete", &path, &e);
-                }
-            }
-        }
+        };
+        self.read_codex_hooks(now);
         if events.is_empty() {
             return;
         }
@@ -1366,14 +1395,70 @@ impl Agents {
                 continue;
             };
             let s = st.sessions.entry((dir, ev.session_id.clone())).or_default();
-            if ev.kind == HookKind::SessionEnd {
-                s.closed_at = s.closed_at.max(Some(ev.at));
+            apply_hook(s, ev);
+        }
+    }
+
+    /// Reads the Codex drop folders `<events dir>/codex/<hash>/`. A folder
+    /// belongs to the Codex home whose [`codex_events_dir`] it is; the files
+    /// of a folder that matches no home are left unread and deleted once
+    /// older than [`HOOK_FILE_MAX_AGE`]. Never falls back to another home or
+    /// to a Claude dir. A file's pid (the first `-`-separated part of its
+    /// name, the `codex` process) is recorded for the session by every
+    /// event but `SessionEnd`, which forgets it.
+    fn read_codex_hooks(&self, now: OffsetDateTime) {
+        let root = self.config.events_dir.join("codex");
+        let homes: Vec<PathBuf> = self.lock_state().codex_dirs.clone();
+        let mut events: Vec<(PathBuf, HookEvent)> = Vec::new();
+        for folder in subdirs(&root) {
+            let home = homes
+                .iter()
+                .find(|h| codex_events_dir(&self.config.events_dir, h) == folder);
+            let files = match drain_drop_files(&folder, now, home.is_none()) {
+                Ok(f) => f,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => {
+                    log_io("list", &folder, &e);
+                    continue;
+                }
+            };
+            let Some(home) = home else {
+                continue;
+            };
+            for f in files {
+                let pid = f.name.split('-').next().and_then(|p| p.parse().ok());
+                if let Some(ev) = parse_codex_hook_file(&f.bytes, f.at, pid) {
+                    events.push((home.clone(), ev));
+                }
             }
-            s.hooks_seen = true;
-            s.last_hook_at = s.last_hook_at.max(Some(ev.at));
-            if ev.kind != HookKind::Other && s.last_hook.as_ref().is_none_or(|h| ev.at >= h.at) {
-                s.last_hook = Some(merge_hook(s.last_hook.as_ref(), ev));
+        }
+        if events.is_empty() {
+            return;
+        }
+        events.sort_by_key(|(_, e)| e.at);
+        let mut st = self.lock_state();
+        for (home, ev) in events {
+            if !st.codex_dirs.contains(&home) {
+                continue;
             }
+            let key = (home, ev.session_id.clone());
+            match (ev.kind == HookKind::SessionEnd, ev.pid) {
+                (true, _) => {
+                    st.codex_pids.remove(&key);
+                }
+                (false, Some(pid)) => {
+                    let newer = st.codex_pids.get(&key).is_none_or(|(_, at)| ev.at >= *at);
+                    if newer {
+                        st.codex_pids.insert(key.clone(), (pid, ev.at));
+                    }
+                }
+                (false, None) => {}
+            }
+            let s = st.sessions.entry(key).or_insert_with(|| Session {
+                tracker: Tracker::new(AgentTool::Codex),
+                ..Session::default()
+            });
+            apply_hook(s, ev);
         }
     }
 
@@ -1559,6 +1644,7 @@ fn derive_all(st: &mut State, now: OffsetDateTime) -> Vec<AgentInfo> {
         hooks_installed,
         compact,
         live,
+        codex_live,
         ..
     } = st;
     // shortcut: a settings edit shows on the next derive (any session event), not at once.
@@ -1659,7 +1745,10 @@ fn derive_all(st: &mut State, now: OffsetDateTime) -> Vec<AgentInfo> {
             may_need_you: d.may_need_you,
             hooks_active,
             closed: d.closed,
-            open: live.contains(&(dir.clone(), id.clone())),
+            open: {
+                let key = (dir.clone(), id.clone());
+                live.contains(&key) || codex_live.contains(&key)
+            },
             stale: d.stale,
             entrypoint: view.entrypoint,
             git_branch: view.git_branch,
@@ -1690,6 +1779,74 @@ fn derive_all(st: &mut State, now: OffsetDateTime) -> Vec<AgentInfo> {
         (&a.session_id, order(&a.home_dir)).cmp(&(&b.session_id, order(&b.home_dir)))
     });
     agents
+}
+
+/// Records one hook event of a session: `SessionEnd` time, hooks seen,
+/// newest hook time and the newest state-bearing event (merged).
+fn apply_hook(s: &mut Session, ev: HookEvent) {
+    if ev.kind == HookKind::SessionEnd {
+        s.closed_at = s.closed_at.max(Some(ev.at));
+    }
+    s.hooks_seen = true;
+    s.last_hook_at = s.last_hook_at.max(Some(ev.at));
+    if ev.kind != HookKind::Other && s.last_hook.as_ref().is_none_or(|h| ev.at >= h.at) {
+        s.last_hook = Some(merge_hook(s.last_hook.as_ref(), ev));
+    }
+}
+
+/// One drop file read by [`drain_drop_files`].
+struct DropFile {
+    name: String,
+    /// mtime (the event time).
+    at: OffsetDateTime,
+    bytes: Vec<u8>,
+}
+
+/// The `*.json` drop files directly in `dir` (names starting with `.` are
+/// the hook's temp files). A file older than [`HOOK_FILE_MAX_AGE`] is
+/// deleted unread; a fresher one is read and deleted, or, with
+/// `keep_fresh`, left alone.
+fn drain_drop_files(
+    dir: &Path,
+    now: OffsetDateTime,
+    keep_fresh: bool,
+) -> io::Result<Vec<DropFile>> {
+    let mut out = Vec::new();
+    for entry in fs::read_dir(dir)?.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with('.') || !name.ends_with(".json") {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let at = meta.modified().map(OffsetDateTime::from).unwrap_or(now);
+        let fresh = at + HOOK_FILE_MAX_AGE >= now;
+        if fresh && keep_fresh {
+            continue;
+        }
+        if fresh {
+            match fs::read(&path) {
+                Ok(bytes) => out.push(DropFile {
+                    name: name.into_owned(),
+                    at,
+                    bytes,
+                }),
+                Err(e) => log_io("read", &path, &e),
+            }
+        }
+        if let Err(e) = fs::remove_file(&path) {
+            if e.kind() != io::ErrorKind::NotFound {
+                log_io("delete", &path, &e);
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// Key of the first session with this id, in dir order.
@@ -1919,7 +2076,12 @@ impl PathFilter {
         let mut out = Vec::new();
         for path in event.paths {
             let parent = path.parent();
-            if parent.is_some_and(|d| self.events.iter().any(|e| e == d)) {
+            // Claude drop files lie in the events dir, Codex ones deeper.
+            if self
+                .events
+                .iter()
+                .any(|e| path.starts_with(e) && path != *e)
+            {
                 out.push(Msg::Hooks);
             } else if let Some(home) = self
                 .claude_dir
@@ -2128,6 +2290,17 @@ mod tests {
         assert_eq!(kinds("/nowhere/codex/sessions"), ["Rescan"]);
         assert!(kinds("/nowhere/codex/config.toml").is_empty());
         assert_eq!(kinds("/nowhere/events/1-2.json"), ["Hooks"]);
+        // Codex drop files lie under the events dir, in `codex/<hash>/`.
+        assert_eq!(
+            kinds("/nowhere/events/codex/0123456789abcdef/1-2-3.json"),
+            ["Hooks"]
+        );
+        let events_only = PathFilter::new(None, Path::new("/nowhere/events"));
+        let event = Event::new(EventKind::Create(notify::event::CreateKind::Any)).add_path(
+            PathBuf::from("/nowhere/events/codex/0123456789abcdef/1-2-3.json"),
+        );
+        assert_eq!(events_only.classify(Ok(event)).len(), 1);
+        assert!(kinds("/nowhere/events").is_empty());
     }
 
     #[test]

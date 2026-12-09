@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
+use ramuri_core::agents::codex_install::codex_events_dir;
 use ramuri_core::agents::locate::{ProcInfo, ProcTable};
 use ramuri_core::agents::{
     AgentInfo, AgentList, AgentState, AgentTool, AgentWait, Agents, AgentsConfig, SubagentInfo,
@@ -2528,4 +2529,250 @@ fn codex_orphan_child_hidden() {
     let list = fx.wait_list(|l| agent(l, "00000000-0000-4000-8000-000000000009").is_some());
     assert_eq!(list.agents.len(), 1, "{:?}", list.agents);
     assert!(agent(&list, CODEX_CHILD_ID).is_none());
+}
+
+// Codex hook events, open and closed.
+
+/// One Claude dir and `homes` Codex homes `<temp>/.codex` with the given
+/// process table; `setup` writes into the Codex homes before the start.
+fn start_codex_homes(
+    clock: Arc<FakeClock>,
+    homes: usize,
+    procs: Arc<FakeProcs>,
+    setup: impl FnOnce(&[PathBuf]),
+) -> Fx {
+    let (claude_temp, claude) = canon_dir();
+    let (data_temp, data) = canon_dir();
+    let events = data.join("agent-events");
+    fs::create_dir_all(&events).unwrap();
+    let mut temps = vec![claude_temp, data_temp];
+    let mut codex = Vec::new();
+    for _ in 0..homes {
+        let (t, base) = canon_dir();
+        temps.push(t);
+        codex.push(base.join(".codex"));
+    }
+    setup(&codex);
+    Fx::start_full(
+        clock,
+        vec![claude],
+        codex,
+        temps,
+        events,
+        1,
+        true,
+        procs,
+        |_, _| {},
+    )
+}
+
+/// Writes a Codex hook drop file `<pid>-<pid+1>-<epoch>.json` into the drop
+/// folder of Codex home `home` (a dot temp file, then a rename).
+fn drop_codex_hook(fx: &Fx, home: usize, pid: u32, json: serde_json::Value) -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(1_800_000_000);
+    let dir = codex_events_dir(&fx.events, &fx.codex[home]);
+    fs::create_dir_all(&dir).unwrap();
+    let name = format!("{pid}-{}-{}", pid + 1, SEQ.fetch_add(1, Ordering::Relaxed));
+    let tmp = dir.join(format!(".{name}.tmp"));
+    fs::write(&tmp, json.to_string()).unwrap();
+    let path = dir.join(format!("{name}.json"));
+    fs::rename(&tmp, &path).unwrap();
+    path
+}
+
+fn codex_hook(event: &str, repo: &Path) -> serde_json::Value {
+    serde_json::json!({"session_id": CODEX_ID, "transcript_path": null, "cwd": repo,
+        "hook_event_name": event, "model": "gpt-5", "turn_id": "u1"})
+}
+
+#[test]
+fn codex_permission_hook_needs_permission() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let fx = start_codex_homes(clock, 1, Arc::default(), |homes| {
+        write_rollout(
+            &homes[0],
+            CODEX_ID,
+            &codex_lines("paginated_done", &repo, t0),
+        );
+    });
+    fx.svc
+        .set_hooks_installed_dirs([fx.codex[0].clone()].into_iter().collect());
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    fx.wait_list(|l| has(l, CODEX_ID, |a| a.state == AgentState::Done));
+    let start = fx.sink.len();
+    let mut json = codex_hook("PermissionRequest", &repo);
+    json["tool_name"] = "Bash".into();
+    json["tool_input"] = serde_json::json!({"command": "rm -rf build"});
+    let file = drop_codex_hook(&fx, 0, 4242, json);
+    let list = fx.wait_list_after(start, |l| {
+        has(l, CODEX_ID, |a| a.state == AgentState::NeedsPermission)
+    });
+    let a = agent(&list, CODEX_ID).unwrap();
+    assert_eq!(a.tool, AgentTool::Codex);
+    assert!(a.hooks_active);
+    assert_eq!(
+        a.wait,
+        Some(AgentWait::Permission {
+            tool: "Bash".into(),
+            input: "rm -rf build".into(),
+        })
+    );
+    poll("codex drop file deleted", || !file.exists());
+}
+
+#[test]
+fn codex_hook_goes_to_its_home() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let fx = start_codex_homes(clock, 2, Arc::default(), |homes| {
+        for home in homes {
+            write_rollout(home, CODEX_ID, &codex_lines("paginated_done", &repo, t0));
+        }
+    });
+    fx.svc
+        .set_hooks_installed_dirs(fx.codex.iter().cloned().collect());
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    fx.wait_list(|l| {
+        agent_in(l, CODEX_ID, &fx.codex[0]).is_some_and(|a| a.state == AgentState::Done)
+            && agent_in(l, CODEX_ID, &fx.codex[1]).is_some_and(|a| a.state == AgentState::Done)
+    });
+    let start = fx.sink.len();
+    drop_codex_hook(&fx, 1, 4242, codex_hook("UserPromptSubmit", &repo));
+    let list = fx.wait_list_after(start, |l| {
+        agent_in(l, CODEX_ID, &fx.codex[1]).is_some_and(|a| a.state == AgentState::Working)
+    });
+    let a = agent_in(&list, CODEX_ID, &fx.codex[0]).unwrap();
+    assert_eq!(a.state, AgentState::Done, "{list:#?}");
+    assert!(!a.hooks_active, "{list:#?}");
+    assert!(
+        agent_in(&list, CODEX_ID, &fx.codex[1])
+            .unwrap()
+            .hooks_active
+    );
+    assert_eq!(list.agents.len(), 2);
+}
+
+#[test]
+fn codex_hook_of_unwatched_home_ignored() {
+    let (_r, repo) = canon_dir();
+    let (_o, other) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let fx = start_codex_homes(clock, 1, Arc::default(), |homes| {
+        write_rollout(
+            &homes[0],
+            CODEX_ID,
+            &codex_lines("paginated_done", &repo, t0),
+        );
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    fx.wait_list(|l| has(l, CODEX_ID, |a| a.state == AgentState::Done));
+    // A fresh file of an unwatched home is kept (unread) until it is old.
+    let dir = codex_events_dir(&fx.events, &other.join(".codex"));
+    fs::create_dir_all(&dir).unwrap();
+    let fresh = dir.join("7-8-1.json");
+    fs::write(&fresh, codex_hook("UserPromptSubmit", &repo).to_string()).unwrap();
+    let stale = dir.join("7-8-2.json");
+    fs::write(&stale, codex_hook("UserPromptSubmit", &repo).to_string()).unwrap();
+    set_mtime(&stale, Duration::from_secs(2 * 3600));
+    // A Claude drop file next to the `codex` folder still routes as before.
+    let claude_file = drop_hook(&fx.events, "1-2", serde_json::json!({"session_id": "x"}));
+    poll("claude drop file read", || !claude_file.exists());
+    poll("stale codex file deleted", || !stale.exists());
+    assert!(fresh.exists());
+    ticks(&fx, 2);
+    let list = fx.svc.list();
+    assert_eq!(list.agents.len(), 1, "{list:#?}");
+    assert_eq!(agent(&list, CODEX_ID).unwrap().state, AgentState::Done);
+}
+
+#[test]
+fn codex_session_start_sets_open() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let procs = Arc::new(FakeProcs::default());
+    procs.set_alive(4242, true);
+    let fx = start_codex_homes(clock, 1, procs, |homes| {
+        write_rollout(
+            &homes[0],
+            CODEX_ID,
+            &codex_lines("paginated_done", &repo, t0),
+        );
+    });
+    fx.svc
+        .set_hooks_installed_dirs([fx.codex[0].clone()].into_iter().collect());
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    let list = fx.wait_list(|l| agent(l, CODEX_ID).is_some());
+    assert!(!agent(&list, CODEX_ID).unwrap().open);
+    let start = fx.sink.len();
+    drop_codex_hook(&fx, 0, 4242, codex_hook("SessionStart", &repo));
+    fx.wait_list_after(start, |l| has(l, CODEX_ID, |a| a.open && !a.closed));
+    let start = fx.sink.len();
+    fx.procs.set_alive(4242, false);
+    ticks(&fx, 3);
+    fx.wait_list_after(start, |l| has(l, CODEX_ID, |a| !a.open));
+}
+
+#[test]
+fn codex_session_start_of_reused_pid_not_open() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let procs = Arc::new(FakeProcs::default());
+    // A process that started long after the hook ran is not the session's.
+    procs.0.lock().unwrap().insert(
+        4242,
+        ProcInfo {
+            ppid: 1,
+            sid: 1,
+            start_secs: Some(i64::MAX / 2),
+            tty: None,
+            path: None,
+        },
+    );
+    let fx = start_codex_homes(clock, 1, procs, |homes| {
+        write_rollout(
+            &homes[0],
+            CODEX_ID,
+            &codex_lines("paginated_done", &repo, t0),
+        );
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    fx.wait_list(|l| agent(l, CODEX_ID).is_some());
+    let file = drop_codex_hook(&fx, 0, 4242, codex_hook("SessionStart", &repo));
+    poll("codex drop file deleted", || !file.exists());
+    ticks(&fx, 2);
+    assert!(!agent(&fx.svc.list(), CODEX_ID).unwrap().open);
+}
+
+#[test]
+fn codex_session_end_closes() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let procs = Arc::new(FakeProcs::default());
+    procs.set_alive(4242, true);
+    let fx = start_codex_homes(clock, 1, procs, |homes| {
+        write_rollout(
+            &homes[0],
+            CODEX_ID,
+            &codex_lines("paginated_done", &repo, t0),
+        );
+    });
+    fx.svc
+        .set_hooks_installed_dirs([fx.codex[0].clone()].into_iter().collect());
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    fx.wait_list(|l| agent(l, CODEX_ID).is_some());
+    let start = fx.sink.len();
+    drop_codex_hook(&fx, 0, 4242, codex_hook("SessionStart", &repo));
+    fx.wait_list_after(start, |l| has(l, CODEX_ID, |a| a.open));
+    let start = fx.sink.len();
+    drop_codex_hook(&fx, 0, 4242, codex_hook("SessionEnd", &repo));
+    let list = fx.wait_list_after(start, |l| has(l, CODEX_ID, |a| a.closed && !a.open));
+    assert_eq!(agent(&list, CODEX_ID).unwrap().state, AgentState::Done);
 }
