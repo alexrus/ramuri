@@ -64,8 +64,8 @@ use crate::providers::{
     TerminalProvider,
 };
 use crate::queries::{
-    check_name, file_view, list_files, worktree_files, write_file, FileListing, FileView,
-    NameCheck, WorktreeFiles, WriteOutcome,
+    check_name, file_view, last_commit_for_path, list_files, worktree_files, write_file,
+    FileListing, FileView, LastCommit, NameCheck, WorktreeFiles, WriteOutcome,
 };
 use crate::registry::{AddResult, Registry, RegistryError, RepoInfo};
 use crate::remote::autofetch::{self, AutoFetch, AutoFetchHandle, AutoFetchInput, CoreHost};
@@ -901,6 +901,18 @@ impl Core {
             version: got.version,
             value: view,
         })
+    }
+
+    /// Last commit touching one file; paths escaping the work tree fail.
+    pub fn get_last_commit_for_path(
+        &self,
+        id: RepoId,
+        path: &str,
+    ) -> Result<Option<LastCommit>, RunError> {
+        let h = self.handle(id).ok_or(RunError::RepoRemoved)?;
+        let path = path.to_owned();
+        let got = self.block_on(h.query(move |ctx| last_commit_for_path(ctx, &path)))?;
+        got.value.map_err(RunError::Spawn)
     }
 
     /// Saves over an existing file if its stamp still matches; after `Saved`

@@ -1,6 +1,7 @@
 import { SvelteMap, SvelteSet } from "svelte/reactivity";
-import { getFileListing, getFileView, getWorktreeFiles, setUnsavedEdits, writeFile } from "../ipc";
+import { getFileListing, getFileView, getLastCommitForPath, getWorktreeFiles, setUnsavedEdits, writeFile } from "../ipc";
 import type { FileView } from "../generated/FileView";
+import type { LastCommit } from "../generated/LastCommit";
 import type { RepoId } from "../generated/RepoId";
 import { accept, type Held } from "../branch-view/logic";
 import { fileLetters, reconcileTabs } from "../files/logic";
@@ -34,6 +35,10 @@ class Space {
   seq = new Map<string, number>();
   /** Last save per path: a new save waits for it, so both never send the same stamp. */
   saving = new Map<string, Promise<"saved" | "conflict" | "error">>();
+  /** Last commit of the active path, and the path + stamp it was last asked for. */
+  commit = $state<{ path: string; value: LastCommit | null } | null>(null);
+  commitFor: string | null = null;
+  commitSeq = 0;
   constructor(
     readonly key: string,
     readonly source: RepoId,
@@ -121,6 +126,13 @@ export const filesView = {
   get conflict() {
     return !!(cur?.active && cur.docs.get(cur.active)?.conflict);
   },
+  get conflictPaths(): Set<string> {
+    return new Set(cur ? [...cur.docs].filter(([, d]) => d.conflict).map(([p]) => p) : []);
+  },
+  get lastCommit(): LastCommit | null {
+    const c = cur?.commit;
+    return c && c.path === cur?.active ? c.value : null;
+  },
 };
 
 function put(sp: Space, path: string, patch: Partial<Doc>) {
@@ -143,20 +155,41 @@ async function loadView(sp: Space, path: string) {
     const d = sp.docs.get(path);
     if (d && d.buffer !== null) {
       if (view.stamp !== d.view.stamp) put(sp, path, { conflict: true, disk: view.stamp });
-      return;
+    } else {
+      sp.docs.set(path, { view, buffer: null, conflict: false, disk: null });
+      if (cur === sp) error = null;
     }
-    sp.docs.set(path, { view, buffer: null, conflict: false, disk: null });
-    if (cur === sp) error = null;
+    loadCommit(sp, path);
   } catch (e) {
     if (cur === sp && sp.seq.get(path) === n) error = msg(e);
   }
+}
+
+/** Last commit of the active path; asked again only when its path or view stamp changes. */
+function loadCommit(sp: Space, path: string) {
+  const d = sp.docs.get(path);
+  if (sp.active !== path || !d) return;
+  const key = `${path}\0${d.view.stamp}`;
+  if (sp.commitFor === key) return;
+  sp.commitFor = key;
+  const n = ++sp.commitSeq;
+  getLastCommitForPath(sp.source, path).then(
+    (value) => {
+      if (sp.commitSeq === n) sp.commit = { path, value };
+    },
+    (e) => console.error("get_last_commit_for_path failed", e),
+  );
 }
 
 /** Forget docs of paths no longer open (dirty ones are never dropped: they stay in `tabs`). */
 function prune(sp: Space) {
   const open = new Set(sp.visible());
   for (const p of [...sp.docs.keys()]) if (!open.has(p)) sp.docs.delete(p);
-  if (sp.active !== null && !open.has(sp.active)) sp.active = sp.visible().at(-1) ?? null;
+  if (sp.active !== null && !open.has(sp.active)) {
+    const next = sp.visible().at(-1) ?? null;
+    if (next === null) sp.active = null;
+    else show(sp, next);
+  }
 }
 
 async function loadListing(sp: Space) {
@@ -313,6 +346,7 @@ async function write(sp: Space, path: string): Promise<"saved" | "conflict" | "e
       conflict: false,
       disk: null,
     });
+    loadCommit(sp, path);
     return "saved";
   } catch (e) {
     if (cur === sp) error = msg(e);
@@ -351,6 +385,22 @@ export function dirtyAll(): { source: RepoId; path: string }[] {
 export async function saveAll(): Promise<boolean> {
   const jobs = [...spaces.values()].flatMap((sp) => [...dirtyOf(sp)].map((p) => saveIn(sp, p)));
   return (await Promise.all(jobs)).every((r) => r === "saved");
+}
+
+/**
+ * After a failed `saveAll`: shows the first conflicted (else unsaved) path of the open
+ * (repo, source), so its banner or error is in view; names the unsaved paths of the others.
+ */
+export function revealUnsaved(label: (d: { source: RepoId; path: string }) => string): void {
+  const sp = cur;
+  if (!sp) return;
+  const here = [...dirtyOf(sp)];
+  const p = here.find((q) => sp.docs.get(q)?.conflict) ?? here[0];
+  if (p !== undefined) show(sp, p);
+  const elsewhere = [...spaces.values()]
+    .filter((o) => o !== sp)
+    .flatMap((o) => [...dirtyOf(o)].map((path) => label({ source: o.source, path })));
+  if (elsewhere.length > 0) error = `Not saved: ${[...new Set(elsewhere)].join(", ")}`;
 }
 
 export function discardAll(): void {

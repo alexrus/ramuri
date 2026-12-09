@@ -3,7 +3,7 @@
   import EmptyDetail from "./lib/EmptyDetail.svelte";
   import FatalError from "./lib/FatalError.svelte";
   import FilesPanel from "./lib/files/FilesPanel.svelte";
-import BranchPanel from "./lib/remote/BranchPanel.svelte";
+  import BranchPanel from "./lib/remote/BranchPanel.svelte";
   import RepoDetails from "./lib/repo-details/RepoDetails.svelte";
   import AllBranchesModal from "./lib/all-branches/AllBranchesModal.svelte";
   import StashChangesDialog from "./lib/remote/StashChangesDialog.svelte";

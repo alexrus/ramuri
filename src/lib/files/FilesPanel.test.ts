@@ -12,6 +12,7 @@ const ipc = vi.hoisted(() => ({
   getFileListing: vi.fn(),
   getWorktreeFiles: vi.fn(),
   getFileView: vi.fn(),
+  getLastCommitForPath: vi.fn(),
   writeFile: vi.fn(),
   setUnsavedEdits: vi.fn(async () => {}),
   openInEditor: vi.fn(),
@@ -65,9 +66,10 @@ beforeEach(() => {
   ipc.getFileView.mockImplementation(async (_r: number, p: string) => {
     const text = h.disk.get(p);
     return text === undefined
-      ? { version: 1, content: { kind: "missing" }, stamp: null, marks: [], lastCommit: null }
-      : { version: 1, content: { kind: "text", text }, stamp: "s1", marks: [], lastCommit: null };
+      ? { version: 1, content: { kind: "missing" }, stamp: null, marks: [] }
+      : { version: 1, content: { kind: "text", text }, stamp: "s1", marks: [] };
   });
+  ipc.getLastCommitForPath.mockResolvedValue({ sha: "abc1234", subject: "seed", author: "Ana", time: "2026-12-01T00:00:00Z" });
   ipc.writeFile.mockResolvedValue({ kind: "conflict", stamp: "s2" });
 });
 afterEach(cleanup);
@@ -115,6 +117,15 @@ describe("FilesPanel", () => {
     expect(await screen.findByText("Changed on disk")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Reload" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Keep mine" })).toBeTruthy();
+    expect(tabs()[0].classList.contains("conflict")).toBe(true);
+  });
+
+  it("the footer shows the last commit once it arrives", async () => {
+    await panel();
+    await fireEvent.click(row("README.md"));
+    await shown("# shop");
+    expect(await screen.findByText("abc1234")).toBeTruthy();
+    expect(document.querySelector(".foot")?.textContent).toContain("seed");
   });
 
   it("keeps undo history when another file is opened and closed over", async () => {
@@ -182,6 +193,19 @@ describe("FilesPanel", () => {
     expect(tabs()).toHaveLength(1);
     expect(tabs()[0].classList.contains("preview")).toBe(false);
     expect(tabs()[0].textContent).toContain("totals.ts");
+  });
+
+  it("Ctrl-P and Ctrl-S are left to the editor (macOS: Ctrl-P is cursor up)", async () => {
+    await panel();
+    await fireEvent.click(row("README.md"));
+    await shown("# shop");
+    editor().dispatch({ changes: { from: 0, insert: "x" } });
+    await waitFor(() => expect(document.querySelector(".tab .dirty")).toBeTruthy());
+    await fireEvent.click(tabs()[0]);
+    await fireEvent.keyDown(window, { key: "p", ctrlKey: true });
+    await fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+    expect(screen.queryByPlaceholderText("Go to file")).toBeNull();
+    expect(ipc.writeFile).not.toHaveBeenCalled();
   });
 
   it("Diff queues the file and selects the source head branch", async () => {

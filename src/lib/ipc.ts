@@ -48,6 +48,7 @@ import type { TerminalList } from "./generated/TerminalList";
 import type { WorktreeFiles } from "./generated/WorktreeFiles";
 import type { FileListing } from "./generated/FileListing";
 import type { FileView } from "./generated/FileView";
+import type { LastCommit } from "./generated/LastCommit";
 import type { WriteOutcome } from "./generated/WriteOutcome";
 import type { CreatePrBlocked } from "./generated/CreatePrBlocked";
 import type { ChecksState } from "./generated/ChecksState";
@@ -140,6 +141,8 @@ export const getFileListing = (repoId: RepoId) =>
   invoke<{ version: number } & FileListing>("get_file_listing", { repoId });
 export const getFileView = (repoId: RepoId, path: string) =>
   invoke<{ version: number } & FileView>("get_file_view", { repoId, path });
+export const getLastCommitForPath = (repoId: RepoId, path: string) =>
+  invoke<LastCommit | null>("get_last_commit_for_path", { repoId, path });
 export const writeFile = (
   repoId: RepoId,
   path: string,

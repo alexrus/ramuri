@@ -5,6 +5,7 @@
     active,
     letters,
     dirty,
+    conflicts,
     onActivate,
     onPin,
     onClose,
@@ -14,6 +15,8 @@
     active: string | null;
     letters: Map<string, string>;
     dirty: Set<string>;
+    /** Changed on disk while edited here. */
+    conflicts: Set<string>;
     onActivate(path: string): void;
     onPin(path: string): void;
     onClose(path: string): void;
@@ -30,6 +33,7 @@
       class="tab"
       class:on={p === active}
       class:preview={p === preview}
+      class:conflict={conflicts.has(p)}
       role="tab"
       tabindex="0"
       aria-selected={p === active}
@@ -62,6 +66,7 @@
   .tab { display: flex; align-items: center; gap: 6px; padding: 0 6px 0 12px; border-right: 1px solid var(--border); cursor: default; color: var(--muted); font-size: 12px; white-space: nowrap; }
   .tab.on { background: var(--window); color: var(--text); }
   .tab.preview .nm { font-style: italic; }
+  .tab.conflict .nm { color: var(--orange); }
   .x { width: 16px; height: 16px; border: 0; background: none; padding: 0; border-radius: 4px; color: var(--faint); display: grid; place-items: center; cursor: pointer; font-size: 13px; line-height: 1; }
   .x:hover { background: var(--card-hover); color: var(--text); }
   .dot { display: none; width: 7px; height: 7px; border-radius: 50%; background: var(--text); }

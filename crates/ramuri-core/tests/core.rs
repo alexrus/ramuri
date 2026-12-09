@@ -1099,6 +1099,11 @@ fn file_listing_view_and_write() {
 
     let view = core.get_file_view(id, "a.txt").unwrap().value;
     assert!(matches!(view.content, FileContent::Text { .. }));
+    assert!(core
+        .get_last_commit_for_path(id, "a.txt")
+        .unwrap()
+        .is_some());
+    assert!(core.get_last_commit_for_path(id, "../x").is_err());
     let stamp = view.stamp.unwrap();
     let out = core
         .write_file(id, "a.txt", "changed\n".into(), stamp)

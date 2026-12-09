@@ -13,7 +13,7 @@
     <div class="dialog">
       <h3>Unsaved changes</h3>
       <ul>
-        {#each paths as p (p)}<li title={p}>{p}</li>{/each}
+        {#each paths as p, i (i)}<li title={p}>{p}</li>{/each}
       </ul>
       <div class="actions">
         <button class="btn" onclick={() => onAnswer("cancel")}>Cancel</button>

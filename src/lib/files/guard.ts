@@ -1,5 +1,5 @@
 import { mount, unmount } from "svelte";
-import { closeTab, dirtyAll, discardAll, filesView, hasUnsaved, save, saveAll } from "../stores/files.svelte";
+import { closeTab, dirtyAll, discardAll, filesView, hasUnsaved, revealUnsaved, save, saveAll } from "../stores/files.svelte";
 import { sameSelection, type Selection } from "../stores/selection-logic";
 import { backdropSelection, selection } from "../stores/selection.svelte";
 import UnsavedDialog from "./UnsavedDialog.svelte";
@@ -13,26 +13,38 @@ export function askUnsaved(paths: string[]): Promise<UnsavedAnswer> {
   if (open) return Promise.resolve("cancel");
   open = true;
   return new Promise((resolve) => {
-    const dialog = mount(UnsavedDialog, {
-      target: document.body,
-      props: {
-        paths,
-        onAnswer(a: UnsavedAnswer) {
-          open = false;
-          void unmount(dialog);
-          resolve(a);
+    let shown = false;
+    try {
+      const dialog = mount(UnsavedDialog, {
+        target: document.body,
+        props: {
+          paths,
+          onAnswer(a: UnsavedAnswer) {
+            open = false;
+            void unmount(dialog);
+            resolve(a);
+          },
         },
-      },
-    });
+      });
+      shown = true;
+    } finally {
+      // a render error must not leave every later ask cancelled (the promise rejects)
+      if (!shown) open = false;
+    }
   });
 }
 
-/** Every dirty path (Save / Discard act on all of them); prefixed by the source name when several sources have some. */
+const sourceName = (id: number) => selection.repos.find((r) => r.id === id)?.name ?? String(id);
+const named = (d: { source: number; path: string }) => `${sourceName(d.source)}: ${d.path}`;
+
+/**
+ * Every dirty path (Save / Discard act on all of them); prefixed by the source name when several
+ * sources have some. Unique: two (repo, source) pairs can share a source and a path.
+ */
 function unsavedLabels(): string[] {
   const dirty = dirtyAll();
-  if (new Set(dirty.map((d) => d.source)).size < 2) return dirty.map((d) => d.path);
-  const name = (id: number) => selection.repos.find((r) => r.id === id)?.name ?? String(id);
-  return dirty.map((d) => `${name(d.source)}: ${d.path}`);
+  const several = new Set(dirty.map((d) => d.source)).size > 1;
+  return [...new Set(dirty.map((d) => (several ? named(d) : d.path)))];
 }
 
 let asking = false;
@@ -46,7 +58,11 @@ export async function guardLeave(next: Selection): Promise<boolean> {
   asking = true;
   try {
     const a = await askUnsaved(unsavedLabels());
-    if (a === "save") return await saveAll();
+    if (a === "save") {
+      if (await saveAll()) return true;
+      revealUnsaved(named);
+      return false;
+    }
     if (a === "discard") discardAll();
     return a === "discard";
   } finally {

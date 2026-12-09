@@ -20,9 +20,9 @@ use ramuri_core::worktree_add::NewWorktree;
 use ramuri_core::{
     AddResult, BranchDetails, ChecksState, Core, CreatePrBlocked, DeleteImpact, DeleteResult,
     FileListing, FileView, GeneratorAvailability, GitHubAuth, GitHubError, GitHubHealth,
-    GitHubInterest, GitHubRepoStatus, GitOutput, JobId, KnownEditor, NameCheck, OpError,
-    OpenPrList, RemotePr, RemoteRef, RepoActivityEntry, RepoId, RepoInfo, RepoSnapshot, RepoState,
-    RepoStats, RunningProcess, Settings, StashList, SwitchError, SwitchMode, TerminalId,
+    GitHubInterest, GitHubRepoStatus, GitOutput, JobId, KnownEditor, LastCommit, NameCheck,
+    OpError, OpenPrList, RemotePr, RemoteRef, RepoActivityEntry, RepoId, RepoInfo, RepoSnapshot,
+    RepoState, RepoStats, RunningProcess, Settings, StashList, SwitchError, SwitchMode, TerminalId,
     TerminalList, Versioned, WorktreeFiles, WriteOutcome,
 };
 use serde_json::{json, Value};
@@ -258,6 +258,19 @@ pub async fn get_file_view(
 ) -> Result<Versioned<FileView>, String> {
     with_core(&state, move |core| {
         core.get_file_view(repo_id, &path)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn get_last_commit_for_path(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+    path: String,
+) -> Result<Option<LastCommit>, String> {
+    with_core(&state, move |core| {
+        core.get_last_commit_for_path(repo_id, &path)
             .map_err(|e| e.to_string())
     })
     .await

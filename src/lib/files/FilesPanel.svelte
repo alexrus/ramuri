@@ -50,7 +50,7 @@
   const content = $derived(view?.content);
   const loaded = $derived(content?.kind === "text" ? content.text : null);
   const changedLines = $derived(view?.marks.reduce((n, m) => n + m.count, 0) ?? 0);
-  const commit = $derived(view?.lastCommit ?? null);
+  const commit = $derived(filesView.lastCommit);
   const unsupported: Record<string, string> = {
     binary: "Binary file",
     tooLarge: "File too large to edit",
@@ -67,7 +67,8 @@
   }
 
   function onKey(e: KeyboardEvent) {
-    if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return;
+    // ⌘ only, as the app's other shortcuts: Ctrl-P / Ctrl-S stay with the editor (Emacs keys on macOS)
+    if (!e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     const k = e.key.toLowerCase();
     if (k === "p") {
       e.preventDefault();
@@ -113,6 +114,7 @@
         {active}
         letters={filesView.letters}
         dirty={filesView.dirtyPaths}
+        conflicts={filesView.conflictPaths}
         onActivate={activate}
         onPin={pin}
         onClose={(p) => void closeTabAsking(p)}

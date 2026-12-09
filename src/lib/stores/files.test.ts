@@ -10,6 +10,7 @@ const ipc = vi.hoisted(() => ({
   getFileListing: vi.fn(),
   getWorktreeFiles: vi.fn(),
   getFileView: vi.fn(),
+  getLastCommitForPath: vi.fn(),
   writeFile: vi.fn(),
   setUnsavedEdits: vi.fn(async () => {}),
 }));
@@ -34,9 +35,10 @@ const deferred = <T>() => {
 const viewOf = (path: string) => {
   const f = h.disk.get(path);
   return f
-    ? { version: h.version, content: { kind: "text", text: f.text }, stamp: f.stamp, marks: [], lastCommit: null }
-    : { version: h.version, content: { kind: "missing" }, stamp: null, marks: [], lastCommit: null };
+    ? { version: h.version, content: { kind: "text", text: f.text }, stamp: f.stamp, marks: [] }
+    : { version: h.version, content: { kind: "missing" }, stamp: null, marks: [] };
 };
+const commitOf = (subject: string) => ({ sha: "abc1234", subject, author: "me", time: "2026-12-01T00:00:00Z" });
 const bump = () => {
   h.version++;
   h.snaps.set(2, { repoId: 2, version: h.version });
@@ -55,6 +57,7 @@ beforeEach(async () => {
   ipc.getFileListing.mockImplementation(async () => ({ version: h.version, paths: [...h.disk.keys()] }));
   ipc.getWorktreeFiles.mockImplementation(async () => ({ version: h.version, files: [] }));
   ipc.getFileView.mockImplementation(async (_r: number, p: string) => viewOf(p));
+  ipc.getLastCommitForPath.mockImplementation(async (_r: number, p: string) => commitOf(p));
   ipc.writeFile.mockImplementation(async (_r: number, p: string, text: string, stamp: string) => {
     const f = h.disk.get(p);
     if (!f || f.stamp !== stamp) return { kind: "conflict", stamp: f?.stamp ?? null };
@@ -291,5 +294,69 @@ describe("files store", () => {
     s.edit("a.ts", "A2");
     s.discardAll();
     expect(s.hasUnsaved()).toBe(false);
+  });
+
+  it("prune shows the new active tab and loads its view", async () => {
+    ipc.getFileView.mockRejectedValueOnce(new Error("boom"));
+    s.pin("a.ts");
+    await flush();
+    s.pin("b.ts");
+    await flush();
+    expect(s.filesView.error).toBeNull();
+    h.disk.delete("b.ts");
+    bump();
+    await flush();
+    expect(s.filesView.active).toBe("a.ts");
+    expect(text()).toBe("a.ts\n");
+    expect(s.filesView.loading).toBe(false);
+  });
+
+  it("last commit comes after the view without blocking it", async () => {
+    const slow = deferred<any>();
+    ipc.getLastCommitForPath.mockReturnValueOnce(slow.promise);
+    s.pin("a.ts");
+    await flush();
+    expect(text()).toBe("a.ts\n");
+    expect(s.filesView.lastCommit).toBeNull();
+    slow.resolve(commitOf("a"));
+    await flush();
+    expect(s.filesView.lastCommit?.subject).toBe("a");
+  });
+
+  it("last commit is fetched again only for a new path, a new stamp or after a save", async () => {
+    s.pin("a.ts");
+    await flush();
+    expect(ipc.getLastCommitForPath).toHaveBeenCalledTimes(1);
+    expect(ipc.getLastCommitForPath).toHaveBeenLastCalledWith(2, "a.ts");
+    bump();
+    await flush();
+    expect(ipc.getLastCommitForPath).toHaveBeenCalledTimes(1);
+    s.pin("b.ts");
+    await flush();
+    expect(ipc.getLastCommitForPath).toHaveBeenCalledTimes(2);
+    expect(s.filesView.lastCommit?.subject).toBe("b.ts");
+    h.disk.set("b.ts", { text: "agent", stamp: "b.ts@7" });
+    bump();
+    await flush();
+    expect(ipc.getLastCommitForPath).toHaveBeenCalledTimes(3);
+    s.edit("b.ts", "mine");
+    expect(await s.save("b.ts")).toBe("saved");
+    await flush();
+    expect(ipc.getLastCommitForPath).toHaveBeenCalledTimes(4);
+  });
+
+  it("drops a stale last commit response", async () => {
+    const slow = deferred<any>();
+    ipc.getLastCommitForPath.mockReturnValueOnce(slow.promise);
+    s.pin("a.ts");
+    await flush();
+    h.disk.set("a.ts", { text: "agent", stamp: "a.ts@5" });
+    ipc.getLastCommitForPath.mockResolvedValueOnce(commitOf("new"));
+    bump();
+    await flush();
+    expect(s.filesView.lastCommit?.subject).toBe("new");
+    slow.resolve(commitOf("old"));
+    await flush();
+    expect(s.filesView.lastCommit?.subject).toBe("new");
   });
 });

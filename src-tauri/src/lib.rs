@@ -185,6 +185,7 @@ pub fn invoke_handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync 
         commands::get_worktree_files,
         commands::get_file_listing,
         commands::get_file_view,
+        commands::get_last_commit_for_path,
         commands::write_file,
         commands::get_file_diff,
         commands::get_commit_file_diff,

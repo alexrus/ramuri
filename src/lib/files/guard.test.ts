@@ -12,8 +12,8 @@ const ipc = vi.hoisted(() => ({
     content: { kind: "text", text: disk.get(p)!.text },
     stamp: disk.get(p)!.stamp,
     marks: [],
-    lastCommit: null,
   })),
+  getLastCommitForPath: vi.fn(async () => null),
   writeFile: vi.fn(async (_r: number, p: string, text: string, stamp: string) => {
     const f = disk.get(p)!;
     if (f.stamp !== stamp) return { kind: "conflict", stamp: f.stamp };
@@ -111,6 +111,60 @@ describe("guardLeave", () => {
     await answer("Save");
     expect(await p).toBe(false);
     expect(files.buffer("a.ts")).toBe("mine");
+  });
+
+  it("save with a conflict in another tab of this source shows that tab and its banner", async () => {
+    dirty();
+    files.pin("b.ts");
+    await flush();
+    expect(files.filesView.active).toBe("b.ts");
+    disk.set("a.ts", { text: "theirs", stamp: "s2" });
+    const p = guardLeave(other);
+    await answer("Save");
+    expect(await p).toBe(false);
+    await flush();
+    expect(files.filesView.active).toBe("a.ts");
+    expect(files.filesView.conflict).toBe(true);
+    expect(files.filesView.conflictPaths).toEqual(new Set(["a.ts"]));
+    files.closeTab("b.ts");
+  });
+
+  it("save failing in another source names its unsaved paths", async () => {
+    files.openFiles(1, 3);
+    await flush();
+    files.openPreview("b.ts");
+    await flush();
+    files.edit("b.ts", "theirs");
+    disk.set("b.ts", { text: "agent", stamp: "s9" });
+    files.openFiles(1, 2);
+    await flush();
+    dirty();
+    const p = guardLeave(other);
+    await answer("Save");
+    expect(await p).toBe(false);
+    expect(files.filesView.error).toBe("Not saved: web-feat: b.ts");
+    expect(disk.get("a.ts")!.text).toBe("mine");
+    files.discardAll();
+  });
+
+  it("the same file dirty in two spaces of one source is listed once; later leaves still ask", async () => {
+    dirty();
+    files.openFiles(2, 2);
+    await flush();
+    files.openPreview("a.ts");
+    await flush();
+    files.edit("a.ts", "other");
+    const p = guardLeave(other);
+    await screen.findByText("Unsaved changes");
+    expect(screen.getAllByText("a.ts")).toHaveLength(1);
+    await answer("Cancel");
+    expect(await p).toBe(false);
+    await waitFor(() => expect(screen.queryByText("Unsaved changes")).toBeNull());
+    const again = guardLeave(other);
+    await answer("Discard");
+    expect(await again).toBe(true);
+    files.openFiles(1, 2);
+    await flush();
   });
 
   it("from the All branches modal over Files: asks; returning to the same Files does not", async () => {

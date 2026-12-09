@@ -92,7 +92,6 @@ pub struct FileView {
     /// `None` only for `Missing`.
     pub stamp: Option<String>,
     pub marks: Vec<GutterMark>,
-    pub last_commit: Option<LastCommit>,
 }
 
 fn denied() -> io::Error {
@@ -102,12 +101,20 @@ fn denied() -> io::Error {
     )
 }
 
-/// Absolute path of `path` inside the work tree; refuses absolute paths, `..`
-/// and symlinks that leave the root.
+/// Absolute path of `path` inside the work tree; refuses absolute paths, `..`,
+/// the `.git` directory and symlinks that leave the root.
 pub(crate) fn resolve_in_root(ctx: &QueryCtx, path: &str) -> io::Result<PathBuf> {
     let rel = Path::new(path);
     if rel.is_absolute() || rel.components().any(|c| matches!(c, Component::ParentDir)) {
         return Err(denied());
+    }
+    // Case-insensitive: `.GIT` is the same directory on a default macOS volume.
+    let first = rel.components().find(|c| !matches!(c, Component::CurDir));
+    if matches!(first, Some(Component::Normal(n)) if n.eq_ignore_ascii_case(".git")) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "path is inside .git",
+        ));
     }
     let root = ctx.root.canonicalize()?;
     let full = root.join(rel);
@@ -210,28 +217,31 @@ pub fn file_view(ctx: &QueryCtx, path: &str) -> io::Result<FileView> {
     } else {
         Vec::new()
     };
-    let last_commit = if born {
-        let args = ["log", "-1", "--format=%h%x00%s%x00%an%x00%aI", "--"].map(OsStr::new);
-        let out = git::read(ctx, &[&args[..], &[OsStr::new(path)]].concat())?;
-        let out = String::from_utf8_lossy(&out);
-        let mut f = out.trim_end().split('\0');
-        match (f.next(), f.next(), f.next(), f.next()) {
-            (Some(sha), Some(subject), Some(author), Some(time)) => Some(LastCommit {
-                sha: sha.into(),
-                subject: subject.into(),
-                author: author.into(),
-                time: time.into(),
-            }),
-            _ => None,
-        }
-    } else {
-        None
-    };
     Ok(FileView {
         content,
         stamp,
         marks,
-        last_commit,
+    })
+}
+
+/// Last commit touching `path`; `None` when untracked or HEAD is unborn.
+pub fn last_commit_for_path(ctx: &QueryCtx, path: &str) -> io::Result<Option<LastCommit>> {
+    resolve_in_root(ctx, path)?;
+    if !git::head_exists(ctx)? {
+        return Ok(None);
+    }
+    let args = ["log", "-1", "--format=%h%x00%s%x00%an%x00%aI", "--"].map(OsStr::new);
+    let out = git::read(ctx, &[&args[..], &[OsStr::new(path)]].concat())?;
+    let out = String::from_utf8_lossy(&out);
+    let mut f = out.trim_end().split('\0');
+    Ok(match (f.next(), f.next(), f.next(), f.next()) {
+        (Some(sha), Some(subject), Some(author), Some(time)) => Some(LastCommit {
+            sha: sha.into(),
+            subject: subject.into(),
+            author: author.into(),
+            time: time.into(),
+        }),
+        _ => None,
     })
 }
 

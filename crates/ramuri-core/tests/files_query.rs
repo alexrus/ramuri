@@ -1,7 +1,8 @@
 mod support;
 
 use ramuri_core::{
-    file_view, list_files, write_file, FileContent, GutterMark, MarkKind, WriteOutcome,
+    file_view, last_commit_for_path, list_files, write_file, FileContent, GutterMark, MarkKind,
+    WriteOutcome,
 };
 use support::{with_ctx, TestRepo};
 
@@ -51,6 +52,10 @@ fn view(repo: &TestRepo, path: &str) -> std::io::Result<ramuri_core::FileView> {
     with_ctx(repo, |ctx| file_view(ctx, path))
 }
 
+fn last(repo: &TestRepo, path: &str) -> std::io::Result<Option<ramuri_core::LastCommit>> {
+    with_ctx(repo, |ctx| last_commit_for_path(ctx, path))
+}
+
 fn mark(kind: MarkKind, start: u32, count: u32) -> GutterMark {
     GutterMark { kind, start, count }
 }
@@ -63,7 +68,7 @@ fn seeded() -> TestRepo {
 }
 
 #[test]
-fn file_view_text_marks_and_last_commit() {
+fn file_view_text_and_marks() {
     let repo = seeded();
     repo.write("a.txt", "1\nX\n3\n4\nnew\n");
     let v = view(&repo, "a.txt").unwrap();
@@ -78,7 +83,48 @@ fn file_view_text_marks_and_last_commit() {
         v.marks,
         vec![mark(MarkKind::Modified, 2, 1), mark(MarkKind::Added, 5, 1)]
     );
-    assert_eq!(v.last_commit.unwrap().subject, "seed");
+}
+
+#[test]
+fn last_commit_for_path_tracked_untracked_deleted_unborn() {
+    let repo = seeded();
+    let c = last(&repo, "a.txt").unwrap().unwrap();
+    assert_eq!(c.subject, "seed");
+    assert!(!c.sha.is_empty() && !c.author.is_empty() && !c.time.is_empty());
+    repo.write("n.txt", "x\n");
+    assert!(last(&repo, "n.txt").unwrap().is_none());
+    std::fs::remove_file(repo.path().join("a.txt")).unwrap();
+    assert_eq!(last(&repo, "a.txt").unwrap().unwrap().subject, "seed");
+    let unborn = TestRepo::new();
+    unborn.write("a.txt", "a\n");
+    assert!(last(&unborn, "a.txt").unwrap().is_none());
+}
+
+#[test]
+fn last_commit_for_path_refuses_escape() {
+    let repo = seeded();
+    for p in ["../x", "/etc/passwd"] {
+        let e = last(&repo, p).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::PermissionDenied, "{p}");
+    }
+}
+
+#[test]
+fn git_dir_is_refused() {
+    let repo = seeded();
+    for p in [".git/config", ".git", "./.git/HEAD", ".GIT/config"] {
+        let kind = |r: std::io::Result<()>| r.unwrap_err().kind();
+        let denied = std::io::ErrorKind::PermissionDenied;
+        assert_eq!(kind(view(&repo, p).map(drop)), denied, "view {p}");
+        assert_eq!(
+            kind(write(&repo, p, "x", "0:0").map(drop)),
+            denied,
+            "write {p}"
+        );
+        assert_eq!(kind(last(&repo, p).map(drop)), denied, "last {p}");
+    }
+    // only the first component: a nested `.git` name is an ordinary path
+    assert!(view(&repo, "sub/.git").is_ok());
 }
 
 #[test]
@@ -103,11 +149,11 @@ fn file_view_staged_change_marked_against_head() {
 }
 
 #[test]
-fn file_view_untracked_has_no_marks_and_no_commit() {
+fn file_view_untracked_has_no_marks() {
     let repo = seeded();
     repo.write("n.txt", "x\n");
     let v = view(&repo, "n.txt").unwrap();
-    assert!(v.marks.is_empty() && v.last_commit.is_none());
+    assert!(v.marks.is_empty());
 }
 
 #[test]
@@ -138,7 +184,7 @@ fn file_view_missing_when_deleted_on_disk() {
     std::fs::remove_file(repo.path().join("a.txt")).unwrap();
     let v = view(&repo, "a.txt").unwrap();
     assert_eq!(v.content, FileContent::Missing);
-    assert!(v.stamp.is_none() && v.last_commit.is_some());
+    assert!(v.stamp.is_none());
 }
 
 #[test]
@@ -147,7 +193,7 @@ fn file_view_unborn_head() {
     repo.write("a.txt", "a\n");
     let v = view(&repo, "a.txt").unwrap();
     assert_eq!(v.content, FileContent::Text { text: "a\n".into() });
-    assert!(v.marks.is_empty() && v.last_commit.is_none());
+    assert!(v.marks.is_empty());
 }
 
 #[test]
@@ -170,7 +216,7 @@ fn file_view_missing_when_whole_dir_removed() {
     std::fs::remove_dir_all(repo.path().join("src/dir")).unwrap();
     let v = view(&repo, "src/dir/a.txt").unwrap();
     assert_eq!(v.content, FileContent::Missing);
-    assert!(v.stamp.is_none() && v.last_commit.is_some());
+    assert!(v.stamp.is_none());
 }
 
 fn write(repo: &TestRepo, path: &str, text: &str, stamp: &str) -> std::io::Result<WriteOutcome> {
