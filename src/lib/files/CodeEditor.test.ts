@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render } from "@testing-library/svelte";
 import { EditorView } from "@codemirror/view";
+import { language } from "@codemirror/language";
 import CodeEditor from "./CodeEditor.svelte";
 
 afterEach(cleanup);
@@ -46,5 +47,22 @@ describe("CodeEditor", () => {
       onSave: () => {},
     });
     expect(r.container.querySelectorAll(".cm-mark-modified")).toHaveLength(1);
+  });
+  it("applies the language after gutter marks arrive", async () => {
+    const props = { text: "const a = 1;\n", separator: "\n" as const, path: "a.ts", marks: [], onChange: () => {}, onSave: () => {} };
+    const r = render(CodeEditor, props);
+    const view = EditorView.findFromDOM(r.container.querySelector(".cm-editor") as HTMLElement)!;
+    await r.rerender({ ...props, marks: [{ kind: "modified", start: 1, count: 1 }] });
+    await vi.waitFor(() => expect(view.state.facet(language)).not.toBeNull());
+  });
+
+  it("applies the language to a tab switched away from before it loaded", async () => {
+    const base = { separator: "\n" as const, marks: [], onChange: () => {}, onSave: () => {} };
+    const r = render(CodeEditor, { ...base, text: "fn main() {}\n", path: "a.rs" });
+    const view = EditorView.findFromDOM(r.container.querySelector(".cm-editor") as HTMLElement)!;
+    await r.rerender({ ...base, text: "x\n", path: "b.txt" });
+    await new Promise((res) => setTimeout(res, 100));
+    await r.rerender({ ...base, text: "fn main() {}\n", path: "a.rs" });
+    await vi.waitFor(() => expect(view.state.facet(language)?.name).toBe("rust"));
   });
 });

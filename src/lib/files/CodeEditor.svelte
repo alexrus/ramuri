@@ -124,9 +124,13 @@
     void LanguageDescription.matchFilename(languages, p)
       ?.load()
       .then((support) => {
+        // by path, not by state identity: the marks effect replaces the state right after open
         const effects = lang.reconfigure(support);
-        if (shown === p && view?.state === st) view.dispatch({ effects });
-        else if (states.get(p) === st) states.set(p, st.update({ effects }).state);
+        if (shown === p && view) view.dispatch({ effects });
+        else {
+          const kept = states.get(p);
+          if (kept) states.set(p, kept.update({ effects }).state);
+        }
       });
     return st;
   }
