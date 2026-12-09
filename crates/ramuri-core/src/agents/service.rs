@@ -89,8 +89,8 @@ use super::subagents::{merge_subagents, parse_meta, SubagentFiles, SubagentMeta,
 use super::tail::{TailRead, TailReader};
 use super::transcript::SessionTracker;
 use super::{
-    AgentDetail, AgentInfo, AgentList, AgentState, CacheNotice, WaitNotice, FULL_READ_LIMIT,
-    TAIL_WINDOW,
+    AgentDetail, AgentInfo, AgentList, AgentState, AgentTool, CacheNotice, WaitNotice,
+    FULL_READ_LIMIT, TAIL_WINDOW,
 };
 use crate::env::ProcEnv;
 use crate::ids::RepoId;
@@ -635,7 +635,7 @@ impl Agents {
         }
         let mut st = self.lock_state();
         let needs_permission = st.list.agents.iter().any(|a| {
-            a.session_id == key.1 && a.claude_dir == key.0 && a.state == AgentState::NeedsPermission
+            a.session_id == key.1 && a.home_dir == key.0 && a.state == AgentState::NeedsPermission
         });
         let s = st.sessions.get_mut(&key)?;
         let permission_agent = s
@@ -694,7 +694,7 @@ impl Agents {
             .iter()
             .find(|a| {
                 a.session_id == session_id
-                    && a.claude_dir == key.0
+                    && a.home_dir == key.0
                     && matches!(
                         a.state,
                         AgentState::Done | AgentState::NeedsPermission | AgentState::AsksQuestion
@@ -1399,7 +1399,8 @@ fn derive_all(st: &mut State, now: OffsetDateTime) -> Vec<AgentInfo> {
             background_agents: d.background_agents,
             background_commands: d.background_commands,
             waiting_for_background: d.waiting_for_background,
-            claude_dir: dir.clone(),
+            tool: AgentTool::Claude,
+            home_dir: dir.clone(),
             // Whole seconds: subagent writes change the list at most once a second.
             subagents_changed_at: s.subagent_at.and_then(|t| t.replace_nanosecond(0).ok()),
             model: view.model,
@@ -1411,7 +1412,7 @@ fn derive_all(st: &mut State, now: OffsetDateTime) -> Vec<AgentInfo> {
     }
     let order = |d: &Path| dirs.iter().position(|x| x == d);
     agents.sort_by(|a, b| {
-        (&a.session_id, order(&a.claude_dir)).cmp(&(&b.session_id, order(&b.claude_dir)))
+        (&a.session_id, order(&a.home_dir)).cmp(&(&b.session_id, order(&b.home_dir)))
     });
     agents
 }

@@ -954,7 +954,7 @@ fn agent_hooks_per_claude_dir() {
         core.list_agents()
             .agents
             .iter()
-            .any(|x| x.session_id == "s2" && x.claude_dir == b)
+            .any(|x| x.session_id == "s2" && x.home_dir == b)
     });
 
     assert!(core.agent_hooks_status()[1].has_projects);

@@ -188,7 +188,7 @@
   // Same rule as the core's resume: a session of another Claude Code folder (or any, while the
   // default one is unknown) runs with that folder as CLAUDE_CONFIG_DIR.
   const resumeCommand = (a: AgentInfo) => {
-    const env = a.claudeDir === defaultClaudeDir() ? "" : `CLAUDE_CONFIG_DIR=${q(a.claudeDir)} `;
+    const env = a.homeDir === defaultClaudeDir() ? "" : `CLAUDE_CONFIG_DIR=${q(a.homeDir)} `;
     return `cd ${q(a.cwd)} && ${env}claude --resume ${q(a.sessionId)}`;
   };
 
@@ -294,7 +294,7 @@
               <div class="faint">{atLeast}{stats.turns} turns</div>
             </div>
           {/if}
-          <div><div class="k">Claude dir</div><div class="mono">{agent.claudeDir}</div></div>
+          <div><div class="k">Claude dir</div><div class="mono">{agent.homeDir}</div></div>
           <div class="wide">
             <div class="k">Session id</div>
             <div class="sid">

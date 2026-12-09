@@ -387,6 +387,7 @@ mod tests {
             CoreEvent::AgentsChanged(AgentList {
                 rev: 2,
                 agents: vec![AgentInfo {
+                    tool: crate::agents::AgentTool::Claude,
                     session_id: "s-1".into(),
                     repo_id: RepoId(2),
                     cwd: "/w".into(),
@@ -408,7 +409,7 @@ mod tests {
                     background_agents: 0,
                     background_commands: 0,
                     waiting_for_background: false,
-                    claude_dir: "/h/.claude".into(),
+                    home_dir: "/h/.claude".into(),
                     subagents_changed_at: None,
                     model: None,
                     permission_mode: None,

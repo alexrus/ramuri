@@ -14,7 +14,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 use ramuri_core::agents::locate::{ProcInfo, ProcTable};
 use ramuri_core::agents::{
-    AgentInfo, AgentList, AgentState, AgentWait, Agents, AgentsConfig, SubagentInfo, SubagentState,
+    AgentInfo, AgentList, AgentState, AgentTool, AgentWait, Agents, AgentsConfig, SubagentInfo,
+    SubagentState,
 };
 use ramuri_core::providers::AgentProvider;
 use ramuri_core::runtime::{CoreEvent, FakeClock};
@@ -326,6 +327,8 @@ fn startup_lists_recent_session_in_repo() {
     assert_eq!(a.repo_id, RepoId(1));
     assert_eq!(a.state, AgentState::Working);
     assert_eq!(a.title, "Fix the bug");
+    assert_eq!(a.tool, AgentTool::Claude);
+    assert_eq!(a.home_dir, fx.claude[0]);
     assert_eq!(fx.svc.list(), list);
     assert!(fx.svc.detail("s1").is_some());
 }
@@ -1077,7 +1080,7 @@ fn clock_now(clock: &Arc<FakeClock>) -> OffsetDateTime {
 fn agent_in<'a>(list: &'a AgentList, session: &str, dir: &Path) -> Option<&'a AgentInfo> {
     list.agents
         .iter()
-        .find(|a| a.session_id == session && a.claude_dir == dir)
+        .find(|a| a.session_id == session && a.home_dir == dir)
 }
 
 #[test]
@@ -1188,7 +1191,7 @@ fn hooks_active_only_for_dirs_with_hooks_installed() {
     fx.hooks_in(&[0]);
     let list = fx.wait_list(|l| has(l, "s1", |a| a.hooks_active));
     assert!(!agent(&list, "s2").unwrap().hooks_active);
-    assert_eq!(agent(&list, "s1").unwrap().claude_dir, fx.claude[0]);
+    assert_eq!(agent(&list, "s1").unwrap().home_dir, fx.claude[0]);
 
     let start = fx.sink.len();
     fx.hooks_in(&[1]);
@@ -1223,7 +1226,7 @@ fn hook_with_unwatched_transcript_path_ignored() {
     );
     let list = fx.wait_list(|l| agent(l, "y1").is_some());
     assert!(agent(&list, "x1").is_none());
-    assert_eq!(agent(&list, "y1").unwrap().claude_dir, fx.claude[0]);
+    assert_eq!(agent(&list, "y1").unwrap().home_dir, fx.claude[0]);
 }
 
 #[test]

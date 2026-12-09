@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use ramuri_core::agents::notify::{
     due_notices, new_waits, notice_body, wait_body, CacheNotice, WaitKey, WaitNotice,
 };
-use ramuri_core::agents::{AgentInfo, AgentState, AgentWait};
+use ramuri_core::agents::{AgentInfo, AgentState, AgentTool, AgentWait};
 use ramuri_core::RepoId;
 use time::{Duration, OffsetDateTime};
 
@@ -49,7 +49,8 @@ fn ag(state: AgentState, ttl: Option<u32>, left: Duration, since: OffsetDateTime
         context_tokens: None,
         context_window: None,
         auto_compact_at: None,
-        claude_dir: PathBuf::from("/h/.claude"),
+        tool: AgentTool::Claude,
+        home_dir: PathBuf::from("/h/.claude"),
     }
 }
 

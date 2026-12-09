@@ -7,6 +7,17 @@ use time::OffsetDateTime;
 
 use crate::ids::RepoId;
 
+/// Which tool runs a session.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
+pub enum AgentTool {
+    #[default]
+    Claude,
+    Codex,
+}
+
 /// What an agent is doing.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -68,6 +79,7 @@ pub struct AgentHost {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
 pub struct AgentInfo {
+    pub tool: AgentTool,
     pub session_id: String,
     /// Registry entry the cwd maps to (may be a linked worktree child).
     pub repo_id: RepoId,
@@ -105,9 +117,9 @@ pub struct AgentInfo {
     pub background_commands: u32,
     /// Working only because background subagents or commands run: its own turn ended.
     pub waiting_for_background: bool,
-    /// Claude Code config dir the session's transcript lives in.
+    /// Config dir the session's transcript lives in (Claude config dir or Codex home).
     #[cfg_attr(feature = "ts", ts(type = "string"))]
-    pub claude_dir: PathBuf,
+    pub home_dir: PathBuf,
     /// Newest mtime of the session's subagent files; changes on every subagent file event so
     /// the UI refetches the detail (its subagents).
     #[serde(with = "time::serde::rfc3339::option")]

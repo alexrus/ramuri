@@ -75,7 +75,8 @@ const agent = (over: Partial<AgentInfo> = {}): AgentInfo => ({
   backgroundAgents: 0,
   backgroundCommands: 0,
   waitingForBackground: false,
-  claudeDir: "/h/.claude",
+  tool: "claude",
+  homeDir: "/h/.claude",
   subagentsChangedAt: null,
   model: null,
   permissionMode: null,
@@ -434,7 +435,7 @@ describe("AgentPanel", () => {
   it("copy resume command sets CLAUDE_CONFIG_DIR for a non-default dir", async () => {
     const writeText = vi.fn(async () => {});
     Object.assign(navigator, { clipboard: { writeText } });
-    h.agent = agent({ claudeDir: "/h/claude two" });
+    h.agent = agent({ homeDir: "/h/claude two" });
     await mount();
     await openMenu();
     await fireEvent.click(screen.getByText("Copy resume command"));

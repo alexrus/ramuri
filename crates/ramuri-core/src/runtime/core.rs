@@ -1390,7 +1390,7 @@ impl Core {
             .into_iter()
             .find(|a| a.session_id == session_id)
             .ok_or_else(|| "Unknown agent".to_owned())?;
-        let host = locate(&agent.claude_dir, session_id, &MacProcTable)
+        let host = locate(&agent.home_dir, session_id, &MacProcTable)
             .ok_or_else(|| "Session is no longer running".to_owned())?;
         let root = lock(&self.inner.registry)
             .get(agent.repo_id)
@@ -1423,7 +1423,7 @@ impl Core {
             label: "claude".to_owned(),
             command: resume_command(
                 session_id,
-                &agent.claude_dir,
+                &agent.home_dir,
                 service.config().default_claude_dir(),
             ),
         };
