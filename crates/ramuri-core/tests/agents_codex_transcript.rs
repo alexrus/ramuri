@@ -92,6 +92,30 @@ fn question() {
 }
 
 #[test]
+fn async_question_waits_after_turn_ends() {
+    let v = fixture("question_async.jsonl").view();
+    assert_eq!(v.state, TranscriptState::AsksQuestion);
+    assert_eq!(
+        v.question,
+        Some(AgentWait::Question {
+            question: "Which database should I use?".to_string(),
+            options: vec!["Postgres".to_string(), "SQLite".to_string()],
+        })
+    );
+    assert_eq!(v.pending_tool, None);
+}
+
+#[test]
+fn async_question_answered_by_next_user_message() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/agents/codex");
+    let text = std::fs::read_to_string(dir.join("question_async.jsonl")).unwrap()
+        + &std::fs::read_to_string(dir.join("question_async_answered.tail")).unwrap();
+    let v = load(&text).view();
+    assert_eq!(v.state, TranscriptState::Working);
+    assert_eq!(v.question, None);
+}
+
+#[test]
 fn pending_tool() {
     let t = fixture("pending_tool.jsonl");
     let v = t.view();

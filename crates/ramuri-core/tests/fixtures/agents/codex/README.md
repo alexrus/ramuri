@@ -15,6 +15,11 @@ every path under `/w/repo`, neutral prompt and reply text.
   `apply_patch.jsonl`, `child_spawn.jsonl`: hand-written in the same paginated
   shapes, with the tool calls (`exec_command`, `shell`, `request_user_input`,
   `apply_patch`) and `thread_spawn` source described by the Codex source.
+- `question_async.jsonl`, `question_async_answered.tail`: `question.jsonl`'s
+  turn with a `request_user_input_async` call instead, shapes copied from a
+  real Codex 0.170 rollout (`title` and bare option strings, an `AgentMessage`
+  with `delivery: "async"`, an immediate `{"accepted":true}` output, then
+  `task_complete`). The `.tail` is the next user turn that answers it.
 - `legacy_turn.jsonl`: hand-written from legacy shapes (`event_msg`
   `user_message` / `agent_message`, no `item_completed`); same turn as
   `paginated_done.jsonl`.

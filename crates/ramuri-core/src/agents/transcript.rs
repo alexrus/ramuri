@@ -954,12 +954,22 @@ pub(crate) fn pending_input(name: &str, input: &Value) -> String {
 pub(crate) fn question_of(input: &Value) -> AgentWait {
     let q = &input["questions"][0];
     AgentWait::Question {
-        question: q["question"].as_str().unwrap_or_default().to_string(),
+        // Codex's async variant names it `title` and gives bare option strings.
+        question: q["question"]
+            .as_str()
+            .or_else(|| q["title"].as_str())
+            .unwrap_or_default()
+            .to_string(),
         options: q["options"]
             .as_array()
             .map(|o| {
                 o.iter()
-                    .filter_map(|o| o["label"].as_str().map(str::to_string))
+                    .filter_map(|o| {
+                        o["label"]
+                            .as_str()
+                            .or_else(|| o.as_str())
+                            .map(str::to_string)
+                    })
                     .collect()
             })
             .unwrap_or_default(),

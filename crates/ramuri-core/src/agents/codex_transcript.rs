@@ -22,6 +22,9 @@ use super::{
 
 /// Tool the model calls to ask the user a question.
 const REQUEST_USER_INPUT: &str = "request_user_input";
+/// Non-blocking variant: it returns at once and the turn may end before the
+/// answer, which arrives as the next user message.
+const REQUEST_USER_INPUT_ASYNC: &str = "request_user_input_async";
 const APPLY_PATCH: &str = "apply_patch";
 /// Tools whose activity line is their command line.
 const SHELL_TOOLS: [&str; 3] = ["shell", "exec_command", "shell_command"];
@@ -94,6 +97,8 @@ pub struct CodexTracker {
     prompt: Option<String>,
     prompt_at: Option<OffsetDateTime>,
     pending: Vec<PendingCall>,
+    /// Question of a `request_user_input_async` call, open until the next user message.
+    handoff: Option<AgentWait>,
     /// (call id for tool lines, event), oldest first, at most [`ACTIVITY_LIMIT`].
     activity: Vec<(Option<String>, AgentEvent)>,
     files: Vec<FileTouched>,
@@ -319,6 +324,7 @@ impl CodexTracker {
         }
         self.prompt = Some(text.to_string());
         self.prompt_at = at;
+        self.handoff = None;
     }
 
     fn agent_text(&mut self, text: &str, at: Option<OffsetDateTime>) {
@@ -377,6 +383,9 @@ impl CodexTracker {
             text: one_line(&text, SUMMARY_MAX_CHARS),
             pending: true,
         };
+        if name == REQUEST_USER_INPUT_ASYNC {
+            self.handoff = Some(question_of(input));
+        }
         self.pending.push(PendingCall {
             id: id.to_string(),
             name: name.to_string(),
@@ -457,7 +466,7 @@ impl CodexTracker {
     }
 
     fn state(&self) -> TranscriptState {
-        if self.pending.iter().any(|p| p.question.is_some()) {
+        if self.pending.iter().any(|p| p.question.is_some()) || self.handoff.is_some() {
             TranscriptState::AsksQuestion
         } else if !self.open_turns.is_empty() || !self.pending.is_empty() {
             TranscriptState::Working
@@ -500,7 +509,10 @@ impl CodexTracker {
             pending_tool: pending.map(|p| (p.name.clone(), p.input.clone())),
             pending_since: pending.map(|p| p.at),
             question: if state == TranscriptState::AsksQuestion {
-                self.pending.iter().find_map(|p| p.question.clone())
+                self.pending
+                    .iter()
+                    .find_map(|p| p.question.clone())
+                    .or_else(|| self.handoff.clone())
             } else {
                 None
             },
