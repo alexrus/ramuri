@@ -53,6 +53,32 @@ describe("visibility", () => {
   });
 });
 
+describe("codex visibility", () => {
+  const cx = (o: any = {}): any =>
+    ag({ tool: "codex", cacheExpiresAt: null, cacheTtlSecs: null, lastEntryAt: ago(5), ...o });
+  const none = { cacheWarm: false, open: false, desktop: false };
+  it("codex_waiting_visible_without_open", () => {
+    expect(isVisible(cx({ state: "needsPermission" }), none, NOW)).toBe(true);
+    expect(isVisible(cx({ state: "asksQuestion", lastEntryAt: ago(300) }), none, NOW)).toBe(true);
+    expect(isVisible(cx({ state: "asksQuestion", closed: true }), all, NOW)).toBe(false);
+    expect(isVisible(cx({ state: "asksQuestion", hidden: true }), all, NOW)).toBe(false);
+  });
+  it("codex_done_visible_30m_after_last_entry_under_cache_warm", () => {
+    expect(isVisible(cx({ lastEntryAt: ago(29) }), all, NOW)).toBe(true);
+    expect(isVisible(cx({ lastEntryAt: ago(31) }), all, NOW)).toBe(false);
+    expect(isVisible(cx({ lastEntryAt: ago(5) }), { ...all, cacheWarm: false }, NOW)).toBe(false);
+    expect(isVisible(cx({ lastEntryAt: null }), all, NOW)).toBe(false);
+  });
+  it("codex_open_from_hooks_still_counts", () => {
+    expect(isVisible(cx({ lastEntryAt: ago(90), open: true }), all, NOW)).toBe(true);
+    expect(isVisible(cx({ lastEntryAt: ago(90), open: true }), { ...all, open: false }, NOW)).toBe(false);
+  });
+  it("claude_waiting_without_open_or_cache_still_hidden", () => {
+    const q = ag({ state: "asksQuestion", cacheExpiresAt: null, open: false, lastEntryAt: ago(1) });
+    expect(isVisible(q, all, NOW)).toBe(false);
+  });
+});
+
 describe("sort and card", () => {
   it("sort puts waiting first", () => {
     const list = [
@@ -118,6 +144,16 @@ describe("labels", () => {
     expect(whereLabel(ag({ entrypoint: "sdk-ts" }), null, null)).toBe("sdk-ts");
     expect(whereLabel(ag({ entrypoint: null }), null, null)).toBeNull();
   });
+  it("whereLabel_codex", () => {
+    const host = (place: any): any => ({ pid: 1, sid: 2, place });
+    const cx = (entrypoint: string | null): any => ag({ tool: "codex", entrypoint });
+    expect(whereLabel(cx("codex_work_desktop"), null, host({ kind: "codexDesktop" }))).toBe("Codex app");
+    expect(whereLabel(cx("codex_work_desktop"), null, null)).toBe("Codex app");
+    expect(whereLabel(cx("codex_cli_rs"), null, null)).toBe("terminal");
+    expect(whereLabel(cx("codex_vscode"), null, null)).toBe("VS Code");
+    expect(whereLabel(cx("codex_cli_rs"), null, host({ kind: "vsCode" }))).toBe("VS Code");
+    expect(whereLabel(cx("codex_cli_rs"), null, host({ kind: "terminalApp", tty: "/dev/ttys1" }))).toBe("Terminal.app");
+  });
 });
 
 describe("goTarget", () => {
@@ -146,6 +182,11 @@ describe("goTarget", () => {
     expect(lbl({ kind: "claudeDesktop", localId: "local_a" })).toEqual({ kind: "external", label: "Open in Claude" });
     expect(lbl(term)).toEqual({ kind: "external", label: "Show in Terminal" });
     expect(lbl({ kind: "vsCode" })).toEqual({ kind: "external", label: "Open VS Code" });
+  });
+  it("codex_desktop_label", () => {
+    expect(goTarget(ag({ tool: "codex" }), host({ kind: "codexDesktop" }), [])).toEqual({
+      kind: "external", label: "Open in Codex",
+    });
   });
   it("no_host_falls_back_to_heuristic", () => {
     expect(goTarget(ag(), null, [t("t1")])).toEqual({ kind: "ramuri", terminalId: "t1", repoId: 1, label: "Show terminal" });

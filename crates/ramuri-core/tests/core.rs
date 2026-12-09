@@ -1139,3 +1139,49 @@ fn hooks_status_lists_codex_home_after_claude() {
     );
     rt.block_on(core.shutdown());
 }
+
+#[cfg(unix)]
+#[test]
+fn hooks_status_shared_instructions_file_installed_for_both() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let data = tempfile::tempdir().unwrap();
+    let base = tempfile::tempdir().unwrap();
+    let claude = base.path().canonicalize().unwrap().join("claude");
+    let codex = base.path().canonicalize().unwrap().join("codex");
+    fs::create_dir_all(&claude).unwrap();
+    fs::create_dir_all(&codex).unwrap();
+    fs::write(claude.join("CLAUDE.md"), "# Mine\n").unwrap();
+    std::os::unix::fs::symlink(claude.join("CLAUDE.md"), codex.join("AGENTS.md")).unwrap();
+    let events = tempfile::tempdir().unwrap();
+    let sink = Arc::new(RecordingSink::new());
+    let opts = CoreOptions {
+        agents_config: Some(AgentsConfig {
+            claude_dirs: vec![claude.clone()],
+            codex_dirs: vec![codex.clone()],
+            events_dir: events.path().to_path_buf(),
+            tick: Duration::from_secs(1),
+            startup_window: Duration::from_secs(24 * 3600),
+            notify_cache_expiring: true,
+            notify_waiting: false,
+        }),
+        ..options()
+    };
+    let core = start_opts(data.path(), &sink, None, opts);
+    core.install_agent_hooks(&claude.to_string_lossy()).unwrap();
+    core.install_agent_hooks(&codex.to_string_lossy()).unwrap();
+    let rows = core.agent_hooks_status();
+    assert_eq!(rows[0].status, HooksStatus::Installed);
+    assert_eq!(rows[1].status, HooksStatus::Installed);
+    let text = fs::read_to_string(claude.join("CLAUDE.md")).unwrap();
+    assert_eq!(
+        text,
+        format!("# Mine\n\n{}\n", ramuri_core::agents::claude_md::BLOCK)
+    );
+    core.install_agent_hooks(&claude.to_string_lossy()).unwrap();
+    assert_eq!(fs::read_to_string(claude.join("CLAUDE.md")).unwrap(), text);
+    let rows = core.agent_hooks_status();
+    assert_eq!(rows[0].status, HooksStatus::Installed);
+    assert_eq!(rows[1].status, HooksStatus::Installed);
+    rt.block_on(core.shutdown());
+}

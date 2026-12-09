@@ -81,7 +81,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs;
-use std::io;
+use std::io::{self, BufRead, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -1317,6 +1317,12 @@ impl Agents {
             }
         };
         drop(readers);
+        // A Codex rollout read from a tail window misses its `session_meta`
+        // (only on line 1), without which it is never listed.
+        let head = match opened {
+            Some(true) if tool == AgentTool::Codex => first_line(path, FIRST_LINE_LIMIT),
+            _ => None,
+        };
         let mut st = self.lock_state();
         if !st.all_dirs().iter().any(|d| d == claude_dir) {
             // Removed while reading.
@@ -1344,7 +1350,7 @@ impl Agents {
                 t.set_index_title(index_title);
             }
         }
-        for line in &lines {
+        for line in head.iter().chain(&lines) {
             session.tracker.apply_line(line);
         }
         if !(check_subagents || fresh) || tool != AgentTool::Claude {
@@ -2058,6 +2064,24 @@ fn subdirs(dir: &Path) -> impl Iterator<Item = PathBuf> {
         .flatten()
         .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
         .map(|e| e.path())
+}
+
+/// Most bytes read for the first line of a Codex rollout read from a tail
+/// window (its `session_meta`); a longer line is skipped.
+const FIRST_LINE_LIMIT: u64 = 1024 * 1024;
+
+/// The first line of `path` when it ends within `limit` bytes; `None` when
+/// longer, unreadable or not UTF-8.
+fn first_line(path: &Path, limit: u64) -> Option<String> {
+    let file = fs::File::open(path).ok()?;
+    let mut buf = Vec::new();
+    io::BufReader::new(file.take(limit))
+        .read_until(b'\n', &mut buf)
+        .ok()?;
+    if buf.pop() != Some(b'\n') {
+        return None;
+    }
+    String::from_utf8(buf).ok()
 }
 
 fn log_io(what: &str, path: &Path, e: &io::Error) {

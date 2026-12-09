@@ -99,6 +99,14 @@ describe("agents store", () => {
     expect(hooksHintNeeded([row("/a", "outdated"), row("/b", "installed")])).toBe(true);
   });
 
+  it("hint_ignores_codex_home_without_sessions", () => {
+    const codex = (status: string, hasSessions: boolean) =>
+      ({ ...row("/h/.codex", status), configPath: "/h/.codex/config.toml", tool: "codex", hasSessions }) as any;
+    expect(hooksHintNeeded([row("/h/.claude", "installed"), codex("notInstalled", false)])).toBe(false);
+    expect(hooksHintNeeded([row("/h/.claude", "installed"), codex("notInstalled", true)])).toBe(true);
+    expect(hooksHintNeeded([row("/h/.claude", "notInstalled"), codex("notInstalled", false)])).toBe(true);
+  });
+
   it("init_twice_applies_once", async () => {
     await initAgents();
     expect(h.listeners).toBe(1);

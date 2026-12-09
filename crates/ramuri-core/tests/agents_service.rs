@@ -2810,3 +2810,31 @@ fn resume_command_for_claude_delegates() {
         "CLAUDE_CONFIG_DIR='/h/my claude' claude --resume s-1"
     );
 }
+
+#[test]
+fn codex_rollout_over_read_limit_still_listed() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let lines = codex_lines("paginated_done", &repo, t0);
+    // Head: `session_meta` and the turn start; filler past the full-read
+    // limit; tail: the rest of the turn without `task_complete`.
+    let pad = serde_json::json!({"type": "world_state",
+        "payload": {"pad": "x".repeat(64 * 1024)}})
+    .to_string();
+    let filler = (ramuri_core::agents::FULL_READ_LIMIT / pad.len() as u64 + 8) as usize;
+    let mut all: Vec<String> = lines[..9].to_vec();
+    all.extend(std::iter::repeat_n(pad, filler));
+    all.extend_from_slice(&lines[9..12]);
+    let fx = Fx::start_codex(clock, |home, _| {
+        let path = write_rollout(home, CODEX_ID, &all);
+        assert!(fs::metadata(path).unwrap().len() > ramuri_core::agents::FULL_READ_LIMIT);
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    let list = fx.wait_list(|l| agent(l, CODEX_ID).is_some());
+    let a = agent(&list, CODEX_ID).unwrap();
+    assert_eq!(a.tool, AgentTool::Codex);
+    assert_eq!(a.repo_id, RepoId(1));
+    assert_eq!(a.cwd, repo);
+    assert_eq!(a.state, AgentState::Working);
+}

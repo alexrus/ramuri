@@ -1463,7 +1463,8 @@ impl Core {
         ))
     }
 
-    /// The hooks status of every watched Claude dir, the default one first;
+    /// The hooks status of every watched Claude dir, then every watched Codex
+    /// home, the default one of each first;
     /// resyncs the service with it, so edits made outside Ramuri count.
     /// Empty without the service.
     pub fn agent_hooks_status(&self) -> Vec<HooksDirStatus> {
@@ -1693,9 +1694,12 @@ fn sync_hooks_status(service: &Agents) -> Vec<HooksDirStatus> {
             }
         };
         // The hooks work without the section, so they count as active;
-        // the row asks for Install until the section is there too.
+        // the row asks for Install until the section is there too. Either
+        // tool's current section counts (one file may serve both tools);
+        // a leftover section is only this tool's own.
+        let any_section = has_section || claude_md::has_either_current(&md_path);
         let status = match hooks {
-            HooksStatus::Installed if !has_section => HooksStatus::Outdated,
+            HooksStatus::Installed if !any_section => HooksStatus::Outdated,
             // A leftover section: Install, then Remove, takes it out.
             HooksStatus::NotInstalled if has_section => HooksStatus::Outdated,
             other => other,

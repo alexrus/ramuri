@@ -346,3 +346,19 @@ fn flicker_does_not_renotify_same_wait() {
         "same wait after flicker"
     );
 }
+
+#[test]
+fn codex_wait_noticed_without_open() {
+    let codex = AgentInfo {
+        open: false,
+        tool: AgentTool::Codex,
+        home_dir: PathBuf::from("/h/.codex"),
+        ..new_wait(now())
+    };
+    assert_eq!(new_waits(&[codex], &mut HashSet::new(), started()).len(), 1);
+    let claude = AgentInfo {
+        open: false,
+        ..new_wait(now())
+    };
+    assert!(new_waits(&[claude], &mut HashSet::new(), started()).is_empty());
+}

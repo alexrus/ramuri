@@ -63,18 +63,35 @@ pub fn has_current_block(path: &Path, block: &str) -> bool {
     find_block(&text).is_some_and(|r| &text[r] == block)
 }
 
+/// The current Claude or Codex section is in the file at `path`: one file
+/// may serve both tools (`AGENTS.md` symlinked to `CLAUDE.md`), and either
+/// section asks through a tool.
+pub fn has_either_current(path: &Path) -> bool {
+    let Ok(text) = fs::read_to_string(path) else {
+        return false;
+    };
+    find_block(&text).is_some_and(|r| is_current(&text[r]))
+}
+
+fn is_current(section: &str) -> bool {
+    section == BLOCK || section == CODEX_BLOCK
+}
+
 /// Writes the current Claude section; see [`install_block`].
 pub fn install(path: &Path) -> Result<(), InstallError> {
     install_block(path, BLOCK)
 }
 
 /// Replaces any Ramuri section with `block`, or appends it after a blank
-/// line; creates the file when missing. Writes only on change.
+/// line; creates the file when missing. Writes only on change. A current
+/// Claude or Codex section is kept as it is (see [`has_either_current`]), so
+/// a file shared by both tools is not rewritten by each Install in turn.
 pub fn install_block(path: &Path, block: &str) -> Result<(), InstallError> {
     let (target, _) = resolve(path)?;
     let old = load(&target)?;
     let text = old.as_deref().unwrap_or_default();
     let new = match find_block(text) {
+        Some(r) if is_current(&text[r.clone()]) => return Ok(()),
         Some(r) => format!("{}{block}{}", &text[..r.start], &text[r.end..]),
         None if text.is_empty() => format!("{block}\n"),
         None => {

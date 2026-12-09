@@ -18,3 +18,7 @@ every path under `/w/repo`, neutral prompt and reply text.
 - `legacy_turn.jsonl`: hand-written from legacy shapes (`event_msg`
   `user_message` / `agent_message`, no `item_completed`); same turn as
   `paginated_done.jsonl`.
+- `desktop_exec.jsonl`: hand-written from the desktop app's "code mode"
+  shapes: `custom_tool_call` `exec` (JS input), `function_call` `wait`, and
+  the real commands and MCP calls as `event_msg` `item_completed` items
+  (`CommandExecution`, `McpToolCall`), with `Reasoning` / `Extension` items.

@@ -25,6 +25,10 @@ const REQUEST_USER_INPUT: &str = "request_user_input";
 const APPLY_PATCH: &str = "apply_patch";
 /// Tools whose activity line is their command line.
 const SHELL_TOOLS: [&str; 3] = ["shell", "exec_command", "shell_command"];
+/// The desktop app's "code mode" tools: a script (`exec`) and its `wait`.
+/// The commands they run show through `item_completed` items instead, so
+/// these stay out of the activity (they still count as pending tools).
+const HIDDEN_TOOLS: [&str; 2] = ["exec", "wait"];
 /// `thread_source` values of threads Codex runs for itself.
 const INTERNAL_THREAD_SOURCES: [&str; 2] = ["guardian_review", "memory_consolidation"];
 /// `source.subagent` values of threads Codex runs for itself (`{other: …}` too).
@@ -102,6 +106,11 @@ pub struct CodexTracker {
     totals: Option<Totals>,
     turns: u32,
     partial: bool,
+    /// A `task_started` was read.
+    saw_task_started: bool,
+    /// A turn line was read after the last turn end (or with none yet): a
+    /// tail window that starts mid-turn is working, not empty.
+    turn_activity: bool,
     steps: u32,
     step_times: Vec<OffsetDateTime>,
     /// Finished tool calls, newest first, at most [`RECENT_STEPS`].
@@ -139,8 +148,19 @@ impl CodexTracker {
                     self.permission_mode = Some(p.to_string());
                 }
             }
-            Some("response_item") => self.response_item(payload, at),
-            Some("event_msg") => self.event(payload, at),
+            Some("response_item") => {
+                self.turn_activity = true;
+                self.response_item(payload, at);
+            }
+            Some("event_msg") => {
+                if !matches!(
+                    payload["type"].as_str(),
+                    Some("token_count" | "task_complete" | "turn_aborted")
+                ) {
+                    self.turn_activity = true;
+                }
+                self.event(payload, at);
+            }
             _ => return,
         }
         if at.is_some() {
@@ -213,6 +233,7 @@ impl CodexTracker {
     fn event(&mut self, p: &Value, at: Option<OffsetDateTime>) {
         match p["type"].as_str() {
             Some("task_started") => {
+                self.saw_task_started = true;
                 if let Some(id) = p["turn_id"].as_str() {
                     self.open_turns.push(id.to_string());
                 }
@@ -253,6 +274,17 @@ impl CodexTracker {
                             self.agent_text(&text, at);
                         }
                     }
+                    Some("CommandExecution") => {
+                        let cmd = command_line(item);
+                        self.tool_line(&cmd, at);
+                    }
+                    Some("McpToolCall") => {
+                        let name = ["tool", "name", "server"]
+                            .iter()
+                            .find_map(|k| item[*k].as_str().filter(|s| !s.trim().is_empty()))
+                            .unwrap_or("MCP tool");
+                        self.tool_line(name, at);
+                    }
                     _ => {}
                 }
             }
@@ -267,6 +299,7 @@ impl CodexTracker {
             None => self.open_turns.clear(),
         }
         self.turn_ended = true;
+        self.turn_activity = false;
         self.last_turn_aborted = aborted;
         self.ended_at = at;
         if self.open_turns.is_empty() {
@@ -304,6 +337,23 @@ impl CodexTracker {
         );
     }
 
+    /// A finished tool line (a desktop `item_completed` command or MCP call).
+    fn tool_line(&mut self, text: &str, at: Option<OffsetDateTime>) {
+        let text = one_line(text, SUMMARY_MAX_CHARS);
+        if text.is_empty() {
+            return;
+        }
+        self.push_activity(
+            None,
+            AgentEvent {
+                at: at.unwrap_or(OffsetDateTime::UNIX_EPOCH),
+                kind: AgentEventKind::Tool,
+                text,
+                pending: false,
+            },
+        );
+    }
+
     fn add_call(&mut self, id: &str, name: &str, input: &Value, at: OffsetDateTime) {
         if self.pending.iter().any(|p| p.id == id) {
             return;
@@ -335,7 +385,9 @@ impl CodexTracker {
             question: (name == REQUEST_USER_INPUT).then(|| question_of(input)),
             event: event.clone(),
         });
-        self.push_activity(Some(id.to_string()), event);
+        if !HIDDEN_TOOLS.contains(&name) {
+            self.push_activity(Some(id.to_string()), event);
+        }
         self.steps += 1;
         self.step_times.push(at);
         if self.step_times.len() > STEP_TIMES_LIMIT {
@@ -408,6 +460,9 @@ impl CodexTracker {
         if self.pending.iter().any(|p| p.question.is_some()) {
             TranscriptState::AsksQuestion
         } else if !self.open_turns.is_empty() || !self.pending.is_empty() {
+            TranscriptState::Working
+        } else if self.partial && !self.saw_task_started && self.turn_activity {
+            // A tail window that starts mid-turn misses its `task_started`.
             TranscriptState::Working
         } else if self.turn_ended {
             TranscriptState::Done

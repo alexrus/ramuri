@@ -245,3 +245,72 @@ fn partial_marks_stats() {
     }
     assert!(t.detail("s1").stats.unwrap().partial);
 }
+
+#[test]
+fn desktop_exec_activity() {
+    let t = fixture("desktop_exec.jsonl");
+    assert_eq!(t.view().state, TranscriptState::Done);
+    assert_eq!(t.view().entrypoint.as_deref(), Some("codex_work_desktop"));
+    let texts: Vec<(String, bool)> = t
+        .detail("s1")
+        .activity
+        .into_iter()
+        .map(|a| (a.text, a.pending))
+        .collect();
+    assert_eq!(
+        texts,
+        vec![
+            ("cargo build".to_string(), false),
+            ("search".to_string(), false),
+            ("git status".to_string(), false),
+            ("The build passes.".to_string(), false),
+        ]
+    );
+    assert!(t.detail("s1").files_changed.is_empty());
+}
+
+#[test]
+fn desktop_exec_pending_call_hidden_from_activity() {
+    let text = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/agents/codex/desktop_exec.jsonl"),
+    )
+    .unwrap();
+    let head: Vec<&str> = text.lines().take(5).collect();
+    let t = load(&head.join("\n"));
+    let v = t.view();
+    assert_eq!(v.state, TranscriptState::Working);
+    assert_eq!(v.pending_tool.map(|p| p.0).as_deref(), Some("exec"));
+    assert!(t.detail("s1").activity.is_empty());
+}
+
+/// `paginated_done.jsonl` lines `from..to`, as a tail window read them.
+fn partial_tail(from: usize, to: usize) -> CodexTracker {
+    let text = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/agents/codex/paginated_done.jsonl"),
+    )
+    .unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    let mut t = CodexTracker::new();
+    t.set_partial();
+    t.apply_line(lines[0]);
+    for line in &lines[from..to] {
+        t.apply_line(line);
+    }
+    t
+}
+
+#[test]
+fn partial_tail_mid_turn_is_working() {
+    // From the reply on, without `token_count` / `task_complete`: no `task_started`.
+    let t = partial_tail(9, 12);
+    assert_eq!(t.view().state, TranscriptState::Working);
+    assert_eq!(t.view().cwd, Some(PathBuf::from("/w/repo")));
+}
+
+#[test]
+fn partial_tail_ending_with_task_complete_is_done() {
+    let t = partial_tail(9, 15);
+    assert_eq!(t.view().state, TranscriptState::Done);
+}

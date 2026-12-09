@@ -14,12 +14,25 @@ export function isWaiting(a: AgentInfo): boolean {
 }
 
 /**
+ * How long a not-working Codex session shows after its last entry under "cache warm"
+ * (Codex has no prompt cache to time); same as the backend's stale-after rule.
+ */
+export const CODEX_RECENT_MS = 30 * 60_000;
+
+/**
  * Working agents always show. Others, unless hidden, show while the cache is warm,
  * or while their process runs (outside Claude Desktop, or in it), as each box allows.
+ * Codex: waiting shows until closed (its `open` needs hooks); other states show under
+ * "cache warm" for [CODEX_RECENT_MS] after the last entry, or while open.
  */
 export function isVisible(a: AgentInfo, rule: ShowRule, now: Date): boolean {
   if (a.state === "working") return true;
   if (a.hidden) return false;
+  if (a.tool === "codex") {
+    if (isWaiting(a)) return !a.closed && !a.stale;
+    const recent = a.lastEntryAt !== null && ms(a.lastEntryAt) + CODEX_RECENT_MS > now.getTime();
+    return (rule.cacheWarm && recent) || (rule.open && a.open);
+  }
   const desktop = a.entrypoint === "claude-desktop";
   return (
     (rule.cacheWarm && a.cacheExpiresAt !== null && ms(a.cacheExpiresAt) > now.getTime()) ||
@@ -162,6 +175,8 @@ export function goTarget(a: AgentInfo, host: AgentHost | null, terminals: Termin
         return { kind: "external", label: "Show in Terminal" };
       case "vsCode":
         return { kind: "external", label: "Open VS Code" };
+      case "codexDesktop":
+        return { kind: "external", label: "Open in Codex" };
       case "other":
         return null;
     }
@@ -179,6 +194,14 @@ export function whereLabel(a: AgentInfo, target: GoTarget, host: AgentHost | nul
       return "VS Code";
     case "claudeDesktop":
       return "Claude desktop";
+    case "codexDesktop":
+      return "Codex app";
+  }
+  if (a.tool === "codex" && a.entrypoint !== null) {
+    // Codex `originator`: `codex_cli_rs`, `codex_work_desktop`, `codex_vscode`, ...
+    if (a.entrypoint.includes("desktop")) return "Codex app";
+    if (a.entrypoint.includes("vscode")) return "VS Code";
+    if (a.entrypoint.includes("cli")) return "terminal";
   }
   if (a.entrypoint === "cli") return "terminal";
   if (a.entrypoint === "claude-desktop") return "Claude desktop";

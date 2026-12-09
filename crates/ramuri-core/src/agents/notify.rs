@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
 
-use super::{AgentInfo, AgentState, AgentWait, SUMMARY_MAX_CHARS};
+use super::{AgentInfo, AgentState, AgentTool, AgentWait, SUMMARY_MAX_CHARS};
 
 /// Only sessions with this cache TTL are notified.
 pub const NOTIFY_TTL_SECS: u32 = 3600;
@@ -28,8 +28,11 @@ pub struct CacheNotice {
     pub minutes_left: u32,
 }
 
+/// Claude sessions count only while their process runs; a Codex session's
+/// `open` comes only from hooks, so it counts without it (a wait older than
+/// the service start is never noticed by [`new_waits`]).
 fn is_waiting(a: &AgentInfo) -> bool {
-    a.open
+    (a.open || a.tool == AgentTool::Codex)
         && !a.closed
         && !a.hidden
         && matches!(
