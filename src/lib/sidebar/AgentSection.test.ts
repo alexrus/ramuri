@@ -46,7 +46,7 @@ const props = (agents: AgentInfo[], over: Record<string, unknown> = {}) => ({
   worktreeNames: new Map<number, string>(),
   selectedSessionId: null,
   showCacheTimer: true,
-  showHint: false,
+  hintTools: null,
   now: NOW,
   onSelect: vi.fn(),
   onDismissHint: vi.fn(),
@@ -139,7 +139,7 @@ describe("AgentSection", () => {
   });
 
   it("hint_links_call_back", async () => {
-    const p = props([agent({})], { showHint: true });
+    const p = props([agent({})], { hintTools: "Claude Code" });
     render(AgentSection, p);
     expect(screen.getByText(/Install Claude Code hooks/)).toBeTruthy();
     await fireEvent.click(screen.getByText("Dismiss"));
@@ -154,12 +154,10 @@ describe("AgentSection", () => {
     expect(screen.getByLabelText("Claude Code")).toBeTruthy();
   });
 
-  it("hint_names_the_tool_of_the_agents", () => {
-    render(AgentSection, props([agent({ tool: "codex" })], { showHint: true }));
+  it("hint_shows_given_tools", () => {
+    render(AgentSection, props([agent({})], { hintTools: "Codex" }));
     expect(screen.getByText(/Install Codex hooks/)).toBeTruthy();
-    cleanup();
-    render(AgentSection, props([agent({ tool: "codex" }), agent({ sessionId: "z" })], { showHint: true }));
-    expect(screen.getByText(/Install Claude Code and Codex hooks/)).toBeTruthy();
+    expect(screen.queryByText(/Install Claude Code hooks/)).toBeNull();
   });
 
   it("no_hint_when_not_requested", () => {

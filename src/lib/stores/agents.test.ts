@@ -28,7 +28,7 @@ import {
   allAgents,
   defaultClaudeDir,
   defaultCodexDir,
-  hooksHintNeeded,
+  hooksHintTools,
   hooksStatus,
   initAgents,
   onAgentsChanged,
@@ -91,20 +91,22 @@ describe("agents store", () => {
     expect(defaultClaudeDir()).toBeNull();
   });
 
-  it("hint_needed_when_any_dir_lacks_hooks", () => {
-    expect(hooksHintNeeded(null)).toBe(false);
-    expect(hooksHintNeeded([])).toBe(false);
-    expect(hooksHintNeeded([row("/a", "installed")])).toBe(false);
-    expect(hooksHintNeeded([row("/a", "installed"), row("/b", "notInstalled")])).toBe(true);
-    expect(hooksHintNeeded([row("/a", "outdated"), row("/b", "installed")])).toBe(true);
+  it("hint_tools_name_dirs_lacking_hooks", () => {
+    expect(hooksHintTools(null)).toBeNull();
+    expect(hooksHintTools([])).toBeNull();
+    expect(hooksHintTools([row("/a", "installed")])).toBeNull();
+    expect(hooksHintTools([row("/a", "installed"), row("/b", "notInstalled")])).toBe("Claude Code");
+    expect(hooksHintTools([row("/a", "outdated"), row("/b", "notInstalled")])).toBe("Claude Code");
   });
 
   it("hint_ignores_codex_home_without_sessions", () => {
     const codex = (status: string, hasSessions: boolean) =>
       ({ ...row("/h/.codex", status), configPath: "/h/.codex/config.toml", tool: "codex", hasSessions }) as any;
-    expect(hooksHintNeeded([row("/h/.claude", "installed"), codex("notInstalled", false)])).toBe(false);
-    expect(hooksHintNeeded([row("/h/.claude", "installed"), codex("notInstalled", true)])).toBe(true);
-    expect(hooksHintNeeded([row("/h/.claude", "notInstalled"), codex("notInstalled", false)])).toBe(true);
+    expect(hooksHintTools([row("/h/.claude", "installed"), codex("notInstalled", false)])).toBeNull();
+    expect(hooksHintTools([row("/h/.claude", "installed"), codex("notInstalled", true)])).toBe("Codex");
+    expect(hooksHintTools([row("/h/.claude", "installed"), codex("outdated", true)])).toBe("Codex");
+    expect(hooksHintTools([row("/h/.claude", "notInstalled"), codex("notInstalled", false)])).toBe("Claude Code");
+    expect(hooksHintTools([row("/h/.claude", "notInstalled"), codex("notInstalled", true)])).toBe("Claude Code and Codex");
   });
 
   it("init_twice_applies_once", async () => {

@@ -69,9 +69,14 @@ export function defaultCodexDir(): string | null {
 }
 
 /**
- * The install hint shows while any watched folder lacks the current hooks; a Codex home
- * without sessions (the default `~/.codex` of a Claude-only user) does not count.
+ * Names the tools whose watched folders lack the current hooks, for the install hint; null
+ * hides it. A Codex home without sessions (the default `~/.codex` of a Claude-only user)
+ * does not count.
  */
-export function hooksHintNeeded(rows: HooksDirStatus[] | null): boolean {
-  return rows?.some((r) => r.status !== "installed" && (r.tool !== "codex" || r.hasSessions)) ?? false;
+export function hooksHintTools(rows: HooksDirStatus[] | null): string | null {
+  const need = (rows ?? []).filter((r) => r.status !== "installed" && (r.tool !== "codex" || r.hasSessions));
+  const claude = need.some((r) => r.tool === "claude");
+  const codex = need.some((r) => r.tool === "codex");
+  if (claude && codex) return "Claude Code and Codex";
+  return claude ? "Claude Code" : codex ? "Codex" : null;
 }

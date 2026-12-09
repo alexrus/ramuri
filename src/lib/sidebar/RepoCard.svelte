@@ -21,7 +21,7 @@
   import { containerAction, groupAction, openContainerShell, openInEditor, openSettings } from "../ipc";
   import { agentsForCard, cardCounts } from "../agents/logic";
   import { clock } from "../ui/clock.svelte";
-  import { allAgents, hooksHintNeeded, hooksStatus } from "../stores/agents.svelte";
+  import { allAgents, hooksHintTools, hooksStatus } from "../stores/agents.svelte";
   import { patchSettings, settings } from "../stores/settings.svelte";
   import { childrenOf } from "../stores/worktrees";
   import AgentSection from "./AgentSection.svelte";
@@ -105,9 +105,7 @@
   );
   const agentCounts = $derived(cardCounts(cardAgents));
   const worktreeNames = $derived(new Map(children.map((c) => [c.id, c.name] as const)));
-  const showAgentHint = $derived(
-    hooksHintNeeded(hooksStatus.value) && !(cfg?.ui.agentsHintDismissed ?? false),
-  );
+  const agentHintTools = $derived(cfg?.ui.agentsHintDismissed ? null : hooksHintTools(hooksStatus.value));
   const selectedAgent = $derived(sel.kind === "agent" && sel.repoId === repo.id ? sel.sessionId : null);
   const counts = (name: string) => {
     const u = data?.localBranches.find((b) => b.name === name)?.upstream;
@@ -365,7 +363,7 @@
         {worktreeNames}
         selectedSessionId={selectedAgent}
         showCacheTimer={cfg?.agentsShowCacheTimer ?? true}
-        showHint={showAgentHint}
+        hintTools={agentHintTools}
         onSelect={(sessionId) => void select({ kind: "agent", repoId: repo.id, sessionId })}
         onDismissHint={() => void patchSettings({ ui: { agentsHintDismissed: true } }).catch((e) => console.error("update_settings failed", e))}
         onOpenSettings={() => void openSettings("agents").catch((e) => console.error("open_settings failed", e))}
