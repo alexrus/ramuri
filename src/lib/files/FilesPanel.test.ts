@@ -2,7 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { EditorView } from "@codemirror/view";
-import { fileIcon, folderIcon } from "./icons";
+import { folderIcon } from "./icons";
+import { PATHS } from "../ui/icons";
 
 const h = vi.hoisted(() => ({
   disk: new Map<string, string>(),
@@ -87,11 +88,12 @@ const shown = async (text: string) =>
   waitFor(() => expect(document.querySelector(".cm-content")?.textContent).toContain(text));
 
 describe("FilesPanel", () => {
-  it("shows material icons for files and folders in the tree", async () => {
+  it("shows file and folder icons in the tree", async () => {
     await panel();
-    const icon = (name: string) => row(name).closest(".trow")!.querySelector("img.fi-dark")!.getAttribute("src");
-    expect(icon("README.md")).toBe(fileIcon("README.md").dark);
-    expect(icon("src")).toBe(folderIcon("src", false).dark);
+    const icon = (name: string) => [...row(name).closest(".trow")!.querySelectorAll("svg.fi path")].at(-1)!.getAttribute("d");
+    const d = (n: keyof typeof PATHS) => [...PATHS[n].matchAll(/ d="([^"]+)"/g)].at(-1)![1];
+    expect(icon("README.md")).toBe(d("file-text"));
+    expect(icon("src")).toBe(d(folderIcon(false)));
   });
 
   it("shows the header and filter chips with counts", async () => {

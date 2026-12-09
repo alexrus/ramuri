@@ -2,24 +2,18 @@
 import { afterEach, expect, it } from "vitest";
 import { cleanup, render } from "@testing-library/svelte";
 import FileIcon from "./FileIcon.svelte";
-import { fileIcon, folderIcon } from "./icons";
+import { PATHS } from "../ui/icons";
 
 afterEach(cleanup);
 
-it("renders the file icon", () => {
-  const r = render(FileIcon, { name: "a.ts" });
-  const img = r.container.querySelector("img.fi-dark")!;
-  expect(img.getAttribute("src")).toBe(fileIcon("a.ts").dark);
-  expect(img.getAttribute("alt")).toBe("");
+// the DOM serializes <path/> as <path></path>, so compare the last path's d
+const inner = (c: HTMLElement) => [...c.querySelectorAll("svg.fi path")].at(-1)!.getAttribute("d");
+const d = (name: keyof typeof PATHS) => [...PATHS[name].matchAll(/ d="([^"]+)"/g)].at(-1)![1];
+
+it("renders the Lucide icon for the file", () => {
+  expect(inner(render(FileIcon, { name: "a.ts" }).container)).toBe(d("file-code"));
 });
 
 it("renders the open folder icon", () => {
-  const r = render(FileIcon, { name: "src", dir: true, open: true });
-  expect(r.container.querySelector("img.fi-dark")!.getAttribute("src")).toBe(folderIcon("src", true).dark);
-});
-
-it("adds a light image only when a light variant exists", () => {
-  expect(render(FileIcon, { name: "a.ts" }).container.querySelector("img.fi-light")).toBeNull();
-  const light = render(FileIcon, { name: "a.toml" }).container.querySelector("img.fi-light")!;
-  expect(light.getAttribute("src")).toBe(fileIcon("a.toml").light);
+  expect(inner(render(FileIcon, { name: "src", dir: true, open: true }).container)).toBe(d("folder-open"));
 });
