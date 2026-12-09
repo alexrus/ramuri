@@ -96,7 +96,9 @@ use tokio::time::Instant;
 
 use super::codex_install::codex_events_dir;
 use super::compact::{self, CompactConfig};
-use super::locate::{live_session_ids, locate, MacProcTable, ProcTable, START_SLACK_SECS};
+use super::locate::{
+    live_session_ids, locate, locate_codex, MacProcTable, ProcTable, START_SLACK_SECS,
+};
 use super::notify::{due_notices, new_waits, WaitKey};
 use super::state::{
     derive, merge_hook, parse_codex_hook_file, parse_hook_file, pending_background,
@@ -107,7 +109,7 @@ use super::tail::{TailRead, TailReader};
 use super::tracker::Tracker;
 use super::transcript::{one_line, TranscriptState};
 use super::{
-    AgentDetail, AgentInfo, AgentList, AgentState, AgentTool, CacheNotice, SubagentInfo,
+    AgentDetail, AgentHost, AgentInfo, AgentList, AgentState, AgentTool, CacheNotice, SubagentInfo,
     SubagentState, WaitNotice, FULL_READ_LIMIT, STALE_AFTER, TAIL_WINDOW, TITLE_MAX_CHARS,
 };
 use crate::env::ProcEnv;
@@ -239,6 +241,27 @@ pub fn resume_command(session_id: &str, claude_dir: &Path, default_dir: &Path) -
     }
     let dir = claude_dir.to_string_lossy();
     format!("CLAUDE_CONFIG_DIR={} {cmd}", shell_words::quote(&dir))
+}
+
+/// Shell command resuming a session of `tool`; a session of a non-default
+/// home runs with `CLAUDE_CONFIG_DIR` / `CODEX_HOME` set to it.
+pub fn resume_command_for(
+    tool: AgentTool,
+    session_id: &str,
+    dir: &Path,
+    default_dir: &Path,
+) -> String {
+    match tool {
+        AgentTool::Claude => resume_command(session_id, dir, default_dir),
+        AgentTool::Codex => {
+            let cmd = format!("codex resume {}", shell_words::quote(session_id));
+            if dir == default_dir {
+                return cmd;
+            }
+            let dir = dir.to_string_lossy();
+            format!("CODEX_HOME={} {cmd}", shell_words::quote(&dir))
+        }
+    }
 }
 
 /// A session: its Claude dir and id (the transcript's file stem).
@@ -742,10 +765,40 @@ impl Agents {
         }
         let claude = matches!(s.tracker, Tracker::Claude(_));
         drop(st);
-        if claude {
-            detail.host = locate(&key.0, session_id, &MacProcTable);
-        }
+        detail.host = if claude {
+            locate(&key.0, session_id, &MacProcTable)
+        } else {
+            self.codex_host_in(&key.0, session_id)
+        };
         Some(detail)
+    }
+
+    /// Host of the live Codex session `session_id` (first home in dir
+    /// order), from the pid its hooks named; `None` when unknown or dead.
+    pub fn codex_host(&self, session_id: &str) -> Option<AgentHost> {
+        let dir = first_key_any(&self.lock_state(), session_id)?.0;
+        self.codex_host_in(&dir, session_id)
+    }
+
+    /// [`Self::codex_host`] for the session of one Codex home.
+    pub fn codex_host_in(&self, dir: &Path, session_id: &str) -> Option<AgentHost> {
+        let key = (dir.to_path_buf(), session_id.to_owned());
+        let (pid, originator, source) = {
+            let st = self.lock_state();
+            let (pid, _) = *st.codex_pids.get(&key)?;
+            let meta = st.sessions.get(&key)?.tracker.codex()?.meta();
+            (
+                pid,
+                meta.and_then(|m| m.originator.clone()),
+                meta.and_then(|m| m.source.clone()),
+            )
+        };
+        locate_codex(
+            pid,
+            originator.as_deref(),
+            source.as_deref(),
+            self.procs.as_ref(),
+        )
     }
 
     /// Subagent transcripts followed by a reader, over every session (tests).

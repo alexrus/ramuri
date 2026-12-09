@@ -3,4 +3,4 @@
 /**
  * Where a live session's process runs.
  */
-export type HostPlace = { "kind": "claudeDesktop", localId: string, } | { "kind": "terminalApp", tty: string, } | { "kind": "vsCode" } | { "kind": "other" };
+export type HostPlace = { "kind": "claudeDesktop", localId: string, } | { "kind": "terminalApp", tty: string, } | { "kind": "vsCode" } | { "kind": "codexDesktop" } | { "kind": "other" };

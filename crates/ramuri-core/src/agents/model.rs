@@ -59,6 +59,7 @@ pub enum HostPlace {
     ClaudeDesktop { local_id: String },
     TerminalApp { tty: String },
     VsCode,
+    CodexDesktop,
     Other,
 }
 
@@ -324,6 +325,8 @@ pub enum HooksStatus {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
 pub struct HooksDirStatus {
+    /// Which tool the dir belongs to.
+    pub tool: AgentTool,
     /// The dir as watched; pass it back to install, remove or preview.
     pub dir: String,
     /// `<dir>/settings.json`, the file Install and Remove edit.

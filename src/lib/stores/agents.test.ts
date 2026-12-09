@@ -27,6 +27,7 @@ import {
   agentById,
   allAgents,
   defaultClaudeDir,
+  defaultCodexDir,
   hooksHintNeeded,
   hooksStatus,
   initAgents,
@@ -35,7 +36,7 @@ import {
 } from "./agents.svelte";
 
 const ag = (sessionId: string) => ({ sessionId }) as any;
-const row = (dir: string, status: string) => ({ dir, settingsPath: `${dir}/settings.json`, status, hasProjects: true }) as any;
+const row = (dir: string, status: string) => ({ dir, settingsPath: `${dir}/settings.json`, status, hasProjects: true, tool: "claude" }) as any;
 
 let base = 0;
 
@@ -69,6 +70,16 @@ describe("agents store", () => {
     h.status = [row("/h/.claude", "outdated")];
     await refreshHooksStatus();
     expect(hooksStatus.value).toEqual([row("/h/.claude", "outdated")]);
+  });
+
+  it("default_codex_dir_is_the_first_codex_row", async () => {
+    h.status = [row("/h/.claude", "installed"), { ...row("/h/.codex", "installed"), tool: "codex" }];
+    await refreshHooksStatus();
+    expect(defaultClaudeDir()).toBe("/h/.claude");
+    expect(defaultCodexDir()).toBe("/h/.codex");
+    h.status = [row("/h/.claude", "installed")];
+    await refreshHooksStatus();
+    expect(defaultCodexDir()).toBeNull();
   });
 
   it("default_claude_dir_is_the_first_row", async () => {

@@ -236,6 +236,11 @@ fn classify(session: &SessionProc, info: &ProcInfo, procs: &dyn ProcTable) -> Ho
             };
         }
     }
+    chain_place(info, procs)
+}
+
+/// Host app found by walking the parent chain of `info`.
+fn chain_place(info: &ProcInfo, procs: &dyn ProcTable) -> HostPlace {
     let mut pid = info.ppid;
     for _ in 0..MAX_CHAIN {
         if pid <= 1 {
@@ -256,4 +261,25 @@ fn classify(session: &SessionProc, info: &ProcInfo, procs: &dyn ProcTable) -> Ho
         pid = parent.ppid;
     }
     HostPlace::Other
+}
+
+/// Host of the Codex process `pid` (named by a hook), or `None` when it is
+/// dead. The desktop app is told by `originator`; CLI sessions by the chain.
+pub fn locate_codex(
+    pid: u32,
+    originator: Option<&str>,
+    _source: Option<&str>,
+    procs: &dyn ProcTable,
+) -> Option<AgentHost> {
+    let info = procs.info(pid)?;
+    let place = if originator.is_some_and(|o| o.contains("desktop")) {
+        HostPlace::CodexDesktop
+    } else {
+        chain_place(&info, procs)
+    };
+    Some(AgentHost {
+        pid,
+        sid: info.sid,
+        place,
+    })
 }

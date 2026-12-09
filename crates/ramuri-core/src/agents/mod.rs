@@ -23,7 +23,9 @@ pub use model::{
     SessionStats, SubagentInfo, SubagentState,
 };
 pub use notify::{CacheNotice, WaitNotice};
-pub use service::{effective_claude_dirs, resume_command, Agents, AgentsConfig};
+pub use service::{
+    effective_claude_dirs, resume_command, resume_command_for, Agents, AgentsConfig,
+};
 
 /// Most events kept in [`AgentDetail::activity`].
 pub const ACTIVITY_LIMIT: usize = 20;

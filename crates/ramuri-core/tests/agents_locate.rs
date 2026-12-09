@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use ramuri_core::agents::locate::{
-    live_session_ids, locate, read_session_procs, ProcInfo, ProcTable,
+    live_session_ids, locate, locate_codex, read_session_procs, ProcInfo, ProcTable,
 };
 use ramuri_core::agents::HostPlace;
 
@@ -330,4 +330,42 @@ fn two_sessions_same_dir_each_get_own_host() {
     let b = locate(dir.path(), "s2", &procs).unwrap();
     assert_eq!(b.sid, 43);
     assert_eq!(b.place, HostPlace::VsCode);
+}
+
+#[test]
+fn locate_codex_desktop_by_originator() {
+    let procs = fake(vec![(42, pi(1, Some("/usr/local/bin/codex")))]);
+    let h = locate_codex(42, Some("codex_work_desktop"), Some("vscode"), &procs).unwrap();
+    assert_eq!(h.pid, 42);
+    assert_eq!(h.sid, 7);
+    assert_eq!(h.place, HostPlace::CodexDesktop);
+}
+
+#[test]
+fn locate_codex_terminal_by_chain() {
+    let t = "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal";
+    let procs = fake(vec![
+        (42, pi(41, Some("/usr/local/bin/codex"))),
+        (41, anc(39, Some("/bin/zsh"))),
+        (39, anc(1, Some(t))),
+    ]);
+    let h = locate_codex(42, Some("codex_cli_rs"), Some("cli"), &procs).unwrap();
+    assert_eq!(
+        h.place,
+        HostPlace::TerminalApp {
+            tty: "/dev/ttys004".into()
+        }
+    );
+}
+
+#[test]
+fn locate_codex_dead_pid_is_none() {
+    assert_eq!(locate_codex(42, None, None, &fake(vec![])), None);
+}
+
+#[test]
+fn locate_codex_unknown_chain_is_other() {
+    let procs = fake(vec![(42, pi(1, Some("/usr/local/bin/codex")))]);
+    let h = locate_codex(42, Some("codex_cli_rs"), None, &procs).unwrap();
+    assert_eq!(h.place, HostPlace::Other);
 }

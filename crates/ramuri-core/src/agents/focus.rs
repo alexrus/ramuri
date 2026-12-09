@@ -38,6 +38,10 @@ pub fn focus_action(place: &HostPlace, repo_root: &Path) -> Option<FocusAction> 
             app: "Visual Studio Code",
             path: Some(repo_root.to_path_buf()),
         }),
+        HostPlace::CodexDesktop => Some(FocusAction::OpenApp {
+            app: "Codex",
+            path: None,
+        }),
         HostPlace::Other => None,
     }
 }
@@ -115,7 +119,20 @@ fn failure_message(program: &str, status: &str, stderr: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::failure_message;
+    use super::{failure_message, focus_action, FocusAction};
+    use crate::agents::HostPlace;
+    use std::path::Path;
+
+    #[test]
+    fn focus_codex_desktop_opens_app() {
+        assert_eq!(
+            focus_action(&HostPlace::CodexDesktop, Path::new("/w")),
+            Some(FocusAction::OpenApp {
+                app: "Codex",
+                path: None
+            })
+        );
+    }
 
     #[test]
     fn empty_stderr_gets_generic_message() {

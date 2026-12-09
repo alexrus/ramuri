@@ -2776,3 +2776,37 @@ fn codex_session_end_closes() {
     let list = fx.wait_list_after(start, |l| has(l, CODEX_ID, |a| a.closed && !a.open));
     assert_eq!(agent(&list, CODEX_ID).unwrap().state, AgentState::Done);
 }
+
+#[test]
+fn resume_command_codex_default() {
+    use ramuri_core::agents::{resume_command_for, AgentTool};
+    let d = Path::new("/h/.codex");
+    assert_eq!(
+        resume_command_for(AgentTool::Codex, "abc", d, d),
+        "codex resume abc"
+    );
+}
+
+#[test]
+fn resume_command_codex_other_home() {
+    use ramuri_core::agents::{resume_command_for, AgentTool};
+    assert_eq!(
+        resume_command_for(
+            AgentTool::Codex,
+            "abc",
+            Path::new("/x/.codex"),
+            Path::new("/h/.codex")
+        ),
+        "CODEX_HOME=/x/.codex codex resume abc"
+    );
+}
+
+#[test]
+fn resume_command_for_claude_delegates() {
+    use ramuri_core::agents::{resume_command_for, AgentTool};
+    let d = Path::new("/h/.claude");
+    assert_eq!(
+        resume_command_for(AgentTool::Claude, "s-1", Path::new("/h/my claude"), d),
+        "CLAUDE_CONFIG_DIR='/h/my claude' claude --resume s-1"
+    );
+}

@@ -60,7 +60,12 @@ export async function refreshHooksStatus(): Promise<void> {
 
 /** The default Claude Code folder (first hooks row); null until known. */
 export function defaultClaudeDir(): string | null {
-  return hooksStatus.value?.[0]?.dir ?? null;
+  return hooksStatus.value?.find((r) => r.tool === "claude")?.dir ?? null;
+}
+
+/** The default Codex home (first Codex hooks row); null until known. */
+export function defaultCodexDir(): string | null {
+  return hooksStatus.value?.find((r) => r.tool === "codex")?.dir ?? null;
 }
 
 /** The install hint shows while any watched folder lacks the current hooks. */

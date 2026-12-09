@@ -10,13 +10,14 @@ vi.mock("../lib/stores/settings.svelte", () => ({
   patchSettings: (p: unknown) => patchSettings(p),
 }));
 
-type Row = { dir: string; settingsPath: string; claudeMdPath: string; status: string; hasProjects: boolean };
+type Row = { dir: string; settingsPath: string; claudeMdPath: string; status: string; hasProjects: boolean; tool: "claude" | "codex" };
 const row = (dir: string, status = "notInstalled", hasProjects = true): Row => ({
   dir,
   settingsPath: `${dir}/settings.json`,
   claudeMdPath: `${dir}/CLAUDE.md`,
   status,
   hasProjects,
+  tool: "claude",
 });
 /** Rows of the default dir only, with this status. */
 const only = (status: string) => [row("/h/.claude", status)];

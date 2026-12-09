@@ -38,8 +38,9 @@ use crate::activity::RepoActivity;
 use crate::agents::focus::{focus_action, run_focus};
 use crate::agents::locate::{locate, MacProcTable};
 use crate::agents::{
-    claude_md, effective_claude_dirs, install as agent_install, resume_command, AgentDetail,
-    AgentList, AgentState, Agents, AgentsConfig, HooksDirStatus, HooksPreview, HooksStatus,
+    claude_md, effective_claude_dirs, install as agent_install, resume_command_for, AgentDetail,
+    AgentList, AgentState, AgentTool, Agents, AgentsConfig, HooksDirStatus, HooksPreview,
+    HooksStatus,
 };
 use crate::branch_ops::{self, SwitchError, SwitchMode};
 use crate::branch_view::groups::FileGroupMatcher;
@@ -1397,8 +1398,13 @@ impl Core {
             .into_iter()
             .find(|a| a.session_id == session_id)
             .ok_or_else(|| "Unknown agent".to_owned())?;
-        let host = locate(&agent.home_dir, session_id, &MacProcTable)
-            .ok_or_else(|| "Session is no longer running".to_owned())?;
+        let host = match agent.tool {
+            AgentTool::Claude => locate(&agent.home_dir, session_id, &MacProcTable),
+            AgentTool::Codex => self
+                .agent_service()?
+                .codex_host_in(&agent.home_dir, session_id),
+        }
+        .ok_or_else(|| "Session is no longer running".to_owned())?;
         let root = lock(&self.inner.registry)
             .get(agent.repo_id)
             .map(|r| r.root.clone())
@@ -1426,13 +1432,20 @@ impl Core {
         if agent.state != AgentState::Done {
             return Err("Agent is still running".to_owned());
         }
-        let cmd = TerminalCommand {
-            label: "claude".to_owned(),
-            command: resume_command(
-                session_id,
-                &agent.home_dir,
-                service.config().default_claude_dir(),
+        let (label, default_dir) = match agent.tool {
+            AgentTool::Claude => ("claude", service.config().default_claude_dir()),
+            AgentTool::Codex => (
+                "codex",
+                service
+                    .config()
+                    .codex_dirs
+                    .first()
+                    .map_or(Path::new(""), PathBuf::as_path),
             ),
+        };
+        let cmd = TerminalCommand {
+            label: label.to_owned(),
+            command: resume_command_for(agent.tool, session_id, &agent.home_dir, default_dir),
         };
         self.open_terminal_with(agent.repo_id, Some(cmd), Some(agent.cwd))
             .map_err(|e| e.to_string())
@@ -1643,6 +1656,7 @@ fn sync_hooks_status(service: &Agents) -> Vec<HooksDirStatus> {
                 other => other,
             };
             let row = HooksDirStatus {
+                tool: AgentTool::Claude,
                 dir: dir.to_string_lossy().into_owned(),
                 settings_path: path.to_string_lossy().into_owned(),
                 claude_md_path: md_path.to_string_lossy().into_owned(),
