@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FileIcon from "./FileIcon.svelte";
   let {
     tabs,
     preview,
@@ -42,6 +43,7 @@
       ondblclick={() => onPin(p)}
       onkeydown={(e) => e.key === "Enter" && onActivate(p)}
     >
+      <FileIcon name={base(p)} />
       <span class="nm">{base(p)}</span>
       {#if letter}<span class="st {letter}">{letter}</span>{/if}
       <button

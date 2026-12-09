@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FileIcon from "./FileIcon.svelte";
   import type { TreeNode } from "./logic";
 
   let {
@@ -37,6 +38,7 @@
       onkeydown={(e) => e.key === "Enter" && (n.dir ? onToggle(n.path) : onPin(n.path))}
     >
       <span class="chev">{n.dir ? (open ? "▾" : "▸") : ""}</span>
+      <FileIcon name={n.name} dir={n.dir} {open} />
       <span class="name" class:gone={n.letter === "D"}>{n.name}</span>
       {#if n.letter}<span class="st {n.letter}">{n.letter}</span>
       {:else if n.dir && n.changed}<span class="dirdot"></span>{/if}

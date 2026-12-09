@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FileIcon from "./FileIcon.svelte";
   import { quickOpen } from "./logic";
 
   let {
@@ -45,6 +46,7 @@
     {@const s = split(p)}
     {@const letter = letters.get(p)}
     <div class="it" class:on={i === index} role="option" tabindex="-1" aria-selected={i === index} onclick={() => onPick(p)} onkeydown={() => {}}>
+      <FileIcon name={s.name} />
       <span>{s.name}</span>
       <span class="p">{s.dir}{#if letter} · <span class="st {letter}">{letter}</span>{/if}</span>
     </div>
