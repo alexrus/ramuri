@@ -99,12 +99,10 @@
   .row.selected {
     background: var(--selected);
   }
-  /* needs you wins over selection: keep the orange, mark selection with a ring */
+  /* inside the sidebar, selection is the app's accent pill (Sidebar.svelte); the solid
+     "needs you" tag keeps attention visible there */
   .row.wait {
     background: var(--orange-bg);
-  }
-  .row.wait.selected {
-    box-shadow: inset 0 0 0 1.5px var(--blue);
   }
   .ic {
     grid-row: span 2;

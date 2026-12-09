@@ -272,6 +272,12 @@
     background: rgba(255, 255, 255, 0.2);
     border-color: transparent;
   }
+  .sidebar :global(.row.selected .tag) {
+    background: rgba(255, 255, 255, 0.2);
+  }
+  .sidebar :global(.row.selected .tag.tag-wait) {
+    background: var(--orange);
+  }
   .sidebar :global(.row.selected .ci.yellow) {
     background: #fff;
   }
