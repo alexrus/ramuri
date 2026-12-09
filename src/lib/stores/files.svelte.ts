@@ -1,0 +1,311 @@
+import { SvelteMap, SvelteSet } from "svelte/reactivity";
+import { getFileListing, getFileView, getWorktreeFiles, writeFile } from "../ipc";
+import type { FileView } from "../generated/FileView";
+import type { RepoId } from "../generated/RepoId";
+import { accept, type Held } from "../branch-view/logic";
+import { fileLetters, reconcileTabs } from "../files/logic";
+import { onSnapshotsChanged, snapshots } from "./snapshots.svelte";
+
+export type Filter = "all" | "changed";
+
+interface Doc {
+  view: FileView;
+  /** Unsaved text; null when clean. */
+  buffer: string | null;
+  conflict: boolean;
+  /** Stamp seen on disk when the conflict was found; `keepMine` adopts it. */
+  disk: string | null;
+}
+
+/** Everything kept per (repo, source) for the app run. */
+class Space {
+  paths = $state<string[]>([]);
+  letters = $state(new Map<string, string>());
+  filter = $state<Filter>("all");
+  tabs = $state<string[]>([]);
+  preview = $state<string | null>(null);
+  active = $state<string | null>(null);
+  expanded = new SvelteSet<string>();
+  docs = new SvelteMap<string, Doc>();
+  held: Held | null = null;
+  /** Bumped per path by every view request and save: only the latest one may set the view. */
+  seq = new Map<string, number>();
+  constructor(
+    readonly key: string,
+    readonly source: RepoId,
+  ) {}
+  visible(): string[] {
+    return this.preview === null ? this.tabs : [...this.tabs, this.preview];
+  }
+}
+
+const spaces = new SvelteMap<string, Space>();
+let cur = $state<Space | null>(null);
+let listLoading = $state(false);
+let error = $state<string | null>(null);
+let seenVersion = -1;
+let unsubscribe: (() => void) | null = null;
+
+const loadedText = (d: Doc) => (d.view.content.kind === "text" ? d.view.content.text : null);
+const dirtyOf = (sp: Space) => new Set([...sp.docs].filter(([, d]) => d.buffer !== null).map(([p]) => p));
+const msg = (e: unknown) => (e instanceof Error ? e.message : typeof e === "string" ? e : JSON.stringify(e));
+
+export const filesView = {
+  get paths() {
+    return cur?.paths ?? [];
+  },
+  get letters() {
+    return cur?.letters ?? new Map<string, string>();
+  },
+  get changedCount() {
+    return cur?.letters.size ?? 0;
+  },
+  get filter(): Filter {
+    return cur?.filter ?? "all";
+  },
+  get expanded(): Set<string> {
+    return cur?.expanded ?? new Set<string>();
+  },
+  get tabs() {
+    return cur?.tabs ?? [];
+  },
+  get preview() {
+    return cur?.preview ?? null;
+  },
+  get active() {
+    return cur?.active ?? null;
+  },
+  get view(): FileView | null {
+    return cur?.active ? (cur.docs.get(cur.active)?.view ?? null) : null;
+  },
+  get loading() {
+    if (!cur || error) return false;
+    return listLoading || (cur.active !== null && !cur.docs.has(cur.active));
+  },
+  get error() {
+    return error;
+  },
+  get dirtyPaths(): Set<string> {
+    return cur ? dirtyOf(cur) : new Set<string>();
+  },
+  get conflict() {
+    return !!(cur?.active && cur.docs.get(cur.active)?.conflict);
+  },
+};
+
+function put(sp: Space, path: string, patch: Partial<Doc>) {
+  const d = sp.docs.get(path);
+  if (d) sp.docs.set(path, { ...d, ...patch });
+}
+
+const nextSeq = (sp: Space, path: string) => {
+  const n = (sp.seq.get(path) ?? 0) + 1;
+  sp.seq.set(path, n);
+  return n;
+};
+
+/** Fetch a view; a changed stamp replaces a clean doc and flags a dirty one. */
+async function loadView(sp: Space, path: string) {
+  const n = nextSeq(sp, path);
+  try {
+    const { version: _, ...view } = await getFileView(sp.source, path);
+    if (sp.seq.get(path) !== n || !sp.visible().includes(path)) return;
+    const d = sp.docs.get(path);
+    if (d && d.buffer !== null) {
+      if (view.stamp !== d.view.stamp) put(sp, path, { conflict: true, disk: view.stamp });
+      return;
+    }
+    sp.docs.set(path, { view, buffer: null, conflict: false, disk: null });
+    if (cur === sp) error = null;
+  } catch (e) {
+    if (cur === sp && sp.seq.get(path) === n) error = msg(e);
+  }
+}
+
+/** Forget docs of paths no longer open (dirty ones are never dropped: they stay in `tabs`). */
+function prune(sp: Space) {
+  const open = new Set(sp.visible());
+  for (const p of [...sp.docs.keys()]) if (!open.has(p)) sp.docs.delete(p);
+  if (sp.active !== null && !open.has(sp.active)) sp.active = sp.visible().at(-1) ?? null;
+}
+
+async function loadListing(sp: Space) {
+  listLoading = true;
+  try {
+    const [l, f] = await Promise.all([getFileListing(sp.source), getWorktreeFiles(sp.source)]);
+    const incoming = { key: sp.key, version: Math.min(l.version, f.version) };
+    if (cur !== sp || !accept(sp.held, incoming)) return;
+    sp.held = incoming;
+    sp.paths = l.paths;
+    sp.letters = fileLetters(f.files);
+    const r = reconcileTabs(sp.tabs, sp.preview, new Set(l.paths), sp.letters, dirtyOf(sp));
+    sp.tabs = r.tabs;
+    sp.preview = r.preview;
+    prune(sp);
+    error = null;
+  } catch (e) {
+    if (cur === sp) error = msg(e);
+  } finally {
+    if (cur === sp) listLoading = false;
+  }
+}
+
+function refresh(sp: Space) {
+  void loadListing(sp);
+  if (sp.active !== null) void loadView(sp, sp.active);
+}
+
+function onSnapshot() {
+  if (!cur) return;
+  const v = snapshots.get(cur.source)?.version;
+  if (v === undefined || v === seenVersion) return;
+  seenVersion = v;
+  refresh(cur);
+}
+
+export function openFiles(repoId: RepoId, source: RepoId): void {
+  unsubscribe ??= onSnapshotsChanged(onSnapshot);
+  const key = `${repoId}:${source}`;
+  let sp = spaces.get(key);
+  if (!sp) spaces.set(key, (sp = new Space(key, source)));
+  cur = sp;
+  error = null;
+  listLoading = false;
+  seenVersion = snapshots.get(source)?.version ?? -1;
+  refresh(sp);
+}
+
+/** The view is gone: stop listening; per-key state stays for the next open. */
+export function closeFiles(): void {
+  unsubscribe?.();
+  unsubscribe = null;
+  cur = null;
+}
+
+export function setFilter(f: Filter): void {
+  if (cur) cur.filter = f;
+}
+
+export function toggleFolder(path: string): void {
+  if (!cur) return;
+  if (cur.expanded.has(path)) cur.expanded.delete(path);
+  else cur.expanded.add(path);
+}
+
+function show(sp: Space, path: string) {
+  sp.active = path;
+  void loadView(sp, path);
+}
+
+export function openPreview(path: string): void {
+  const sp = cur;
+  if (!sp) return;
+  if (!sp.tabs.includes(path) && sp.preview !== path) {
+    if (sp.preview !== null && sp.docs.get(sp.preview)?.buffer != null) sp.tabs = [...sp.tabs, sp.preview];
+    sp.preview = path;
+    prune(sp);
+  }
+  show(sp, path);
+}
+
+export function pin(path: string): void {
+  const sp = cur;
+  if (!sp) return;
+  if (sp.preview === path) sp.preview = null;
+  if (!sp.tabs.includes(path)) sp.tabs = [...sp.tabs, path];
+  show(sp, path);
+}
+
+export function activate(path: string): void {
+  if (cur?.visible().includes(path)) show(cur, path);
+}
+
+/** Closes without asking (callers prompt first); drops the buffer. Neighbour: right, else left, else none. */
+export function closeTab(path: string): void {
+  const sp = cur;
+  if (!sp) return;
+  const before = sp.visible();
+  const i = before.indexOf(path);
+  if (i < 0) return;
+  if (sp.preview === path) sp.preview = null;
+  else sp.tabs = sp.tabs.filter((p) => p !== path);
+  sp.docs.delete(path);
+  if (sp.active === path) {
+    const next = before[i + 1] ?? before[i - 1] ?? null;
+    if (next === null) sp.active = null;
+    else show(sp, next);
+  }
+}
+
+export function buffer(path: string): string | null {
+  return cur?.docs.get(path)?.buffer ?? null;
+}
+
+export function edit(path: string, text: string): void {
+  const d = cur?.docs.get(path);
+  if (!cur || !d || loadedText(d) === null) return;
+  put(cur, path, { buffer: text === loadedText(d) ? null : text });
+}
+
+async function saveIn(sp: Space, path: string): Promise<"saved" | "conflict" | "error"> {
+  const d = sp.docs.get(path);
+  if (!d || d.buffer === null) return "saved";
+  const text = d.buffer;
+  // a refresh in flight was asked with the old stamp: it must not land after this save
+  nextSeq(sp, path);
+  try {
+    // shortcut: a deleted file has no stamp, so "" always conflicts; recreating it is not supported
+    const r = await writeFile(sp.source, path, text, d.view.stamp ?? "");
+    const now = sp.docs.get(path);
+    if (!now) return r.kind;
+    nextSeq(sp, path);
+    if (r.kind === "conflict") {
+      put(sp, path, { conflict: true, disk: r.stamp });
+      return "conflict";
+    }
+    sp.docs.set(path, {
+      view: { ...now.view, content: { kind: "text", text }, stamp: r.stamp },
+      // text typed while saving stays unsaved
+      buffer: now.buffer === text ? null : now.buffer,
+      conflict: false,
+      disk: null,
+    });
+    return "saved";
+  } catch (e) {
+    if (cur === sp) error = msg(e);
+    return "error";
+  }
+}
+
+export function save(path: string): Promise<"saved" | "conflict" | "error"> {
+  return cur ? saveIn(cur, path) : Promise.resolve("error");
+}
+
+/** Drop my edits and load the disk. */
+export function reload(path: string): void {
+  if (!cur?.docs.has(path)) return;
+  put(cur, path, { buffer: null, conflict: false, disk: null });
+  void loadView(cur, path);
+}
+
+/** Hide the banner; the next save overwrites the disk version that caused it. */
+export function keepMine(path: string): void {
+  const d = cur?.docs.get(path);
+  if (!cur || !d?.conflict) return;
+  put(cur, path, { view: { ...d.view, stamp: d.disk }, conflict: false, disk: null });
+}
+
+export function hasUnsaved(): boolean {
+  return [...spaces.values()].some((sp) => [...sp.docs.values()].some((d) => d.buffer !== null));
+}
+
+/** Saves every dirty buffer of every (repo, source); true when all of them were written. */
+export async function saveAll(): Promise<boolean> {
+  const jobs = [...spaces.values()].flatMap((sp) => [...dirtyOf(sp)].map((p) => saveIn(sp, p)));
+  return (await Promise.all(jobs)).every((r) => r === "saved");
+}
+
+export function discardAll(): void {
+  for (const sp of spaces.values())
+    for (const p of dirtyOf(sp)) put(sp, p, { buffer: null, conflict: false, disk: null });
+}
