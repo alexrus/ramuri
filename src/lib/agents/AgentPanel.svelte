@@ -346,12 +346,11 @@
               {#each agent.wait.options as o (o)}<span class="chip">{o}</span>{/each}
             </div>
           {/if}
-          <div class="ask">
-            <span>Answer it where the agent runs</span>
-            {#if target}
-              <button class="btn" onclick={() => void goToSession(target)}>Open Agent</button>
-            {/if}
-          </div>
+          {#if target}
+            <div class="ask">
+              <button class="btn" onclick={() => void goToSession(target)}>Open agent to answer</button>
+            </div>
+          {/if}
         </div>
       {/if}
       {#if detail && detail.subagents.length > 0}
