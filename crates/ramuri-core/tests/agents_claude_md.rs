@@ -1,6 +1,8 @@
 use std::fs;
 
-use ramuri_core::agents::claude_md::{has_current, install, remove, BLOCK};
+use ramuri_core::agents::claude_md::{
+    has_current, has_current_block, install, install_block, remove, BLOCK, CODEX_BLOCK,
+};
 
 const V0: &str = "<!-- ramuri:begin v0 — old -->\nold rule\n<!-- ramuri:end -->";
 
@@ -132,4 +134,22 @@ fn has_current_false_for_v0() {
     let p = tmp.path().join("CLAUDE.md");
     fs::write(&p, format!("{V0}\n")).unwrap();
     assert!(!has_current(&p));
+}
+
+#[test]
+fn codex_block_installs_into_agents_md() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("AGENTS.md");
+    fs::write(&p, "# Mine\n").unwrap();
+    assert!(!has_current_block(&p, CODEX_BLOCK));
+    install_block(&p, CODEX_BLOCK).unwrap();
+    assert_eq!(
+        fs::read_to_string(&p).unwrap(),
+        format!("# Mine\n\n{CODEX_BLOCK}\n")
+    );
+    assert!(has_current_block(&p, CODEX_BLOCK));
+    assert!(!has_current(&p));
+    assert!(CODEX_BLOCK.contains("request_user_input"));
+    remove(&p).unwrap();
+    assert_eq!(fs::read_to_string(&p).unwrap(), "# Mine\n");
 }

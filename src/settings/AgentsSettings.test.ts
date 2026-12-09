@@ -10,19 +10,19 @@ vi.mock("../lib/stores/settings.svelte", () => ({
   patchSettings: (p: unknown) => patchSettings(p),
 }));
 
-type Row = { dir: string; settingsPath: string; claudeMdPath: string; status: string; hasProjects: boolean; tool: "claude" | "codex" };
-const row = (dir: string, status = "notInstalled", hasProjects = true): Row => ({
+type Row = { dir: string; configPath: string; instructionsPath: string; status: string; hasSessions: boolean; tool: "claude" | "codex" };
+const row = (dir: string, status = "notInstalled", hasSessions = true): Row => ({
   dir,
-  settingsPath: `${dir}/settings.json`,
-  claudeMdPath: `${dir}/CLAUDE.md`,
+  configPath: `${dir}/settings.json`,
+  instructionsPath: `${dir}/CLAUDE.md`,
   status,
-  hasProjects,
+  hasSessions,
   tool: "claude",
 });
 /** Rows of the default dir only, with this status. */
 const only = (status: string) => [row("/h/.claude", status)];
 const agentHooksStatus = vi.fn(async (): Promise<Row[]> => only("notInstalled"));
-const agentHooksPreview = vi.fn(async (_dir: string) => ({ settings: "PREVIEW-JSON", claudeMd: "PREVIEW-MD" }));
+const agentHooksPreview = vi.fn(async (_dir: string) => ({ config: "PREVIEW-JSON", instructions: "PREVIEW-MD" }));
 const installAgentHooks = vi.fn(async (_dir: string) => {});
 const removeAgentHooks = vi.fn(async (_dir: string) => {});
 vi.mock("../lib/ipc", () => ({
@@ -38,7 +38,7 @@ beforeEach(() => {
   state.value = { ...BASE };
   for (const m of [patchSettings, agentHooksStatus, agentHooksPreview, installAgentHooks, removeAgentHooks]) m.mockReset();
   agentHooksStatus.mockResolvedValue(only("notInstalled"));
-  agentHooksPreview.mockResolvedValue({ settings: "PREVIEW-JSON", claudeMd: "PREVIEW-MD" });
+  agentHooksPreview.mockResolvedValue({ config: "PREVIEW-JSON", instructions: "PREVIEW-MD" });
   patchSettings.mockImplementation(async (p: unknown) => {
     state.value = { ...state.value, ...(p as Record<string, unknown>) };
   });

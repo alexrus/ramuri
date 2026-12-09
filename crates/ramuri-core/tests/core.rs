@@ -935,12 +935,12 @@ fn agent_hooks_per_claude_dir() {
     let dirs: Vec<&str> = rows.iter().map(|r| r.dir.as_str()).collect();
     assert_eq!(dirs, [a_str.as_str(), b_str.as_str()]);
     assert_eq!(
-        rows[1].settings_path,
+        rows[1].config_path,
         b.join("settings.json").to_string_lossy()
     );
     assert!(rows.iter().all(|r| r.status == HooksStatus::NotInstalled));
     // No `projects` yet in the extra dir (the UI warns), nothing created.
-    assert!(!rows[1].has_projects);
+    assert!(!rows[1].has_sessions);
     assert!(!b.join("projects").exists());
 
     // Sessions of the extra dir show up with their dir.
@@ -960,12 +960,12 @@ fn agent_hooks_per_claude_dir() {
             .any(|x| x.session_id == "s2" && x.home_dir == b)
     });
 
-    assert!(core.agent_hooks_status()[1].has_projects);
+    assert!(core.agent_hooks_status()[1].has_sessions);
 
     // Install touches only that dir.
     let preview = core.agent_hooks_preview(&b_str).unwrap();
-    assert!(preview.settings.contains("UserPromptSubmit"));
-    assert_eq!(preview.claude_md, ramuri_core::agents::claude_md::BLOCK);
+    assert!(preview.config.contains("UserPromptSubmit"));
+    assert_eq!(preview.instructions, ramuri_core::agents::claude_md::BLOCK);
     fs::write(b.join("CLAUDE.md"), "# Mine\n").unwrap();
     core.install_agent_hooks(&b_str).unwrap();
     assert!(b.join("settings.json").exists());
@@ -978,7 +978,7 @@ fn agent_hooks_per_claude_dir() {
     assert_eq!(rows[0].status, HooksStatus::NotInstalled);
     assert_eq!(rows[1].status, HooksStatus::Installed);
     assert_eq!(
-        rows[1].claude_md_path,
+        rows[1].instructions_path,
         b.join("CLAUDE.md").to_string_lossy()
     );
 
@@ -1082,5 +1082,60 @@ fn focus_unknown_agent_errors() {
     let sink = Arc::new(RecordingSink::new());
     let core = start_opts(data.path(), &sink, None, options());
     assert_eq!(core.focus_agent("nope"), Err("Unknown agent".to_owned()));
+    rt.block_on(core.shutdown());
+}
+
+#[test]
+fn hooks_status_lists_codex_home_after_claude() {
+    let rt = runtime();
+    let _guard = rt.enter();
+    let data = tempfile::tempdir().unwrap();
+    let base = tempfile::tempdir().unwrap();
+    let claude = base.path().canonicalize().unwrap().join("claude");
+    let codex = base.path().canonicalize().unwrap().join("codex");
+    fs::create_dir_all(&claude).unwrap();
+    fs::create_dir_all(&codex).unwrap();
+    let events = tempfile::tempdir().unwrap();
+    let sink = Arc::new(RecordingSink::new());
+    let opts = CoreOptions {
+        agents_config: Some(AgentsConfig {
+            claude_dirs: vec![claude.clone()],
+            codex_dirs: vec![codex.clone()],
+            events_dir: events.path().to_path_buf(),
+            tick: Duration::from_secs(1),
+            startup_window: Duration::from_secs(24 * 3600),
+            notify_cache_expiring: true,
+            notify_waiting: false,
+        }),
+        ..options()
+    };
+    let core = start_opts(data.path(), &sink, None, opts);
+    let rows = core.agent_hooks_status();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].tool, ramuri_core::agents::AgentTool::Claude);
+    assert_eq!(rows[1].tool, ramuri_core::agents::AgentTool::Codex);
+    assert!(rows[1].config_path.ends_with("config.toml"));
+    assert!(rows[1].instructions_path.ends_with("AGENTS.md"));
+    assert!(!rows[1].has_sessions);
+    assert_eq!(rows[1].status, HooksStatus::NotInstalled);
+
+    let dir = codex.to_string_lossy().into_owned();
+    let preview = core.agent_hooks_preview(&dir).unwrap();
+    assert!(preview.config.contains("ramuri-agent-hook"));
+    assert_eq!(
+        preview.instructions,
+        ramuri_core::agents::claude_md::CODEX_BLOCK
+    );
+    core.install_agent_hooks(&dir).unwrap();
+    assert!(!claude.join("settings.json").exists());
+    assert!(fs::read_to_string(codex.join("AGENTS.md"))
+        .unwrap()
+        .contains("request_user_input"));
+    assert_eq!(core.agent_hooks_status()[1].status, HooksStatus::Installed);
+    core.remove_agent_hooks(&dir).unwrap();
+    assert_eq!(
+        core.agent_hooks_status()[1].status,
+        HooksStatus::NotInstalled
+    );
     rt.block_on(core.shutdown());
 }

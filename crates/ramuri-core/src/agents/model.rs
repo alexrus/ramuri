@@ -319,7 +319,7 @@ pub enum HooksStatus {
     Unreadable,
 }
 
-/// Hooks state of one watched Claude Code config dir.
+/// Hooks state of one watched Claude Code config dir or Codex home.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -329,23 +329,26 @@ pub struct HooksDirStatus {
     pub tool: AgentTool,
     /// The dir as watched; pass it back to install, remove or preview.
     pub dir: String,
-    /// `<dir>/settings.json`, the file Install and Remove edit.
-    pub settings_path: String,
-    /// `<dir>/CLAUDE.md`, where Install adds the "Asking the user" section.
-    pub claude_md_path: String,
+    /// `<dir>/settings.json` (Claude) or `<dir>/config.toml` (Codex), the
+    /// file Install and Remove edit.
+    pub config_path: String,
+    /// `<dir>/CLAUDE.md` or `<dir>/AGENTS.md`, where Install adds the
+    /// "Asking the user" section.
+    pub instructions_path: String,
     pub status: HooksStatus,
-    /// `<dir>/projects` exists: Claude Code has stored sessions there.
-    pub has_projects: bool,
+    /// `<dir>/projects` (Claude) or `<dir>/sessions` (Codex) exists: the tool
+    /// has stored sessions there.
+    pub has_sessions: bool,
 }
 
-/// What Install adds to one Claude dir.
+/// What Install adds to one Claude dir or Codex home.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
 pub struct HooksPreview {
-    /// Hook entries for `settings.json` (pretty JSON).
-    pub settings: String,
-    /// Section for `CLAUDE.md`.
-    pub claude_md: String,
+    /// Hook entries for `settings.json` (pretty JSON) or `config.toml`.
+    pub config: String,
+    /// Section for `CLAUDE.md` or `AGENTS.md`.
+    pub instructions: String,
 }

@@ -36,7 +36,7 @@ import {
 } from "./agents.svelte";
 
 const ag = (sessionId: string) => ({ sessionId }) as any;
-const row = (dir: string, status: string) => ({ dir, settingsPath: `${dir}/settings.json`, status, hasProjects: true, tool: "claude" }) as any;
+const row = (dir: string, status: string) => ({ dir, configPath: `${dir}/settings.json`, status, hasSessions: true, tool: "claude" }) as any;
 
 let base = 0;
 

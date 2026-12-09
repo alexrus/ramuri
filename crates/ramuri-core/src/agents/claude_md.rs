@@ -19,6 +19,13 @@ pub const BLOCK: &str = "<!-- ramuri:begin v1 — managed by Ramuri, removed on 
 When you need a decision, approval or answer from the user, ask it with the AskUserQuestion tool (or the `ask` field of `wrap_up` in the Claude desktop app). Never end a turn with a question written only as plain text: Ramuri shows the session as waiting only when the question goes through a tool.
 <!-- ramuri:end -->";
 
+/// The section Install writes into a Codex home's `AGENTS.md`.
+pub const CODEX_BLOCK: &str = "<!-- ramuri:begin v1 — managed by Ramuri, removed on Remove -->
+## Asking the user
+
+When you need a decision, approval or answer from the user, ask it with the request_user_input tool when it is available. Never end a turn with a question written only as plain text: Ramuri shows the session as waiting only when the question goes through a tool.
+<!-- ramuri:end -->";
+
 /// Byte range of the first complete begin…end pair (any version); of several
 /// begin markers before one end marker, the last one opens the block, so a
 /// stray begin marker is never swallowed.
@@ -43,23 +50,33 @@ fn load(target: &Path) -> Result<Option<String>, InstallError> {
     }
 }
 
-/// The current section is in the file at `path`.
+/// The current Claude section is in the file at `path`.
 pub fn has_current(path: &Path) -> bool {
+    has_current_block(path, BLOCK)
+}
+
+/// `block` is the Ramuri section of the file at `path`.
+pub fn has_current_block(path: &Path, block: &str) -> bool {
     let Ok(text) = fs::read_to_string(path) else {
         return false;
     };
-    find_block(&text).is_some_and(|r| &text[r] == BLOCK)
+    find_block(&text).is_some_and(|r| &text[r] == block)
 }
 
-/// Replaces any Ramuri section with the current one, or appends it after a
-/// blank line; creates the file when missing. Writes only on change.
+/// Writes the current Claude section; see [`install_block`].
 pub fn install(path: &Path) -> Result<(), InstallError> {
+    install_block(path, BLOCK)
+}
+
+/// Replaces any Ramuri section with `block`, or appends it after a blank
+/// line; creates the file when missing. Writes only on change.
+pub fn install_block(path: &Path, block: &str) -> Result<(), InstallError> {
     let (target, _) = resolve(path)?;
     let old = load(&target)?;
     let text = old.as_deref().unwrap_or_default();
     let new = match find_block(text) {
-        Some(r) => format!("{}{BLOCK}{}", &text[..r.start], &text[r.end..]),
-        None if text.is_empty() => format!("{BLOCK}\n"),
+        Some(r) => format!("{}{block}{}", &text[..r.start], &text[r.end..]),
+        None if text.is_empty() => format!("{block}\n"),
         None => {
             let sep = if text.ends_with("\n\n") {
                 ""
@@ -68,7 +85,7 @@ pub fn install(path: &Path) -> Result<(), InstallError> {
             } else {
                 "\n\n"
             };
-            format!("{text}{sep}{BLOCK}\n")
+            format!("{text}{sep}{block}\n")
         }
     };
     if old.as_deref() == Some(new.as_str()) {

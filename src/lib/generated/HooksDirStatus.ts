@@ -3,7 +3,7 @@ import type { AgentTool } from "./AgentTool";
 import type { HooksStatus } from "./HooksStatus";
 
 /**
- * Hooks state of one watched Claude Code config dir.
+ * Hooks state of one watched Claude Code config dir or Codex home.
  */
 export type HooksDirStatus = { 
 /**
@@ -15,14 +15,17 @@ tool: AgentTool,
  */
 dir: string, 
 /**
- * `<dir>/settings.json`, the file Install and Remove edit.
+ * `<dir>/settings.json` (Claude) or `<dir>/config.toml` (Codex), the
+ * file Install and Remove edit.
  */
-settingsPath: string, 
+configPath: string, 
 /**
- * `<dir>/CLAUDE.md`, where Install adds the "Asking the user" section.
+ * `<dir>/CLAUDE.md` or `<dir>/AGENTS.md`, where Install adds the
+ * "Asking the user" section.
  */
-claudeMdPath: string, status: HooksStatus, 
+instructionsPath: string, status: HooksStatus, 
 /**
- * `<dir>/projects` exists: Claude Code has stored sessions there.
+ * `<dir>/projects` (Claude) or `<dir>/sessions` (Codex) exists: the tool
+ * has stored sessions there.
  */
-hasProjects: boolean, };
+hasSessions: boolean, };

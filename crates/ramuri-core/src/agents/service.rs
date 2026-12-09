@@ -161,6 +161,13 @@ impl AgentsConfig {
             .map_or(Path::new(""), PathBuf::as_path)
     }
 
+    /// The default Codex home (the first one); empty when there is none.
+    pub fn default_codex_dir(&self) -> &Path {
+        self.codex_dirs
+            .first()
+            .map_or(Path::new(""), PathBuf::as_path)
+    }
+
     /// The default Claude dir from `CLAUDE_CONFIG_DIR` (non-empty) else `$HOME/.claude`.
     ///
     /// `ProcEnv` only carries the login shell's `PATH` today, so both

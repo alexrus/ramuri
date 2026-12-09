@@ -38,9 +38,10 @@ use crate::activity::RepoActivity;
 use crate::agents::focus::{focus_action, run_focus};
 use crate::agents::locate::{locate, MacProcTable};
 use crate::agents::{
-    claude_md, effective_claude_dirs, install as agent_install, resume_command_for, AgentDetail,
-    AgentList, AgentState, AgentTool, Agents, AgentsConfig, HooksDirStatus, HooksPreview,
-    HooksStatus,
+    claude_md,
+    codex_install::{self, codex_events_dir},
+    effective_claude_dirs, install as agent_install, resume_command_for, AgentDetail, AgentList,
+    AgentState, AgentTool, Agents, AgentsConfig, HooksDirStatus, HooksPreview, HooksStatus,
 };
 use crate::branch_ops::{self, SwitchError, SwitchMode};
 use crate::branch_view::groups::FileGroupMatcher;
@@ -706,7 +707,9 @@ impl Core {
             }
             if codex_dirs_changed {
                 if let Some(service) = &self.inner.agent_service {
+                    let _hooks = lock(&self.inner.agent_hooks_lock);
                     service.set_codex_dirs(effective_codex_dirs(service, &next.agents_codex_dirs));
+                    sync_hooks_status(service);
                 }
             }
             next
@@ -1434,14 +1437,7 @@ impl Core {
         }
         let (label, default_dir) = match agent.tool {
             AgentTool::Claude => ("claude", service.config().default_claude_dir()),
-            AgentTool::Codex => (
-                "codex",
-                service
-                    .config()
-                    .codex_dirs
-                    .first()
-                    .map_or(Path::new(""), PathBuf::as_path),
-            ),
+            AgentTool::Codex => ("codex", service.config().default_codex_dir()),
         };
         let cmd = TerminalCommand {
             label: label.to_owned(),
@@ -1451,15 +1447,20 @@ impl Core {
             .map_err(|e| e.to_string())
     }
 
-    /// A watched Claude dir, given as [`HooksDirStatus::dir`].
-    fn agent_dir(&self, dir: &str) -> Result<(&Arc<Agents>, PathBuf), String> {
+    /// A watched Claude dir or Codex home, given as [`HooksDirStatus::dir`],
+    /// with its tool.
+    fn agent_dir(&self, dir: &str) -> Result<(&Arc<Agents>, PathBuf, AgentTool), String> {
         let service = self.agent_service()?;
-        let dir = service
-            .claude_dirs()
-            .into_iter()
-            .find(|d| d.as_path() == Path::new(dir))
-            .ok_or_else(|| format!("{dir} is not a watched Claude Code folder"))?;
-        Ok((service, dir))
+        let find = |dirs: Vec<PathBuf>| dirs.into_iter().find(|d| d.as_path() == Path::new(dir));
+        if let Some(d) = find(service.claude_dirs()) {
+            return Ok((service, d, AgentTool::Claude));
+        }
+        if let Some(d) = find(service.codex_dirs()) {
+            return Ok((service, d, AgentTool::Codex));
+        }
+        Err(format!(
+            "{dir} is not a watched Claude Code or Codex folder"
+        ))
     }
 
     /// The hooks status of every watched Claude dir, the default one first;
@@ -1472,39 +1473,63 @@ impl Core {
         }
     }
 
-    /// What the install into `dir` would add: hook entries and CLAUDE.md section.
+    /// What the install into `dir` would add: hook entries and the
+    /// instructions section.
     pub fn agent_hooks_preview(&self, dir: &str) -> Result<HooksPreview, String> {
-        let (service, _) = self.agent_dir(dir)?;
-        Ok(HooksPreview {
-            settings: agent_install::preview(&service.config().events_dir),
-            claude_md: claude_md::BLOCK.to_string(),
+        let (service, dir, tool) = self.agent_dir(dir)?;
+        let events = &service.config().events_dir;
+        Ok(match tool {
+            AgentTool::Claude => HooksPreview {
+                config: agent_install::preview(events),
+                instructions: claude_md::BLOCK.to_string(),
+            },
+            AgentTool::Codex => HooksPreview {
+                config: codex_install::preview(&codex_events_dir(events, &dir)),
+                instructions: claude_md::CODEX_BLOCK.to_string(),
+            },
         })
     }
 
-    /// Adds the hooks to `<dir>/settings.json` and the section to
-    /// `<dir>/CLAUDE.md`; `dir` must be watched.
+    /// Adds the hooks to the dir's `settings.json` / `config.toml` and the
+    /// section to its `CLAUDE.md` / `AGENTS.md`; `dir` must be watched.
     pub fn install_agent_hooks(&self, dir: &str) -> Result<(), String> {
         let _guard = lock(&self.inner.agent_hooks_lock);
         // Checked under the lock: a settings change swaps the dir list
         // under it too, so a dir being removed is never written.
-        let (service, dir) = self.agent_dir(dir)?;
-        let result =
-            agent_install::install(&dir.join("settings.json"), &service.config().events_dir)
-                .and_then(|()| claude_md::install(&dir.join("CLAUDE.md")));
+        let (service, dir, tool) = self.agent_dir(dir)?;
+        let events = &service.config().events_dir;
+        let result = match tool {
+            AgentTool::Claude => agent_install::install(&dir.join("settings.json"), events)
+                .and_then(|()| claude_md::install(&dir.join("CLAUDE.md"))),
+            AgentTool::Codex => {
+                codex_install::install(&dir.join("config.toml"), &codex_events_dir(events, &dir))
+                    .and_then(|()| {
+                        claude_md::install_block(&dir.join("AGENTS.md"), claude_md::CODEX_BLOCK)
+                    })
+            }
+        };
         sync_hooks_status(service);
         result.map_err(|e| e.to_string())
     }
 
-    /// Removes the hooks from `<dir>/settings.json` and the section from
-    /// `<dir>/CLAUDE.md`; `dir` must be watched.
+    /// Removes the hooks and the section added by Install; `dir` must be
+    /// watched.
     pub fn remove_agent_hooks(&self, dir: &str) -> Result<(), String> {
         let _guard = lock(&self.inner.agent_hooks_lock);
         // Checked under the lock: a settings change swaps the dir list
         // under it too, so a dir being removed is never written.
-        let (service, dir) = self.agent_dir(dir)?;
-        // Both run: CLAUDE.md is cleaned even when settings.json fails.
-        let hooks = agent_install::remove(&dir.join("settings.json"));
-        let section = claude_md::remove(&dir.join("CLAUDE.md"));
+        let (service, dir, tool) = self.agent_dir(dir)?;
+        // Both run: the instructions are cleaned even when the config fails.
+        let (hooks, section) = match tool {
+            AgentTool::Claude => (
+                agent_install::remove(&dir.join("settings.json")),
+                claude_md::remove(&dir.join("CLAUDE.md")),
+            ),
+            AgentTool::Codex => (
+                codex_install::remove(&dir.join("config.toml")),
+                claude_md::remove(&dir.join("AGENTS.md")),
+            ),
+        };
         let result = hooks.and(section);
         sync_hooks_status(service);
         result.map_err(|e| e.to_string())
@@ -1635,40 +1660,58 @@ fn effective_codex_dirs(service: &Agents, extras: &[String]) -> Vec<PathBuf> {
     effective_claude_dirs(&service.config().codex_dirs, extras, home.as_deref())
 }
 
-/// Reads the hooks status of every watched Claude dir and tells the service
-/// which ones have them installed.
+/// Reads the hooks status of every watched Claude dir, then Codex home, and
+/// tells the service which ones have them installed.
 fn sync_hooks_status(service: &Agents) -> Vec<HooksDirStatus> {
     let mut installed = HashSet::new();
-    let rows = service
+    let mut rows = Vec::new();
+    let homes = service
         .claude_dirs()
         .into_iter()
-        .map(|dir| {
-            let path = dir.join("settings.json");
-            let md_path = dir.join("CLAUDE.md");
-            let hooks = agent_install::status(&path);
-            // The hooks work without the section, so they count as active;
-            // the row asks for Install until the section is there too.
-            let has_section = claude_md::has_current(&md_path);
-            let status = match hooks {
-                HooksStatus::Installed if !has_section => HooksStatus::Outdated,
-                // A leftover section: Install, then Remove, takes it out.
-                HooksStatus::NotInstalled if has_section => HooksStatus::Outdated,
-                other => other,
-            };
-            let row = HooksDirStatus {
-                tool: AgentTool::Claude,
-                dir: dir.to_string_lossy().into_owned(),
-                settings_path: path.to_string_lossy().into_owned(),
-                claude_md_path: md_path.to_string_lossy().into_owned(),
-                status,
-                has_projects: dir.join("projects").is_dir(),
-            };
-            if hooks == HooksStatus::Installed {
-                installed.insert(dir);
+        .map(|d| (AgentTool::Claude, d))
+        .chain(
+            service
+                .codex_dirs()
+                .into_iter()
+                .map(|d| (AgentTool::Codex, d)),
+        );
+    for (tool, dir) in homes {
+        let (path, md_path, sessions, hooks, has_section) = match tool {
+            AgentTool::Claude => {
+                let md = dir.join("CLAUDE.md");
+                let path = dir.join("settings.json");
+                let hooks = agent_install::status(&path);
+                let section = claude_md::has_current(&md);
+                (path, md, dir.join("projects"), hooks, section)
             }
-            row
-        })
-        .collect();
+            AgentTool::Codex => {
+                let md = dir.join("AGENTS.md");
+                let path = dir.join("config.toml");
+                let hooks = codex_install::status(&path);
+                let section = claude_md::has_current_block(&md, claude_md::CODEX_BLOCK);
+                (path, md, dir.join("sessions"), hooks, section)
+            }
+        };
+        // The hooks work without the section, so they count as active;
+        // the row asks for Install until the section is there too.
+        let status = match hooks {
+            HooksStatus::Installed if !has_section => HooksStatus::Outdated,
+            // A leftover section: Install, then Remove, takes it out.
+            HooksStatus::NotInstalled if has_section => HooksStatus::Outdated,
+            other => other,
+        };
+        rows.push(HooksDirStatus {
+            tool,
+            dir: dir.to_string_lossy().into_owned(),
+            config_path: path.to_string_lossy().into_owned(),
+            instructions_path: md_path.to_string_lossy().into_owned(),
+            status,
+            has_sessions: sessions.is_dir(),
+        });
+        if hooks == HooksStatus::Installed {
+            installed.insert(dir);
+        }
+    }
     service.set_hooks_installed_dirs(installed);
     rows
 }

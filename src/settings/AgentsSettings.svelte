@@ -127,7 +127,7 @@
       if (undo) dirError = undo;
       return;
     }
-    if (added && !added.hasProjects) dirWarning = "No Claude Code sessions found there yet";
+    if (added && !added.hasSessions) dirWarning = "No Claude Code sessions found there yet";
   }
 
   async function removeDir(dir: string) {
@@ -299,10 +299,10 @@
 {#if preview !== null && previewRow}
   <div class="backdrop">
     <div class="dialog" bind:this={dialogEl} role="dialog" aria-modal="true" aria-label="Install Claude Code hooks">
-      <div class="k">Add these hooks to <span class="mono">{previewRow.settingsPath}</span>?</div>
-      <pre>{preview.settings}</pre>
-      <div class="k">And this section to <span class="mono">{previewRow.claudeMdPath}</span>?</div>
-      <pre>{preview.claudeMd}</pre>
+      <div class="k">Add these hooks to <span class="mono">{previewRow.configPath}</span>?</div>
+      <pre>{preview.config}</pre>
+      <div class="k">And this section to <span class="mono">{previewRow.instructionsPath}</span>?</div>
+      <pre>{preview.instructions}</pre>
       <div class="actions">
         <button class="btn" bind:this={cancelBtn} onclick={closePreview}>Cancel</button>
         <button class="btn primary" bind:this={installBtn} disabled={busy} onclick={confirmInstall}>Install</button>
