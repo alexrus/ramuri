@@ -53,6 +53,12 @@ describe("TwoPane", () => {
     expect(sidebar.style.width).toBe("350px");
   });
 
+  it("sidebar_keeps_details_room", () => {
+    // A zoomed window can be narrower in CSS px than sidebar + details; the detail pane keeps 320px.
+    const { sidebar } = setup();
+    expect(sidebar.style.maxWidth).toBe("calc(100% - 320px)");
+  });
+
   it("double_click_resets_to_350", async () => {
     const { handle, sidebar } = setup();
     await fireEvent.pointerDown(handle, { clientX: 100, pointerId: 1 });

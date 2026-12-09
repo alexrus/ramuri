@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { patchSettings, settings } from "../stores/settings.svelte";
+  import { MIN_DETAILS_WIDTH } from "./listWidth.svelte";
   import ResizeHandle from "./ResizeHandle.svelte";
   import { clampWidth, DEFAULT_SIDEBAR_WIDTH } from "./width";
 
@@ -42,7 +43,8 @@
 </script>
 
 <div class="window" class:resizing>
-  <aside class="sidebar" data-testid="sidebar" style:width="{width}px">
+  <!-- max-width: a zoomed window can be narrower in CSS px than sidebar + details. -->
+  <aside class="sidebar" data-testid="sidebar" style:width="{width}px" style:max-width="calc(100% - {MIN_DETAILS_WIDTH}px)">
     {@render sidebar()}
     <ResizeHandle
       label="Resize sidebar"
