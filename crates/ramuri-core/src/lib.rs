@@ -59,7 +59,8 @@ pub use providers::{
     NoAgents, NoContainers, NoTerminals, TerminalInfo, TerminalList, TerminalProvider,
 };
 pub use queries::{
-    check_name, worktree_files, FileStatus, LineCounts, NameCheck, WorktreeFile, WorktreeFiles,
+    check_name, list_files, worktree_files, FileListing, FileStatus, LineCounts, NameCheck,
+    WorktreeFile, WorktreeFiles,
 };
 pub use registry::{AddResult, Registry, RegistryError, RepoInfo, SkipReason, Skipped};
 pub use remote::{GitErrorKind, OpError};
