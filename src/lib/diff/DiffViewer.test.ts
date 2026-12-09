@@ -5,6 +5,7 @@ import { tick } from "svelte";
 import type { FileDiff } from "../generated/FileDiff";
 import type { DiffLine } from "../generated/DiffLine";
 import DiffViewer from "./DiffViewer.svelte";
+import { resetLineWrapOverride, toggleLineWrap } from "../stores/lineWrap.svelte";
 
 function mk(lines: DiffLine[], over: Partial<FileDiff> = {}): FileDiff {
   return {
@@ -36,6 +37,19 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  resetLineWrapOverride();
+});
+
+describe("DiffViewer line wrap", () => {
+  it("wraps when lineWrap is on", async () => {
+    const { container } = render(DiffViewer, { diff: mk([line(1)]), loading: false, onShowFull: () => {} });
+    await tick();
+    // no saved settings in tests: the default (on) applies
+    expect(container.querySelector(".diff")!.classList.contains("wrap")).toBe(true);
+    toggleLineWrap();
+    await tick();
+    expect(container.querySelector(".diff")!.classList.contains("wrap")).toBe(false);
+  });
 });
 
 const fakeHl = {

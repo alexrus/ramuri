@@ -20,6 +20,7 @@
   const theme = $derived(settings.value?.theme ?? "system");
   const sidebarStyle = $derived(settings.value?.sidebarStyle ?? "list");
   const days = $derived(settings.value?.activityWindowDays ?? 2);
+  const lineWrap = $derived(settings.value?.lineWrap ?? true);
 
   let error = $state<string | null>(null);
 
@@ -76,6 +77,21 @@
       value={days}
       onchange={onDaysChange} />
     days
+  </span>
+</div>
+<div class="field">
+  <span class="k">Line wrapping</span>
+  <span class="d">Wrap long lines in diffs and conflicts. Option+Z toggles it until you quit.</span>
+  <span class="v">
+    <input
+      type="checkbox"
+      aria-label="Line wrapping"
+      checked={lineWrap}
+      onchange={async (e) => {
+        const input = e.currentTarget;
+        error = await trySave({ lineWrap: input.checked });
+        if (error) input.checked = lineWrap;
+      }} />
   </span>
 </div>
 {#if error}<div class="err" role="alert">{error}</div>{/if}

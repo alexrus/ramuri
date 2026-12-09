@@ -295,6 +295,8 @@ pub struct Settings {
     /// Extra Claude Code config dirs watched besides the default one, as
     /// typed (a leading `~/` expands at use, see [`expand_home`]).
     pub agents_claude_dirs: Vec<String>,
+    /// Whether diffs and conflict views wrap long lines.
+    pub line_wrap: bool,
 }
 
 impl Default for Settings {
@@ -320,6 +322,7 @@ impl Default for Settings {
             agents_notify_cache_expiring: true,
             agents_notify_waiting: false,
             agents_claude_dirs: Vec::new(),
+            line_wrap: true,
         }
     }
 }

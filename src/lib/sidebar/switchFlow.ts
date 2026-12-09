@@ -158,17 +158,27 @@ export function newBranchShortcutTarget(
   return { repoId: sel.repoId, from: null };
 }
 
-/** True when typing in an input/textarea/contenteditable outside the new-branch field. */
-export function isTypingElsewhere(el: Element | null): boolean {
+/** True when typing in an input/textarea/contenteditable, anywhere. */
+export function isTyping(el: Element | null): boolean {
   if (!el) return false;
-  const editable =
+  return (
     el.tagName === "INPUT" ||
     el.tagName === "TEXTAREA" ||
     (el as HTMLElement).isContentEditable === true ||
-    el.getAttribute("contenteditable") === "true";
-  return editable && !el.closest(".newb");
+    el.getAttribute("contenteditable") === "true"
+  );
+}
+
+/** True when typing in an input/textarea/contenteditable outside the new-branch field. */
+export function isTypingElsewhere(el: Element | null): boolean {
+  return isTyping(el) && !el!.closest(".newb");
 }
 
 export function isNewBranchShortcut(e: Pick<KeyboardEvent, "key" | "metaKey" | "shiftKey" | "ctrlKey" | "altKey">): boolean {
   return e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === "n";
+}
+
+/** Option+Z; matched by `code` because macOS turns Option+Z into `Ω` in `key`. */
+export function isWrapShortcut(e: Pick<KeyboardEvent, "code" | "metaKey" | "shiftKey" | "ctrlKey" | "altKey">): boolean {
+  return e.altKey && !e.metaKey && !e.shiftKey && !e.ctrlKey && e.code === "KeyZ";
 }
