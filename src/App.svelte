@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import EmptyDetail from "./lib/EmptyDetail.svelte";
   import FatalError from "./lib/FatalError.svelte";
+  import FilesPanel from "./lib/files/FilesPanel.svelte";
   import BranchPanel from "./lib/remote/BranchPanel.svelte";
   import RepoDetails from "./lib/repo-details/RepoDetails.svelte";
   import AllBranchesModal from "./lib/all-branches/AllBranchesModal.svelte";
@@ -22,6 +23,7 @@ import { initCommandStatus } from "./lib/stores/commandStatus.svelte";
   import { initSettings, settings } from "./lib/stores/settings.svelte";
   import { initSnapshots, snapshots } from "./lib/stores/snapshots.svelte";
   import { backdropSelection, initSelection, selection } from "./lib/stores/selection.svelte";
+  import { initUnsavedSync } from "./lib/stores/files.svelte";
   import { activity, initActivity } from "./lib/stores/activity.svelte";
   import { initGitHub } from "./lib/stores/github.svelte";
   import { initRepoStates } from "./lib/stores/repoStates.svelte";
@@ -67,12 +69,13 @@ import { initCommandStatus } from "./lib/stores/commandStatus.svelte";
       await on("fatal-error", (e) => (fatal = e.message));
       // Before the core is ready the backend quits at once, so these never wait on init.
       await Promise.all([
-        on("quit-requested", (e) => quitRequest.open(e.processes)),
+        on("quit-requested", (e) => quitRequest.open(e.processes, e.unsaved)),
         on("menu-new-terminal", () => onMenuNewTerminal()),
         on("menu-close", () => onMenuClose()),
       ]);
       fatal = (await getFatal()) ?? fatal;
       if (fatal) return;
+      initUnsavedSync();
       await initSettings();
       await initSnapshots();
       // Terminals load before the selection: a restored terminal selection (⌘R) needs the list,
@@ -107,7 +110,7 @@ import { initCommandStatus } from "./lib/stores/commandStatus.svelte";
   <div class="app-panes">
   <TwoPane>
     {#snippet sidebar()}<Sidebar />{/snippet}
-    {#snippet detail()}<div class="detail-column"><div class="detail-content">{#if selection.loaded && selection.repos.length === 0}<EmptyDetail />{:else}{@const view = backdropSelection()}{#if view.kind === "repo"}{#key view.repoId}<RepoDetails repoId={view.repoId} />{/key}{:else if view.kind === "branch"}<BranchPanel repoId={view.repoId} name={view.name} />{:else if view.kind === "terminal"}{#key view.terminalId}<TerminalPanel repoId={view.repoId} terminalId={view.terminalId} />{/key}{:else if view.kind === "container"}{#key `${view.key.project}/${view.key.service}/${view.key.number}`}<ContainerPanel repoId={view.repoId} key={view.key} />{/key}{:else if view.kind === "composeGroup"}{#key view.project}<ComposeGroupDetail repoId={view.repoId} project={view.project} />{/key}{:else if view.kind === "agent"}{#key view.sessionId}<AgentPanel repoId={view.repoId} sessionId={view.sessionId} />{/key}{/if}{/if}</div><StatusBar /></div>{/snippet}
+    {#snippet detail()}<div class="detail-column"><div class="detail-content">{#if selection.loaded && selection.repos.length === 0}<EmptyDetail />{:else}{@const view = backdropSelection()}{#if view.kind === "repo"}{#key view.repoId}<RepoDetails repoId={view.repoId} />{/key}{:else if view.kind === "branch"}<BranchPanel repoId={view.repoId} name={view.name} />{:else if view.kind === "terminal"}{#key view.terminalId}<TerminalPanel repoId={view.repoId} terminalId={view.terminalId} />{/key}{:else if view.kind === "container"}{#key `${view.key.project}/${view.key.service}/${view.key.number}`}<ContainerPanel repoId={view.repoId} key={view.key} />{/key}{:else if view.kind === "composeGroup"}{#key view.project}<ComposeGroupDetail repoId={view.repoId} project={view.project} />{/key}{:else if view.kind === "files"}{#key `${view.repoId}:${view.source}`}<FilesPanel repoId={view.repoId} source={view.source} />{/key}{:else if view.kind === "agent"}{#key view.sessionId}<AgentPanel repoId={view.repoId} sessionId={view.sessionId} />{/key}{/if}{/if}</div><StatusBar /></div>{/snippet}
   </TwoPane>
   </div>
   {#if selection.value.kind === "allBranches"}

@@ -46,7 +46,7 @@ vi.mock("../stores/settings.svelte", () => ({
 }));
 
 import BranchView from "./BranchView.svelte";
-import { openBranch } from "../stores/branchView.svelte";
+import { branchView, closeBranch, openBranch, queueChangesFile } from "../stores/branchView.svelte";
 import { changesListWidth, historyListWidth } from "../layout/listWidth.svelte";
 
 const data = (over: any = {}): any => ({
@@ -108,6 +108,28 @@ const twoGroups = (threshold = 10) => ({
 });
 const groupBox = (side: "changes" | "staged", label: string) =>
   within(list(side)).getByRole("checkbox", { name: label }) as HTMLInputElement;
+
+describe("queueChangesFile", () => {
+  afterEach(closeBranch);
+
+  it("next openBranch of the same key opens Changes on that file, once", async () => {
+    setSnap(data({ head: { kind: "branch", name: "a" } }));
+    setFiles([wf("a.md"), wf("b.md")]);
+    queueChangesFile(1, "feat", "b.md", "changes");
+    openBranch(1, "feat");
+    expect(branchView.tab).toBe("changes");
+    expect(branchView.selectedFile).toEqual({ path: "b.md", side: "changes" });
+    openBranch(1, "feat");
+    expect(branchView.selectedFile).toBeNull();
+  });
+
+  it("is dropped by openBranch of another key", () => {
+    queueChangesFile(1, "feat", "b.md", "staged");
+    openBranch(1, "a");
+    openBranch(1, "feat");
+    expect(branchView.selectedFile).toBeNull();
+  });
+});
 
 describe("ChangesTab", () => {
   it("group_stage_changes_side", async () => {

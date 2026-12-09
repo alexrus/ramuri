@@ -43,6 +43,8 @@ pub struct AppState {
     /// Set once a quit was confirmed (or needed no confirmation), so a later
     /// `applicationShouldTerminate:` quits without asking again.
     pub quit_confirmed: AtomicBool,
+    /// Files has unsaved edits (set by the UI): a quit asks first.
+    pub unsaved_edits: AtomicBool,
 }
 
 impl AppState {
@@ -51,6 +53,7 @@ impl AppState {
             ready,
             shut_down: AtomicBool::new(false),
             quit_confirmed: AtomicBool::new(false),
+            unsaved_edits: AtomicBool::new(false),
         }
     }
 
@@ -180,6 +183,10 @@ pub fn invoke_handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync 
         commands::deactivate_repo,
         commands::rescan_repo,
         commands::get_worktree_files,
+        commands::get_file_listing,
+        commands::get_file_view,
+        commands::get_last_commit_for_path,
+        commands::write_file,
         commands::get_file_diff,
         commands::get_commit_file_diff,
         commands::stage,
@@ -231,6 +238,7 @@ pub fn invoke_handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync 
         commands::remove_agent_hooks,
         commands::open_terminal_link,
         commands::confirm_quit,
+        commands::set_unsaved_edits,
         commands::hide_main_window,
         commands::get_github_auth,
         commands::get_github_statuses,

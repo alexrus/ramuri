@@ -1080,3 +1080,36 @@ fn focus_unknown_agent_errors() {
     assert_eq!(core.focus_agent("nope"), Err("Unknown agent".to_owned()));
     rt.block_on(core.shutdown());
 }
+
+#[test]
+fn file_listing_view_and_write() {
+    use ramuri_core::{FileContent, WriteOutcome};
+    let rt = runtime();
+    let _guard = rt.enter();
+    let repo = repo_with_commit();
+    let data = tempfile::tempdir().unwrap();
+    let sink = Arc::new(RecordingSink::new());
+    let core = start(data.path(), &sink, None);
+    let id = add_one(&core, repo.path());
+    let first = wait_snap(&sink, id, 0, is_fresh);
+
+    let listing = core.get_file_listing(id).unwrap();
+    assert!(listing.value.paths.contains(&"a.txt".to_string()));
+    assert!(core.get_file_view(id, "../x").is_err());
+
+    let view = core.get_file_view(id, "a.txt").unwrap().value;
+    assert!(matches!(view.content, FileContent::Text { .. }));
+    assert!(core
+        .get_last_commit_for_path(id, "a.txt")
+        .unwrap()
+        .is_some());
+    assert!(core.get_last_commit_for_path(id, "../x").is_err());
+    let stamp = view.stamp.unwrap();
+    let out = core
+        .write_file(id, "a.txt", "changed\n".into(), stamp)
+        .unwrap();
+    assert!(matches!(out, WriteOutcome::Saved { .. }));
+    // The save asks for a rescan: a newer snapshot follows.
+    wait_snap(&sink, id, 0, |s| is_fresh(s) && s.version > first.version);
+    rt.block_on(core.shutdown());
+}

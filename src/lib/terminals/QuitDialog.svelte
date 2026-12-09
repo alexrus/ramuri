@@ -1,6 +1,7 @@
 <script lang="ts">
   import Dialog from "../ui/Dialog.svelte";
   import { confirmQuit } from "../ipc";
+  import { discardAll } from "../stores/files.svelte";
   import { selection } from "../stores/selection.svelte";
   import { terminalById } from "../stores/terminals.svelte";
   import { quitGroups } from "./actions";
@@ -18,7 +19,10 @@
 
   function quit() {
     quitRequest.clear();
-    void confirmQuit().catch((e) => console.error("confirm_quit failed", e));
+    // quitting drops the edits (only once the quit went through); Cancel above keeps them
+    void confirmQuit()
+      .then(discardAll)
+      .catch((e) => console.error("confirm_quit failed", e));
   }
 </script>
 
@@ -27,7 +31,8 @@
     {#snippet children(d)}
     <div class="dialog">
       <h3>Quit Ramuri?</h3>
-      <p>These will be stopped:</p>
+      {#if quitRequest.unsaved}<p>Unsaved changes in Files</p>{/if}
+      {#if groups.length > 0}<p>These will be stopped:</p>{/if}
       {#each groups as g (g.repoId)}
         <div class="group" role="group" aria-label={g.name}>
           <div class="repo">{g.name}</div>

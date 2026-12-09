@@ -60,10 +60,7 @@ servers, shells and coding agents per repo.
 
 Suggestions are welcome as issues. Anything larger than a fix starts with a short design discussion.
 
-- **File browser:** browse the files of a repo.
 - **Collapsible sections:** agents, worktrees and in-progress branches get collapse support in the sidebar.
-- **Codex sessions:** support Codex coding agent sessions.
-- **Pi sessions:** support Pi coding agent sessions.
-- **OpenCode sessions:** support OpenCode coding agent sessions.
 - **Better settings page:** rework the settings page.
 - **History view refactor:** too many columns; simplify the layout.
+- **Agent card refactor:** 2 lines, agent type, no of agents, progress.

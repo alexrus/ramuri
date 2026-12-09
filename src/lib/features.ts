@@ -5,4 +5,5 @@ export const features = {
   allBranchesModal: true,
   docker: true,
   tree: true,
+  files: true,
 };

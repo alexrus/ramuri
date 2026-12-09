@@ -21,22 +21,24 @@ use crate::{windows, AppState};
 pub enum QuitDecision {
     /// Quit at once.
     Now,
-    /// Ask first: these processes would be stopped.
-    Ask(Vec<RunningProcess>),
+    /// Ask first: these processes would be stopped; `true` when unsaved
+    /// edits in Files would be lost.
+    Ask(Vec<RunningProcess>, bool),
 }
 
 /// Quits at once when the user already confirmed, on logout / restart /
-/// shutdown (which cannot wait for a dialog), or when nothing runs; asks
-/// otherwise.
+/// shutdown (which cannot wait for a dialog), or when nothing runs and no
+/// edit is unsaved; asks otherwise.
 pub fn quit_decision(
     confirmed: bool,
     logout: bool,
     processes: Vec<RunningProcess>,
+    unsaved: bool,
 ) -> QuitDecision {
-    if confirmed || logout || processes.is_empty() {
+    if confirmed || logout || (processes.is_empty() && !unsaved) {
         QuitDecision::Now
     } else {
-        QuitDecision::Ask(processes)
+        QuitDecision::Ask(processes, unsaved)
     }
 }
 
@@ -51,7 +53,8 @@ fn decide<R: Runtime>(app: &AppHandle<R>, logout: bool) -> QuitDecision {
         Some(core) if !confirmed && !logout => core.running_processes(),
         _ => Vec::new(),
     };
-    quit_decision(confirmed, logout, processes)
+    let unsaved = state.unsaved_edits.load(Ordering::SeqCst);
+    quit_decision(confirmed, logout, processes, unsaved)
 }
 
 /// Marks the quit as confirmed, so a later `applicationShouldTerminate:`
@@ -62,13 +65,14 @@ fn mark_confirmed<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-/// Shows the main window and asks it to confirm stopping `processes`.
-fn ask<R: Runtime>(app: &AppHandle<R>, processes: Vec<RunningProcess>) {
+/// Shows the main window and asks it to confirm stopping `processes` (and
+/// dropping unsaved edits).
+fn ask<R: Runtime>(app: &AppHandle<R>, processes: Vec<RunningProcess>, unsaved: bool) {
     windows::show_main(app);
     if let Err(err) = app.emit_to(
         windows::MAIN,
         "quit-requested",
-        json!({ "processes": processes }),
+        json!({ "processes": processes, "unsaved": unsaved }),
     ) {
         eprintln!("Ramuri: could not ask to confirm Quit: {err}");
     }
@@ -82,7 +86,7 @@ pub fn request_quit<R: Runtime>(app: &AppHandle<R>) {
             mark_confirmed(app);
             app.exit(0);
         }
-        QuitDecision::Ask(processes) => ask(app, processes),
+        QuitDecision::Ask(processes, unsaved) => ask(app, processes, unsaved),
     }
 }
 
@@ -190,8 +194,8 @@ mod macos {
                 mark_confirmed(&app);
                 NS_TERMINATE_NOW
             }
-            QuitDecision::Ask(processes) => {
-                ask(&app, processes);
+            QuitDecision::Ask(processes, unsaved) => {
+                ask(&app, processes, unsaved);
                 NS_TERMINATE_CANCEL
             }
         });
@@ -270,24 +274,46 @@ mod tests {
 
     #[test]
     fn quit_decision_now_when_nothing_runs() {
-        assert_eq!(quit_decision(false, false, Vec::new()), QuitDecision::Now);
+        assert_eq!(
+            quit_decision(false, false, Vec::new(), false),
+            QuitDecision::Now
+        );
     }
 
     #[test]
     fn quit_decision_asks_when_running() {
         assert_eq!(
-            quit_decision(false, false, running()),
-            QuitDecision::Ask(running())
+            quit_decision(false, false, running(), false),
+            QuitDecision::Ask(running(), false)
         );
     }
 
     #[test]
     fn quit_decision_now_when_confirmed() {
-        assert_eq!(quit_decision(true, false, running()), QuitDecision::Now);
+        assert_eq!(
+            quit_decision(true, false, running(), true),
+            QuitDecision::Now
+        );
+    }
+
+    #[test]
+    fn quit_decision_asks_when_unsaved() {
+        assert_eq!(
+            quit_decision(false, false, vec![], true),
+            QuitDecision::Ask(vec![], true)
+        );
+    }
+
+    #[test]
+    fn quit_decision_now_on_logout_even_unsaved() {
+        assert_eq!(quit_decision(false, true, vec![], true), QuitDecision::Now);
     }
 
     #[test]
     fn quit_decision_now_on_logout() {
-        assert_eq!(quit_decision(false, true, running()), QuitDecision::Now);
+        assert_eq!(
+            quit_decision(false, true, running(), false),
+            QuitDecision::Now
+        );
     }
 }

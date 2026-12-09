@@ -18,6 +18,7 @@ It is built with Rust (core), Tauri 2 (shell) and Svelte 5 (UI). It uses `gix` a
 - [Many repos at a glance](#many-repos-at-a-glance)
 - [Branch control](#branch-control)
 - [Changes and file groups](#changes-and-file-groups)
+- [Files](#files)
 - [History and Tree](#history-and-tree)
 - [GitHub: pull requests and CI](#github-pull-requests-and-ci)
 - [Fetch, pull, push, merge](#fetch-pull-push-merge)
@@ -98,6 +99,16 @@ The **Changes** tab of the checked-out branch lists modified files, staged files
 - The Staged list can sit below or above Changes (setting).
 - Commit or amend. Right-click a file to discard its changes; Ramuri asks first.
 - **Generate** writes a commit message from the staged diff using your own `claude` or `codex` CLI. It runs only when you click. The staged diff is sent to that CLI and, through it, to its model provider. The CLI runs in an empty temporary folder, so a repository's own agent settings and hooks are not loaded. The text goes into the message box for you to edit, and Ramuri never commits on its own.
+
+## Files
+
+The **Files** row in a repo card (below *All branches*) opens the files on disk of the main checkout or of one of its worktrees, picked from the dropdown in the header:
+
+- The tree lists tracked and untracked files, without ignored ones. Files show their git status (`M`, `A`, `D`, `U`) and folders with changes get a dot. **All** / **Changed** filters the tree to changed files only. The tree follows the disk, so new, deleted and changed files show up without a refresh.
+- Click a file to open it in a preview tab (italic), which the next click replaces. Double-click pins it as a regular tab. `⌘P` opens any file by name.
+- Files open in an editor with syntax highlighting, line numbers, undo, find and replace. Gutter bars mark lines changed since `HEAD`: blue for modified, green for added. The footer shows the last commit that touched the file. **Diff** opens the file in the Changes tab, and **Open in editor** opens it in your editor.
+- Edits are saved only with `⌘S` or **Save**; there is no autosave. A tab with unsaved edits shows a dot. Leaving the view, closing the tab or quitting asks first. If the file changed on disk while you were editing it (an agent, another editor), Ramuri never overwrites it silently: it shows **Changed on disk** with **Reload** and **Keep mine**.
+- Binary files, files over 1 MB and files that are not valid UTF-8 are not editable. Creating, renaming and deleting files is out of scope.
 
 ## History and Tree
 
@@ -238,6 +249,8 @@ When you need a decision, approval or answer from the user, ask it with the AskU
 | `⌘W` | Anywhere | Closes the selected terminal (asks first if a process is running); otherwise hides the window (File → Close). |
 | `⌘Q` | Anywhere | Quits Ramuri; asks first if terminals or containers are still running. |
 | `⌥Z` | Anywhere except text fields and terminals | Toggles line wrapping in diffs and conflicts until you quit. The **Line wrapping** setting is not changed. |
+| `⌘P` | Files | Go to file: open any file of the current source by name. |
+| `⌘S` | Files | Saves the active file. |
 | `⌘A` | Diffs, commit messages, logs | Selects only the area you last clicked in, never the whole window. Text fields keep their native behavior. |
 | `⌘K` | Terminal | Clears the terminal. |
 | `⌘C` | Terminal | Copies the selection. With no selection it does nothing. |

@@ -5,7 +5,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
 
-import { getBranchDetails, getRepoGraph, revealRepo } from "./ipc";
+import { getBranchDetails, getRepoGraph, revealRepo, writeFile } from "./ipc";
 
 describe("ipc", () => {
   beforeEach(() => invoke.mockReset());
@@ -33,6 +33,20 @@ describe("ipc", () => {
       scope: { kind: "local" },
       tips: null,
       offset: 0,
+    });
+  });
+});
+
+describe("writeFile", () => {
+  beforeEach(() => invoke.mockReset());
+  it("passes camelCase args", async () => {
+    invoke.mockResolvedValue({ kind: "saved", stamp: "3:4" });
+    await writeFile(3, "a.ts", "x", "1:2");
+    expect(invoke).toHaveBeenCalledWith("write_file", {
+      repoId: 3,
+      path: "a.ts",
+      text: "x",
+      expectedStamp: "1:2",
     });
   });
 });

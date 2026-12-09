@@ -19,11 +19,11 @@ use ramuri_core::merge::{ConflictFile, OperationInfo};
 use ramuri_core::worktree_add::NewWorktree;
 use ramuri_core::{
     AddResult, BranchDetails, ChecksState, Core, CreatePrBlocked, DeleteImpact, DeleteResult,
-    GeneratorAvailability, GitHubAuth, GitHubError, GitHubHealth, GitHubInterest, GitHubRepoStatus,
-    GitOutput, JobId, KnownEditor, NameCheck, OpError, OpenPrList, RemotePr, RemoteRef,
-    RepoActivityEntry, RepoId, RepoInfo, RepoSnapshot, RepoState, RepoStats, RunningProcess,
-    Settings, StashList, SwitchError, SwitchMode, TerminalId, TerminalList, Versioned,
-    WorktreeFiles,
+    FileListing, FileView, GeneratorAvailability, GitHubAuth, GitHubError, GitHubHealth,
+    GitHubInterest, GitHubRepoStatus, GitOutput, JobId, KnownEditor, LastCommit, NameCheck,
+    OpError, OpenPrList, RemotePr, RemoteRef, RepoActivityEntry, RepoId, RepoInfo, RepoSnapshot,
+    RepoState, RepoStats, RunningProcess, Settings, StashList, SwitchError, SwitchMode, TerminalId,
+    TerminalList, Versioned, WorktreeFiles, WriteOutcome,
 };
 use serde_json::{json, Value};
 use tauri::ipc::JavaScriptChannelId;
@@ -235,6 +235,58 @@ pub async fn get_worktree_files(
 ) -> Result<Versioned<WorktreeFiles>, String> {
     with_core(&state, move |core| {
         core.get_worktree_files(repo_id).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn get_file_listing(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+) -> Result<Versioned<FileListing>, String> {
+    with_core(&state, move |core| {
+        core.get_file_listing(repo_id).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn get_file_view(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+    path: String,
+) -> Result<Versioned<FileView>, String> {
+    with_core(&state, move |core| {
+        core.get_file_view(repo_id, &path)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn get_last_commit_for_path(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+    path: String,
+) -> Result<Option<LastCommit>, String> {
+    with_core(&state, move |core| {
+        core.get_last_commit_for_path(repo_id, &path)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn write_file(
+    state: State<'_, AppState>,
+    repo_id: RepoId,
+    path: String,
+    text: String,
+    expected_stamp: String,
+) -> Result<WriteOutcome, String> {
+    with_core(&state, move |core| {
+        core.write_file(repo_id, &path, text, expected_stamp)
+            .map_err(|e| e.to_string())
     })
     .await
 }
@@ -1202,6 +1254,14 @@ pub fn open_terminal_link<R: Runtime>(app: AppHandle<R>, url: String) -> Result<
 #[tauri::command]
 pub fn confirm_quit<R: Runtime>(app: AppHandle<R>) {
     crate::quit::confirm_quit(&app);
+}
+
+/// Files gained or lost its last unsaved edit; a quit asks while it has one.
+#[tauri::command]
+pub fn set_unsaved_edits(state: State<'_, AppState>, has: bool) {
+    state
+        .unsaved_edits
+        .store(has, std::sync::atomic::Ordering::SeqCst);
 }
 
 /// Hides the main window (File → Close with no terminal selected).

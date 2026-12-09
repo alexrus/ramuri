@@ -265,6 +265,17 @@ describe("RepoCard", () => {
     expect(select).toHaveBeenCalledWith({ kind: "allBranches", repoId: 7 });
   });
 
+  it("files_row_follows_all_branches_and_selects", async () => {
+    h.sel = { kind: "files", repoId: 7, source: 7 };
+    render(RepoCard, { repo, onDeactivate });
+    const row = screen.getByText("Files").closest(".row")!;
+    expect(row.classList.contains("selected")).toBe(true);
+    expect(row.querySelector(".meta")).toBeNull();
+    expect(row.previousElementSibling?.textContent).toContain("All branches");
+    await fireEvent.click(row);
+    expect(select).toHaveBeenCalledWith({ kind: "files", repoId: 7, source: 7 });
+  });
+
   it("deactivate_button_calls_back", async () => {
     render(RepoCard, { repo, onDeactivate });
     await fireEvent.click(screen.getByRole("button", { name: "Deactivate core" }));

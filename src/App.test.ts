@@ -32,6 +32,8 @@ vi.mock("./lib/ipc", () => ({
   on: async () => () => {},
   getFatal: async () => null,
 }));
+const files = vi.hoisted(() => ({ initUnsavedSync: vi.fn() }));
+vi.mock("./lib/stores/files.svelte", () => files);
 vi.mock("./lib/terminals/actions", () => ({ onMenuClose: vi.fn(), onMenuNewTerminal: vi.fn() }));
 vi.mock("./lib/terminals/xtermPool", () => ({
   disposeTerminalPool: vi.fn(),
@@ -101,6 +103,11 @@ describe("App", () => {
     render(App);
     expect(screen.getByTestId("repo-details")).toBeTruthy();
     expect(screen.getByTestId("all-branches-modal")).toBeTruthy();
+  });
+
+  it("startup_starts_unsaved_sync_which_resets_a_stale_backend_flag", async () => {
+    render(App);
+    await vi.waitFor(() => expect(files.initUnsavedSync).toHaveBeenCalled());
   });
 
   it("window_focus_refreshes_hooks_status", async () => {

@@ -11,7 +11,8 @@ export type Selection =
   | { kind: "allBranches"; repoId: RepoId }
   | { kind: "container"; repoId: RepoId; key: ContainerKey }
   | { kind: "composeGroup"; repoId: RepoId; project: string }
-  | { kind: "agent"; repoId: RepoId; sessionId: string };
+  | { kind: "agent"; repoId: RepoId; sessionId: string }
+  | { kind: "files"; repoId: RepoId; source: RepoId };
 
 /** What the agents store currently knows; a missing agent drops its selection. */
 export interface AgentLookup {
@@ -60,9 +61,17 @@ export function parseSelection(raw: unknown): Selection {
       return typeof o.project === "string" ? { kind: "composeGroup", repoId: id, project: o.project } : NONE;
     case "agent":
       return typeof o.sessionId === "string" ? { kind: "agent", repoId: id, sessionId: o.sessionId } : NONE;
+    case "files":
+      return typeof o.source === "number" ? { kind: "files", repoId: id, source: o.source } : NONE;
     default:
       return NONE;
   }
+}
+
+/** Repos whose files the card can show: the card repo first, then its linked worktrees. */
+export function fileSources(repoId: RepoId, repos: RepoInfo[]): RepoInfo[] {
+  const self = repos.find((r) => r.id === repoId);
+  return [...(self ? [self] : []), ...repos.filter((r) => r.parent === repoId)];
 }
 
 /**
@@ -86,6 +95,9 @@ export function resolveSelection(
   return narrowSelection(sel, snaps, hasTerminal, containers, repos, agents);
 }
 
+/** Branch view name of a head: "HEAD" when detached. */
+export const headName = (head: { kind: string; name?: string }): string => (head.kind === "detached" ? "HEAD" : (head.name ?? "HEAD"));
+
 /**
  * Where a selection inside `repoId` falls back to. A main repo: its repo view. A linked
  * worktree: its head branch view, as when clicking its worktree row ("HEAD" when
@@ -96,7 +108,7 @@ export function repoFallback(repoId: RepoId, snaps: Map<RepoId, RepoSnapshot>, r
   if (parent === null) return { kind: "repo", repoId };
   const head = snaps.get(repoId)?.data?.head;
   if (!head) return { kind: "repo", repoId: parent };
-  return { kind: "branch", repoId, name: head.kind === "detached" ? "HEAD" : head.name };
+  return { kind: "branch", repoId, name: headName(head) };
 }
 
 /**
@@ -125,6 +137,11 @@ export function narrowSelection(
   }
   if (containers && sel.kind === "composeGroup") {
     return containers.hasGroup(sel.repoId, sel.project) ? sel : fallback(sel.repoId);
+  }
+  if (sel.kind === "files") {
+    return repos.length === 0 || fileSources(sel.repoId, repos).some((r) => r.id === sel.source)
+      ? sel
+      : { kind: "files", repoId: sel.repoId, source: sel.repoId };
   }
   if (sel.kind === "terminal") {
     return hasTerminal(sel.terminalId) ? sel : fallback(sel.repoId);

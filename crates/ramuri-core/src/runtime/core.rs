@@ -63,7 +63,10 @@ use crate::providers::{
     AgentProvider, ContainerProvider, NoAgents, NoContainers, NoTerminals, TerminalList,
     TerminalProvider,
 };
-use crate::queries::{check_name, worktree_files, NameCheck, WorktreeFiles};
+use crate::queries::{
+    check_name, file_view, last_commit_for_path, list_files, worktree_files, write_file,
+    FileListing, FileView, LastCommit, NameCheck, WorktreeFiles, WriteOutcome,
+};
 use crate::registry::{AddResult, Registry, RegistryError, RepoInfo};
 use crate::remote::autofetch::{self, AutoFetch, AutoFetchHandle, AutoFetchInput, CoreHost};
 use crate::remote::{self, OpError};
@@ -875,6 +878,61 @@ impl Core {
             version: got.version,
             value: files,
         })
+    }
+
+    /// Every non-ignored path in the work tree (query through the repo's actor).
+    pub fn get_file_listing(&self, id: RepoId) -> Result<Versioned<FileListing>, RunError> {
+        let h = self.handle(id).ok_or(RunError::RepoRemoved)?;
+        let got = self.block_on(h.query(list_files))?;
+        let listing = got.value.map_err(RunError::Spawn)?;
+        Ok(Versioned {
+            version: got.version,
+            value: listing,
+        })
+    }
+
+    /// One file's content, stamp and git marks; paths escaping the work tree fail.
+    pub fn get_file_view(&self, id: RepoId, path: &str) -> Result<Versioned<FileView>, RunError> {
+        let h = self.handle(id).ok_or(RunError::RepoRemoved)?;
+        let path = path.to_owned();
+        let got = self.block_on(h.query(move |ctx| file_view(ctx, &path)))?;
+        let view = got.value.map_err(RunError::Spawn)?;
+        Ok(Versioned {
+            version: got.version,
+            value: view,
+        })
+    }
+
+    /// Last commit touching one file; paths escaping the work tree fail.
+    pub fn get_last_commit_for_path(
+        &self,
+        id: RepoId,
+        path: &str,
+    ) -> Result<Option<LastCommit>, RunError> {
+        let h = self.handle(id).ok_or(RunError::RepoRemoved)?;
+        let path = path.to_owned();
+        let got = self.block_on(h.query(move |ctx| last_commit_for_path(ctx, &path)))?;
+        got.value.map_err(RunError::Spawn)
+    }
+
+    /// Saves over an existing file if its stamp still matches; after `Saved`
+    /// asks the actor for a (debounced) scan, like an fs-watch event.
+    pub fn write_file(
+        &self,
+        id: RepoId,
+        path: &str,
+        text: String,
+        expected_stamp: String,
+    ) -> Result<WriteOutcome, RunError> {
+        let h = self.handle(id).ok_or(RunError::RepoRemoved)?;
+        let path = path.to_owned();
+        let got =
+            self.block_on(h.query(move |ctx| write_file(ctx, &path, &text, &expected_stamp)))?;
+        let out = got.value.map_err(RunError::Spawn)?;
+        if matches!(out, WriteOutcome::Saved { .. }) {
+            h.request_scan(false);
+        }
+        Ok(out)
     }
 
     /// Validates a new branch name (query through the repo's actor).
