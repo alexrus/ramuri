@@ -114,10 +114,20 @@ pub(crate) fn resolve_in_root(ctx: &QueryCtx, path: &str) -> io::Result<PathBuf>
     let canon = match full.canonicalize() {
         Ok(p) => p,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            let (Some(parent), Some(name)) = (full.parent(), full.file_name()) else {
-                return Err(e);
+            // Deleted file or directory: canonicalize the nearest existing ancestor.
+            let mut anc = full.as_path();
+            let canon = loop {
+                let Some(parent) = anc.parent() else {
+                    return Err(e);
+                };
+                anc = parent;
+                match anc.canonicalize() {
+                    Ok(c) => break c,
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(e),
+                }
             };
-            parent.canonicalize()?.join(name)
+            canon.join(full.strip_prefix(anc).expect("ancestor of full"))
         }
         Err(e) => return Err(e),
     };

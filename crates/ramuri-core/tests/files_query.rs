@@ -159,3 +159,14 @@ fn file_view_refuses_escape() {
         assert_eq!(e.kind(), std::io::ErrorKind::PermissionDenied, "{p}");
     }
 }
+
+#[test]
+fn file_view_missing_when_whole_dir_removed() {
+    let repo = TestRepo::new();
+    repo.write("src/dir/a.txt", "a\n");
+    repo.commit("seed");
+    std::fs::remove_dir_all(repo.path().join("src/dir")).unwrap();
+    let v = view(&repo, "src/dir/a.txt").unwrap();
+    assert_eq!(v.content, FileContent::Missing);
+    assert!(v.stamp.is_none() && v.last_commit.is_some());
+}
