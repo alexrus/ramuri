@@ -13,7 +13,7 @@ use super::HooksStatus;
 /// Marker (with version) embedded in every command Ramuri adds.
 pub const HOOK_MARKER: &str = "ramuri-agent-hook v1";
 /// Marker without the version, to find entries of older versions.
-const HOOK_FAMILY: &str = "ramuri-agent-hook";
+pub(crate) const HOOK_FAMILY: &str = "ramuri-agent-hook";
 /// Claude Code events Ramuri listens to.
 pub const HOOK_EVENTS: [&str; 6] = [
     "UserPromptSubmit",
@@ -30,6 +30,8 @@ const HOOK_TIMEOUT_SECS: u64 = 5;
 pub enum InstallError {
     #[error("{0} is not plain JSON, so Ramuri left it unchanged")]
     NotJson(String),
+    #[error("{0} is not valid TOML, so Ramuri left it unchanged")]
+    NotToml(String),
     #[error(transparent)]
     Io(#[from] io::Error),
 }

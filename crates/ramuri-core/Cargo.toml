@@ -26,6 +26,7 @@ trash = "5.4.0"
 tokio = { version = "1", features = ["rt-multi-thread", "time", "process", "sync", "macros", "io-util"] }
 shell-words = "=1.1.1"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
+toml_edit = "0.25.21"
 
 [features]
 ts = ["dep:ts-rs"]
