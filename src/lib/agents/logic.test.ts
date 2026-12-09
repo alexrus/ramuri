@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   agentsForCard, backgroundLabel, cacheLabel, cardCounts, isVisible, isWaiting, ramuriTerminalFor,
-  goTarget, rowMeta, sortAgents, modelLabel, formatTokens, contextLevel, durationLabel, sparkBuckets, stateLabel, subagentHeader, subagentLine, waitingVisibleCount, whereLabel,
+  goTarget, rowParts, sortAgents, modelLabel, formatTokens, contextLevel, durationLabel, sparkBuckets, stateLabel, subagentHeader, subagentLine, waitingVisibleCount, whereLabel,
 } from "./logic";
 
 const NOW = new Date("2026-01-01T12:00:00Z");
@@ -163,35 +163,40 @@ describe("goTarget", () => {
   });
 });
 
-describe("rowMeta", () => {
-  it("waiting row gives why plus cache", () => {
-    const a = ag({ state: "needsPermission", cacheExpiresAt: ahead(10) });
-    expect(rowMeta(a, null, NOW)).toEqual({ text: "waiting", kind: "why", cache: "10m" });
-    const q = ag({ state: "asksQuestion", cacheExpiresAt: ago(1) });
-    expect(rowMeta(q, "wt", NOW)).toEqual({ text: "waiting", kind: "why", cache: "cold" });
+describe("rowParts", () => {
+  it("status_priority", () => {
+    expect(rowParts(ag({ state: "needsPermission", mayNeedYou: true }), null, NOW).status).toBe("needsYou");
+    expect(rowParts(ag({ state: "asksQuestion" }), null, NOW).status).toBe("needsYou");
+    expect(rowParts(ag({ state: "working", mayNeedYou: true }), null, NOW).status).toBe("mayNeedYou");
+    expect(rowParts(ag({ state: "working" }), null, NOW).status).toBe("working");
+    expect(rowParts(ag(), null, NOW).status).toBe("done");
   });
-  it("done in worktree gives where plus cache", () => {
-    expect(rowMeta(ag(), "feat-x", NOW)).toEqual({ text: "feat-x", kind: "where", cache: "10m" });
+  it("model_where_cache", () => {
+    const p = rowParts(ag({ model: "claude-opus-5-5", cacheExpiresAt: ahead(10) }), "feat-x", NOW);
+    expect(p.model).toBe("Opus 5.5");
+    expect(p.where).toBe("feat-x");
+    expect(p.cache).toBe("10m");
+    const q = rowParts(ag({ model: null, cacheExpiresAt: null }), null, NOW);
+    expect([q.model, q.where, q.cache]).toEqual([null, null, null]);
+    expect(rowParts(ag({ state: "working", cacheExpiresAt: ahead(4) }), null, NOW).cache).toBe("4m");
   });
-  it("done in main checkout gives cache as main text", () => {
-    expect(rowMeta(ag(), null, NOW)).toEqual({ text: "10m", kind: "cache", cache: null });
+  it("context_uses_auto_compact_then_window", () => {
+    expect(rowParts(ag({ contextTokens: 50_000, contextWindow: 200_000, autoCompactAt: null }), null, NOW).context)
+      .toEqual({ percent: 25, level: "ok" });
+    expect(rowParts(ag({ contextTokens: 90_000, contextWindow: 200_000, autoCompactAt: 100_000 }), null, NOW).context)
+      .toEqual({ percent: 90, level: "high" });
   });
-  it("done with no expiry and no worktree has nothing", () => {
-    expect(rowMeta(ag({ cacheExpiresAt: null }), null, NOW)).toEqual({ text: null, kind: null, cache: null });
+  it("context_null_when_unknown", () => {
+    expect(rowParts(ag({ contextTokens: null, contextWindow: 200_000, autoCompactAt: null }), null, NOW).context).toBeNull();
+    expect(rowParts(ag({ contextTokens: 10, contextWindow: null, autoCompactAt: null }), null, NOW).context).toBeNull();
+    expect(rowParts(ag({ contextTokens: 10, contextWindow: 0, autoCompactAt: null }), null, NOW).context).toBeNull();
   });
-  it("working only for background subagents shows their count", () => {
-    const bg = (n: number) => ag({ state: "working", waitingForBackground: true, backgroundAgents: n });
-    expect(rowMeta(bg(1), "wt", NOW)).toEqual({ text: "1 subagent", kind: "background", cache: null });
-    expect(rowMeta(bg(2), null, NOW)).toEqual({ text: "2 subagents", kind: "background", cache: null });
-    const own = ag({ state: "working", waitingForBackground: false, backgroundAgents: 1 });
-    expect(rowMeta(own, "wt", NOW)).toEqual({ text: "wt", kind: "where", cache: null });
-  });
-  it("working shows no cache", () => {
-    expect(rowMeta(ag({ state: "working" }), "wt", NOW)).toEqual({ text: "wt", kind: "where", cache: null });
-    expect(rowMeta(ag({ state: "working" }), null, NOW)).toEqual({ text: null, kind: null, cache: null });
-    expect(rowMeta(ag({ state: "working", mayNeedYou: true }), "wt", NOW)).toEqual({
-      text: "may need you", kind: "hint", cache: null,
-    });
+  it("lanes", () => {
+    expect(rowParts(ag({ state: "working", backgroundAgents: 2 }), null, NOW).lanes).toEqual({ main: true, subs: 2 });
+    expect(rowParts(ag({ state: "working", waitingForBackground: true, backgroundAgents: 1 }), null, NOW).lanes)
+      .toEqual({ main: false, subs: 1 });
+    expect(rowParts(ag({ backgroundAgents: 3 }), null, NOW).lanes).toEqual({ main: false, subs: 0 });
+    expect(rowParts(ag({ state: "needsPermission", backgroundAgents: 1 }), null, NOW).lanes).toEqual({ main: false, subs: 0 });
   });
 });
 

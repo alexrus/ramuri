@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { AgentInfo } from "../generated/AgentInfo";
-  import { rowMeta } from "../agents/logic";
+  import { rowParts } from "../agents/logic";
 
   let {
     agent,
@@ -18,14 +18,24 @@
     onSelect: () => void;
   } = $props();
 
-  const meta = $derived(rowMeta(agent, worktreeName, now));
-  const waiting = $derived(agent.state === "needsPermission" || agent.state === "asksQuestion");
-  const cold = $derived(meta.cache === "cold");
+  const p = $derived(rowParts(agent, worktreeName, now));
+  const rowClass = $derived(
+    { needsYou: "wait", mayNeedYou: "hint", working: "work", done: "done" }[p.status],
+  );
+  const TAG = {
+    needsYou: ["tag-wait", "needs you"],
+    mayNeedYou: ["tag-hint", "may need you"],
+    working: ["tag-work", "working"],
+    done: ["tag-done", "done"],
+  } as const;
+  const tag = $derived(TAG[p.status]);
+  const cache = $derived(showCacheTimer ? p.cache : null);
+  const lanes = $derived(p.lanes.main || p.lanes.subs > 0);
 </script>
 
 <!-- No buttons on purpose: a row only selects. -->
 <div
-  class="row ag {waiting ? 'wait' : agent.state === 'working' ? 'work' : 'done'}"
+  class="row ag {rowClass}"
   class:selected
   role="treeitem"
   aria-selected={selected}
@@ -34,73 +44,103 @@
   onclick={onSelect}
   onkeydown={(e) => (e.key === "Enter" || e.key === " ") && onSelect()}
 >
-  <svg class="i ico" viewBox="0 0 24 24" aria-hidden="true">
-    {#if agent.state === "working"}
-      <path d="M21 12a9 9 0 1 1-6.22-8.56" />
-    {:else if agent.state === "needsPermission"}
-      <path d="M18 11V6a2 2 0 0 0-4 0v1" /><path d="M14 10V4a2 2 0 0 0-4 0v2" /><path d="M10 10.5V6a2 2 0 0 0-4 0v8" /><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" />
-    {:else if agent.state === "asksQuestion"}
-      <circle cx="12" cy="12" r="9" /><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3" /><path d="M12 17h.01" />
-    {:else}
-      <circle cx="12" cy="12" r="9" /><path d="m8.5 12 2.5 2.5 4.5-5" />
-    {/if}
-  </svg>
-  <span class="lbl">{agent.title}</span>
-  <span class="meta">
-    {#if meta.kind === "why" && agent.state === "asksQuestion"}
-      <!-- "⚠" always shows; the text hides as the row narrows (container queries below). -->
-      <span class="why" title="needs your attention"
-        ><svg class="i tri" data-icon="attention" viewBox="0 0 24 24" aria-hidden="true"
-          ><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg
-        ><span class="full">waiting</span><span class="short">waiting</span></span
-      >
-    {:else if meta.kind === "why"}
-      <span class="why">{meta.text}</span>
-    {:else if meta.kind === "where"}
-      <span class="where"
-        ><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18" /><path d="M3 8h8" /><path d="M3 16h8" /><rect x="11" y="5" width="10" height="6" rx="1.5" /><rect x="11" y="13" width="10" height="6" rx="1.5" /></svg>{meta.text}</span
-      >
-    {:else if meta.kind === "hint"}
-      <span class="hint">{meta.text}</span>
-    {:else if meta.kind === "background"}
-      <span class="chipn background"
-        ><svg class="i spin" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.22-8.56" /></svg>{meta.text}</span
-      >
-    {:else if meta.kind === "cache" && showCacheTimer}
-      <span class="cache" class:cold={meta.text === "cold"}
-        ><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.29 1-3a2.5 2.5 0 0 0 2.5 2.5z" /></svg>{meta.text}</span
-      >
-    {/if}
-    {#if meta.cache !== null && showCacheTimer}
-      <span class="cache" class:cold
-        ><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.29 1-3a2.5 2.5 0 0 0 2.5 2.5z" /></svg>{meta.cache}</span
-      >
-    {/if}
+  <span class="ic">
+    <!-- Claude for every agent until AgentInfo carries a provider. -->
+    <svg class="logo" data-icon="claude" viewBox="0 0 24 24" aria-hidden="true">
+      {#each [0, 30, 60, 90, 120, 150] as a (a)}
+        <line x1="12" y1="3" x2="12" y2="21" transform="rotate({a} 12 12)" />
+      {/each}
+    </svg>
+    {#if p.status === "needsYou"}<span class="bang" aria-label="needs your attention">!</span>{/if}
   </span>
+  <div class="l1">
+    <span class="lbl">{agent.title}</span>
+    <span class="tag {tag[0]}">{tag[1]}</span>
+  </div>
+  <div class="l2">
+    {#if p.model}<span class="model">{p.model}</span>{/if}
+    {#if p.where}
+      {#if p.model}<span class="dot"></span>{/if}
+      <span class="where">{p.where}</span>
+    {/if}
+    {#if p.context}
+      {#if p.model || p.where}<span class="dot"></span>{/if}
+      <span class="ctx {p.context.level}" title="context used">{p.context.percent}%</span>
+    {/if}
+    {#if cache !== null}
+      {#if p.model || p.where || p.context}<span class="dot"></span>{/if}
+      <span class="cache" class:low={cache === "<1m"} class:cold={cache === "cold"} title="prompt cache"
+        ><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.29 1-3a2.5 2.5 0 0 0 2.5 2.5z" /></svg
+        >{cache}</span
+      >
+    {/if}
+  </div>
+  {#if lanes}
+    <div class="lanes" aria-hidden="true">
+      {#if p.lanes.main}<div class="lane"></div>{/if}
+      {#each { length: p.lanes.subs } as _, i (i)}<div class="lane sub"></div>{/each}
+    </div>
+  {/if}
 </div>
 
 <style>
   .row {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    padding: 4px 8px 4px calc(8px + var(--card-inset, 0px));
+    display: grid;
+    grid-template-columns: 18px minmax(0, 1fr);
+    gap: 2px 8px;
+    padding: 5px 8px 6px calc(8px + var(--card-inset, 0px));
     border-radius: 6px;
-    min-height: 28px;
-    box-sizing: border-box;
     cursor: pointer;
     font-size: 12.5px;
-    /* the attention label picks its form from the row width */
-    container-type: inline-size;
   }
   .row:hover {
     background: var(--card-hover);
   }
+  .row.selected {
+    background: var(--selected);
+  }
+  /* needs you wins over selection: keep the orange, mark selection with a ring */
   .row.wait {
     background: var(--orange-bg);
   }
-  .row.selected {
-    background: var(--selected);
+  .row.wait.selected {
+    box-shadow: inset 0 0 0 1.5px var(--blue);
+  }
+  .ic {
+    grid-row: span 2;
+    position: relative;
+    width: 16px;
+    height: 16px;
+    margin-top: 2px;
+  }
+  .logo {
+    display: block;
+    width: 16px;
+    height: 16px;
+    stroke: var(--claude, #d97757);
+    stroke-width: 2.6;
+    stroke-linecap: round;
+  }
+  .bang {
+    position: absolute;
+    right: -6px;
+    bottom: -6px;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    border: 1.5px solid var(--orange-bg);
+    background: var(--orange);
+    color: #fff;
+    font-size: 9px;
+    font-weight: 800;
+    line-height: 12px;
+    text-align: center;
+  }
+  .l1 {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
   }
   .lbl {
     flex: 1;
@@ -110,111 +150,141 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .ico {
-    width: 15px;
-    height: 15px;
-  }
-  .work .ico {
-    color: var(--blue);
-    animation: ag-spin 1.4s linear infinite;
-  }
-  .wait .ico,
-  .wait .lbl {
-    color: var(--orange);
-    font-weight: 650;
-  }
-  .done .ico {
-    color: var(--green);
-  }
   .done .lbl {
     color: var(--muted);
   }
-  .meta {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
+  .wait .lbl {
+    font-weight: 650;
+  }
+  .tag {
     flex: none;
-    font-size: 11px;
-    color: var(--muted);
-  }
-  .why {
-    color: var(--orange);
-    font-weight: 500;
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-  }
-  .tri {
-    width: 13px;
-    height: 13px;
-    color: var(--orange);
-  }
-  .short {
-    display: none;
-  }
-  @container (max-width: 380px) {
-    .full {
-      display: none;
-    }
-    .short {
-      display: inline;
-    }
-  }
-  @container (max-width: 300px) {
-    .short {
-      display: none;
-    }
-  }
-  .chipn {
-    font-size: 11px;
+    font-size: 10.5px;
+    font-weight: 600;
     padding: 0 6px;
     border-radius: 9px;
+    white-space: nowrap;
+  }
+  .tag-work {
     background: var(--blue-bg);
     color: var(--blue);
-    font-weight: 600;
-    display: inline-flex;
-    gap: 4px;
+  }
+  .tag-hint {
+    background: var(--orange-bg);
+    color: color-mix(in srgb, var(--orange) 75%, var(--muted));
+  }
+  .tag-wait {
+    background: var(--orange);
+    color: #fff;
+  }
+  .tag-done {
+    color: var(--green);
+    padding: 0;
+  }
+  .l2 {
+    display: flex;
     align-items: center;
+    gap: 6px;
+    min-width: 0;
+    overflow: hidden;
+    font-size: 11px;
+    color: var(--muted);
+    white-space: nowrap;
   }
-  .chipn .i {
-    width: 10px;
-    height: 10px;
+  .model,
+  .ctx,
+  .cache {
+    flex: none;
   }
-  .spin {
-    animation: ag-spin 1.2s linear infinite;
+  .where {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
-  .hint {
-    color: color-mix(in srgb, var(--orange) 70%, var(--muted));
+  .dot {
+    flex: none;
+    width: 3px;
+    height: 3px;
+    border-radius: 50%;
+    background: var(--faint);
   }
-  .where,
+  .ctx.warn {
+    color: var(--orange);
+  }
+  .ctx.high {
+    color: var(--red);
+  }
   .cache {
     display: inline-flex;
     align-items: center;
     gap: 3px;
-    font-weight: 400;
-  }
-  .where .i,
-  .cache .i {
-    width: 11px;
-    height: 11px;
-  }
-  .cache {
     color: var(--orange);
+  }
+  .cache.low {
+    color: var(--red);
   }
   .cache.cold {
     color: var(--faint);
   }
-  @keyframes ag-spin {
-    to {
-      transform: rotate(360deg);
-    }
-  }
   .i {
-    flex: none;
+    width: 11px;
+    height: 11px;
     fill: none;
     stroke: currentColor;
     stroke-width: 2;
     stroke-linecap: round;
     stroke-linejoin: round;
+  }
+  .lanes {
+    grid-column: 2;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin-top: 4px;
+  }
+  .lane {
+    position: relative;
+    height: 2px;
+    border-radius: 2px;
+    background: color-mix(in srgb, var(--muted) 14%, transparent);
+    overflow: hidden;
+  }
+  .lane.sub {
+    height: 1.5px;
+  }
+  .lane::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    width: 40%;
+    border-radius: inherit;
+    background: linear-gradient(90deg, transparent, var(--blue), transparent);
+    animation: lane-slide 1.6s ease-in-out infinite;
+  }
+  .lane.sub::after {
+    background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--blue) 55%, transparent), transparent);
+  }
+  .lane:nth-child(2)::after {
+    animation-delay: 0.35s;
+  }
+  .lane:nth-child(3)::after {
+    animation-delay: 0.7s;
+  }
+  .lane:nth-child(4)::after {
+    animation-delay: 1.05s;
+  }
+  @keyframes lane-slide {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(250%);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .lane::after {
+      animation: none;
+      width: 100%;
+      opacity: 0.5;
+    }
   }
 </style>
