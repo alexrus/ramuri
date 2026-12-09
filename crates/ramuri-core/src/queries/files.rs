@@ -1,7 +1,9 @@
 //! Every browsable file in the work tree: tracked plus untracked, minus ignored.
 
 use std::ffi::OsStr;
-use std::io;
+use std::io::{self, Read};
+use std::path::{Component, Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
 
@@ -29,4 +31,217 @@ pub fn list_files(ctx: &QueryCtx) -> io::Result<FileListing> {
     paths.sort();
     paths.dedup();
     Ok(FileListing { paths })
+}
+
+const MAX_BYTES: u64 = 1024 * 1024;
+const BINARY_PROBE: usize = 8 * 1024;
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
+pub enum FileContent {
+    Text { text: String },
+    NotUtf8 { size: u64 },
+    Binary { size: u64 },
+    TooLarge { size: u64 },
+    Missing,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
+pub enum MarkKind {
+    Added,
+    Modified,
+    Deleted,
+}
+
+/// 1-based lines of the file on disk. `Deleted` has `count: 0` and `start`
+/// is the line after which lines were removed (0 = before line 1).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
+pub struct GutterMark {
+    pub kind: MarkKind,
+    pub start: u32,
+    pub count: u32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
+pub struct LastCommit {
+    /// Short sha.
+    pub sha: String,
+    pub subject: String,
+    pub author: String,
+    /// ISO-8601.
+    pub time: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
+pub struct FileView {
+    pub content: FileContent,
+    /// `None` only for `Missing`.
+    pub stamp: Option<String>,
+    pub marks: Vec<GutterMark>,
+    pub last_commit: Option<LastCommit>,
+}
+
+fn denied() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        "path escapes the work tree",
+    )
+}
+
+/// Absolute path of `path` inside the work tree; refuses absolute paths, `..`
+/// and symlinks that leave the root.
+pub(crate) fn resolve_in_root(ctx: &QueryCtx, path: &str) -> io::Result<PathBuf> {
+    let rel = Path::new(path);
+    if rel.is_absolute() || rel.components().any(|c| matches!(c, Component::ParentDir)) {
+        return Err(denied());
+    }
+    let root = ctx.root.canonicalize()?;
+    let full = root.join(rel);
+    let canon = match full.canonicalize() {
+        Ok(p) => p,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            let (Some(parent), Some(name)) = (full.parent(), full.file_name()) else {
+                return Err(e);
+            };
+            parent.canonicalize()?.join(name)
+        }
+        Err(e) => return Err(e),
+    };
+    if canon.starts_with(&root) {
+        Ok(canon)
+    } else {
+        Err(denied())
+    }
+}
+
+/// Changes when the file's length or mtime does.
+pub(crate) fn stamp_of(meta: &std::fs::Metadata) -> String {
+    let ns = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos());
+    format!("{}:{ns}", meta.len())
+}
+
+pub(crate) fn parse_marks(unified0: &str) -> Vec<GutterMark> {
+    // "-3,2" / "+5" -> (start, count); an omitted count means 1.
+    fn range(s: &str) -> Option<(u32, u32)> {
+        let s = s.get(1..)?;
+        match s.split_once(',') {
+            Some((a, b)) => Some((a.parse().ok()?, b.parse().ok()?)),
+            None => Some((s.parse().ok()?, 1)),
+        }
+    }
+    unified0
+        .lines()
+        .filter_map(|l| {
+            let mut it = l.strip_prefix("@@ ")?.split(' ');
+            let (_, old) = range(it.next()?)?;
+            let (start, new) = range(it.next()?)?;
+            let kind = match (old, new) {
+                (0, _) => MarkKind::Added,
+                (_, 0) => MarkKind::Deleted,
+                _ => MarkKind::Modified,
+            };
+            Some(GutterMark {
+                kind,
+                start,
+                count: new,
+            })
+        })
+        .collect()
+}
+
+fn read_content(full: &Path, meta: &std::fs::Metadata) -> io::Result<FileContent> {
+    let size = meta.len();
+    if size > MAX_BYTES {
+        return Ok(FileContent::TooLarge { size });
+    }
+    let mut bytes = Vec::with_capacity(size as usize);
+    std::fs::File::open(full)?
+        .take(MAX_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes[..bytes.len().min(BINARY_PROBE)].contains(&0) {
+        return Ok(FileContent::Binary { size });
+    }
+    Ok(match String::from_utf8(bytes) {
+        Ok(text) => FileContent::Text { text },
+        Err(_) => FileContent::NotUtf8 { size },
+    })
+}
+
+pub fn file_view(ctx: &QueryCtx, path: &str) -> io::Result<FileView> {
+    let full = resolve_in_root(ctx, path)?;
+    let (content, stamp) = match std::fs::metadata(&full) {
+        Ok(meta) => (read_content(&full, &meta)?, Some(stamp_of(&meta))),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => (FileContent::Missing, None),
+        Err(e) => return Err(e),
+    };
+    let born = git::head_exists(ctx)?;
+    let marks = if born && matches!(content, FileContent::Text { .. }) {
+        let args = ["diff", "HEAD", "-U0", "--no-color", "--"].map(OsStr::new);
+        let out = git::read(ctx, &[&args[..], &[OsStr::new(path)]].concat())?;
+        parse_marks(&String::from_utf8_lossy(&out))
+    } else {
+        Vec::new()
+    };
+    let last_commit = if born {
+        let args = ["log", "-1", "--format=%h%x00%s%x00%an%x00%aI", "--"].map(OsStr::new);
+        let out = git::read(ctx, &[&args[..], &[OsStr::new(path)]].concat())?;
+        let out = String::from_utf8_lossy(&out);
+        let mut f = out.trim_end().split('\0');
+        match (f.next(), f.next(), f.next(), f.next()) {
+            (Some(sha), Some(subject), Some(author), Some(time)) => Some(LastCommit {
+                sha: sha.into(),
+                subject: subject.into(),
+                author: author.into(),
+                time: time.into(),
+            }),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    Ok(FileView {
+        content,
+        stamp,
+        marks,
+        last_commit,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_marks_kinds_and_omitted_counts() {
+        let d =
+            "@@ -2 +2 @@\n-a\n+b\n@@ -4,0 +5 @@\n+n\n@@ -3,2 +2,0 @@\n-x\n-y\n@@ -1,0 +1,3 @@\n";
+        let m = |kind, start, count| GutterMark { kind, start, count };
+        assert_eq!(
+            parse_marks(d),
+            vec![
+                m(MarkKind::Modified, 2, 1),
+                m(MarkKind::Added, 5, 1),
+                m(MarkKind::Deleted, 2, 0),
+                m(MarkKind::Added, 1, 3),
+            ]
+        );
+    }
 }
