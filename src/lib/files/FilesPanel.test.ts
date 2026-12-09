@@ -1,0 +1,142 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { EditorView } from "@codemirror/view";
+
+const h = vi.hoisted(() => ({
+  disk: new Map<string, string>(),
+  // the store keeps state per (repo, source) for the app run: each test opens a fresh repo id
+  id: 0,
+}));
+const ipc = vi.hoisted(() => ({
+  getFileListing: vi.fn(),
+  getWorktreeFiles: vi.fn(),
+  getFileView: vi.fn(),
+  writeFile: vi.fn(),
+  openInEditor: vi.fn(),
+}));
+const sel = vi.hoisted(() => ({ select: vi.fn() }));
+vi.mock("../ipc", () => ipc);
+vi.mock("../stores/snapshots.svelte", () => ({
+  snapshots: { get: () => ({ version: 1, data: { head: { kind: "branch", name: "main" } } }) },
+  onSnapshotsChanged: () => () => {},
+}));
+vi.mock("../stores/selection.svelte", () => ({
+  selection: {
+    get repos() {
+      return [{ id: h.id, name: "shop", root: "/w/shop", identity: null, parent: null }];
+    },
+  },
+  select: sel.select,
+}));
+
+import FilesPanel from "./FilesPanel.svelte";
+
+// jsdom has no layout: CodeMirror measures text ranges
+Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
+Range.prototype.getBoundingClientRect = () => new DOMRect();
+
+const wf = (path: string, worktreeStatus: string) => ({
+  path,
+  origPath: null,
+  status: "modified",
+  indexStatus: ".",
+  worktreeStatus,
+  conflicted: false,
+  stagedLines: { added: 0, removed: 0 },
+  unstagedLines: { added: 0, removed: 0 },
+  binary: false,
+  group: 0,
+});
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  h.id++;
+  h.disk = new Map([
+    ["README.md", "# shop\n"],
+    ["app.ts", "export {};\n"],
+    ["src/checkout/totals.ts", "export const total = 1;\n"],
+  ]);
+  ipc.getFileListing.mockResolvedValue({ version: 1, paths: [...h.disk.keys(), "gone.txt"] });
+  ipc.getWorktreeFiles.mockResolvedValue({ version: 1, files: [wf("src/checkout/totals.ts", "M")] });
+  ipc.getFileView.mockImplementation(async (_r: number, p: string) => {
+    const text = h.disk.get(p);
+    return text === undefined
+      ? { version: 1, content: { kind: "missing" }, stamp: null, marks: [], lastCommit: null }
+      : { version: 1, content: { kind: "text", text }, stamp: "s1", marks: [], lastCommit: null };
+  });
+  ipc.writeFile.mockResolvedValue({ kind: "conflict", stamp: "s2" });
+});
+afterEach(cleanup);
+
+const panel = async () => {
+  const r = render(FilesPanel, { repoId: h.id, source: h.id });
+  await screen.findByText("README.md");
+  return r;
+};
+const row = (name: string) => screen.getByText(name, { selector: ".tree .name" });
+const tabs = () => [...document.querySelectorAll(".tab")];
+const editor = () => EditorView.findFromDOM(document.querySelector(".cm-editor") as HTMLElement)!;
+const shown = async (text: string) =>
+  waitFor(() => expect(document.querySelector(".cm-content")?.textContent).toContain(text));
+
+describe("FilesPanel", () => {
+  it("shows the header and filter chips with counts", async () => {
+    await panel();
+    expect(screen.getByText("shop / Files")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "All · 4" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Changed · 1" })).toBeTruthy();
+  });
+
+  it("click opens an italic preview tab that the next click replaces; double click pins", async () => {
+    await panel();
+    await fireEvent.click(row("README.md"));
+    await shown("# shop");
+    expect(tabs()).toHaveLength(1);
+    expect(tabs()[0].classList.contains("preview")).toBe(true);
+    await fireEvent.click(row("app.ts"));
+    await shown("export {};");
+    expect(tabs().map((t) => t.textContent)).toEqual([expect.stringContaining("app.ts")]);
+    await fireEvent.dblClick(row("app.ts"));
+    expect(tabs()[0].classList.contains("preview")).toBe(false);
+  });
+
+  it("editing shows the dirty dot and Save; a conflicting save shows the banner", async () => {
+    await panel();
+    await fireEvent.click(row("README.md"));
+    await shown("# shop");
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    editor().dispatch({ changes: { from: 0, insert: "x" } });
+    await waitFor(() => expect(document.querySelector(".tab .dirty")).toBeTruthy());
+    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Changed on disk")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Reload" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Keep mine" })).toBeTruthy();
+  });
+
+  it("Changed hides unchanged files and expands folders", async () => {
+    await panel();
+    await fireEvent.click(screen.getByRole("button", { name: "Changed · 1" }));
+    expect(screen.queryByText("README.md")).toBeNull();
+    expect(row("totals.ts")).toBeTruthy();
+  });
+
+  it("a missing file shows Deleted on disk", async () => {
+    await panel();
+    await fireEvent.click(row("gone.txt"));
+    expect(await screen.findByText("Deleted on disk")).toBeTruthy();
+  });
+
+  it("⌘P + Enter opens the match pinned", async () => {
+    await panel();
+    await fireEvent.keyDown(window, { key: "p", metaKey: true });
+    const input = screen.getByPlaceholderText("Go to file");
+    await fireEvent.input(input, { target: { value: "totals" } });
+    await fireEvent.keyDown(input, { key: "Enter" });
+    await shown("export const total");
+    expect(screen.queryByPlaceholderText("Go to file")).toBeNull();
+    expect(tabs()).toHaveLength(1);
+    expect(tabs()[0].classList.contains("preview")).toBe(false);
+    expect(tabs()[0].textContent).toContain("totals.ts");
+  });
+});
