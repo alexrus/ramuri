@@ -1,5 +1,5 @@
 import { SvelteMap, SvelteSet } from "svelte/reactivity";
-import { getFileListing, getFileView, getWorktreeFiles, writeFile } from "../ipc";
+import { getFileListing, getFileView, getWorktreeFiles, setUnsavedEdits, writeFile } from "../ipc";
 import type { FileView } from "../generated/FileView";
 import type { RepoId } from "../generated/RepoId";
 import { accept, type Held } from "../branch-view/logic";
@@ -47,6 +47,22 @@ let listLoading = $state(false);
 let error = $state<string | null>(null);
 let seenVersion = -1;
 let unsubscribe: (() => void) | null = null;
+let syncing = false;
+
+/** Tells the backend whenever `hasUnsaved()` flips, so a quit asks first. Lives for the app run. */
+function syncUnsaved() {
+  if (syncing) return;
+  syncing = true;
+  let last = false;
+  $effect.root(() => {
+    $effect(() => {
+      const has = hasUnsaved();
+      if (has === last) return;
+      last = has;
+      void setUnsavedEdits(has).catch((e) => console.error("set_unsaved_edits failed", e));
+    });
+  });
+}
 
 const loadedText = (d: Doc) => (d.view.content.kind === "text" ? d.view.content.text : null);
 const dirtyOf = (sp: Space) => new Set([...sp.docs].filter(([, d]) => d.buffer !== null).map(([p]) => p));
@@ -167,6 +183,7 @@ function onSnapshot() {
 
 export function openFiles(repoId: RepoId, source: RepoId): void {
   unsubscribe ??= onSnapshotsChanged(onSnapshot);
+  syncUnsaved();
   const key = `${repoId}:${source}`;
   let sp = spaces.get(key);
   if (!sp) spaces.set(key, (sp = new Space(key, source)));

@@ -10,7 +10,6 @@
     activate,
     buffer,
     closeFiles,
-    closeTab,
     edit,
     filesView,
     keepMine,
@@ -25,6 +24,7 @@
   import { buildTree, lineSeparator } from "./logic";
   import CodeEditor from "./CodeEditor.svelte";
   import FileTabs from "./FileTabs.svelte";
+  import { closeTabAsking } from "./guard";
   import FileTree from "./FileTree.svelte";
   import QuickOpen from "./QuickOpen.svelte";
   import SourcePicker from "./SourcePicker.svelte";
@@ -106,7 +106,7 @@
         dirty={filesView.dirtyPaths}
         onActivate={activate}
         onPin={pin}
-        onClose={closeTab}
+        onClose={(p) => void closeTabAsking(p)}
       />
       {#if filesView.error}<div class="error">{filesView.error}</div>{/if}
       {#if active}

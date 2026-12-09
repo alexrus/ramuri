@@ -80,7 +80,7 @@ export interface EventMap {
   "terminals-changed": TerminalList;
   "containers-changed": ContainerList;
   "agents-changed": AgentList;
-  "quit-requested": { processes: RunningProcess[] };
+  "quit-requested": { processes: RunningProcess[]; unsaved: boolean };
   "menu-new-terminal": null;
   "menu-close": null;
   "github-auth": GitHubAuth;
@@ -241,6 +241,7 @@ export const openContainerShell = (repoId: RepoId, key: ContainerKey) =>
   invoke<TerminalId>("open_container_shell", { repoId, key });
 export const runningProcesses = () => invoke<RunningProcess[]>("running_processes");
 export const confirmQuit = () => invoke<void>("confirm_quit");
+export const setUnsavedEdits = (has: boolean) => invoke<void>("set_unsaved_edits", { has });
 export const hideMainWindow = () => invoke<void>("hide_main_window");
 export const openTerminalLink = (url: string) => invoke<void>("open_terminal_link", { url });
 export const getGithubAuth = () => invoke<GitHubAuth>("get_github_auth");

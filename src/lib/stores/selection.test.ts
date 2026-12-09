@@ -23,6 +23,10 @@ vi.mock("@tauri-apps/api/core", () => ({
   }),
 }));
 
+const guard = vi.hoisted(() => ({ unsaved: false, leave: vi.fn(async (_s: unknown) => false) }));
+vi.mock("../files/guard", () => ({ guardLeave: guard.leave }));
+vi.mock("./files.svelte", () => ({ hasUnsaved: () => guard.unsaved }));
+
 const repo = (id: number): RepoInfo => ({ id, root: `/r${id}`, name: `r${id}`, identity: null, parent: null });
 
 describe("selection store", () => {
@@ -180,6 +184,35 @@ describe("selection store", () => {
     expect(last[1]).toEqual({ selection: { kind: "repo", repoId: 99 }, repoId: 99 });
     handlers.get("repos-changed")!({ payload: [repo(1)] });
     expect(selection.value).toEqual({ kind: "none" });
+  });
+});
+
+describe("unsaved files guard", () => {
+  const files = { kind: "files", repoId: 1, source: 1 } as const;
+
+  it("leaving files with nothing unsaved does not ask and sets the selection at once", async () => {
+    const { selection, select } = await import("./selection.svelte");
+    guard.unsaved = false;
+    await select(files);
+    guard.leave.mockClear();
+    void select({ kind: "repo", repoId: 1 });
+    expect(selection.value).toEqual({ kind: "repo", repoId: 1 });
+    expect(guard.leave).not.toHaveBeenCalled();
+  });
+
+  it("a cancelled leave keeps the files selection; an allowed one moves", async () => {
+    const { selection, select } = await import("./selection.svelte");
+    guard.unsaved = false;
+    await select(files);
+    guard.unsaved = true;
+    guard.leave.mockResolvedValueOnce(false);
+    await select({ kind: "repo", repoId: 1 });
+    expect(guard.leave).toHaveBeenCalledWith({ kind: "repo", repoId: 1 });
+    expect(selection.value).toEqual(files);
+    guard.leave.mockResolvedValueOnce(true);
+    await select({ kind: "repo", repoId: 1 });
+    expect(selection.value).toEqual({ kind: "repo", repoId: 1 });
+    guard.unsaved = false;
   });
 });
 

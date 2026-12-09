@@ -5,6 +5,8 @@ import { snapshots, onSnapshotsChanged } from "./snapshots.svelte";
 import { containerByKey, groupBy, onContainersChanged } from "./containers.svelte";
 import { agentById, agentsLoaded, onAgentsChanged } from "./agents.svelte";
 import { onTerminalsChanged, terminalById, terminalGone } from "./terminals.svelte";
+import { guardLeave } from "../files/guard";
+import { hasUnsaved } from "./files.svelte";
 import {
   NONE,
   narrowSelection,
@@ -90,7 +92,10 @@ function reresolve(graceExpired = false) {
   }
 }
 
+/** Leaving the Files view with unsaved edits asks first; a cancel keeps the current selection. */
 export async function select(sel: Selection): Promise<void> {
+  // checked before awaiting, so a select with nothing unsaved still sets `current` synchronously
+  if (current.kind === "files" && hasUnsaved() && !(await guardLeave(sel))) return;
   // repoList may be stale (repos-added precedes repos-changed): keep an unknown
   // repo; removal is handled by `reresolve` on repos-changed.
   // A terminal is trusted for the same reason: `terminals-changed` may trail the

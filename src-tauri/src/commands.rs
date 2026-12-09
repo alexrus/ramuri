@@ -1243,6 +1243,14 @@ pub fn confirm_quit<R: Runtime>(app: AppHandle<R>) {
     crate::quit::confirm_quit(&app);
 }
 
+/// Files gained or lost its last unsaved edit; a quit asks while it has one.
+#[tauri::command]
+pub fn set_unsaved_edits(state: State<'_, AppState>, has: bool) {
+    state
+        .unsaved_edits
+        .store(has, std::sync::atomic::Ordering::SeqCst);
+}
+
 /// Hides the main window (File → Close with no terminal selected).
 #[tauri::command]
 pub fn hide_main_window<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {

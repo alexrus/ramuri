@@ -18,6 +18,8 @@ const store = vi.hoisted(() => ({
   terminals: [] as TerminalInfo[],
 }));
 vi.mock("../ipc", () => ipc);
+const files = vi.hoisted(() => ({ discardAll: vi.fn() }));
+vi.mock("../stores/files.svelte", () => files);
 vi.mock("../stores/selection.svelte", () => ({
   select: vi.fn(async () => {}),
   selection: {
@@ -98,6 +100,19 @@ describe("QuitDialog", () => {
 
     expect(ipc.confirmQuit).toHaveBeenCalledTimes(1);
     expect(ipc.closeTerminal).not.toHaveBeenCalled();
+  });
+
+  it("quit_dialog_lists_unsaved_files_edits; cancel keeps them, quit drops them", async () => {
+    render(QuitDialog);
+    quitRequest.open([], true);
+    expect(await screen.findByText("Unsaved changes in Files")).toBeTruthy();
+    expect(screen.queryByText("These will be stopped:")).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(files.discardAll).not.toHaveBeenCalled();
+    quitRequest.open([], true);
+    await fireEvent.click(await screen.findByRole("button", { name: "Quit" }));
+    expect(files.discardAll).toHaveBeenCalledTimes(1);
+    expect(ipc.confirmQuit).toHaveBeenCalledTimes(1);
   });
 });
 

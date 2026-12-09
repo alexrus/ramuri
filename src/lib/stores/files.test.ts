@@ -11,6 +11,7 @@ const ipc = vi.hoisted(() => ({
   getWorktreeFiles: vi.fn(),
   getFileView: vi.fn(),
   writeFile: vi.fn(),
+  setUnsavedEdits: vi.fn(async () => {}),
 }));
 vi.mock("../ipc", () => ipc);
 vi.mock("./snapshots.svelte", () => ({

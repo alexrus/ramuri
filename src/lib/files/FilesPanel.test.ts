@@ -13,6 +13,7 @@ const ipc = vi.hoisted(() => ({
   getWorktreeFiles: vi.fn(),
   getFileView: vi.fn(),
   writeFile: vi.fn(),
+  setUnsavedEdits: vi.fn(async () => {}),
   openInEditor: vi.fn(),
 }));
 const sel = vi.hoisted(() => ({ select: vi.fn() }));

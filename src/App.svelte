@@ -68,7 +68,7 @@ import { initCommandStatus } from "./lib/stores/commandStatus.svelte";
       await on("fatal-error", (e) => (fatal = e.message));
       // Before the core is ready the backend quits at once, so these never wait on init.
       await Promise.all([
-        on("quit-requested", (e) => quitRequest.open(e.processes)),
+        on("quit-requested", (e) => quitRequest.open(e.processes, e.unsaved)),
         on("menu-new-terminal", () => onMenuNewTerminal()),
         on("menu-close", () => onMenuClose()),
       ]);
