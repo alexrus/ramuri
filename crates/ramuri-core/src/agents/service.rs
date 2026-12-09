@@ -790,7 +790,7 @@ impl Agents {
     /// [`Self::codex_host`] for the session of one Codex home.
     pub fn codex_host_in(&self, dir: &Path, session_id: &str) -> Option<AgentHost> {
         let key = (dir.to_path_buf(), session_id.to_owned());
-        let (pid, originator, source) = {
+        let (pid, originator, source, cwd) = {
             let st = self.lock_state();
             let (pid, _) = *st.codex_pids.get(&key)?;
             let meta = st.sessions.get(&key)?.tracker.codex()?.meta();
@@ -798,12 +798,14 @@ impl Agents {
                 pid,
                 meta.and_then(|m| m.originator.clone()),
                 meta.and_then(|m| m.source.clone()),
+                meta.and_then(|m| m.cwd.clone()),
             )
         };
         locate_codex(
             pid,
             originator.as_deref(),
             source.as_deref(),
+            cwd.as_deref(),
             self.procs.as_ref(),
         )
     }

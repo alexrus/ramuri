@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use ramuri_core::agents::locate::{
     live_session_ids, locate, locate_codex, read_session_procs, ProcInfo, ProcTable,
@@ -11,6 +11,21 @@ struct FakeProcs(HashMap<u32, ProcInfo>);
 impl ProcTable for FakeProcs {
     fn info(&self, pid: u32) -> Option<ProcInfo> {
         self.0.get(&pid).cloned()
+    }
+}
+
+/// [`FakeProcs`] that also lists its pids and knows their working folders.
+struct FakeProcsCwd(HashMap<u32, ProcInfo>, HashMap<u32, PathBuf>);
+
+impl ProcTable for FakeProcsCwd {
+    fn info(&self, pid: u32) -> Option<ProcInfo> {
+        self.0.get(&pid).cloned()
+    }
+    fn pids(&self) -> Vec<u32> {
+        self.0.keys().copied().collect()
+    }
+    fn cwd(&self, pid: u32) -> Option<PathBuf> {
+        self.1.get(&pid).cloned()
     }
 }
 
@@ -335,7 +350,7 @@ fn two_sessions_same_dir_each_get_own_host() {
 #[test]
 fn locate_codex_desktop_by_originator() {
     let procs = fake(vec![(42, pi(1, Some("/usr/local/bin/codex")))]);
-    let h = locate_codex(42, Some("codex_work_desktop"), Some("vscode"), &procs).unwrap();
+    let h = locate_codex(42, Some("codex_work_desktop"), Some("vscode"), None, &procs).unwrap();
     assert_eq!(h.pid, 42);
     assert_eq!(h.sid, 7);
     assert_eq!(h.place, HostPlace::CodexDesktop);
@@ -349,7 +364,7 @@ fn locate_codex_terminal_by_chain() {
         (41, anc(39, Some("/bin/zsh"))),
         (39, anc(1, Some(t))),
     ]);
-    let h = locate_codex(42, Some("codex_cli_rs"), Some("cli"), &procs).unwrap();
+    let h = locate_codex(42, Some("codex_cli_rs"), Some("cli"), None, &procs).unwrap();
     assert_eq!(
         h.place,
         HostPlace::TerminalApp {
@@ -360,12 +375,117 @@ fn locate_codex_terminal_by_chain() {
 
 #[test]
 fn locate_codex_dead_pid_is_none() {
-    assert_eq!(locate_codex(42, None, None, &fake(vec![])), None);
+    assert_eq!(locate_codex(42, None, None, None, &fake(vec![])), None);
 }
 
 #[test]
 fn locate_codex_unknown_chain_is_other() {
     let procs = fake(vec![(42, pi(1, Some("/usr/local/bin/codex")))]);
-    let h = locate_codex(42, Some("codex_cli_rs"), None, &procs).unwrap();
+    let h = locate_codex(42, Some("codex_cli_rs"), None, None, &procs).unwrap();
+    assert_eq!(h.place, HostPlace::Other);
+}
+
+const TERMINAL: &str = "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal";
+const DAEMON: &str = "/h/.codex/packages/app-server-daemon/releases/0.175.0/bin/codex";
+const TUI: &str = "/h/.codex/packages/standalone/current/bin/codex";
+
+/// A `codex app-server` daemon (50, no tty, under launchd) running the hooks,
+/// and Codex TUIs in Terminal.app: `(pid, tty, cwd)` each.
+fn app_server(tuis: &[(u32, &str, &str)]) -> FakeProcsCwd {
+    let mut procs = HashMap::from([
+        (
+            50,
+            ProcInfo {
+                tty: None,
+                sid: 50,
+                ..pi(49, Some(DAEMON))
+            },
+        ),
+        (
+            49,
+            ProcInfo {
+                tty: None,
+                sid: 49,
+                ..pi(1, Some(DAEMON))
+            },
+        ),
+        (20, anc(1, Some(TERMINAL))),
+    ]);
+    let mut cwds = HashMap::new();
+    for (pid, tty, cwd) in tuis {
+        procs.insert(
+            *pid,
+            ProcInfo {
+                tty: Some((*tty).into()),
+                sid: *pid as i32 - 1,
+                ..pi(pid - 1, Some(TUI))
+            },
+        );
+        procs.insert(
+            pid - 1,
+            ProcInfo {
+                sid: *pid as i32 - 1,
+                ..anc(20, Some("/bin/zsh"))
+            },
+        );
+        cwds.insert(*pid, PathBuf::from(cwd));
+    }
+    FakeProcsCwd(procs, cwds)
+}
+
+#[test]
+fn locate_codex_tui_behind_app_server() {
+    let procs = app_server(&[
+        (61, "/dev/ttys002", "/w/repo"),
+        (71, "/dev/ttys003", "/w/other"),
+    ]);
+    let h = locate_codex(
+        50,
+        Some("codex-tui"),
+        Some("vscode"),
+        Some(Path::new("/w/repo")),
+        &procs,
+    )
+    .unwrap();
+    assert_eq!(h.pid, 61);
+    assert_eq!(h.sid, 60);
+    assert_eq!(
+        h.place,
+        HostPlace::TerminalApp {
+            tty: "/dev/ttys002".into()
+        }
+    );
+}
+
+#[test]
+fn locate_codex_two_tuis_in_one_folder_stay_other() {
+    let procs = app_server(&[
+        (61, "/dev/ttys002", "/w/repo"),
+        (71, "/dev/ttys003", "/w/repo"),
+    ]);
+    let h = locate_codex(
+        50,
+        Some("codex-tui"),
+        Some("vscode"),
+        Some(Path::new("/w/repo")),
+        &procs,
+    )
+    .unwrap();
+    assert_eq!(h.pid, 50);
+    assert_eq!(h.place, HostPlace::Other);
+}
+
+#[test]
+fn locate_codex_app_server_without_tui_stays_other() {
+    let procs = app_server(&[]);
+    let h = locate_codex(
+        50,
+        Some("codex-tui"),
+        Some("vscode"),
+        Some(Path::new("/w/repo")),
+        &procs,
+    )
+    .unwrap();
+    assert_eq!(h.pid, 50);
     assert_eq!(h.place, HostPlace::Other);
 }

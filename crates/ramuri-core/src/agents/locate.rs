@@ -25,6 +25,14 @@ pub struct ProcInfo {
 /// Process lookup, faked in tests.
 pub trait ProcTable {
     fn info(&self, pid: u32) -> Option<ProcInfo>;
+    /// Every running pid; empty when unknown.
+    fn pids(&self) -> Vec<u32> {
+        Vec::new()
+    }
+    /// Working folder of `pid`; `None` when unknown.
+    fn cwd(&self, _pid: u32) -> Option<PathBuf> {
+        None
+    }
 }
 
 /// Process table backed by macOS libproc.
@@ -85,6 +93,56 @@ impl ProcTable for MacProcTable {
             tty,
             path: pid_path(raw_pid),
         })
+    }
+
+    fn pids(&self) -> Vec<u32> {
+        use std::ffi::c_void;
+        // SAFETY: a null buffer asks only for the count.
+        let n = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
+        let Ok(n) = usize::try_from(n) else {
+            return Vec::new();
+        };
+        // Room for processes started since the count.
+        let mut buf = vec![0 as libc::c_int; n + 64];
+        let bytes = libc::c_int::try_from(std::mem::size_of_val(buf.as_slice())).unwrap_or(0);
+        // SAFETY: buf is writable for `bytes` bytes.
+        let got = unsafe { libc::proc_listallpids(buf.as_mut_ptr() as *mut c_void, bytes) };
+        buf.truncate(usize::try_from(got).unwrap_or(0).min(buf.len()));
+        buf.into_iter()
+            .filter_map(|p| u32::try_from(p).ok())
+            .filter(|p| *p > 0)
+            .collect()
+    }
+
+    fn cwd(&self, pid: u32) -> Option<PathBuf> {
+        use std::os::unix::ffi::OsStrExt;
+        let raw_pid = libc::c_int::try_from(pid).ok()?;
+        // SAFETY: proc_vnodepathinfo is plain data; zeroed is a valid value.
+        let mut vi: libc::proc_vnodepathinfo = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of::<libc::proc_vnodepathinfo>() as libc::c_int;
+        // SAFETY: buffer is a valid proc_vnodepathinfo of `size` bytes.
+        let got = unsafe {
+            libc::proc_pidinfo(
+                raw_pid,
+                libc::PROC_PIDVNODEPATHINFO,
+                0,
+                &mut vi as *mut _ as *mut std::ffi::c_void,
+                size,
+            )
+        };
+        if got != size {
+            return None;
+        }
+        // vip_path is a MAXPATHLEN byte buffer, NUL-terminated.
+        let raw: Vec<u8> = vi
+            .pvi_cdir
+            .vip_path
+            .iter()
+            .flatten()
+            .map(|c| *c as u8)
+            .take_while(|b| *b != 0)
+            .collect();
+        (!raw.is_empty()).then(|| PathBuf::from(std::ffi::OsStr::from_bytes(&raw)))
     }
 }
 
@@ -265,21 +323,49 @@ fn chain_place(info: &ProcInfo, procs: &dyn ProcTable) -> HostPlace {
 
 /// Host of the Codex process `pid` (named by a hook), or `None` when it is
 /// dead. The desktop app is told by `originator`; CLI sessions by the chain.
+/// A TUI can hand its session to a background `codex app-server`, which then
+/// runs the hooks: with no tty and no host in its chain, the host is that of
+/// the one Codex TUI working in `cwd`, when there is exactly one.
 pub fn locate_codex(
     pid: u32,
     originator: Option<&str>,
     _source: Option<&str>,
+    cwd: Option<&Path>,
     procs: &dyn ProcTable,
 ) -> Option<AgentHost> {
     let info = procs.info(pid)?;
-    let place = if originator.is_some_and(|o| o.contains("desktop")) {
-        HostPlace::CodexDesktop
-    } else {
-        chain_place(&info, procs)
-    };
+    if originator.is_some_and(|o| o.contains("desktop")) {
+        return Some(AgentHost {
+            pid,
+            sid: info.sid,
+            place: HostPlace::CodexDesktop,
+        });
+    }
+    let place = chain_place(&info, procs);
+    if place == HostPlace::Other && info.tty.is_none() {
+        if let Some((tui, tui_info)) = cwd.and_then(|c| codex_tui_in(c, procs)) {
+            return Some(AgentHost {
+                pid: tui,
+                sid: tui_info.sid,
+                place: chain_place(&tui_info, procs),
+            });
+        }
+    }
     Some(AgentHost {
         pid,
         sid: info.sid,
         place,
     })
+}
+
+/// The only process named `codex` with a tty whose working folder is `cwd`.
+fn codex_tui_in(cwd: &Path, procs: &dyn ProcTable) -> Option<(u32, ProcInfo)> {
+    let mut found = procs.pids().into_iter().filter_map(|p| {
+        let info = procs.info(p)?;
+        let named_codex = info.path.as_ref()?.file_name()? == "codex";
+        (named_codex && info.tty.is_some() && procs.cwd(p).as_deref() == Some(cwd))
+            .then_some((p, info))
+    });
+    let first = found.next()?;
+    found.next().is_none().then_some(first)
 }
