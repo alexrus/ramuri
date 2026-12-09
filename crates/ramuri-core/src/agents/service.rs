@@ -96,10 +96,10 @@ use super::state::{
 use super::subagents::{merge_subagents, parse_meta, SubagentFiles, SubagentMeta, SubagentSummary};
 use super::tail::{TailRead, TailReader};
 use super::tracker::Tracker;
-use super::transcript::one_line;
+use super::transcript::{one_line, TranscriptState};
 use super::{
-    AgentDetail, AgentInfo, AgentList, AgentState, AgentTool, CacheNotice, WaitNotice,
-    FULL_READ_LIMIT, TAIL_WINDOW, TITLE_MAX_CHARS,
+    AgentDetail, AgentInfo, AgentList, AgentState, AgentTool, CacheNotice, SubagentInfo,
+    SubagentState, WaitNotice, FULL_READ_LIMIT, STALE_AFTER, TAIL_WINDOW, TITLE_MAX_CHARS,
 };
 use crate::env::ProcEnv;
 use crate::ids::RepoId;
@@ -696,6 +696,18 @@ impl Agents {
         let needs_permission = st.list.agents.iter().any(|a| {
             a.session_id == key.1 && a.home_dir == key.0 && a.state == AgentState::NeedsPermission
         });
+        let mut kids: Vec<SubagentInfo> = st
+            .sessions
+            .iter()
+            .filter(|((dir, _), _)| *dir == key.0)
+            .filter_map(|(_, c)| c.tracker.codex())
+            .filter(|t| {
+                t.meta()
+                    .is_some_and(|m| !m.internal && m.parent_thread_id.as_deref() == Some(&key.1))
+            })
+            .map(|t| t.subagent_info())
+            .collect();
+        kids.sort_by_key(|k| (k.state != SubagentState::Running, k.started_at));
         let s = st.sessions.get_mut(&key)?;
         let permission_agent = s
             .last_hook
@@ -711,6 +723,9 @@ impl Agents {
             now,
         );
         s.subagent_cache = Some(cache);
+        if matches!(s.tracker, Tracker::Codex(_)) {
+            detail.subagents = kids;
+        }
         let claude = matches!(s.tracker, Tracker::Claude(_));
         drop(st);
         if claude {
@@ -1046,6 +1061,7 @@ impl Agents {
         let days = subdirs(&home.join("sessions"))
             .flat_map(|y| subdirs(&y))
             .flat_map(|m| subdirs(&m));
+        let mut all: HashMap<String, PathBuf> = HashMap::new();
         for day in days {
             let Ok(files) = fs::read_dir(&day) else {
                 continue;
@@ -1055,6 +1071,7 @@ impl Agents {
                 let Some(id) = codex_session_key(&path) else {
                     continue;
                 };
+                all.insert(id.clone(), path.clone());
                 let key = (home.to_path_buf(), id);
                 let tracked = self.readers.lock().unwrap().contains_key(&key);
                 let recent = || {
@@ -1065,6 +1082,21 @@ impl Agents {
                 if tracked || recent() {
                     self.read_transcript(home, &path, true);
                 }
+            }
+        }
+        // A child's parent may be older than the window: open it too.
+        let parents: HashSet<String> = {
+            let st = self.lock_state();
+            st.sessions
+                .iter()
+                .filter(|((dir, _), _)| dir == home)
+                .filter_map(|(_, s)| s.tracker.codex()?.meta()?.parent_thread_id.clone())
+                .filter(|p| !st.sessions.contains_key(&(home.to_path_buf(), p.clone())))
+                .collect()
+        };
+        for parent in parents {
+            if let Some(path) = all.get(&parent) {
+                self.read_transcript(home, path, true);
             }
         }
     }
@@ -1190,7 +1222,10 @@ impl Agents {
             .get(claude_dir)
             .and_then(|t| t.get(&key.1))
             .cloned();
-        let session = st.sessions.entry(key).or_default();
+        let session = st.sessions.entry(key).or_insert_with(|| Session {
+            tracker: Tracker::new(tool),
+            ..Session::default()
+        });
         session.transcript = Some(path.to_path_buf());
         let fresh = opened.is_some();
         if let Some(partial) = opened {
@@ -1502,6 +1537,15 @@ impl AgentProvider for Agents {
     }
 }
 
+/// What a Codex parent's child rollouts say, by parent key.
+#[derive(Clone, Copy, Default)]
+struct Kids {
+    /// Children working now.
+    running: u32,
+    /// Newest `last_entry_at` of any child.
+    newest: Option<OffsetDateTime>,
+}
+
 /// Every listed agent: derived, mapped to a repo, sorted by session id.
 /// Clears `hidden` of sessions that work or have a newer transcript entry
 /// than when they were hidden.
@@ -1526,13 +1570,39 @@ fn derive_all(st: &mut State, now: OffsetDateTime) -> Vec<AgentInfo> {
             compact.insert(d.clone(), (now_stamp, compact::read(d, home.as_deref())));
         }
     }
+    let mut kids: HashMap<Key, Kids> = HashMap::new();
+    for ((dir, _), s) in sessions.iter() {
+        let Tracker::Codex(t) = &s.tracker else {
+            continue;
+        };
+        let Some(parent) = t
+            .meta()
+            .filter(|m| !m.internal)
+            .and_then(|m| m.parent_thread_id.clone())
+        else {
+            continue;
+        };
+        let view = t.view();
+        let kid = kids.entry((dir.clone(), parent)).or_default();
+        // A child silent for `STALE_AFTER` no longer counts as running.
+        if view.state == TranscriptState::Working
+            && view.last_entry_at.is_none_or(|l| l + STALE_AFTER > now)
+        {
+            kid.running += 1;
+        }
+        kid.newest = kid.newest.max(view.last_entry_at);
+    }
     let mut agents = Vec::new();
     for ((dir, id), s) in sessions.iter_mut() {
-        let tool = if codex_dirs.contains(dir) {
+        let tool = if matches!(s.tracker, Tracker::Codex(_)) {
             AgentTool::Codex
         } else {
             AgentTool::Claude
         };
+        let kid = kids
+            .get(&(dir.clone(), id.clone()))
+            .copied()
+            .unwrap_or_default();
         if let Tracker::Codex(t) = &s.tracker {
             // Threads Codex runs for itself and subagent threads are never
             // listed on their own.
@@ -1550,15 +1620,13 @@ fn derive_all(st: &mut State, now: OffsetDateTime) -> Vec<AgentInfo> {
             s.last_hook_at,
             s.closed_at,
             Background {
-                pending: pending_background(
-                    &view,
-                    &s.finished,
-                    s.closed_at,
-                    &s.subagent_files,
-                    now,
-                ),
+                pending: kid.running
+                    + pending_background(&view, &s.finished, s.closed_at, &s.subagent_files, now),
                 commands: pending_commands(&view, s.closed_at, &s.command_files, now),
-                last_file_at: s.subagent_at.max(s.command_files.values().max().copied()),
+                last_file_at: s
+                    .subagent_at
+                    .max(kid.newest)
+                    .max(s.command_files.values().max().copied()),
             },
             hooks_active,
             now,
@@ -1606,7 +1674,10 @@ fn derive_all(st: &mut State, now: OffsetDateTime) -> Vec<AgentInfo> {
             tool,
             home_dir: dir.clone(),
             // Whole seconds: subagent writes change the list at most once a second.
-            subagents_changed_at: s.subagent_at.and_then(|t| t.replace_nanosecond(0).ok()),
+            subagents_changed_at: s
+                .subagent_at
+                .max(kid.newest)
+                .and_then(|t| t.replace_nanosecond(0).ok()),
             model: view.model,
             permission_mode: view.permission_mode,
             context_tokens: view.context_tokens,

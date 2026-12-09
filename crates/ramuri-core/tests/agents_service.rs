@@ -2437,3 +2437,95 @@ fn codex_and_claude_same_id_are_two_sessions() {
     assert_eq!(codex.title, "fix the build");
     assert_eq!(list.agents.len(), 2);
 }
+
+// Codex subagents under their parent.
+
+const CODEX_CHILD_ID: &str = "00000000-0000-4000-8000-000000000002";
+
+/// Child rollout lines, without the final `task_complete` when `working`.
+fn child_lines(repo: &Path, t0: OffsetDateTime, working: bool) -> Vec<String> {
+    let mut lines = codex_lines("child_spawn", repo, t0);
+    if working {
+        lines.pop();
+    }
+    lines
+}
+
+#[test]
+fn codex_child_shown_under_parent() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let fx = Fx::start_codex(clock, |home, _| {
+        write_rollout(home, CODEX_ID, &codex_lines("paginated_done", &repo, t0));
+        write_rollout(home, CODEX_CHILD_ID, &child_lines(&repo, t0, false));
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    let list = fx.wait_list(|l| agent(l, CODEX_ID).is_some());
+    assert_eq!(list.agents.len(), 1, "{:?}", list.agents);
+    let detail = fx.svc.detail(CODEX_ID).unwrap();
+    assert_eq!(detail.subagents.len(), 1, "{:?}", detail.subagents);
+    assert_eq!(detail.subagents[0].description.as_deref(), Some("Ada"));
+    assert_eq!(detail.subagents[0].agent_id, CODEX_CHILD_ID);
+}
+
+#[test]
+fn codex_child_running_counts() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let fx = Fx::start_codex(clock, |home, _| {
+        write_rollout(home, CODEX_ID, &codex_lines("paginated_done", &repo, t0));
+        write_rollout(home, CODEX_CHILD_ID, &child_lines(&repo, t0, true));
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    let list = fx.wait_list(|l| has(l, CODEX_ID, |a| a.background_agents == 1));
+    assert_eq!(list.agents.len(), 1, "{:?}", list.agents);
+    let a = agent(&list, CODEX_ID).unwrap();
+    assert!(a.subagents_changed_at.is_some());
+    let detail = fx.svc.detail(CODEX_ID).unwrap();
+    assert_eq!(
+        detail.subagents[0].state,
+        ramuri_core::agents::SubagentState::Running
+    );
+}
+
+#[test]
+fn codex_old_parent_opened_for_recent_child() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let fx = Fx::start_codex(clock, |home, _| {
+        let parent = write_rollout(home, CODEX_ID, &codex_lines("paginated_done", &repo, t0));
+        let old = SystemTime::now() - Duration::from_secs(48 * 3600);
+        fs::File::options()
+            .write(true)
+            .open(parent)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        write_rollout(home, CODEX_CHILD_ID, &child_lines(&repo, t0, false));
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    let list = fx.wait_list(|l| agent(l, CODEX_ID).is_some());
+    assert_eq!(list.agents.len(), 1, "{:?}", list.agents);
+}
+
+#[test]
+fn codex_orphan_child_hidden() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let fx = Fx::start_codex(clock, |home, _| {
+        write_rollout(home, CODEX_CHILD_ID, &child_lines(&repo, t0, false));
+        write_rollout(
+            home,
+            "00000000-0000-4000-8000-000000000009",
+            &codex_lines("paginated_done", &repo, t0),
+        );
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    let list = fx.wait_list(|l| agent(l, "00000000-0000-4000-8000-000000000009").is_some());
+    assert_eq!(list.agents.len(), 1, "{:?}", list.agents);
+    assert!(agent(&list, CODEX_CHILD_ID).is_none());
+}
