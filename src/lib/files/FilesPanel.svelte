@@ -22,7 +22,7 @@
     setFilter,
     toggleFolder,
   } from "../stores/files.svelte";
-  import { buildTree } from "./logic";
+  import { buildTree, lineSeparator } from "./logic";
   import CodeEditor from "./CodeEditor.svelte";
   import FileTabs from "./FileTabs.svelte";
   import FileTree from "./FileTree.svelte";
@@ -58,9 +58,15 @@
   let quick = $state(false);
 
   function onKey(e: KeyboardEvent) {
-    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "p") {
+    if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return;
+    const k = e.key.toLowerCase();
+    if (k === "p") {
       e.preventDefault();
       quick = true;
+    } else if (k === "s" && !e.defaultPrevented) {
+      // the editor's own Mod-s already saved and prevented default
+      e.preventDefault();
+      if (active && dirty) void save(active);
     }
   }
 </script>
@@ -122,22 +128,25 @@
             <button class="act" onclick={() => keepMine(active)}>Keep mine</button>
           </div>
         {/if}
-        {#if content?.kind === "text" && loaded !== null}
+        <!-- stays mounted across tabs: its per-path states hold the undo history -->
+        <div class="ed" class:hidden={loaded === null}>
           <CodeEditor
             path={active}
-            text={buffer(active) ?? loaded}
-            marks={dirty ? [] : view!.marks}
+            text={loaded === null ? null : (buffer(active) ?? loaded)}
+            separator={lineSeparator(loaded ?? "")}
+            marks={loaded === null || dirty ? [] : view!.marks}
             onChange={(t) => edit(active, t)}
             onSave={() => void save(active)}
           />
-        {:else if content?.kind === "missing"}
+        </div>
+        {#if content?.kind === "missing"}
           <div class="empty">Deleted on disk</div>
-        {:else if content}
+        {:else if content && content.kind !== "text"}
           <div class="empty">
             <span>{unsupported[content.kind]}</span>
             <button class="act" onclick={() => void openInEditor(source, active)}>Open in editor</button>
           </div>
-        {:else}
+        {:else if !content}
           <div class="empty"></div>
         {/if}
         {#if view && (changedLines > 0 || commit)}
@@ -193,6 +202,8 @@
   .banner span { margin-right: auto; }
   .banner .act { color: var(--text); font-weight: 400; }
   .error { flex: none; padding: 6px 12px; color: var(--red); font-size: 12px; border-bottom: 1px solid var(--border); }
+  .ed { flex: 1; display: flex; min-height: 0; }
+  .ed.hidden { display: none; }
   .empty { flex: 1; display: flex; flex-direction: column; gap: 8px; align-items: center; justify-content: center; color: var(--faint); }
   .foot { flex: none; height: 26px; border-top: 1px solid var(--border); display: flex; align-items: center; gap: 16px; padding: 0 12px; font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; }
   .foot b { color: var(--text); font-family: ui-monospace, monospace; font-weight: 600; }

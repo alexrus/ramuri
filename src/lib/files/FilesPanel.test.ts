@@ -114,6 +114,47 @@ describe("FilesPanel", () => {
     expect(screen.getByRole("button", { name: "Keep mine" })).toBeTruthy();
   });
 
+  it("keeps undo history when another file is opened and closed over", async () => {
+    await panel();
+    await fireEvent.click(row("README.md"));
+    await shown("# shop");
+    editor().dispatch({ changes: { from: 0, insert: "x" } });
+    await waitFor(() => expect(document.querySelector(".tab .dirty")).toBeTruthy());
+    await fireEvent.click(row("gone.txt"));
+    await screen.findByText("Deleted on disk");
+    await fireEvent.click(row("app.ts"));
+    await shown("export {};");
+    await fireEvent.click(tabs()[0]);
+    await shown("x# shop");
+    const mac = /Mac/.test(navigator.platform);
+    await fireEvent.keyDown(editor().contentDOM, { key: "z", metaKey: mac, ctrlKey: !mac });
+    await waitFor(() => expect(document.querySelector(".tab .dirty")).toBeNull());
+    expect(document.querySelector(".cm-content")?.textContent).not.toContain("x# shop");
+  });
+
+  it("⌘S saves the active dirty tab with the focus outside the editor", async () => {
+    await panel();
+    await fireEvent.click(row("README.md"));
+    await shown("# shop");
+    editor().dispatch({ changes: { from: 0, insert: "x" } });
+    await waitFor(() => expect(document.querySelector(".tab .dirty")).toBeTruthy());
+    await fireEvent.click(tabs()[0]);
+    await fireEvent.keyDown(window, { key: "s", metaKey: true });
+    expect(ipc.writeFile).toHaveBeenCalledTimes(1);
+    expect(ipc.writeFile).toHaveBeenCalledWith(h.id, "README.md", "x# shop\n", "s1");
+  });
+
+  it("⌘S in the editor saves once", async () => {
+    await panel();
+    await fireEvent.click(row("README.md"));
+    await shown("# shop");
+    editor().dispatch({ changes: { from: 0, insert: "x" } });
+    await waitFor(() => expect(document.querySelector(".tab .dirty")).toBeTruthy());
+    const mac = /Mac/.test(navigator.platform);
+    await fireEvent.keyDown(editor().contentDOM, { key: "s", metaKey: mac, ctrlKey: !mac });
+    expect(ipc.writeFile).toHaveBeenCalledTimes(1);
+  });
+
   it("Changed hides unchanged files and expands folders", async () => {
     await panel();
     await fireEvent.click(screen.getByRole("button", { name: "Changed · 1" }));

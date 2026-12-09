@@ -7,15 +7,24 @@
   import { languages } from "@codemirror/language-data";
   import { tags as t } from "@lezer/highlight";
   import type { GutterMark } from "../generated/GutterMark";
-  import { lineSeparator } from "./logic";
 
   let {
     text,
+    separator,
     path,
     marks,
     onChange,
     onSave,
-  }: { text: string; path: string; marks: GutterMark[]; onChange(text: string): void; onSave(): void } = $props();
+  }: {
+    /** null keeps the shown state untouched (the panel hides the editor while a non-text tab is active). */
+    text: string | null;
+    /** Taken from the disk text: a dirty buffer may have no line break left. */
+    separator: "\r\n" | "\n";
+    path: string;
+    marks: GutterMark[];
+    onChange(text: string): void;
+    onSave(): void;
+  } = $props();
 
   class Bar extends GutterMarker {
     kind: string;
@@ -103,7 +112,7 @@
       doc: txt,
       extensions: [
         basicSetup,
-        EditorState.lineSeparator.of(lineSeparator(txt)),
+        EditorState.lineSeparator.of(separator),
         syntaxHighlighting(highlight),
         theme,
         save,
@@ -130,7 +139,7 @@
   $effect(() => {
     const p = path;
     const txt = text;
-    if (!view) return;
+    if (!view || txt === null) return;
     if (shown !== p) {
       if (shown !== null) states.set(shown, view.state);
       const kept = states.get(p);
