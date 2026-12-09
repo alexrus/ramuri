@@ -406,6 +406,21 @@
           <span class="lbl">All branches</span>
           <span class="meta">{allBranchesCount(data)}</span>
         </div>
+        {#if features.files}
+          <div
+            class="row allb clickable"
+            class:selected={sel.kind === "files" && sel.repoId === repo.id}
+            role="button"
+            tabindex="0"
+            onclick={() => void select({ kind: "files", repoId: repo.id, source: repo.id })}
+            onkeydown={(e) => e.key === "Enter" && void select({ kind: "files", repoId: repo.id, source: repo.id })}
+          >
+            <svg class="i" viewBox="0 0 24 24" aria-hidden="true"
+              ><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5" /><path d="M9 13h6M9 17h4" /></svg
+            >
+            <span class="lbl">Files</span>
+          </div>
+        {/if}
       {/if}
     {/if}
    </div>
