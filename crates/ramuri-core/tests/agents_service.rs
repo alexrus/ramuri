@@ -176,6 +176,8 @@ struct Fx {
     events: PathBuf,
     /// Claude dirs, canonical; the first is the default.
     claude: Vec<PathBuf>,
+    /// Codex homes, canonical parents; the first is the default.
+    codex: Vec<PathBuf>,
     _dirs: Vec<TempDir>,
     _rt: Runtime,
 }
@@ -247,12 +249,61 @@ impl Fx {
         procs: Arc<FakeProcs>,
         setup: impl FnOnce(&[PathBuf], &Path),
     ) -> Fx {
+        Fx::start_full(
+            clock,
+            claude,
+            Vec::new(),
+            temps,
+            events,
+            watched,
+            notify_cache_expiring,
+            procs,
+            setup,
+        )
+    }
+
+    /// One temp Claude dir and one Codex home `<temp>/.codex`, which is not
+    /// created: `setup` writes into the Codex home before the service starts.
+    fn start_codex(clock: Arc<FakeClock>, setup: impl FnOnce(&Path, &Path)) -> Fx {
+        let (claude_temp, claude) = canon_dir();
+        let (codex_temp, codex_base) = canon_dir();
+        let codex = codex_base.join(".codex");
+        let (data_temp, data) = canon_dir();
+        let events = data.join("agent-events");
+        fs::create_dir_all(&events).unwrap();
+        let home = codex.clone();
+        Fx::start_full(
+            clock,
+            vec![claude],
+            vec![codex],
+            vec![claude_temp, codex_temp, data_temp],
+            events,
+            1,
+            true,
+            Arc::default(),
+            |_, events| setup(&home, events),
+        )
+    }
+
+    /// Starts the service on prepared Claude dirs and Codex homes.
+    #[allow(clippy::too_many_arguments)]
+    fn start_full(
+        clock: Arc<FakeClock>,
+        claude: Vec<PathBuf>,
+        codex: Vec<PathBuf>,
+        temps: Vec<TempDir>,
+        events: PathBuf,
+        watched: usize,
+        notify_cache_expiring: bool,
+        procs: Arc<FakeProcs>,
+        setup: impl FnOnce(&[PathBuf], &Path),
+    ) -> Fx {
         setup(&claude, &events);
         let rt = runtime();
         let sink = Arc::new(RecordingSink::new());
         let config = AgentsConfig {
             claude_dirs: claude[..watched].to_vec(),
-            codex_dirs: Vec::new(),
+            codex_dirs: codex.clone(),
             events_dir: events.clone(),
             tick: Duration::from_secs(1),
             startup_window: Duration::from_secs(24 * 3600),
@@ -270,6 +321,7 @@ impl Fx {
             clock,
             events,
             claude,
+            codex,
             _dirs: temps,
             _rt: rt,
         }
@@ -2177,4 +2229,211 @@ fn set_codex_dirs_round_trips() {
     assert_eq!(fx.svc.tool_of(&fx.claude[0]), Some(AgentTool::Claude));
     assert_eq!(fx.svc.tool_of(Path::new("/nowhere")), None);
     assert_eq!(fx.svc.claude_dirs(), vec![fx.claude[0].clone()]);
+}
+
+// Codex sessions (spec 2026-12-09).
+
+const CODEX_ID: &str = "00000000-0000-4000-8000-000000000001";
+
+/// A Codex rollout fixture with `/w/repo` replaced by `repo` and fresh
+/// timestamps: `t0` for the first line, 100 ms more for each next one.
+fn codex_lines(name: &str, repo: &Path, t0: OffsetDateTime) -> Vec<String> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/agents/codex")
+        .join(format!("{name}.jsonl"));
+    let text = fs::read_to_string(path).unwrap();
+    let text = text.replace("/w/repo", &repo.to_string_lossy());
+    text.lines()
+        .filter(|l| !l.trim().is_empty())
+        .enumerate()
+        .map(|(i, l)| {
+            let mut v: serde_json::Value = serde_json::from_str(l).unwrap();
+            v["timestamp"] = ts(t0 + time::Duration::milliseconds(100 * i as i64)).into();
+            v.to_string()
+        })
+        .collect()
+}
+
+/// Writes `sessions/2026/12/09/rollout-…-<id>.jsonl` under the Codex `home`.
+fn write_rollout(home: &Path, id: &str, lines: &[String]) -> PathBuf {
+    let folder = home.join("sessions/2026/12/09");
+    fs::create_dir_all(&folder).unwrap();
+    let path = folder.join(format!("rollout-2026-12-09T10-00-00-{id}.jsonl"));
+    let mut text = lines.join("\n");
+    text.push('\n');
+    fs::write(&path, text).unwrap();
+    path
+}
+
+fn codex_task_started(at: OffsetDateTime, turn: &str) -> String {
+    serde_json::json!({"timestamp": ts(at), "type": "event_msg",
+        "payload": {"type": "task_started", "turn_id": turn}})
+    .to_string()
+}
+
+#[test]
+fn codex_session_listed_in_repo() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let fx = Fx::start_codex(clock, |home, _| {
+        write_rollout(home, CODEX_ID, &codex_lines("paginated_done", &repo, t0));
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    let list = fx.wait_list(|l| agent(l, CODEX_ID).is_some());
+    let a = agent(&list, CODEX_ID).unwrap();
+    assert_eq!(a.tool, AgentTool::Codex);
+    assert_eq!(a.home_dir, fx.codex[0]);
+    assert_eq!(a.repo_id, RepoId(1));
+    assert_eq!(a.state, AgentState::Done);
+    assert_eq!(a.title, "fix the build");
+    assert_eq!(a.auto_compact_at, None);
+    let detail = fx.svc.detail(CODEX_ID).unwrap();
+    assert_eq!(detail.prompt.as_deref(), Some("fix the build"));
+}
+
+#[test]
+fn codex_appended_turn_goes_working() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let mut path = PathBuf::new();
+    let fx = Fx::start_codex(clock.clone(), |home, _| {
+        path = write_rollout(home, CODEX_ID, &codex_lines("paginated_done", &repo, t0));
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    fx.wait_list(|l| has(l, CODEX_ID, |a| a.state == AgentState::Done));
+    append(
+        &path,
+        &codex_task_started(clock_now(&clock) - time::Duration::seconds(1), "turn-2"),
+    );
+    fx.wait_list(|l| has(l, CODEX_ID, |a| a.state == AgentState::Working));
+}
+
+#[test]
+fn codex_guardian_not_listed() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let fx = Fx::start_codex(clock, |home, _| {
+        write_rollout(home, CODEX_ID, &codex_lines("paginated_done", &repo, t0));
+        write_rollout(
+            home,
+            "00000000-0000-4000-8000-000000000003",
+            &codex_lines("guardian", &repo, t0),
+        );
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    let list = fx.wait_list(|l| agent(l, CODEX_ID).is_some());
+    assert_eq!(list.agents.len(), 1, "{:?}", list.agents);
+}
+
+#[test]
+fn title_from_index_updates() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let fx = Fx::start_codex(clock, |home, _| {
+        write_rollout(home, CODEX_ID, &codex_lines("paginated_done", &repo, t0));
+        fs::write(
+            home.join("session_index.jsonl"),
+            "{\"id\":\"someone-else\",\"thread_name\":\"Other\"}\nnot json\n",
+        )
+        .unwrap();
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    fx.wait_list(|l| has(l, CODEX_ID, |a| a.title == "fix the build"));
+    let index = fx.codex[0].join("session_index.jsonl");
+    append(
+        &index,
+        &serde_json::json!({"id": CODEX_ID, "thread_name": "Old name",
+            "updated_at": "2026-12-09T10:00:00Z"})
+        .to_string(),
+    );
+    append(
+        &index,
+        &serde_json::json!({"id": CODEX_ID, "thread_name": "Build fix",
+            "updated_at": "2026-12-09T10:00:01Z"})
+        .to_string(),
+    );
+    fx.wait_list(|l| has(l, CODEX_ID, |a| a.title == "Build fix"));
+}
+
+#[test]
+fn codex_title_from_index_at_startup() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let fx = Fx::start_codex(clock, |home, _| {
+        write_rollout(home, CODEX_ID, &codex_lines("paginated_done", &repo, t0));
+        fs::write(
+            home.join("session_index.jsonl"),
+            format!("{{\"id\":\"{CODEX_ID}\",\"thread_name\":\"Named\"}}\n"),
+        )
+        .unwrap();
+    });
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    fx.wait_list(|l| has(l, CODEX_ID, |a| a.title == "Named"));
+}
+
+#[test]
+fn missing_codex_home_is_quiet() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let fx = Fx::start_codex(clock.clone(), |_, _| {});
+    let home = fx.codex[0].clone();
+    assert!(!home.exists());
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    let list = fx.wait_list(|_| true);
+    assert!(list.agents.is_empty());
+
+    // The service keeps working: a Claude session still shows.
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    write_transcript(
+        &fx.claude[0],
+        "-repo",
+        "s1",
+        &[user_line("s1", &repo, t0, "Go")],
+    );
+    poll("claude session", || {
+        fx.clock.advance(time::Duration::seconds(2));
+        thread::sleep(Duration::from_millis(30));
+        agent(&fx.svc.list(), "s1").is_some()
+    });
+
+    // A Codex home created later is picked up after a tick.
+    write_rollout(&home, CODEX_ID, &codex_lines("paginated_done", &repo, t0));
+    poll("codex session of the late home", || {
+        fx.clock.advance(time::Duration::seconds(2));
+        thread::sleep(Duration::from_millis(30));
+        agent(&fx.svc.list(), CODEX_ID).is_some()
+    });
+}
+
+#[test]
+fn codex_and_claude_same_id_are_two_sessions() {
+    let (_r, repo) = canon_dir();
+    let clock = now_clock();
+    let t0 = clock_now(&clock) - time::Duration::seconds(10);
+    let fx = Fx::start_codex(clock, |home, _| {
+        write_rollout(home, CODEX_ID, &codex_lines("paginated_done", &repo, t0));
+    });
+    write_transcript(
+        &fx.claude[0],
+        "-repo",
+        CODEX_ID,
+        &[user_line(CODEX_ID, &repo, t0, "Claude prompt")],
+    );
+    fx.svc.set_repos(vec![(RepoId(1), repo.clone())]);
+    let list = fx.wait_list(|l| {
+        agent_in(l, CODEX_ID, &fx.claude[0]).is_some()
+            && agent_in(l, CODEX_ID, &fx.codex[0]).is_some()
+    });
+    let claude = agent_in(&list, CODEX_ID, &fx.claude[0]).unwrap();
+    let codex = agent_in(&list, CODEX_ID, &fx.codex[0]).unwrap();
+    assert_eq!(claude.tool, AgentTool::Claude);
+    assert_eq!(claude.title, "Claude prompt");
+    assert_eq!(codex.tool, AgentTool::Codex);
+    assert_eq!(codex.title, "fix the build");
+    assert_eq!(list.agents.len(), 2);
 }

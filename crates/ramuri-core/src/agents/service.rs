@@ -44,10 +44,18 @@
 //!   tick, the sessions whose pid still runs as that session
 //!   ([`live_session_ids`]) give [`AgentInfo::open`]; startup also opens a
 //!   transcript older than `startup_window` when its session is live.
+//! - Codex rollouts `<codex home>/sessions/<y>/<m>/<d>/rollout-<date>-<thread
+//!   id>.jsonl` of every Codex home, keyed by the home and the thread id in
+//!   the file name ([`codex_session_key`]); same startup window and tail
+//!   rules as Claude transcripts. A thread Codex runs for itself or a
+//!   subagent thread is tracked but never listed. Titles come from
+//!   `<codex home>/session_index.jsonl` (last `thread_name` per id), read at
+//!   every scan of the home and on every change of the file.
 //!
-//! Watching: per Claude dir one recursive `notify` watcher on `projects`,
-//! and one on the events dir. The callbacks send [`Msg`]s over a bounded
-//! channel; a full channel sets `overflow`, which the task turns into a
+//! Watching: per Claude dir one recursive `notify` watcher on `projects`
+//! (per Codex home on `sessions`, plus the home itself, non-recursive, for
+//! `session_index.jsonl`), and one on the events dir. The callbacks send
+//! [`Msg`]s over a bounded channel; a full channel sets `overflow`, which the task turns into a
 //! full rescan. When `projects` does not exist yet, nothing is created in
 //! the Claude dir: the Claude dir itself is watched (non-recursive, only
 //! when it exists) and every tick retries, so `projects` is picked up once
@@ -87,10 +95,11 @@ use super::state::{
 };
 use super::subagents::{merge_subagents, parse_meta, SubagentFiles, SubagentMeta, SubagentSummary};
 use super::tail::{TailRead, TailReader};
-use super::transcript::SessionTracker;
+use super::tracker::Tracker;
+use super::transcript::one_line;
 use super::{
     AgentDetail, AgentInfo, AgentList, AgentState, AgentTool, CacheNotice, WaitNotice,
-    FULL_READ_LIMIT, TAIL_WINDOW,
+    FULL_READ_LIMIT, TAIL_WINDOW, TITLE_MAX_CHARS,
 };
 use crate::env::ProcEnv;
 use crate::ids::RepoId;
@@ -235,6 +244,8 @@ enum Msg {
     Transcript(PathBuf, PathBuf),
     /// A subagent file of the given Claude dir.
     Subagent(PathBuf, PathBuf),
+    /// `session_index.jsonl` of the given Codex home.
+    Index(PathBuf),
     Hooks,
     Rescan,
 }
@@ -271,16 +282,18 @@ pub struct Agents {
 
 #[derive(Default)]
 struct Watchers {
-    /// By Claude dir.
+    /// By Claude dir or Codex home.
     dirs: HashMap<PathBuf, DirWatchers>,
     events: Option<RecommendedWatcher>,
 }
 
 #[derive(Default)]
 struct DirWatchers {
-    projects: Option<RecommendedWatcher>,
-    /// On the Claude dir while `projects` is missing.
-    claude_dir: Option<RecommendedWatcher>,
+    /// On `projects` (Claude) or `sessions` (Codex), recursive.
+    transcripts: Option<RecommendedWatcher>,
+    /// On the home, non-recursive: while `transcripts` is missing, and
+    /// always for a Codex home (its `session_index.jsonl`).
+    home: Option<RecommendedWatcher>,
 }
 
 #[derive(Default)]
@@ -305,6 +318,9 @@ struct State {
     seen_waits: HashSet<WaitKey>,
     /// Sessions whose `claude` process runs (from each dir's `sessions`).
     live: HashSet<Key>,
+    /// Per Codex home, the latest `thread_name` of each thread id in its
+    /// `session_index.jsonl`.
+    codex_titles: HashMap<PathBuf, HashMap<String, String>>,
 }
 
 impl State {
@@ -326,7 +342,7 @@ impl State {
 
 #[derive(Default)]
 struct Session {
-    tracker: SessionTracker,
+    tracker: Tracker,
     /// Newest hook event that bears state (never [`HookKind::Other`]).
     last_hook: Option<HookEvent>,
     /// Time of the newest hook event of any kind (stale check).
@@ -545,6 +561,8 @@ struct Work {
     transcripts: BTreeSet<(PathBuf, PathBuf)>,
     /// (Claude dir, subagent file path).
     subagents: BTreeSet<(PathBuf, PathBuf)>,
+    /// Codex homes whose `session_index.jsonl` changed.
+    indexes: BTreeSet<PathBuf>,
 }
 
 impl Work {
@@ -555,6 +573,9 @@ impl Work {
             }
             Msg::Subagent(dir, p) => {
                 self.subagents.insert((dir, p));
+            }
+            Msg::Index(home) => {
+                self.indexes.insert(home);
             }
             Msg::Hooks => self.hooks = true,
             Msg::Rescan => self.rescan = true,
@@ -647,7 +668,7 @@ impl Agents {
         let now = self.clock.now();
         let (key, folder, ended, mut cache) = {
             let mut st = self.lock_state();
-            let key = first_key(&st, session_id)?;
+            let key = first_key_any(&st, session_id)?;
             let s = st.sessions.get_mut(&key)?;
             let ended: HashSet<String> = s
                 .tracker
@@ -659,6 +680,7 @@ impl Agents {
             let folder = s
                 .transcript
                 .as_ref()
+                .filter(|_| matches!(s.tracker, Tracker::Claude(_)))
                 .map(|t| t.with_extension("").join("subagents"));
             let cache = s
                 .subagent_cache
@@ -689,8 +711,11 @@ impl Agents {
             now,
         );
         s.subagent_cache = Some(cache);
+        let claude = matches!(s.tracker, Tracker::Claude(_));
         drop(st);
-        detail.host = locate(&key.0, session_id, &MacProcTable);
+        if claude {
+            detail.host = locate(&key.0, session_id, &MacProcTable);
+        }
         Some(detail)
     }
 
@@ -722,7 +747,7 @@ impl Agents {
     /// order) until it shows new activity; no-op for a working one.
     pub fn hide(&self, session_id: &str) {
         let mut st = self.lock_state();
-        let Some(key) = first_key(&st, session_id) else {
+        let Some(key) = first_key_any(&st, session_id) else {
             return;
         };
         let since = st
@@ -767,12 +792,12 @@ impl Agents {
     /// dir is scanned like at startup, a removed one stops being watched and
     /// its sessions go. No-op when the list is the same.
     pub fn set_claude_dirs(&self, dirs: Vec<PathBuf>) {
-        {
+        let all = {
             let mut st = self.lock_state();
             if st.dirs == dirs {
                 return;
             }
-            st.dirs = dirs.clone();
+            st.dirs = dirs;
             let all = st.all_dirs();
             st.sessions.retain(|(d, _), _| all.contains(d));
             drop(st);
@@ -780,9 +805,10 @@ impl Agents {
                 .lock()
                 .unwrap()
                 .retain(|(d, _), _| all.contains(d));
-        }
+            all
+        };
         if let Some(w) = self.watchers.lock().unwrap().as_mut() {
-            w.dirs.retain(|d, _| dirs.contains(d));
+            w.dirs.retain(|d, _| all.contains(d));
         }
         if let Err(TrySendError::Full(_)) = self.tx.try_send(Msg::Rescan) {
             self.overflow.store(true, Ordering::Release);
@@ -798,7 +824,7 @@ impl Agents {
     /// Replaces the Codex homes: a removed one stops being known and its
     /// sessions go. No-op when the list is the same.
     pub fn set_codex_dirs(&self, dirs: Vec<PathBuf>) {
-        {
+        let all = {
             let mut st = self.lock_state();
             if st.codex_dirs == dirs {
                 return;
@@ -806,11 +832,16 @@ impl Agents {
             st.codex_dirs = dirs;
             let all = st.all_dirs();
             st.sessions.retain(|(d, _), _| all.contains(d));
+            st.codex_titles.retain(|d, _| all.contains(d));
             drop(st);
             self.readers
                 .lock()
                 .unwrap()
                 .retain(|(d, _), _| all.contains(d));
+            all
+        };
+        if let Some(w) = self.watchers.lock().unwrap().as_mut() {
+            w.dirs.retain(|d, _| all.contains(d));
         }
         if let Err(TrySendError::Full(_)) = self.tx.try_send(Msg::Rescan) {
             self.overflow.store(true, Ordering::Release);
@@ -919,6 +950,9 @@ impl Agents {
         for (dir, path) in &work.subagents {
             self.read_subagent(dir, path);
         }
+        for home in &work.indexes {
+            self.read_index(home);
+        }
         if work.rescan || work.hooks {
             self.read_hooks();
         }
@@ -979,21 +1013,85 @@ impl Agents {
     }
 
     /// Reads every tracked transcript and opens the untracked recent ones
-    /// (or older ones whose process still runs), in every Claude dir.
+    /// (or older ones whose process still runs), in every Claude dir and
+    /// Codex home.
     fn scan_projects(&self) {
-        for claude_dir in self.claude_dirs() {
-            self.scan_dir(&claude_dir);
+        let dirs = self.lock_state().all_dirs();
+        for dir in dirs {
+            self.scan_dir(&dir);
         }
     }
 
-    /// [`Self::scan_projects`] for one Claude dir.
-    fn scan_dir(&self, claude_dir: &Path) {
+    /// [`Self::scan_projects`] for one Claude dir or Codex home.
+    fn scan_dir(&self, dir: &Path) {
         *self
             .scans
             .lock()
             .unwrap()
-            .entry(claude_dir.to_path_buf())
+            .entry(dir.to_path_buf())
             .or_default() += 1;
+        match self.tool_of(dir) {
+            Some(AgentTool::Claude) => self.scan_claude(dir),
+            Some(AgentTool::Codex) => self.scan_codex(dir),
+            None => {}
+        }
+    }
+
+    /// Reads the titles of `session_index.jsonl`, then every tracked rollout
+    /// `sessions/<y>/<m>/<d>/rollout-*.jsonl`, and opens the untracked
+    /// recent ones.
+    fn scan_codex(&self, home: &Path) {
+        self.read_index(home);
+        let oldest = self.clock.now() - self.config.startup_window;
+        let days = subdirs(&home.join("sessions"))
+            .flat_map(|y| subdirs(&y))
+            .flat_map(|m| subdirs(&m));
+        for day in days {
+            let Ok(files) = fs::read_dir(&day) else {
+                continue;
+            };
+            for file in files.flatten() {
+                let path = file.path();
+                let Some(id) = codex_session_key(&path) else {
+                    continue;
+                };
+                let key = (home.to_path_buf(), id);
+                let tracked = self.readers.lock().unwrap().contains_key(&key);
+                let recent = || {
+                    file.metadata()
+                        .and_then(|m| m.modified())
+                        .is_ok_and(|t| OffsetDateTime::from(t) >= oldest)
+                };
+                if tracked || recent() {
+                    self.read_transcript(home, &path, true);
+                }
+            }
+        }
+    }
+
+    /// Reads `<home>/session_index.jsonl` into the home's titles and gives
+    /// each tracked session of that home its title (none when missing).
+    fn read_index(&self, home: &Path) {
+        let path = home.join("session_index.jsonl");
+        let titles = match fs::read_to_string(&path) {
+            Ok(text) => parse_index(&text),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => HashMap::new(),
+            Err(e) => return log_io("read", &path, &e),
+        };
+        let mut st = self.lock_state();
+        if !st.codex_dirs.iter().any(|d| d == home) {
+            return;
+        }
+        for ((dir, id), s) in st.sessions.iter_mut() {
+            if let (true, Tracker::Codex(t)) = (dir == home, &mut s.tracker) {
+                t.set_index_title(titles.get(id).cloned());
+            }
+        }
+        st.codex_titles.insert(home.to_path_buf(), titles);
+    }
+
+    /// [`Self::scan_dir`] for a Claude dir.
+    fn scan_claude(&self, claude_dir: &Path) {
         let Ok(dirs) = fs::read_dir(claude_dir.join("projects")) else {
             return;
         };
@@ -1044,12 +1142,16 @@ impl Agents {
     /// `check_subagents` (or the transcript was opened afresh), the files of
     /// its pending background subagents are read too.
     fn read_transcript(&self, claude_dir: &Path, path: &Path, check_subagents: bool) {
-        let Some(id) = session_key(path) else {
+        let Some(tool) = self.tool_of(claude_dir) else {
             return;
         };
-        if !self.lock_state().all_dirs().iter().any(|d| d == claude_dir) {
+        let id = match tool {
+            AgentTool::Claude => session_key(path),
+            AgentTool::Codex => codex_session_key(path),
+        };
+        let Some(id) = id else {
             return;
-        }
+        };
         let key = (claude_dir.to_path_buf(), id);
         let mut readers = self.readers.lock().unwrap();
         let read = readers.get_mut(&key).map(TailReader::read_new);
@@ -1083,19 +1185,27 @@ impl Agents {
             self.readers.lock().unwrap().remove(&key);
             return;
         }
+        let index_title = st
+            .codex_titles
+            .get(claude_dir)
+            .and_then(|t| t.get(&key.1))
+            .cloned();
         let session = st.sessions.entry(key).or_default();
         session.transcript = Some(path.to_path_buf());
         let fresh = opened.is_some();
         if let Some(partial) = opened {
-            session.tracker = SessionTracker::new();
+            session.tracker = Tracker::new(tool);
             if partial {
                 session.tracker.set_partial();
+            }
+            if let Tracker::Codex(t) = &mut session.tracker {
+                t.set_index_title(index_title);
             }
         }
         for line in &lines {
             session.tracker.apply_line(line);
         }
-        if !(check_subagents || fresh) {
+        if !(check_subagents || fresh) || tool != AgentTool::Claude {
             return;
         }
         let pending: Vec<String> = session
@@ -1283,15 +1393,15 @@ impl Agents {
         }
     }
 
-    /// Claude dirs without a `projects` watcher.
+    /// Claude dirs and Codex homes without a transcripts watcher.
     fn unwatched_dirs(&self) -> Vec<PathBuf> {
-        let dirs = self.claude_dirs();
+        let dirs = self.lock_state().all_dirs();
         let slot = self.watchers.lock().unwrap();
         let Some(w) = slot.as_ref() else {
             return Vec::new();
         };
         dirs.into_iter()
-            .filter(|d| w.dirs.get(d).is_none_or(|x| x.projects.is_none()))
+            .filter(|d| w.dirs.get(d).is_none_or(|x| x.transcripts.is_none()))
             .collect()
     }
 
@@ -1300,45 +1410,52 @@ impl Agents {
             .lock()
             .unwrap()
             .as_ref()
-            .is_none_or(|w| w.dirs.values().all(|d| d.projects.is_some()))
+            .is_none_or(|w| w.dirs.values().all(|d| d.transcripts.is_some()))
     }
 
-    /// Per Claude dir: watches `projects` once it exists, else the Claude
-    /// dir (if it exists). Drops the watchers of dirs no longer listed.
-    /// Lock order: watchers, then state.
+    /// Per Claude dir or Codex home: watches `projects` / `sessions` once
+    /// it exists, and the home (if it exists) while it does not; a Codex
+    /// home always (its `session_index.jsonl`). Drops the watchers of dirs
+    /// no longer listed. Lock order: watchers, then state.
     fn ensure_watchers(&self) {
         let mut slot = self.watchers.lock().unwrap();
         let Some(w) = slot.as_mut() else {
             return;
         };
-        let dirs = self.claude_dirs();
-        w.dirs.retain(|d, _| dirs.contains(d));
-        for dir in dirs {
+        let dirs: Vec<(PathBuf, AgentTool)> = {
+            let st = self.lock_state();
+            let claude = st.dirs.iter().map(|d| (d.clone(), AgentTool::Claude));
+            let codex = st.codex_dirs.iter().map(|d| (d.clone(), AgentTool::Codex));
+            claude.chain(codex).collect()
+        };
+        w.dirs.retain(|d, _| dirs.iter().any(|(x, _)| x == d));
+        for (dir, tool) in dirs {
             let dw = w.dirs.entry(dir.clone()).or_default();
-            if dw.projects.is_some() {
-                continue;
+            let home = Some((dir.as_path(), tool));
+            let transcripts = dir.join(transcripts_folder(tool));
+            if dw.transcripts.is_none() && transcripts.is_dir() {
+                dw.transcripts = self.watch(&transcripts, RecursiveMode::Recursive, home);
             }
-            let projects = dir.join("projects");
-            if projects.is_dir() {
-                dw.projects = self.watch(&projects, RecursiveMode::Recursive, Some(&dir));
-                if dw.projects.is_some() {
-                    dw.claude_dir = None;
-                }
-            } else if dw.claude_dir.is_none() && dir.is_dir() {
-                dw.claude_dir = self.watch(&dir, RecursiveMode::NonRecursive, Some(&dir));
+            if dw.transcripts.is_some() && tool == AgentTool::Claude {
+                dw.home = None;
+            } else if dw.home.is_none() && dir.is_dir() {
+                dw.home = self.watch(&dir, RecursiveMode::NonRecursive, home);
             }
         }
     }
 
-    /// `claude_dir`: the Claude dir whose transcripts this watcher reports
-    /// (`None` for the events folder).
+    /// `home`: the Claude dir or Codex home whose transcripts this watcher
+    /// reports, and its tool (`None` for the events folder).
     fn watch(
         &self,
         path: &Path,
         mode: RecursiveMode,
-        claude_dir: Option<&Path>,
+        home: Option<(&Path, AgentTool)>,
     ) -> Option<RecommendedWatcher> {
-        let filter = PathFilter::new(claude_dir, &self.config.events_dir);
+        let filter = match home {
+            Some((dir, tool)) => PathFilter::with_tool(Some(dir), tool, &self.config.events_dir),
+            None => PathFilter::new(None, &self.config.events_dir),
+        };
         let tx = self.tx.clone();
         let overflow = self.overflow.clone();
         let wake = self.wake.clone();
@@ -1392,6 +1509,7 @@ fn derive_all(st: &mut State, now: OffsetDateTime) -> Vec<AgentInfo> {
     let State {
         repos,
         dirs,
+        codex_dirs,
         sessions,
         canon,
         hooks_installed,
@@ -1410,6 +1528,20 @@ fn derive_all(st: &mut State, now: OffsetDateTime) -> Vec<AgentInfo> {
     }
     let mut agents = Vec::new();
     for ((dir, id), s) in sessions.iter_mut() {
+        let tool = if codex_dirs.contains(dir) {
+            AgentTool::Codex
+        } else {
+            AgentTool::Claude
+        };
+        if let Tracker::Codex(t) = &s.tracker {
+            // Threads Codex runs for itself and subagent threads are never
+            // listed on their own.
+            if t.meta()
+                .is_none_or(|m| m.internal || m.parent_thread_id.is_some())
+            {
+                continue;
+            }
+        }
         let view = s.tracker.view();
         let hooks_active = hooks_installed.contains(dir) && s.hooks_seen;
         let Some(d) = derive(
@@ -1445,8 +1577,8 @@ fn derive_all(st: &mut State, now: OffsetDateTime) -> Vec<AgentInfo> {
         let Some(repo_id) = map_cwd(repos, canon, &cwd) else {
             continue;
         };
-        let auto_compact_at = match (&view.model, view.context_window, compact.get(dir)) {
-            (Some(m), Some(w), Some((_, c))) => c.limit(m, w),
+        let auto_compact_at = match (tool, &view.model, view.context_window, compact.get(dir)) {
+            (AgentTool::Claude, Some(m), Some(w), Some((_, c))) => c.limit(m, w),
             _ => None,
         };
         agents.push(AgentInfo {
@@ -1471,7 +1603,7 @@ fn derive_all(st: &mut State, now: OffsetDateTime) -> Vec<AgentInfo> {
             background_agents: d.background_agents,
             background_commands: d.background_commands,
             waiting_for_background: d.waiting_for_background,
-            tool: AgentTool::Claude,
+            tool,
             home_dir: dir.clone(),
             // Whole seconds: subagent writes change the list at most once a second.
             subagents_changed_at: s.subagent_at.and_then(|t| t.replace_nanosecond(0).ok()),
@@ -1482,7 +1614,7 @@ fn derive_all(st: &mut State, now: OffsetDateTime) -> Vec<AgentInfo> {
             auto_compact_at,
         });
     }
-    let order = |d: &Path| dirs.iter().position(|x| x == d);
+    let order = |d: &Path| dirs.iter().chain(codex_dirs.iter()).position(|x| x == d);
     agents.sort_by(|a, b| {
         (&a.session_id, order(&a.home_dir)).cmp(&(&b.session_id, order(&b.home_dir)))
     });
@@ -1494,6 +1626,14 @@ fn first_key(st: &State, session_id: &str) -> Option<Key> {
     st.dirs
         .iter()
         .map(|d| (d.clone(), session_id.to_owned()))
+        .find(|k| st.sessions.contains_key(k))
+}
+
+/// [`first_key`] over the Claude dirs, then the Codex homes.
+fn first_key_any(st: &State, session_id: &str) -> Option<Key> {
+    st.all_dirs()
+        .into_iter()
+        .map(|d| (d, session_id.to_owned()))
         .find(|k| st.sessions.contains_key(k))
 }
 
@@ -1577,6 +1717,61 @@ fn session_key(path: &Path) -> Option<String> {
     Some(path.file_stem()?.to_string_lossy().into_owned())
 }
 
+/// Thread id of a Codex rollout `rollout-<date>T<time>-<uuid>[_…].jsonl`:
+/// the 36 characters before the first `_` of the stem, when they form a
+/// UUID (`8-4-4-4-12` hex digits).
+fn codex_session_key(path: &Path) -> Option<String> {
+    if path.extension()? != "jsonl" {
+        return None;
+    }
+    let stem = path.file_stem()?.to_str()?.strip_prefix("rollout-")?;
+    let stem = stem.split('_').next()?;
+    let id = stem.get(stem.len().checked_sub(36)?..)?;
+    let groups: Vec<&str> = id.split('-').collect();
+    let lens = groups.iter().map(|g| g.len()).collect::<Vec<_>>();
+    let hex = groups
+        .iter()
+        .all(|g| g.chars().all(|c| c.is_ascii_hexdigit()));
+    (lens == [8, 4, 4, 4, 12] && hex).then(|| id.to_string())
+}
+
+/// Latest `thread_name` per thread `id` of a `session_index.jsonl` (the
+/// last line of an id wins), cut to one line; lines without both are skipped.
+fn parse_index(text: &str) -> HashMap<String, String> {
+    let mut titles = HashMap::new();
+    for line in text.lines() {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        let (Some(id), Some(name)) = (v["id"].as_str(), v["thread_name"].as_str()) else {
+            continue;
+        };
+        let name = one_line(name, TITLE_MAX_CHARS);
+        if !name.is_empty() {
+            titles.insert(id.to_string(), name);
+        }
+    }
+    titles
+}
+
+/// Folder under a home that holds its transcripts.
+fn transcripts_folder(tool: AgentTool) -> &'static str {
+    match tool {
+        AgentTool::Claude => "projects",
+        AgentTool::Codex => "sessions",
+    }
+}
+
+/// The sub-folders of `dir` (none when it cannot be listed).
+fn subdirs(dir: &Path) -> impl Iterator<Item = PathBuf> {
+    fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| e.path())
+}
+
 fn log_io(what: &str, path: &Path, e: &io::Error) {
     eprintln!("Ramuri: agents: could not {what} {}: {e}", path.display());
 }
@@ -1591,18 +1786,51 @@ async fn sleep_opt(deadline: Option<Instant>) {
 /// Maps watcher paths to messages. Holds each folder as given and in its
 /// canonical form (FSEvents reports canonical paths).
 struct PathFilter {
-    /// Claude dir of the transcripts; `None`: no transcripts.
+    /// Claude dir or Codex home of the transcripts; `None`: no transcripts.
     claude_dir: Option<PathBuf>,
+    tool: AgentTool,
+    /// `projects` (Claude) or `sessions` (Codex).
     projects: Vec<PathBuf>,
+    /// `session_index.jsonl` of a Codex home.
+    index: Vec<PathBuf>,
     events: Vec<PathBuf>,
 }
 
 impl PathFilter {
+    /// A filter for a Claude dir.
     fn new(claude_dir: Option<&Path>, events_dir: &Path) -> PathFilter {
+        PathFilter::with_tool(claude_dir, AgentTool::Claude, events_dir)
+    }
+
+    fn with_tool(home: Option<&Path>, tool: AgentTool, events_dir: &Path) -> PathFilter {
+        let sub = |name: &str| home.map(|h| child_forms(h, name)).unwrap_or_default();
         PathFilter {
-            claude_dir: claude_dir.map(Path::to_path_buf),
-            projects: claude_dir.map(projects_forms).unwrap_or_default(),
+            claude_dir: home.map(Path::to_path_buf),
+            tool,
+            projects: sub(transcripts_folder(tool)),
+            index: match tool {
+                AgentTool::Claude => Vec::new(),
+                AgentTool::Codex => sub("session_index.jsonl"),
+            },
             events: forms(events_dir),
+        }
+    }
+
+    /// The message for a path under a Codex home, if any.
+    fn classify_codex(&self, home: &Path, path: PathBuf) -> Option<Msg> {
+        let in_sessions = || {
+            path.ancestors()
+                .nth(4)
+                .is_some_and(|d| self.projects.iter().any(|p| p == d))
+        };
+        if codex_session_key(&path).is_some() && in_sessions() {
+            Some(Msg::Transcript(home.to_path_buf(), path))
+        } else if self.index.contains(&path) {
+            Some(Msg::Index(home.to_path_buf()))
+        } else if self.projects.contains(&path) {
+            Some(Msg::Rescan)
+        } else {
+            None
         }
     }
 
@@ -1622,6 +1850,12 @@ impl PathFilter {
             let parent = path.parent();
             if parent.is_some_and(|d| self.events.iter().any(|e| e == d)) {
                 out.push(Msg::Hooks);
+            } else if let Some(home) = self
+                .claude_dir
+                .as_ref()
+                .filter(|_| self.tool == AgentTool::Codex)
+            {
+                out.extend(self.classify_codex(home, path));
             } else if let Some(dir) = self.claude_dir.as_ref().filter(|_| {
                 path.extension().is_some_and(|e| e == "jsonl")
                     && parent
@@ -1648,13 +1882,15 @@ impl PathFilter {
 /// `<claude dir>/projects` in every form (given, canonical dir, canonical
 /// `projects`).
 fn projects_forms(claude_dir: &Path) -> Vec<PathBuf> {
-    let mut projects: Vec<PathBuf> = forms(claude_dir)
-        .into_iter()
-        .map(|d| d.join("projects"))
-        .collect();
-    projects.extend(forms(&claude_dir.join("projects")));
-    projects.dedup();
-    projects
+    child_forms(claude_dir, "projects")
+}
+
+/// `<dir>/<name>` in every form (given, canonical dir, canonical child).
+fn child_forms(dir: &Path, name: &str) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = forms(dir).into_iter().map(|d| d.join(name)).collect();
+    out.extend(forms(&dir.join(name)));
+    out.dedup();
+    out
 }
 
 /// `path` and, when it differs, its canonical form.
@@ -1761,6 +1997,66 @@ mod tests {
         assert_eq!(meta_finished(br#"{"finished":"yes"}"#), Some(false));
         assert_eq!(meta_finished(br#"{"fini"#), None);
         assert_eq!(meta_finished(b"[]"), None);
+    }
+
+    #[test]
+    fn codex_session_key_parses_ids() {
+        let id = "01a24cf9-8700-7603-b19d-d73581e745df";
+        let key = |s: &str| codex_session_key(Path::new(s));
+        assert_eq!(
+            key(&format!(
+                "/h/sessions/2026/12/06/rollout-2026-12-06T22-09-11-{id}.jsonl"
+            )),
+            Some(id.to_string())
+        );
+        assert_eq!(
+            key(&format!("rollout-2026-12-06T22-09-11-{id}_abc.jsonl")),
+            Some(id.to_string())
+        );
+        assert_eq!(key("foo.jsonl"), None);
+        assert_eq!(key("rollout-x.json"), None);
+        assert_eq!(key("rollout-x.jsonl"), None);
+        assert_eq!(
+            key("rollout-2026-12-06T22-09-11-01a24cf9-8700-7603-b19d-d73581e745dz.jsonl"),
+            None
+        );
+    }
+
+    #[test]
+    fn codex_paths_classified() {
+        let filter = PathFilter::with_tool(
+            Some(Path::new("/nowhere/codex")),
+            AgentTool::Codex,
+            Path::new("/nowhere/events"),
+        );
+        let kinds = |p: &str| {
+            let event = Event::new(EventKind::Modify(notify::event::ModifyKind::Any))
+                .add_path(PathBuf::from(p));
+            filter
+                .classify(Ok(event))
+                .into_iter()
+                .map(|m| format!("{m:?}"))
+                .collect::<Vec<_>>()
+        };
+        let id = "01a24cf9-8700-7603-b19d-d73581e745df";
+        let rollout =
+            format!("/nowhere/codex/sessions/2026/12/06/rollout-2026-12-06T22-09-11-{id}.jsonl");
+        assert_eq!(
+            kinds(&rollout),
+            [format!("Transcript(\"/nowhere/codex\", \"{rollout}\")")]
+        );
+        assert!(kinds(&format!(
+            "/nowhere/codex/sessions/2026/12/rollout-2026-12-06T22-09-11-{id}.jsonl"
+        ))
+        .is_empty());
+        assert!(kinds("/nowhere/codex/sessions/2026/12/06/notes.jsonl").is_empty());
+        assert_eq!(
+            kinds("/nowhere/codex/session_index.jsonl"),
+            ["Index(\"/nowhere/codex\")"]
+        );
+        assert_eq!(kinds("/nowhere/codex/sessions"), ["Rescan"]);
+        assert!(kinds("/nowhere/codex/config.toml").is_empty());
+        assert_eq!(kinds("/nowhere/events/1-2.json"), ["Hooks"]);
     }
 
     #[test]

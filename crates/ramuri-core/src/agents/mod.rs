@@ -13,6 +13,7 @@ pub mod service;
 pub mod state;
 pub mod subagents;
 pub mod tail;
+pub mod tracker;
 pub mod transcript;
 
 pub use model::{
