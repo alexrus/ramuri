@@ -60,7 +60,6 @@ servers, shells and coding agents per repo.
 
 Suggestions are welcome as issues. Anything larger than a fix starts with a short design discussion.
 
-- **Font size:** let the user change the font size.
 - **File browser:** browse the files of a repo.
 - **Collapsible sections:** agents, worktrees and in-progress branches get collapse support in the sidebar.
 - **Codex sessions:** support Codex coding agent sessions.

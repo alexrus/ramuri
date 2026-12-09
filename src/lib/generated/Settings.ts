@@ -95,4 +95,9 @@ agentsClaudeDirs: Array<string>,
 /**
  * Whether diffs and conflict views wrap long lines.
  */
-lineWrap: boolean, };
+lineWrap: boolean, 
+/**
+ * Base text size in px; the UI zooms by `font_size / FONT_SIZE_DEFAULT`,
+ * clamped to `FONT_SIZE_MIN..=FONT_SIZE_MAX`.
+ */
+fontSize: number, };

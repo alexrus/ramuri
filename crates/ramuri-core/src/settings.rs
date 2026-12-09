@@ -44,6 +44,12 @@ pub const COLLAPSE_THRESHOLD_MAX: u32 = 999;
 pub const AUTO_FETCH_INTERVALS: [u32; 6] = [0, 1, 5, 10, 15, 30];
 /// Default auto-fetch interval in minutes.
 pub const AUTO_FETCH_INTERVAL_DEFAULT: u32 = 5;
+/// Smallest allowed text size in px (about 54% zoom).
+pub const FONT_SIZE_MIN: u32 = 7;
+/// Largest allowed text size in px (about 154% zoom).
+pub const FONT_SIZE_MAX: u32 = 20;
+/// Default text size in px: the base `font` size in `theme.css`.
+pub const FONT_SIZE_DEFAULT: u32 = 13;
 
 /// Errors from updating settings (also reused by per-repo state).
 #[derive(Debug, thiserror::Error)]
@@ -297,6 +303,9 @@ pub struct Settings {
     pub agents_claude_dirs: Vec<String>,
     /// Whether diffs and conflict views wrap long lines.
     pub line_wrap: bool,
+    /// Base text size in px; the UI zooms by `font_size / FONT_SIZE_DEFAULT`,
+    /// clamped to `FONT_SIZE_MIN..=FONT_SIZE_MAX`.
+    pub font_size: u32,
 }
 
 impl Default for Settings {
@@ -323,6 +332,7 @@ impl Default for Settings {
             agents_notify_waiting: false,
             agents_claude_dirs: Vec::new(),
             line_wrap: true,
+            font_size: FONT_SIZE_DEFAULT,
         }
     }
 }
@@ -382,6 +392,7 @@ impl Settings {
         if !AUTO_FETCH_INTERVALS.contains(&self.auto_fetch_interval_min) {
             self.auto_fetch_interval_min = AUTO_FETCH_INTERVAL_DEFAULT;
         }
+        self.font_size = self.font_size.clamp(FONT_SIZE_MIN, FONT_SIZE_MAX);
         for g in &mut self.file_groups {
             g.patterns = g
                 .patterns

@@ -167,6 +167,25 @@ mod branch_view {
         assert!(!s.line_wrap);
     }
 
+    #[test]
+    fn font_size_defaults_13() {
+        assert_eq!(Settings::default().font_size, 13);
+        let s = patched(&Settings::default(), json!({ "fontSize": 16 }));
+        assert_eq!(s.font_size, 16);
+    }
+
+    #[test]
+    fn font_size_clamps_to_7_20() {
+        assert_eq!(
+            patched(&Settings::default(), json!({ "fontSize": 3 })).font_size,
+            7
+        );
+        assert_eq!(
+            patched(&Settings::default(), json!({ "fontSize": 30 })).font_size,
+            20
+        );
+    }
+
     fn names(s: &Settings) -> Vec<&str> {
         s.file_groups.iter().map(|g| g.name.as_str()).collect()
     }
