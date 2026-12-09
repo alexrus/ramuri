@@ -3,7 +3,7 @@ import type { RepoInfo } from "../generated/RepoInfo";
 import type { RepoSnapshot } from "../generated/RepoSnapshot";
 import type { RepoData } from "../generated/RepoData";
 import { applySnapshot } from "./snapshot-logic";
-import { parseSelection, resolveSelection } from "./selection-logic";
+import { fileSources, narrowSelection, parseSelection, resolveSelection } from "./selection-logic";
 import { clampWidth } from "../layout/width";
 
 function snap(repoId: number, version: number, branches: string[] | null = null): RepoSnapshot {
@@ -150,5 +150,24 @@ describe("clampWidth", () => {
     expect(clampWidth(400)).toBe(400);
     expect(clampWidth(560)).toBe(560);
     expect(clampWidth(900)).toBe(560);
+  });
+});
+
+describe("files selection", () => {
+  const wt = (id: number, parent: number): RepoInfo => ({ ...repo(id), parent });
+  const repos = [repo(1), wt(2, 1), repo(3)];
+  it("parses_files_and_rejects_missing_source", () => {
+    const f = { kind: "files", repoId: 1, source: 2 } as const;
+    expect(parseSelection(JSON.parse(JSON.stringify(f)))).toEqual(f);
+    expect(parseSelection({ kind: "files", repoId: 1 })).toEqual({ kind: "none" });
+  });
+  it("file_sources_card_repo_then_children", () => {
+    expect(fileSources(1, repos).map((r) => r.id)).toEqual([1, 2]);
+  });
+  it("narrow_resets_removed_source_to_card_repo", () => {
+    const sel = { kind: "files", repoId: 1, source: 2 } as const;
+    const out = narrowSelection(sel, new Map(), () => false, undefined, [repo(1), repo(3)]);
+    expect(out).toEqual({ kind: "files", repoId: 1, source: 1 });
+    expect(narrowSelection(sel, new Map(), () => false, undefined, repos)).toEqual(sel);
   });
 });
