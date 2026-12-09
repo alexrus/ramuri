@@ -16,7 +16,9 @@ const ipc = vi.hoisted(() => ({
   setUnsavedEdits: vi.fn(async () => {}),
   openInEditor: vi.fn(),
 }));
-const sel = vi.hoisted(() => ({ select: vi.fn() }));
+const sel = vi.hoisted(() => ({ select: vi.fn(async () => true) }));
+const bv = vi.hoisted(() => ({ queueChangesFile: vi.fn(), clearQueuedChangesFile: vi.fn() }));
+vi.mock("../stores/branchView.svelte", () => bv);
 vi.mock("../ipc", () => ipc);
 vi.mock("../stores/snapshots.svelte", () => ({
   snapshots: { get: () => ({ version: 1, data: { head: { kind: "branch", name: "main" } } }) },
@@ -180,5 +182,26 @@ describe("FilesPanel", () => {
     expect(tabs()).toHaveLength(1);
     expect(tabs()[0].classList.contains("preview")).toBe(false);
     expect(tabs()[0].textContent).toContain("totals.ts");
+  });
+
+  it("Diff queues the file and selects the source head branch", async () => {
+    await panel();
+    await fireEvent.click(screen.getByRole("button", { name: "Changed · 1" }));
+    await fireEvent.click(row("totals.ts"));
+    await shown("export const total");
+    await fireEvent.click(screen.getByRole("button", { name: "Diff" }));
+    expect(bv.queueChangesFile).toHaveBeenCalledWith(h.id, "main", "src/checkout/totals.ts", "changes");
+    expect(sel.select).toHaveBeenCalledWith({ kind: "branch", repoId: h.id, name: "main" });
+    expect(bv.clearQueuedChangesFile).not.toHaveBeenCalled();
+  });
+
+  it("Diff clears the queued file when the guard cancels", async () => {
+    sel.select.mockResolvedValueOnce(false);
+    await panel();
+    await fireEvent.click(screen.getByRole("button", { name: "Changed · 1" }));
+    await fireEvent.click(row("totals.ts"));
+    await shown("export const total");
+    await fireEvent.click(screen.getByRole("button", { name: "Diff" }));
+    await waitFor(() => expect(bv.clearQueuedChangesFile).toHaveBeenCalled());
   });
 });

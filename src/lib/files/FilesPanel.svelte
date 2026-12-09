@@ -5,7 +5,9 @@
   import { relativeTime } from "../branch-view/history";
   import { clock } from "../ui/clock.svelte";
   import { select, selection } from "../stores/selection.svelte";
-  import { fileSources } from "../stores/selection-logic";
+  import { fileSources, headName } from "../stores/selection-logic";
+  import { snapshots } from "../stores/snapshots.svelte";
+  import { clearQueuedChangesFile, queueChangesFile } from "../stores/branchView.svelte";
   import {
     activate,
     buffer,
@@ -56,6 +58,13 @@
   };
 
   let quick = $state(false);
+
+  async function showDiff(path: string) {
+    const head = snapshots.get(source)?.data?.head;
+    const name = head ? headName(head) : "HEAD";
+    queueChangesFile(source, name, path, filesView.unstaged.has(path) ? "changes" : "staged");
+    if (!(await select({ kind: "branch", repoId: source, name }))) clearQueuedChangesFile();
+  }
 
   function onKey(e: KeyboardEvent) {
     if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return;
@@ -117,7 +126,7 @@
           {/each}
           <span class="acts">
             {#if dirty}<button class="act" onclick={() => void save(active)}>Save</button>{/if}
-            {#if letter}<button class="act">Diff</button>{/if}
+            {#if letter}<button class="act" onclick={() => void showDiff(active)}>Diff</button>{/if}
             <button class="act" onclick={() => void openInEditor(source, active)}>Open in editor</button>
           </span>
         </div>

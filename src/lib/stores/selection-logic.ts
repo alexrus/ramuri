@@ -100,12 +100,15 @@ export function resolveSelection(
  * worktree: its head branch view, as when clicking its worktree row ("HEAD" when
  * detached); its parent's repo view while the child has no snapshot data.
  */
+/** Branch view name of a head: "HEAD" when detached. */
+export const headName = (head: { kind: string; name?: string }): string => (head.kind === "detached" ? "HEAD" : (head.name ?? "HEAD"));
+
 export function repoFallback(repoId: RepoId, snaps: Map<RepoId, RepoSnapshot>, repos: RepoInfo[] = []): Selection {
   const parent = repos.find((r) => r.id === repoId)?.parent ?? null;
   if (parent === null) return { kind: "repo", repoId };
   const head = snaps.get(repoId)?.data?.head;
   if (!head) return { kind: "repo", repoId: parent };
-  return { kind: "branch", repoId, name: head.kind === "detached" ? "HEAD" : head.name };
+  return { kind: "branch", repoId, name: headName(head) };
 }
 
 /**

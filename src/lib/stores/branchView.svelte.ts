@@ -111,6 +111,7 @@ const generations = new SvelteMap<RepoId, Generation>();
 const genErrors = new SvelteMap<RepoId, GenError>();
 let toggledGroups = $state(new Map<string, boolean>());
 let selectedFile = $state<Selected | null>(null);
+let queued: { key: string; path: string; side: Side } | null = null;
 let diff = $state<FileDiff | null>(null);
 let diffError = $state<string | null>(null);
 let loadingDiff = $state(false);
@@ -300,6 +301,15 @@ function onSettings() {
   if (tab === "changes") void loadFiles();
 }
 
+/** The next `openBranch` of this branch opens the Changes tab on `path` instead of the defaults. */
+export function queueChangesFile(repoId: RepoId, name: string, path: string, side: Side): void {
+  queued = { key: `${repoId}:${name}`, path, side };
+}
+
+export function clearQueuedChangesFile(): void {
+  queued = null;
+}
+
 export function openBranch(repoId: RepoId, name: string): void {
   if (!unsubscribe) {
     const offSnapshots = onSnapshotsChanged(onSnapshot);
@@ -315,7 +325,9 @@ export function openBranch(repoId: RepoId, name: string): void {
   curRepoId = repoId;
   branchKey = `${repoId}:${name}`;
   toggledGroups = new Map();
-  selectedFile = null;
+  const q = queued?.key === branchKey ? queued : null;
+  queued = null;
+  selectedFile = q ? { path: q.path, side: q.side } : null;
   diff = null;
   diffError = null;
   loadingDiff = false;
@@ -327,8 +339,8 @@ export function openBranch(repoId: RepoId, name: string): void {
   // Tree is kept only for a branch switch inside the same repo; any other open uses the default tab
   const keepTree = features.tree && tab === "tree" && tabRepo === repoId;
   tabRepo = repoId;
-  pendingDefault = !d && !keepTree;
-  tab = keepTree ? "tree" : d ? defaultTab(d, name) : "history";
+  pendingDefault = !d && !keepTree && !q;
+  tab = q ? "changes" : keepTree ? "tree" : d ? defaultTab(d, name) : "history";
   files = null;
   history = null;
   historyFor = null;

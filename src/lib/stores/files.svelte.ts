@@ -21,6 +21,8 @@ interface Doc {
 class Space {
   paths = $state<string[]>([]);
   letters = $state(new Map<string, string>());
+  /** Paths with unstaged changes: their diff is on the Changes side, the rest on Staged. */
+  unstaged = $state(new Set<string>());
   filter = $state<Filter>("all");
   tabs = $state<string[]>([]);
   preview = $state<string | null>(null);
@@ -81,6 +83,9 @@ export const filesView = {
   },
   get letters() {
     return cur?.letters ?? new Map<string, string>();
+  },
+  get unstaged() {
+    return cur?.unstaged ?? new Set<string>();
   },
   get changedCount() {
     return cur?.letters.size ?? 0;
@@ -163,6 +168,7 @@ async function loadListing(sp: Space) {
     sp.held = incoming;
     sp.paths = l.paths;
     sp.letters = fileLetters(f.files);
+    sp.unstaged = new Set(f.files.filter((w) => w.worktreeStatus !== ".").map((w) => w.path));
     const r = reconcileTabs(sp.tabs, sp.preview, new Set(l.paths), sp.letters, dirtyOf(sp));
     sp.tabs = r.tabs;
     sp.preview = r.preview;
