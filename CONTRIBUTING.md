@@ -63,7 +63,7 @@ npm test                                  # Vitest UI tests
 npm run check                             # svelte-check / TypeScript
 ```
 
-Every pull request and every push to `main` runs `.github/workflows/pr-check.yml`. On Linux: `cargo fmt --check` plus the UI checks (`npm run check`, `npm test`, `npm run build`). On macOS: `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, and a check that the generated TypeScript types are up to date. Run them locally before opening a PR.
+Every pull request and every push to `main` runs `.github/workflows/pr-check.yml`. On Linux: `cargo fmt --check` plus the UI checks (`npm run check`, `npm test`, `npm run build`). On macOS: `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, and a check that the generated TypeScript types are up to date. Run them locally before opening a PR or merging into `main`: `npm run ci:local` runs the same steps in the same order. Commit first (the types check reads `git status`), and merge `origin/main` into your branch first to test what CI tests on a PR.
 
 ## Generated TypeScript types
 
