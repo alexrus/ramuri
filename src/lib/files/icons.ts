@@ -13,21 +13,25 @@ const assets = import.meta.glob("/node_modules/material-icon-theme/icons/*.svg",
 }) as Record<string, string>;
 const byFile = new Map(Object.entries(assets).map(([k, url]) => [k.slice(k.lastIndexOf("/") + 1), url]));
 
-const m = generateManifest();
+type Manifest = ReturnType<typeof generateManifest>;
+let manifest: Manifest | undefined;
+// built on first use: generateManifest() costs ~100 ms and the panel module loads at app start
+const man = (): Manifest => (manifest ??= generateManifest());
 
 function url(id: string): string {
-  const path = m.iconDefinitions?.[id]?.iconPath ?? "";
+  const path = man().iconDefinitions?.[id]?.iconPath ?? "";
   return byFile.get(path.slice(path.lastIndexOf("/") + 1)) ?? byFile.get("file.svg")!;
 }
 
+type Hit = { id: string; key: string; byName: boolean };
+
 /** VS Code order: exact name (as written, then lower-case), then the longest extension. */
-function lookup(name: string, names: Names, exts: Names): string | undefined {
+function lookup(name: string, names: Names, exts: Names): Hit | undefined {
   const lower = name.toLowerCase();
-  const hit = names?.[name] ?? names?.[lower];
-  if (hit) return hit;
+  for (const key of [name, lower]) if (names?.[key]) return { id: names[key], key, byName: true };
   for (let i = lower.indexOf("."); i >= 0; i = lower.indexOf(".", i + 1)) {
-    const id = exts?.[lower.slice(i + 1)];
-    if (id) return id;
+    const key = lower.slice(i + 1);
+    if (exts?.[key]) return { id: exts[key], key, byName: false };
   }
 }
 
@@ -41,8 +45,11 @@ const folders = new Map<string, IconUrls>();
 export function fileIcon(name: string): IconUrls {
   let r = files.get(name);
   if (!r) {
-    const dark = lookup(name, m.fileNames, m.fileExtensions) ?? m.file ?? "file";
-    r = pair(dark, lookup(name, m.light?.fileNames, m.light?.fileExtensions));
+    const m = man();
+    const hit = lookup(name, m.fileNames, m.fileExtensions);
+    // the light override must come from the same entry the dark icon matched, never a broader one
+    const light = hit && (hit.byName ? m.light?.fileNames : m.light?.fileExtensions)?.[hit.key];
+    r = pair(hit?.id ?? m.file ?? "file", light);
     files.set(name, r);
   }
   return r;
@@ -52,6 +59,7 @@ export function folderIcon(name: string, open: boolean): IconUrls {
   const key = `${open ? 1 : 0}${name}`;
   let r = folders.get(key);
   if (!r) {
+    const m = man();
     const lower = name.toLowerCase();
     const names = open ? m.folderNamesExpanded : m.folderNames;
     const light = open ? m.light?.folderNamesExpanded : m.light?.folderNames;

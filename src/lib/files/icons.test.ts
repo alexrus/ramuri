@@ -1,5 +1,18 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fileIcon, folderIcon } from "./icons";
+
+const gen = vi.hoisted(() => ({ calls: 0 }));
+vi.mock("material-icon-theme", async (orig) => {
+  const a = await orig<typeof import("material-icon-theme")>();
+  return { ...a, generateManifest: (...x: Parameters<typeof a.generateManifest>) => (gen.calls++, a.generateManifest(...x)) };
+});
+
+it("builds the manifest on first use, not on import", () => {
+  expect(gen.calls).toBe(0);
+  fileIcon("a.ts");
+  folderIcon("src", false);
+  expect(gen.calls).toBe(1);
+});
 
 const svg = (u: string | null) => (u ?? "").slice((u ?? "").lastIndexOf("/") + 1).replace(/\?.*$/, "");
 
@@ -21,6 +34,11 @@ describe("fileIcon", () => {
   it("has a light variant where the manifest overrides it", () => {
     expect(svg(fileIcon("Cargo.toml").dark)).not.toBe("");
     expect(svg(fileIcon("a.toml").light)).toBe("toml_light.svg");
+  });
+  it("takes the light variant from the level the dark icon matched on", () => {
+    // dark matches the file name; the light .toml extension override must not leak in
+    expect(svg(fileIcon("pyproject.toml").dark)).not.toBe("toml.svg");
+    expect(fileIcon("pyproject.toml").light).toBeNull();
   });
   it("returns the same object for repeated names", () => expect(fileIcon("a.ts")).toBe(fileIcon("a.ts")));
 });
