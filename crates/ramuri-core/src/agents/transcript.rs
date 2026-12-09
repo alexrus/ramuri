@@ -951,7 +951,7 @@ pub(crate) fn pending_input(name: &str, input: &Value) -> String {
     one_line(&input_summary(name, input), SUMMARY_MAX_CHARS)
 }
 
-fn question_of(input: &Value) -> AgentWait {
+pub(crate) fn question_of(input: &Value) -> AgentWait {
     let q = &input["questions"][0];
     AgentWait::Question {
         question: q["question"].as_str().unwrap_or_default().to_string(),
@@ -1022,7 +1022,7 @@ pub(crate) fn tool_text(name: &str, input: &Value) -> String {
 }
 
 /// Collapses whitespace and cuts to `max` characters.
-fn one_line(s: &str, max: usize) -> String {
+pub(crate) fn one_line(s: &str, max: usize) -> String {
     s.split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
