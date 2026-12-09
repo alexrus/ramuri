@@ -37,7 +37,7 @@
       ondblclick={() => !n.dir && onPin(n.path)}
       onkeydown={(e) => e.key === "Enter" && (n.dir ? onToggle(n.path) : onPin(n.path))}
     >
-      <span class="chev">{n.dir ? (open ? "▾" : "▸") : ""}</span>
+      <span class="chev">{n.dir ? (open ? "▼" : "▶") : ""}</span>
       <FileIcon name={n.name} dir={n.dir} {open} />
       <span class="name" class:gone={n.letter === "D"}>{n.name}</span>
       {#if n.letter}<span class="st {n.letter}">{n.letter}</span>
