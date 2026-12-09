@@ -30,6 +30,8 @@ class Space {
   held: Held | null = null;
   /** Bumped per path by every view request and save: only the latest one may set the view. */
   seq = new Map<string, number>();
+  /** Last save per path: a new save waits for it, so both never send the same stamp. */
+  saving = new Map<string, Promise<"saved" | "conflict" | "error">>();
   constructor(
     readonly key: string,
     readonly source: RepoId,
@@ -247,7 +249,18 @@ export function edit(path: string, text: string): void {
   put(cur, path, { buffer: text === loadedText(d) ? null : text });
 }
 
-async function saveIn(sp: Space, path: string): Promise<"saved" | "conflict" | "error"> {
+function saveIn(sp: Space, path: string): Promise<"saved" | "conflict" | "error"> {
+  const prev = sp.saving.get(path);
+  // no save pending: start now, so the write takes the buffer as it is at the call
+  const run = prev ? prev.then(() => write(sp, path)) : write(sp, path);
+  sp.saving.set(path, run);
+  void run.finally(() => {
+    if (sp.saving.get(path) === run) sp.saving.delete(path);
+  });
+  return run;
+}
+
+async function write(sp: Space, path: string): Promise<"saved" | "conflict" | "error"> {
   const d = sp.docs.get(path);
   if (!d || d.buffer === null) return "saved";
   const text = d.buffer;

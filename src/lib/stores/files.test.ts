@@ -146,6 +146,35 @@ describe("files store", () => {
     expect(ipc.writeFile).toHaveBeenLastCalledWith(2, "a.ts", "two", "a.ts@2");
   });
 
+  it("a second save while one is in flight waits and sends the new stamp", async () => {
+    s.pin("a.ts");
+    await flush();
+    const gate = deferred<void>();
+    const real = ipc.writeFile.getMockImplementation()!;
+    ipc.writeFile.mockImplementationOnce(async (...a: any[]) => {
+      await gate.promise;
+      return real(...a);
+    });
+    s.edit("a.ts", "one");
+    const first = s.save("a.ts");
+    s.edit("a.ts", "two");
+    const second = s.save("a.ts");
+    gate.resolve();
+    expect(await first).toBe("saved");
+    expect(await second).toBe("saved");
+    expect(ipc.writeFile).toHaveBeenNthCalledWith(1, 2, "a.ts", "one", "a.ts@1");
+    expect(ipc.writeFile).toHaveBeenNthCalledWith(2, 2, "a.ts", "two", "a.ts@2");
+    expect(s.filesView.conflict).toBe(false);
+    expect(s.buffer("a.ts")).toBeNull();
+
+    // same text twice: the second call finds the buffer clean and writes nothing
+    s.edit("a.ts", "three");
+    const [x, y] = await Promise.all([s.save("a.ts"), s.save("a.ts")]);
+    expect([x, y]).toEqual(["saved", "saved"]);
+    expect(ipc.writeFile).toHaveBeenCalledTimes(3);
+    expect(s.filesView.conflict).toBe(false);
+  });
+
   it("agent rewrites the file before the refresh: save conflicts and keeps the buffer", async () => {
     s.pin("a.ts");
     await flush();
