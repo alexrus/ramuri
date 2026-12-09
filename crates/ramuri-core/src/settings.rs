@@ -301,6 +301,8 @@ pub struct Settings {
     /// Extra Claude Code config dirs watched besides the default one, as
     /// typed (a leading `~/` expands at use, see [`expand_home`]).
     pub agents_claude_dirs: Vec<String>,
+    /// Extra Codex homes watched besides the default one, as typed.
+    pub agents_codex_dirs: Vec<String>,
     /// Whether diffs and conflict views wrap long lines.
     pub line_wrap: bool,
     /// Base text size in px; the UI zooms by `font_size / FONT_SIZE_DEFAULT`,
@@ -331,6 +333,7 @@ impl Default for Settings {
             agents_notify_cache_expiring: true,
             agents_notify_waiting: false,
             agents_claude_dirs: Vec::new(),
+            agents_codex_dirs: Vec::new(),
             line_wrap: true,
             font_size: FONT_SIZE_DEFAULT,
         }
@@ -385,6 +388,13 @@ impl Settings {
         let mut seen = HashSet::new();
         self.agents_claude_dirs = self
             .agents_claude_dirs
+            .iter()
+            .map(|d| d.trim().to_string())
+            .filter(|d| !d.is_empty() && seen.insert(expand_home(d, home.as_deref())))
+            .collect();
+        let mut seen = HashSet::new();
+        self.agents_codex_dirs = self
+            .agents_codex_dirs
             .iter()
             .map(|d| d.trim().to_string())
             .filter(|d| !d.is_empty() && seen.insert(expand_home(d, home.as_deref())))

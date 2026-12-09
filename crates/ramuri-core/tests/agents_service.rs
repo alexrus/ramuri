@@ -252,6 +252,7 @@ impl Fx {
         let sink = Arc::new(RecordingSink::new());
         let config = AgentsConfig {
             claude_dirs: claude[..watched].to_vec(),
+            codex_dirs: Vec::new(),
             events_dir: events.clone(),
             tick: Duration::from_secs(1),
             startup_window: Duration::from_secs(24 * 3600),
@@ -2163,4 +2164,17 @@ fn agent_info_carries_session_info() {
     assert_eq!(a.context_tokens, Some(1000));
     assert_eq!(a.context_window, Some(1_000_000));
     assert_eq!(a.auto_compact_at, Some(300_000));
+}
+
+#[test]
+fn set_codex_dirs_round_trips() {
+    let fx = Fx::start(FakeClock::new(OffsetDateTime::now_utc()), |_, _| {});
+    let (_t, codex) = canon_dir();
+    assert!(fx.svc.codex_dirs().is_empty());
+    fx.svc.set_codex_dirs(vec![codex.clone()]);
+    assert_eq!(fx.svc.codex_dirs(), vec![codex.clone()]);
+    assert_eq!(fx.svc.tool_of(&codex), Some(AgentTool::Codex));
+    assert_eq!(fx.svc.tool_of(&fx.claude[0]), Some(AgentTool::Claude));
+    assert_eq!(fx.svc.tool_of(Path::new("/nowhere")), None);
+    assert_eq!(fx.svc.claude_dirs(), vec![fx.claude[0].clone()]);
 }

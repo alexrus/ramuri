@@ -379,6 +379,7 @@ impl Core {
             let _context = rt.enter();
             let service = Agents::new(cfg, options.clock.clone(), sink.clone());
             service.set_claude_dirs(effective_agent_dirs(&service, &settings.agents_claude_dirs));
+            service.set_codex_dirs(effective_codex_dirs(&service, &settings.agents_codex_dirs));
             sync_hooks_status(&service);
             service
         });
@@ -670,6 +671,7 @@ impl Core {
             let discovery_changed =
                 next.docker_show_compose_files != current.docker_show_compose_files;
             let claude_dirs_changed = next.agents_claude_dirs != current.agents_claude_dirs;
+            let codex_dirs_changed = next.agents_codex_dirs != current.agents_codex_dirs;
             let notify_changed =
                 next.agents_notify_cache_expiring != current.agents_notify_cache_expiring;
             let waiting_changed = next.agents_notify_waiting != current.agents_notify_waiting;
@@ -699,6 +701,11 @@ impl Core {
                     service
                         .set_claude_dirs(effective_agent_dirs(service, &next.agents_claude_dirs));
                     sync_hooks_status(service);
+                }
+            }
+            if codex_dirs_changed {
+                if let Some(service) = &self.inner.agent_service {
+                    service.set_codex_dirs(effective_codex_dirs(service, &next.agents_codex_dirs));
                 }
             }
             next
@@ -1606,6 +1613,13 @@ impl Drop for Core {
 fn effective_agent_dirs(service: &Agents, extras: &[String]) -> Vec<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     effective_claude_dirs(&service.config().claude_dirs, extras, home.as_deref())
+}
+
+/// The service's configured Codex homes (the default first), then the
+/// settings' extra ones.
+fn effective_codex_dirs(service: &Agents, extras: &[String]) -> Vec<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    effective_claude_dirs(&service.config().codex_dirs, extras, home.as_deref())
 }
 
 /// Reads the hooks status of every watched Claude dir and tells the service

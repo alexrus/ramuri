@@ -120,6 +120,8 @@ pub struct AgentsConfig {
     /// Claude Code config dirs (transcripts in `projects`, `settings.json`),
     /// the default one first; see [`effective_claude_dirs`].
     pub claude_dirs: Vec<PathBuf>,
+    /// Codex homes (`sessions`, `config.toml`), the default one first.
+    pub codex_dirs: Vec<PathBuf>,
     /// Hook drop folder, `<data dir>/agent-events`.
     pub events_dir: PathBuf,
     pub tick: Duration,
@@ -154,6 +156,10 @@ impl AgentsConfig {
                 std::env::var_os("CLAUDE_CONFIG_DIR"),
                 std::env::var_os("HOME"),
             )],
+            codex_dirs: vec![codex_home_from(
+                std::env::var_os("CODEX_HOME"),
+                std::env::var_os("HOME"),
+            )],
             events_dir: data_dir.join("agent-events"),
             tick: AGENTS_TICK,
             startup_window: AGENTS_STARTUP_WINDOW,
@@ -171,6 +177,17 @@ fn claude_dir_from(config_dir: Option<OsString>, home: Option<OsString>) -> Path
         .map(PathBuf::from)
         .unwrap_or_default()
         .join(".claude")
+}
+
+/// The default Codex home from `CODEX_HOME` (non-empty) else `$HOME/.codex`.
+fn codex_home_from(codex_home: Option<OsString>, home: Option<OsString>) -> PathBuf {
+    if let Some(dir) = codex_home.filter(|d| !d.is_empty()) {
+        return PathBuf::from(dir);
+    }
+    home.filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_default()
+        .join(".codex")
 }
 
 /// `base` (kept as is, the default dir first) followed by the absolute
@@ -271,6 +288,8 @@ struct State {
     repos: Vec<(RepoId, PathBuf)>,
     /// Watched Claude dirs, the default one first.
     dirs: Vec<PathBuf>,
+    /// Known Codex homes, the default one first.
+    codex_dirs: Vec<PathBuf>,
     sessions: HashMap<Key, Session>,
     /// Canonical form of each cwd seen (the path itself when that fails).
     canon: HashMap<PathBuf, PathBuf>,
@@ -286,6 +305,23 @@ struct State {
     seen_waits: HashSet<WaitKey>,
     /// Sessions whose `claude` process runs (from each dir's `sessions`).
     live: HashSet<Key>,
+}
+
+impl State {
+    /// Claude dirs, then Codex homes.
+    fn all_dirs(&self) -> Vec<PathBuf> {
+        self.dirs.iter().chain(&self.codex_dirs).cloned().collect()
+    }
+
+    fn tool_of(&self, dir: &Path) -> Option<AgentTool> {
+        if self.dirs.iter().any(|d| d == dir) {
+            Some(AgentTool::Claude)
+        } else if self.codex_dirs.iter().any(|d| d == dir) {
+            Some(AgentTool::Codex)
+        } else {
+            None
+        }
+    }
 }
 
 #[derive(Default)]
@@ -552,6 +588,7 @@ impl Agents {
         let (tx, rx) = mpsc::channel(CHANNEL_CAPACITY);
         let state = State {
             dirs: config.claude_dirs.clone(),
+            codex_dirs: config.codex_dirs.clone(),
             ..State::default()
         };
         let notify_cache = AtomicBool::new(config.notify_cache_expiring);
@@ -735,13 +772,15 @@ impl Agents {
             if st.dirs == dirs {
                 return;
             }
-            st.sessions.retain(|(d, _), _| dirs.contains(d));
             st.dirs = dirs.clone();
+            let all = st.all_dirs();
+            st.sessions.retain(|(d, _), _| all.contains(d));
+            drop(st);
+            self.readers
+                .lock()
+                .unwrap()
+                .retain(|(d, _), _| all.contains(d));
         }
-        self.readers
-            .lock()
-            .unwrap()
-            .retain(|(d, _), _| dirs.contains(d));
         if let Some(w) = self.watchers.lock().unwrap().as_mut() {
             w.dirs.retain(|d, _| dirs.contains(d));
         }
@@ -749,6 +788,39 @@ impl Agents {
             self.overflow.store(true, Ordering::Release);
             self.wake.notify_one();
         }
+    }
+
+    /// The Codex homes, the default one first.
+    pub fn codex_dirs(&self) -> Vec<PathBuf> {
+        self.lock_state().codex_dirs.clone()
+    }
+
+    /// Replaces the Codex homes: a removed one stops being known and its
+    /// sessions go. No-op when the list is the same.
+    pub fn set_codex_dirs(&self, dirs: Vec<PathBuf>) {
+        {
+            let mut st = self.lock_state();
+            if st.codex_dirs == dirs {
+                return;
+            }
+            st.codex_dirs = dirs;
+            let all = st.all_dirs();
+            st.sessions.retain(|(d, _), _| all.contains(d));
+            drop(st);
+            self.readers
+                .lock()
+                .unwrap()
+                .retain(|(d, _), _| all.contains(d));
+        }
+        if let Err(TrySendError::Full(_)) = self.tx.try_send(Msg::Rescan) {
+            self.overflow.store(true, Ordering::Release);
+            self.wake.notify_one();
+        }
+    }
+
+    /// The tool whose home `dir` is; `None` when it is not a known home.
+    pub fn tool_of(&self, dir: &Path) -> Option<AgentTool> {
+        self.lock_state().tool_of(dir)
     }
 
     pub fn config(&self) -> &AgentsConfig {
@@ -975,7 +1047,7 @@ impl Agents {
         let Some(id) = session_key(path) else {
             return;
         };
-        if !self.lock_state().dirs.iter().any(|d| d == claude_dir) {
+        if !self.lock_state().all_dirs().iter().any(|d| d == claude_dir) {
             return;
         }
         let key = (claude_dir.to_path_buf(), id);
@@ -1005,7 +1077,7 @@ impl Agents {
         };
         drop(readers);
         let mut st = self.lock_state();
-        if !st.dirs.iter().any(|d| d == claude_dir) {
+        if !st.all_dirs().iter().any(|d| d == claude_dir) {
             // Removed while reading.
             drop(st);
             self.readers.lock().unwrap().remove(&key);
@@ -1145,7 +1217,7 @@ impl Agents {
                     .map(|(d, _)| d)
                     .or_else(|| st.dirs.first().cloned()),
             };
-            let Some(dir) = dir.filter(|d| st.dirs.contains(d)) else {
+            let Some(dir) = dir.filter(|d| st.all_dirs().contains(d)) else {
                 continue;
             };
             let s = st.sessions.entry((dir, ev.session_id.clone())).or_default();
@@ -1689,5 +1761,18 @@ mod tests {
         assert_eq!(meta_finished(br#"{"finished":"yes"}"#), Some(false));
         assert_eq!(meta_finished(br#"{"fini"#), None);
         assert_eq!(meta_finished(b"[]"), None);
+    }
+
+    #[test]
+    fn codex_home_prefers_non_empty_env() {
+        assert_eq!(
+            codex_home_from(Some("/x".into()), Some("/h".into())),
+            PathBuf::from("/x")
+        );
+        assert_eq!(
+            codex_home_from(Some("".into()), Some("/h".into())),
+            PathBuf::from("/h/.codex")
+        );
+        assert_eq!(codex_home_from(None, None), PathBuf::from(".codex"));
     }
 }

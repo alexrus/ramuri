@@ -434,3 +434,22 @@ fn valid_editor_still_loads() {
         })
     );
 }
+
+#[test]
+fn agents_codex_dirs_default_empty_and_round_trips() {
+    assert!(Settings::default().agents_codex_dirs.is_empty());
+    let dir = tempfile::tempdir().unwrap();
+    write_data(dir.path(), r#"{"agentsKeepMinutes":10}"#);
+    assert!(load_settings(dir.path()).agents_codex_dirs.is_empty());
+    let s = update_settings(
+        dir.path(),
+        &Settings::default(),
+        json!({"agentsCodexDirs": [" /a/codex2 ", "", "/a/codex2", "/b"]}),
+    )
+    .unwrap();
+    assert_eq!(s.agents_codex_dirs, vec!["/a/codex2", "/b"]);
+    assert_eq!(
+        load_settings(dir.path()).agents_codex_dirs,
+        vec!["/a/codex2", "/b"]
+    );
+}

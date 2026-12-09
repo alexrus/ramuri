@@ -758,6 +758,7 @@ fn resume_agent_refuses_working() {
     let opts = CoreOptions {
         agents_config: Some(AgentsConfig {
             claude_dirs: vec![claude.path().to_path_buf()],
+            codex_dirs: Vec::new(),
             events_dir: events.path().to_path_buf(),
             tick: Duration::from_secs(1),
             startup_window: Duration::from_secs(24 * 3600),
@@ -812,6 +813,7 @@ fn agent_hooks_status_resyncs_service_after_external_edit() {
     let opts = CoreOptions {
         agents_config: Some(AgentsConfig {
             claude_dirs: vec![claude.path().to_path_buf()],
+            codex_dirs: Vec::new(),
             events_dir: events.path().to_path_buf(),
             tick: Duration::from_secs(1),
             startup_window: Duration::from_secs(24 * 3600),
@@ -905,6 +907,7 @@ fn agent_hooks_per_claude_dir() {
     let opts = CoreOptions {
         agents_config: Some(AgentsConfig {
             claude_dirs: vec![a.clone()],
+            codex_dirs: Vec::new(),
             events_dir: events.path().to_path_buf(),
             tick: Duration::from_secs(1),
             startup_window: Duration::from_secs(24 * 3600),
@@ -1030,6 +1033,7 @@ fn focus_dead_session_errors() {
     let opts = CoreOptions {
         agents_config: Some(AgentsConfig {
             claude_dirs: vec![claude.path().to_path_buf()],
+            codex_dirs: Vec::new(),
             events_dir: events.path().to_path_buf(),
             tick: Duration::from_secs(1),
             startup_window: Duration::from_secs(24 * 3600),

@@ -93,6 +93,10 @@ agentsNotifyWaiting: boolean,
  */
 agentsClaudeDirs: Array<string>, 
 /**
+ * Extra Codex homes watched besides the default one, as typed.
+ */
+agentsCodexDirs: Array<string>, 
+/**
  * Whether diffs and conflict views wrap long lines.
  */
 lineWrap: boolean, 
