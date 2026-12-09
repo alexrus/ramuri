@@ -17,6 +17,7 @@
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "test": "vitest run",
     "gen:types": "cargo test -p ramuri-core --features ts",
+    "ci:local": "cargo fmt --all --check && npm ci && npm run check && npm test && npm run build && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && npm run gen:types && test -z \"$(git status --porcelain src/lib/generated)\" && echo 'ci:local OK'",
     "gen:icon": "tauri icon src-tauri/icons/app-icon.svg && rm -rf src-tauri/icons/ios src-tauri/icons/android src-tauri/icons/Square*.png src-tauri/icons/StoreLogo.png",
     "tauri": "tauri"
   },
