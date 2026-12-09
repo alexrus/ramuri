@@ -17,10 +17,13 @@
     { value: "blocks", label: "Blocks" },
   ] as const;
 
+  const zooms = [90, 100, 110, 125, 150] as const;
+
   const theme = $derived(settings.value?.theme ?? "system");
   const sidebarStyle = $derived(settings.value?.sidebarStyle ?? "list");
   const days = $derived(settings.value?.activityWindowDays ?? 2);
   const lineWrap = $derived(settings.value?.lineWrap ?? true);
+  const uiZoom = $derived(settings.value?.uiZoom ?? 100);
 
   let error = $state<string | null>(null);
 
@@ -62,6 +65,19 @@
         class:on={sidebarStyle === st.value}
         aria-pressed={sidebarStyle === st.value}
         onclick={async () => (error = await trySave({ sidebarStyle: st.value }))}>{st.label}</button>
+    {/each}
+  </span>
+</div>
+<div class="field">
+  <span class="k">Text size</span>
+  <span class="d">Scales the whole interface</span>
+  <span class="v seg">
+    {#each zooms as z (z)}
+      <button
+        type="button"
+        class:on={uiZoom === z}
+        aria-pressed={uiZoom === z}
+        onclick={async () => (error = await trySave({ uiZoom: z }))}>{z}%</button>
     {/each}
   </span>
 </div>

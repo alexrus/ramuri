@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 
 const patchSettings = vi.fn(async (_patch: unknown) => {});
 vi.mock("../lib/stores/settings.svelte", () => ({
-  settings: { value: { theme: "system", sidebarStyle: "list", activityWindowDays: 2, lineWrap: true } },
+  settings: { value: { theme: "system", sidebarStyle: "list", activityWindowDays: 2, lineWrap: true, uiZoom: 100 } },
   patchSettings: (p: unknown) => patchSettings(p),
 }));
 
@@ -30,6 +30,15 @@ describe("General", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Dark" }));
 
     expect(patchSettings).toHaveBeenCalledWith({ theme: "dark" });
+  });
+
+  it("text_size_segment_patches_ui_zoom", async () => {
+    render(General);
+    expect(screen.getByRole("button", { name: "100%" }).getAttribute("aria-pressed")).toBe("true");
+
+    await fireEvent.click(screen.getByRole("button", { name: "125%" }));
+
+    expect(patchSettings).toHaveBeenCalledWith({ uiZoom: 125 });
   });
 
   it("sidebar_style_segment_patches_setting", async () => {
