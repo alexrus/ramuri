@@ -111,8 +111,19 @@ describe("QuitDialog", () => {
     expect(files.discardAll).not.toHaveBeenCalled();
     quitRequest.open([], true);
     await fireEvent.click(await screen.findByRole("button", { name: "Quit" }));
-    expect(files.discardAll).toHaveBeenCalledTimes(1);
     expect(ipc.confirmQuit).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(files.discardAll).toHaveBeenCalledTimes(1));
+  });
+
+  it("quit_keeps_unsaved_edits_when_confirm_quit_fails", async () => {
+    ipc.confirmQuit.mockRejectedValueOnce(new Error("no"));
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    render(QuitDialog);
+    quitRequest.open([], true);
+    await fireEvent.click(await screen.findByRole("button", { name: "Quit" }));
+    await vi.waitFor(() => expect(err).toHaveBeenCalled());
+    expect(files.discardAll).not.toHaveBeenCalled();
+    err.mockRestore();
   });
 });
 

@@ -92,10 +92,13 @@ function reresolve(graceExpired = false) {
   }
 }
 
-/** Leaving the Files view with unsaved edits asks first; a cancel keeps the current selection. */
+/**
+ * Leaving the Files view with unsaved edits asks first, also from the All branches modal opened
+ * over it; a cancel keeps the current selection.
+ */
 export async function select(sel: Selection): Promise<void> {
   // checked before awaiting, so a select with nothing unsaved still sets `current` synchronously
-  if (current.kind === "files" && hasUnsaved() && !(await guardLeave(sel))) return;
+  if (hasUnsaved() && backdropSelection().kind === "files" && !(await guardLeave(sel))) return;
   // repoList may be stale (repos-added precedes repos-changed): keep an unknown
   // repo; removal is handled by `reresolve` on repos-changed.
   // A terminal is trusted for the same reason: `terminals-changed` may trail the

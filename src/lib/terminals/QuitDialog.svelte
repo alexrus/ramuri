@@ -19,9 +19,10 @@
 
   function quit() {
     quitRequest.clear();
-    // quitting drops the edits; Cancel above keeps them
-    discardAll();
-    void confirmQuit().catch((e) => console.error("confirm_quit failed", e));
+    // quitting drops the edits (only once the quit went through); Cancel above keeps them
+    void confirmQuit()
+      .then(discardAll)
+      .catch((e) => console.error("confirm_quit failed", e));
   }
 </script>
 

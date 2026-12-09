@@ -22,10 +22,24 @@ const ipc = vi.hoisted(() => ({
   }),
   setUnsavedEdits: vi.fn(async () => {}),
 }));
-const here = vi.hoisted(() => ({ sel: { kind: "files", repoId: 1, source: 2 } as Selection }));
+const here = vi.hoisted(() => ({
+  sel: { kind: "files", repoId: 1, source: 2 } as Selection,
+  behind: { kind: "files", repoId: 1, source: 2 } as Selection,
+}));
 vi.mock("../ipc", () => ipc);
 vi.mock("../stores/snapshots.svelte", () => ({ snapshots: { get: () => undefined }, onSnapshotsChanged: () => () => {} }));
-vi.mock("../stores/selection.svelte", () => ({ selection: { get value() { return here.sel; } } }));
+vi.mock("../stores/selection.svelte", () => ({
+  selection: {
+    get value() {
+      return here.sel;
+    },
+    repos: [
+      { id: 2, name: "web" },
+      { id: 3, name: "web-feat" },
+    ],
+  },
+  backdropSelection: () => (here.sel.kind === "allBranches" ? here.behind : here.sel),
+}));
 
 import * as files from "../stores/files.svelte";
 import { closeTabAsking, guardLeave } from "./guard";
@@ -97,6 +111,36 @@ describe("guardLeave", () => {
     await answer("Save");
     expect(await p).toBe(false);
     expect(files.buffer("a.ts")).toBe("mine");
+  });
+
+  it("from the All branches modal over Files: asks; returning to the same Files does not", async () => {
+    dirty();
+    here.sel = { kind: "allBranches", repoId: 1 };
+    try {
+      expect(await guardLeave({ kind: "files", repoId: 1, source: 2 })).toBe(true);
+      const p = guardLeave({ kind: "branch", repoId: 1, name: "main" });
+      await answer("Cancel");
+      expect(await p).toBe(false);
+      expect(files.buffer("a.ts")).toBe("mine");
+    } finally {
+      here.sel = here.behind;
+    }
+  });
+
+  it("lists dirty files of every source, named by source", async () => {
+    dirty();
+    files.openFiles(1, 3);
+    await flush();
+    files.openPreview("b.ts");
+    await flush();
+    files.edit("b.ts", "theirs");
+    const p = guardLeave(other);
+    expect(await screen.findByText("web: a.ts")).toBeTruthy();
+    expect(screen.getByText("web-feat: b.ts")).toBeTruthy();
+    await answer("Discard");
+    expect(await p).toBe(true);
+    files.openFiles(1, 2);
+    await flush();
   });
 
   it("a second leave while asking does not proceed", async () => {

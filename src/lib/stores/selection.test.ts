@@ -200,6 +200,21 @@ describe("unsaved files guard", () => {
     expect(guard.leave).not.toHaveBeenCalled();
   });
 
+  it("leaving from the All branches modal opened over files asks; cancel keeps the modal", async () => {
+    const { selection, select, openAllBranches } = await import("./selection.svelte");
+    guard.unsaved = false;
+    await select(files);
+    guard.unsaved = true;
+    guard.leave.mockResolvedValueOnce(true); // the real guard lets the modal open over Files
+    await openAllBranches(1);
+    guard.leave.mockClear();
+    guard.leave.mockResolvedValueOnce(false);
+    await select({ kind: "branch", repoId: 1, name: "main" });
+    expect(guard.leave).toHaveBeenCalledWith({ kind: "branch", repoId: 1, name: "main" });
+    expect(selection.value).toEqual({ kind: "allBranches", repoId: 1 });
+    guard.unsaved = false;
+  });
+
   it("a cancelled leave keeps the files selection; an allowed one moves", async () => {
     const { selection, select } = await import("./selection.svelte");
     guard.unsaved = false;

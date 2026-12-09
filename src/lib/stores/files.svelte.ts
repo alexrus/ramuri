@@ -49,17 +49,24 @@ let seenVersion = -1;
 let unsubscribe: (() => void) | null = null;
 let syncing = false;
 
-/** Tells the backend whenever `hasUnsaved()` flips, so a quit asks first. Lives for the app run. */
-function syncUnsaved() {
+const sendUnsaved = (has: boolean) =>
+  void setUnsavedEdits(has).catch((e) => console.error("set_unsaved_edits failed", e));
+
+/**
+ * Call at startup: tells the backend whenever `hasUnsaved()` flips, so a quit asks first. Lives for
+ * the app run. Starts by sending `false`: a webview reload drops the buffers but not the backend flag.
+ */
+export function initUnsavedSync(): void {
   if (syncing) return;
   syncing = true;
   let last = false;
+  sendUnsaved(false);
   $effect.root(() => {
     $effect(() => {
       const has = hasUnsaved();
       if (has === last) return;
       last = has;
-      void setUnsavedEdits(has).catch((e) => console.error("set_unsaved_edits failed", e));
+      sendUnsaved(has);
     });
   });
 }
@@ -183,7 +190,7 @@ function onSnapshot() {
 
 export function openFiles(repoId: RepoId, source: RepoId): void {
   unsubscribe ??= onSnapshotsChanged(onSnapshot);
-  syncUnsaved();
+  initUnsavedSync();
   const key = `${repoId}:${source}`;
   let sp = spaces.get(key);
   if (!sp) spaces.set(key, (sp = new Space(key, source)));
@@ -327,6 +334,11 @@ export function keepMine(path: string): void {
 
 export function hasUnsaved(): boolean {
   return [...spaces.values()].some((sp) => [...sp.docs.values()].some((d) => d.buffer !== null));
+}
+
+/** Dirty paths of every (repo, source), not only the open one. */
+export function dirtyAll(): { source: RepoId; path: string }[] {
+  return [...spaces.values()].flatMap((sp) => [...dirtyOf(sp)].map((path) => ({ source: sp.source, path })));
 }
 
 /** Saves every dirty buffer of every (repo, source); true when all of them were written. */

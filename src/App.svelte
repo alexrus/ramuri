@@ -23,6 +23,7 @@ import { initCommandStatus } from "./lib/stores/commandStatus.svelte";
   import { initSettings, settings } from "./lib/stores/settings.svelte";
   import { initSnapshots, snapshots } from "./lib/stores/snapshots.svelte";
   import { backdropSelection, initSelection, selection } from "./lib/stores/selection.svelte";
+  import { initUnsavedSync } from "./lib/stores/files.svelte";
   import { activity, initActivity } from "./lib/stores/activity.svelte";
   import { initGitHub } from "./lib/stores/github.svelte";
   import { initRepoStates } from "./lib/stores/repoStates.svelte";
@@ -74,6 +75,7 @@ import { initCommandStatus } from "./lib/stores/commandStatus.svelte";
       ]);
       fatal = (await getFatal()) ?? fatal;
       if (fatal) return;
+      initUnsavedSync();
       await initSettings();
       await initSnapshots();
       // Terminals load before the selection: a restored terminal selection (⌘R) needs the list,

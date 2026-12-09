@@ -73,6 +73,25 @@ const text = () => {
 };
 
 describe("files store", () => {
+  it("first unsaved sync tells the backend false (a reload may have left it true)", async () => {
+    expect(ipc.setUnsavedEdits).toHaveBeenCalledWith(false);
+  });
+
+  it("dirtyAll lists dirty paths of every (repo, source)", async () => {
+    s.openPreview("a.ts");
+    await flush();
+    s.edit("a.ts", "x");
+    s.openFiles(1, 3);
+    await flush();
+    s.openPreview("b.ts");
+    await flush();
+    s.edit("b.ts", "y");
+    expect(s.dirtyAll()).toEqual([
+      { source: 2, path: "a.ts" },
+      { source: 3, path: "b.ts" },
+    ]);
+  });
+
   it("loads the listing of the source", () => {
     expect(ipc.getFileListing).toHaveBeenCalledWith(2);
     expect(s.filesView.paths).toEqual(["a.ts", "b.ts", "c.ts", "d.ts"]);
