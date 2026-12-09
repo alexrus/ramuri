@@ -97,6 +97,7 @@ agentsClaudeDirs: Array<string>,
  */
 lineWrap: boolean, 
 /**
- * UI zoom in percent; one of `UI_ZOOM_STEPS`.
+ * Base text size in px; the UI zooms by `font_size / FONT_SIZE_DEFAULT`,
+ * clamped to `FONT_SIZE_MIN..=FONT_SIZE_MAX`.
  */
-uiZoom: number, };
+fontSize: number, };

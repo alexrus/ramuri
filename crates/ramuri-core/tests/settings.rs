@@ -168,16 +168,22 @@ mod branch_view {
     }
 
     #[test]
-    fn ui_zoom_defaults_100() {
-        assert_eq!(Settings::default().ui_zoom, 100);
-        let s = patched(&Settings::default(), json!({ "uiZoom": 125 }));
-        assert_eq!(s.ui_zoom, 125);
+    fn font_size_defaults_13() {
+        assert_eq!(Settings::default().font_size, 13);
+        let s = patched(&Settings::default(), json!({ "fontSize": 16 }));
+        assert_eq!(s.font_size, 16);
     }
 
     #[test]
-    fn ui_zoom_unknown_value_falls_back_to_100() {
-        let s = patched(&Settings::default(), json!({ "uiZoom": 137 }));
-        assert_eq!(s.ui_zoom, 100);
+    fn font_size_clamps_to_7_20() {
+        assert_eq!(
+            patched(&Settings::default(), json!({ "fontSize": 3 })).font_size,
+            7
+        );
+        assert_eq!(
+            patched(&Settings::default(), json!({ "fontSize": 30 })).font_size,
+            20
+        );
     }
 
     fn names(s: &Settings) -> Vec<&str> {

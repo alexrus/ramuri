@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 
 const patchSettings = vi.fn(async (_patch: unknown) => {});
 vi.mock("../lib/stores/settings.svelte", () => ({
-  settings: { value: { theme: "system", sidebarStyle: "list", activityWindowDays: 2, lineWrap: true, uiZoom: 100 } },
+  settings: { value: { theme: "system", sidebarStyle: "list", activityWindowDays: 2, lineWrap: true, fontSize: 13 } },
   patchSettings: (p: unknown) => patchSettings(p),
 }));
 
@@ -32,13 +32,17 @@ describe("General", () => {
     expect(patchSettings).toHaveBeenCalledWith({ theme: "dark" });
   });
 
-  it("text_size_segment_patches_ui_zoom", async () => {
+  it("text_size_select_patches_font_size", async () => {
     render(General);
-    expect(screen.getByRole("button", { name: "100%" }).getAttribute("aria-pressed")).toBe("true");
+    const sel = screen.getByLabelText("Text size") as HTMLSelectElement;
+    expect(sel.value).toBe("13");
+    expect(sel.options).toHaveLength(14);
+    expect(sel.options[0].text).toBe("7 px");
+    expect(sel.options[6].text).toBe("13 px (default)");
 
-    await fireEvent.click(screen.getByRole("button", { name: "125%" }));
+    await fireEvent.change(sel, { target: { value: "16" } });
 
-    expect(patchSettings).toHaveBeenCalledWith({ uiZoom: 125 });
+    expect(patchSettings).toHaveBeenCalledWith({ fontSize: 16 });
   });
 
   it("sidebar_style_segment_patches_setting", async () => {

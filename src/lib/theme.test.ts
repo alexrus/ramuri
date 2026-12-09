@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { applyTheme, applyZoom } from "./theme";
+import { applyTheme, applyFontSize } from "./theme";
 
 /** The three attribute methods `applyTheme` uses (the test env has no DOM). */
 function fakeRoot() {
@@ -23,17 +23,17 @@ describe("applyTheme", () => {
   });
 });
 
-describe("applyZoom", () => {
-  it("apply_zoom_sets_factor", async () => {
+describe("applyFontSize", () => {
+  it("apply_font_size_zooms_relative_to_13px", async () => {
     const setZoom = vi.fn(async (_f: number) => {});
-    await applyZoom(125, { setZoom });
-    expect(setZoom).toHaveBeenCalledWith(1.25);
+    await applyFontSize(26, { setZoom });
+    expect(setZoom).toHaveBeenCalledWith(2);
   });
 
-  it("apply_zoom_swallows_rejection", async () => {
+  it("apply_font_size_swallows_rejection", async () => {
     const err = vi.spyOn(console, "error").mockImplementation(() => {});
     await expect(
-      applyZoom(110, {
+      applyFontSize(14, {
         setZoom: async () => {
           throw new Error("denied");
         },
