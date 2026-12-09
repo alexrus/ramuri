@@ -36,8 +36,9 @@ servers, shells and coding agents per repo.
 - **Docker:** Compose groups and containers per repo, logs, inspect, start / stop / restart, a shell
   in a container.
 - **Worktrees:** existing worktrees shown as child repos, new worktrees from a branch.
-- **Coding agents:** Claude Code sessions per repo (working, needs permission, asks a question,
-  done), with an optional hook install for exact states, and an info panel (model, context fill, tokens).
+- **Coding agents:** Claude Code and Codex sessions per repo (working, needs permission, asks a
+  question, done), with an optional hook install for exact states, and an info panel (model, context
+  fill, tokens).
 
 ## Out of scope for v1
 
@@ -62,7 +63,6 @@ Suggestions are welcome as issues. Anything larger than a fix starts with a shor
 
 - **File browser:** browse the files of a repo.
 - **Collapsible sections:** agents, worktrees and in-progress branches get collapse support in the sidebar.
-- **Codex sessions:** support Codex coding agent sessions.
 - **Pi sessions:** support Pi coding agent sessions.
 - **OpenCode sessions:** support OpenCode coding agent sessions.
 - **Better settings page:** rework the settings page.
