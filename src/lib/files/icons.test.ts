@@ -19,7 +19,11 @@ const svg = (u: string | null) => (u ?? "").slice((u ?? "").lastIndexOf("/") + 1
 describe("fileIcon", () => {
   it("matches exact file names first", () => expect(svg(fileIcon("package.json").dark)).toBe("nodejs.svg"));
   it("is case-insensitive", () => expect(svg(fileIcon("README.MD").dark)).toBe("readme.svg"));
-  it("keeps mixed-case manifest names", () => expect(svg(fileIcon("PKGBUILD").dark)).not.toBe("file.svg"));
+  it("matches mixed-case manifest names in any case", () => {
+    expect(svg(fileIcon("PKGBUILD").dark)).not.toBe("file.svg");
+    expect(fileIcon("Pkgbuild").dark).toBe(fileIcon("PKGBUILD").dark);
+    expect(fileIcon("cmakepresets.json").dark).toBe(fileIcon("CMakePresets.json").dark);
+  });
   it("prefers the longest extension", () => expect(svg(fileIcon("a.test.ts").dark)).toBe("test-ts.svg"));
   it("maps plain extensions", () => {
     expect(svg(fileIcon("a.ts").dark)).toBe("typescript.svg");
@@ -47,6 +51,10 @@ describe("folderIcon", () => {
   it("resolves named folders, closed and open", () => {
     expect(svg(folderIcon("src", false).dark)).toBe("folder-src.svg");
     expect(svg(folderIcon("SRC", true).dark)).toBe("folder-src-open.svg");
+  });
+  it("matches mixed-case manifest folders in any case", () => {
+    expect(svg(folderIcon("META-INF", false).dark)).not.toBe("folder.svg");
+    expect(folderIcon("meta-inf", true).dark).toBe(folderIcon("META-INF", true).dark);
   });
   it("defaults unknown folders", () => {
     expect(svg(folderIcon("zzz", false).dark)).toBe("folder.svg");

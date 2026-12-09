@@ -11,12 +11,12 @@
 
 <style>
   .fi { flex: none; width: 16px; height: 16px; }
-  .fi-light { display: none; }
-  /* same theme selectors as theme.css: an explicit data-theme wins over the OS */
-  :global(:root[data-theme="light"]) .fi-dark.swap { display: none; }
-  :global(:root[data-theme="light"]) .fi-light { display: inline; }
-  @media (prefers-color-scheme: light) {
-    :global(:root:not([data-theme="dark"])) .fi-dark.swap { display: none; }
-    :global(:root:not([data-theme="dark"])) .fi-light { display: inline; }
+  /* light by default like theme.css (no-preference included); dark only on its dark selectors */
+  .fi-dark.swap { display: none; }
+  :global(:root[data-theme="dark"]) .fi-dark.swap { display: inline; }
+  :global(:root[data-theme="dark"]) .fi-light { display: none; }
+  @media (prefers-color-scheme: dark) {
+    :global(:root:not([data-theme="light"])) .fi-dark.swap { display: inline; }
+    :global(:root:not([data-theme="light"])) .fi-light { display: none; }
   }
 </style>

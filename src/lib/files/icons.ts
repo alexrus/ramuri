@@ -5,9 +5,9 @@ export type IconUrls = { dark: string; light: string | null };
 
 type Names = Record<string, string> | undefined;
 
-// URLs only: each SVG stays its own asset (see build.assetsInlineLimit in vite.config.ts)
+// URLs only, never inlined: each SVG stays its own asset, fetched when shown
 const assets = import.meta.glob("/node_modules/material-icon-theme/icons/*.svg", {
-  query: "?url",
+  query: "?url&no-inline",
   import: "default",
   eager: true,
 }) as Record<string, string>;
@@ -25,10 +25,26 @@ function url(id: string): string {
 
 type Hit = { id: string; key: string; byName: boolean };
 
-/** VS Code order: exact name (as written, then lower-case), then the longest extension. */
+const lowered = new WeakMap<object, Record<string, string>>();
+/** The map with lower-case keys, built once per map: VS Code matches names case-insensitively. */
+function ci(map: Names): Names {
+  if (!map) return map;
+  let r = lowered.get(map);
+  if (!r) {
+    r = Object.fromEntries(Object.entries(map).map(([k, v]) => [k.toLowerCase(), v]));
+    lowered.set(map, r);
+  }
+  return r;
+}
+
+/** An exact-case entry wins over one that differs only in case. */
+const byName = (map: Names, name: string): string | undefined => map?.[name] ?? ci(map)?.[name.toLowerCase()];
+
+/** VS Code order: file name (any case), then the longest extension. */
 function lookup(name: string, names: Names, exts: Names): Hit | undefined {
   const lower = name.toLowerCase();
-  for (const key of [name, lower]) if (names?.[key]) return { id: names[key], key, byName: true };
+  const id = byName(names, name);
+  if (id) return { id, key: name, byName: true };
   for (let i = lower.indexOf("."); i >= 0; i = lower.indexOf(".", i + 1)) {
     const key = lower.slice(i + 1);
     if (exts?.[key]) return { id: exts[key], key, byName: false };
@@ -48,7 +64,7 @@ export function fileIcon(name: string): IconUrls {
     const m = man();
     const hit = lookup(name, m.fileNames, m.fileExtensions);
     // the light override must come from the same entry the dark icon matched, never a broader one
-    const light = hit && (hit.byName ? m.light?.fileNames : m.light?.fileExtensions)?.[hit.key];
+    const light = hit && (hit.byName ? byName(m.light?.fileNames, hit.key) : m.light?.fileExtensions?.[hit.key]);
     r = pair(hit?.id ?? m.file ?? "file", light);
     files.set(name, r);
   }
@@ -60,11 +76,10 @@ export function folderIcon(name: string, open: boolean): IconUrls {
   let r = folders.get(key);
   if (!r) {
     const m = man();
-    const lower = name.toLowerCase();
     const names = open ? m.folderNamesExpanded : m.folderNames;
     const light = open ? m.light?.folderNamesExpanded : m.light?.folderNames;
-    const dark = names?.[lower] ?? (open ? m.folderExpanded : m.folder) ?? "folder";
-    r = pair(dark, light?.[lower]);
+    const dark = byName(names, name) ?? (open ? m.folderExpanded : m.folder) ?? "folder";
+    r = pair(dark, byName(light, name));
     folders.set(key, r);
   }
   return r;
