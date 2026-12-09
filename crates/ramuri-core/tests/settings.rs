@@ -167,6 +167,19 @@ mod branch_view {
         assert!(!s.line_wrap);
     }
 
+    #[test]
+    fn ui_zoom_defaults_100() {
+        assert_eq!(Settings::default().ui_zoom, 100);
+        let s = patched(&Settings::default(), json!({ "uiZoom": 125 }));
+        assert_eq!(s.ui_zoom, 125);
+    }
+
+    #[test]
+    fn ui_zoom_unknown_value_falls_back_to_100() {
+        let s = patched(&Settings::default(), json!({ "uiZoom": 137 }));
+        assert_eq!(s.ui_zoom, 100);
+    }
+
     fn names(s: &Settings) -> Vec<&str> {
         s.file_groups.iter().map(|g| g.name.as_str()).collect()
     }

@@ -95,4 +95,8 @@ agentsClaudeDirs: Array<string>,
 /**
  * Whether diffs and conflict views wrap long lines.
  */
-lineWrap: boolean, };
+lineWrap: boolean, 
+/**
+ * UI zoom in percent; one of `UI_ZOOM_STEPS`.
+ */
+uiZoom: number, };
