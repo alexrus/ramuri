@@ -77,15 +77,16 @@ fn read_head(repo: &gix::Repository) -> Result<Head, ScanError> {
     let head = repo
         .head()
         .map_err(|e| ScanError::Transient(e.to_string()))?;
-    Ok(match head.kind {
-        gix::head::Kind::Symbolic(r) => Head::Branch {
-            name: r.name.shorten().to_string(),
-        },
-        gix::head::Kind::Unborn(name) => Head::Unborn {
+    // gix 0.91 made `Head::kind` private; the public accessors cover the same three cases.
+    Ok(match head.referent_name() {
+        Some(name) if head.is_unborn() => Head::Unborn {
             name: name.shorten().to_string(),
         },
-        gix::head::Kind::Detached { target, .. } => Head::Detached {
-            sha: target.to_string(),
+        Some(name) => Head::Branch {
+            name: name.shorten().to_string(),
+        },
+        None => Head::Detached {
+            sha: head.id().map(|id| id.to_string()).unwrap_or_default(),
         },
     })
 }
