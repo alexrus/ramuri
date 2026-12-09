@@ -106,31 +106,36 @@ export function backgroundLabel(a: AgentInfo): string | null {
   return parts.length > 0 ? `waiting for ${parts.join(", ")}` : null;
 }
 
-export type RowMeta = {
-  text: string | null;
-  kind: "why" | "where" | "cache" | "hint" | "background" | null;
+export type RowStatus = "working" | "mayNeedYou" | "needsYou" | "done";
+
+export type RowParts = {
+  status: RowStatus;
+  model: string | null;
+  where: string | null;
+  context: { percent: number; level: "ok" | "warn" | "high" } | null;
   cache: string | null;
+  lanes: { main: boolean; subs: number };
 };
 
-/** Cache shows on done and waiting rows (answer while it is warm), never on working ones. */
-export function rowMeta(a: AgentInfo, worktreeName: string | null, now: Date): RowMeta {
-  const cache = cacheLabel(a.cacheExpiresAt, now);
-  const waiting = isWaiting(a);
-  if (waiting) {
-    return {
-      text: "waiting",
-      kind: "why",
-      cache,
-    };
-  }
-  if (a.waitingForBackground && a.backgroundAgents > 0) {
-    return { text: plural(a.backgroundAgents, "subagent"), kind: "background", cache: null };
-  }
-  const showCache = a.state === "done";
-  if (a.mayNeedYou) return { text: "may need you", kind: "hint", cache: showCache ? cache : null };
-  if (worktreeName) return { text: worktreeName, kind: "where", cache: showCache ? cache : null };
-  if (showCache && cache !== null) return { text: cache, kind: "cache", cache: null };
-  return { text: null, kind: null, cache: null };
+/** Everything the two-line sidebar row shows. Context base matches the agent panel. */
+export function rowParts(a: AgentInfo, worktreeName: string | null, now: Date): RowParts {
+  const status: RowStatus = isWaiting(a)
+    ? "needsYou"
+    : a.mayNeedYou
+      ? "mayNeedYou"
+      : a.state === "working"
+        ? "working"
+        : "done";
+  const base = a.autoCompactAt ?? a.contextWindow;
+  const working = a.state === "working";
+  return {
+    status,
+    model: a.model ? modelLabel(a.model) : null,
+    where: worktreeName,
+    context: a.contextTokens !== null && base !== null && base > 0 ? contextLevel(a.contextTokens, base) : null,
+    cache: cacheLabel(a.cacheExpiresAt, now),
+    lanes: { main: working && !a.waitingForBackground, subs: working ? a.backgroundAgents : 0 },
+  };
 }
 
 /** The one live Ramuri terminal running `claude` in the agent's folder, else null. */

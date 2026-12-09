@@ -73,61 +73,72 @@ describe("AgentSection", () => {
     expect(titles).toEqual(["Perm one", "Working one", "Done one"]);
   });
 
-  it("waiting_row_has_orange_class_why_and_cache", () => {
-    const a = agent({ state: "needsPermission", cacheExpiresAt: new Date(NOW.getTime() + 48 * 60_000).toISOString() });
+  it("two_lines_with_model_context_cache", () => {
+    const a = agent({
+      state: "working", model: "claude-opus-5-5", contextTokens: 92_000, contextWindow: 200_000,
+      cacheExpiresAt: new Date(NOW.getTime() + 4 * 60_000).toISOString(),
+    });
     const { container } = render(AgentSection, props([a]));
-    expect(container.querySelector(".ag.wait")).not.toBeNull();
-    expect(screen.getByText("waiting")).toBeTruthy();
-    expect(container.querySelector(".cache")?.textContent).toContain("48m");
+    expect(container.querySelector(".ag .tag.tag-work")?.textContent).toBe("working");
+    expect(container.querySelector(".l2 .model")?.textContent).toBe("Opus 5.5");
+    expect(container.querySelector(".l2 .ctx")?.textContent).toBe("46%");
+    expect(container.querySelector(".l2 .cache")?.textContent).toContain("4m");
+    expect(container.querySelector('.ic [data-icon="claude"]')).not.toBeNull();
   });
 
-  it("background_only_row_shows_subagent_count_instead_of_worktree", () => {
-    const a = agent({ repoId: 2, state: "working", waitingForBackground: true, backgroundAgents: 2 });
-    const { container } = render(AgentSection, props([a], { worktreeNames: new Map([[2, "wt-x"]]) }));
-    expect(container.querySelector(".ag .meta .background")?.textContent).toBe("2 subagents");
-    expect(container.querySelector(".ag .meta .chipn.background svg.spin")).toBeTruthy();
-    expect(screen.queryByText("wt-x")).toBeNull();
+  it("needs_you_row_stands_out", () => {
+    const { container } = render(
+      AgentSection,
+      props([agent({ sessionId: "w", state: "needsPermission" })], { selectedSessionId: "w" }),
+    );
+    const row = container.querySelector(".ag")!;
+    expect(row.classList.contains("wait")).toBe(true);
+    expect(row.classList.contains("selected")).toBe(true);
+    expect(row.querySelector(".ic .bang")?.textContent).toBe("!");
+    expect(row.querySelector(".tag.tag-wait")?.textContent).toBe("needs you");
   });
 
-  it("done_row_shows_cache_only_when_enabled", () => {
-    const a = agent({ cacheExpiresAt: new Date(NOW.getTime() + 48 * 60_000).toISOString() });
-    const on = render(AgentSection, props([a]));
-    expect(on.container.querySelector(".cache")?.textContent).toContain("48m");
+  it("may_need_you_tag", () => {
+    const { container } = render(AgentSection, props([agent({ state: "working", mayNeedYou: true })]));
+    expect(container.querySelector(".ag.hint")).not.toBeNull();
+    expect(container.querySelector(".tag.tag-hint")?.textContent).toBe("may need you");
+    expect(container.querySelector(".bang")).toBeNull();
+  });
+
+  it("lanes_per_running_unit", () => {
+    const { container } = render(AgentSection, props([agent({ state: "working", backgroundAgents: 2 })]));
+    expect(container.querySelectorAll(".lanes .lane").length).toBe(3);
+    expect(container.querySelectorAll(".lanes .lane.sub").length).toBe(2);
     cleanup();
-    const off = render(AgentSection, props([a], { showCacheTimer: false }));
+    const bg = render(
+      AgentSection,
+      props([agent({ state: "working", waitingForBackground: true, backgroundAgents: 1 })]),
+    );
+    expect(bg.container.querySelectorAll(".lanes .lane").length).toBe(1);
+    expect(bg.container.querySelectorAll(".lanes .lane.sub").length).toBe(1);
+    cleanup();
+    const done = render(AgentSection, props([agent({ backgroundAgents: 2 })]));
+    expect(done.container.querySelector(".lanes")).toBeNull();
+  });
+
+  it("cache_hidden_when_disabled_and_cold_marked", () => {
+    const cold = agent({ cacheExpiresAt: new Date(NOW.getTime() - 60_000).toISOString() });
+    const on = render(AgentSection, props([cold]));
+    expect(on.container.querySelector(".cache.cold")?.textContent).toContain("cold");
+    cleanup();
+    const off = render(AgentSection, props([cold], { showCacheTimer: false }));
     expect(off.container.querySelector(".cache")).toBeNull();
-    expect(off.container.textContent).not.toContain("48m");
   });
 
-  it("waiting_cache_hidden_when_disabled", () => {
-    const a = agent({ state: "asksQuestion", cacheExpiresAt: new Date(NOW.getTime() + 10 * 60_000).toISOString() });
-    const { container } = render(AgentSection, props([a], { showCacheTimer: false }));
-    expect(screen.getAllByText("waiting").length).toBeGreaterThan(0);
-    expect(container.querySelector(".cache")).toBeNull();
-  });
-
-  it("attention_label_has_triangle_full_and_short_text", () => {
-    const a = agent({ state: "asksQuestion" });
-    const { container } = render(AgentSection, props([a]));
-    const why = container.querySelector(".why")!;
-    expect(why.getAttribute("title")).toBe("needs your attention");
-    expect(why.querySelector('[data-icon="attention"]')).not.toBeNull();
-    expect(why.querySelector(".full")?.textContent).toBe("waiting");
-    expect(why.querySelector(".short")?.textContent).toBe("waiting");
-  });
-
-  it("permission_label_unchanged", () => {
-    const a = agent({ state: "needsPermission" });
-    const { container } = render(AgentSection, props([a]));
-    const why = container.querySelector(".why")!;
-    expect(why.textContent).toBe("waiting");
-    expect(why.querySelector('[data-icon="attention"]')).toBeNull();
+  it("no_stray_dots_when_parts_missing", () => {
+    const { container } = render(AgentSection, props([agent({ model: "claude-opus-5-5" })]));
+    expect(container.querySelectorAll(".l2 .dot").length).toBe(0);
   });
 
   it("shows_worktree_name_for_child_agent", () => {
     const a = agent({ repoId: 9, state: "working" });
-    render(AgentSection, props([a], { worktreeNames: new Map([[9, "checkout-fix"]]) }));
-    expect(screen.getByText("checkout-fix")).toBeTruthy();
+    const { container } = render(AgentSection, props([a], { worktreeNames: new Map([[9, "checkout-fix"]]) }));
+    expect(container.querySelector(".l2 .where")?.textContent).toBe("checkout-fix");
   });
 
   it("click_selects", async () => {
