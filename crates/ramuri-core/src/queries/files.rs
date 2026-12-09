@@ -235,6 +235,55 @@ pub fn file_view(ctx: &QueryCtx, path: &str) -> io::Result<FileView> {
     })
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
+pub enum WriteOutcome {
+    Saved {
+        stamp: String,
+    },
+    /// The disk changed since the view; `stamp` is the current one (`None`: file gone).
+    Conflict {
+        stamp: Option<String>,
+    },
+}
+
+/// Overwrites an existing file in place, only if its stamp is still `expected_stamp`.
+/// Never creates a file.
+pub fn write_file(
+    ctx: &QueryCtx,
+    path: &str,
+    text: &str,
+    expected_stamp: &str,
+) -> io::Result<WriteOutcome> {
+    let full = resolve_in_root(ctx, path)?;
+    let meta = match std::fs::metadata(&full) {
+        Ok(m) => m,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            return Ok(WriteOutcome::Conflict { stamp: None })
+        }
+        Err(e) => return Err(e),
+    };
+    if meta.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "path is a directory",
+        ));
+    }
+    let current = stamp_of(&meta);
+    if current != expected_stamp {
+        return Ok(WriteOutcome::Conflict {
+            stamp: Some(current),
+        });
+    }
+    // In place: keeps permissions and hard links. Not atomic.
+    std::fs::write(&full, text)?;
+    Ok(WriteOutcome::Saved {
+        stamp: stamp_of(&std::fs::metadata(&full)?),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

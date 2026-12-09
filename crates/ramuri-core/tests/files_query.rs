@@ -1,6 +1,8 @@
 mod support;
 
-use ramuri_core::{file_view, list_files, FileContent, GutterMark, MarkKind};
+use ramuri_core::{
+    file_view, list_files, write_file, FileContent, GutterMark, MarkKind, WriteOutcome,
+};
 use support::{with_ctx, TestRepo};
 
 fn paths(repo: &TestRepo) -> Vec<String> {
@@ -169,4 +171,91 @@ fn file_view_missing_when_whole_dir_removed() {
     let v = view(&repo, "src/dir/a.txt").unwrap();
     assert_eq!(v.content, FileContent::Missing);
     assert!(v.stamp.is_none() && v.last_commit.is_some());
+}
+
+fn write(repo: &TestRepo, path: &str, text: &str, stamp: &str) -> std::io::Result<WriteOutcome> {
+    with_ctx(repo, |ctx| write_file(ctx, path, text, stamp))
+}
+
+#[test]
+fn write_file_saves_when_stamp_matches() {
+    let repo = seeded();
+    let stamp = view(&repo, "a.txt").unwrap().stamp.unwrap();
+    let out = write(&repo, "a.txt", "new\n", &stamp).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(repo.path().join("a.txt")).unwrap(),
+        "new\n"
+    );
+    let now = view(&repo, "a.txt").unwrap().stamp.unwrap();
+    assert_eq!(out, WriteOutcome::Saved { stamp: now });
+}
+
+#[test]
+fn write_file_conflict_when_disk_changed() {
+    let repo = seeded();
+    let stamp = view(&repo, "a.txt").unwrap().stamp.unwrap();
+    std::fs::write(repo.path().join("a.txt"), "other\n").unwrap();
+    let current = view(&repo, "a.txt").unwrap().stamp;
+    let out = write(&repo, "a.txt", "mine\n", &stamp).unwrap();
+    assert_eq!(out, WriteOutcome::Conflict { stamp: current });
+    assert_eq!(
+        std::fs::read_to_string(repo.path().join("a.txt")).unwrap(),
+        "other\n"
+    );
+}
+
+#[test]
+fn write_file_conflict_when_missing() {
+    let repo = seeded();
+    let stamp = view(&repo, "a.txt").unwrap().stamp.unwrap();
+    std::fs::remove_file(repo.path().join("a.txt")).unwrap();
+    let out = write(&repo, "a.txt", "x\n", &stamp).unwrap();
+    assert_eq!(out, WriteOutcome::Conflict { stamp: None });
+    assert!(!repo.path().join("a.txt").exists());
+}
+
+#[test]
+fn write_file_keeps_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+    let repo = seeded();
+    let p = repo.path().join("a.txt");
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let stamp = view(&repo, "a.txt").unwrap().stamp.unwrap();
+    write(&repo, "a.txt", "n\n", &stamp).unwrap();
+    assert_eq!(
+        std::fs::metadata(&p).unwrap().permissions().mode() & 0o777,
+        0o755
+    );
+}
+
+#[test]
+fn write_file_refuses_escape() {
+    let repo = seeded();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("x"), "x").unwrap();
+    std::os::unix::fs::symlink(outside.path().join("x"), repo.path().join("link")).unwrap();
+    for p in ["../x", "link"] {
+        let e = write(&repo, p, "bad", "0:0").unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::PermissionDenied, "{p}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(outside.path().join("x")).unwrap(),
+        "x"
+    );
+}
+
+#[test]
+fn write_file_dangling_symlink_conflicts_and_creates_nothing() {
+    let repo = seeded();
+    std::os::unix::fs::symlink("nowhere", repo.path().join("dangling")).unwrap();
+    let out = write(&repo, "dangling", "x\n", "0:0").unwrap();
+    assert_eq!(out, WriteOutcome::Conflict { stamp: None });
+    assert!(!repo.path().join("nowhere").exists());
+}
+
+#[test]
+fn write_file_refuses_directory() {
+    let repo = TestRepo::new();
+    repo.write("d/a.txt", "a\n");
+    assert!(write(&repo, "d", "x", "0:0").is_err());
 }
