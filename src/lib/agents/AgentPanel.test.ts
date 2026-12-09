@@ -283,6 +283,31 @@ describe("AgentPanel", () => {
     expect(document.querySelector(".cache")).toBeNull();
   });
 
+  it("codex agent: no cache line, Codex block and Codex home row", async () => {
+    h.agent = agent({ tool: "codex", homeDir: "/h/.codex", cacheTtlSecs: null, cacheExpiresAt: null, model: "gpt-5" });
+    sessionDetails.open = true;
+    await mount();
+    expect(document.querySelector(".cache")).toBeNull();
+    expect([...document.querySelectorAll(".where .r")].map((e) => e.textContent?.trim())[0]).toBe("Codex");
+    expect(screen.getByText("Codex home")).toBeTruthy();
+    expect(screen.queryByText("Claude Code folder")).toBeNull();
+    sessionDetails.open = false;
+  });
+
+  it("codex agent never shows a cache line even with a stray expiry", async () => {
+    h.agent = agent({ tool: "codex", cacheTtlSecs: null });
+    await mount();
+    expect(document.querySelector(".cache")).toBeNull();
+  });
+
+  it("claude agent details say Claude Code folder", async () => {
+    h.agent = agent({ model: "claude-opus-4-5" });
+    sessionDetails.open = true;
+    await mount();
+    expect(screen.getByText("Claude Code folder")).toBeTruthy();
+    sessionDetails.open = false;
+  });
+
   it("under a minute shows <1m", async () => {
     h.agent = agent({ cacheExpiresAt: "2026-11-28T12:00:30Z" });
     await mount();

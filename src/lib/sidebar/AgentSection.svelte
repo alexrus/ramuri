@@ -32,13 +32,19 @@
 
   const t = $derived(now ?? clock.now);
   const sorted = $derived(sortAgents(agents));
+  /** Names the tool(s) of the listed agents; only a Codex-only list drops "Claude Code". */
+  const hookTools = $derived(
+    agents.some((a) => a.tool === "codex")
+      ? agents.some((a) => a.tool !== "codex") ? "Claude Code and Codex" : "Codex"
+      : "Claude Code",
+  );
 </script>
 
 {#if agents.length > 0}
   <div class="sub-h"><span>Agents &middot; {agents.length}</span></div>
   {#if showHint}
     <div class="hint-line">
-      Install Claude Code hooks to see exactly when an agent needs permission.
+      Install {hookTools} hooks to see exactly when an agent needs permission.
       <button class="link" data-no-drag onclick={onOpenSettings}>Settings</button>
       <button class="link" data-no-drag onclick={onDismissHint}>Dismiss</button>
     </div>

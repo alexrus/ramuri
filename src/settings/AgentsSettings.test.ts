@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 
-const BASE = { agentsShowCacheWarm: true, agentsShowOpen: true, agentsShowDesktop: false, agentsShowCacheTimer: true, agentsNotifyCacheExpiring: true, agentsNotifyWaiting: false, agentsClaudeDirs: [] as string[] };
+const BASE = { agentsShowCacheWarm: true, agentsShowOpen: true, agentsShowDesktop: false, agentsShowCacheTimer: true, agentsNotifyCacheExpiring: true, agentsNotifyWaiting: false, agentsClaudeDirs: [] as string[], agentsCodexDirs: [] as string[] };
 const state = vi.hoisted(() => ({ value: {} as Record<string, unknown> }));
 const patchSettings = vi.fn(async (_patch: unknown) => {});
 vi.mock("../lib/stores/settings.svelte", () => ({
@@ -20,6 +20,14 @@ const row = (dir: string, status = "notInstalled", hasSessions = true): Row => (
   tool: "claude",
 });
 /** Rows of the default dir only, with this status. */
+const crow = (dir: string, status = "notInstalled", hasSessions = true): Row => ({
+  dir,
+  configPath: `${dir}/config.toml`,
+  instructionsPath: `${dir}/AGENTS.md`,
+  status,
+  hasSessions,
+  tool: "codex",
+});
 const only = (status: string) => [row("/h/.claude", status)];
 const agentHooksStatus = vi.fn(async (): Promise<Row[]> => only("notInstalled"));
 const agentHooksPreview = vi.fn(async (_dir: string) => ({ config: "PREVIEW-JSON", instructions: "PREVIEW-MD" }));
@@ -291,5 +299,80 @@ describe("AgentsSettings", () => {
     await fireEvent.keyDown(document.activeElement as Element, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(open));
+  });
+
+  it("codex_homes_list_shows_default_and_extras_with_remove", async () => {
+    state.value = { ...BASE, agentsCodexDirs: ["/h/codex-two"] };
+    agentHooksStatus.mockResolvedValue([row("/h/.claude"), crow("/h/.codex", "notInstalled", false), crow("/h/codex-two")]);
+    render(AgentsSettings);
+    const list = await screen.findByRole("list", { name: "Codex homes" });
+    await within(list).findByText("/h/.codex");
+    expect(within(list).getByText("default")).toBeTruthy();
+    expect(within(list).getAllByRole("button")).toHaveLength(1);
+    await fireEvent.click(within(list).getByRole("button", { name: "Remove folder /h/codex-two" }));
+    expect(patchSettings).toHaveBeenCalledWith({ agentsCodexDirs: [] });
+    expect(patchSettings).not.toHaveBeenCalledWith(expect.objectContaining({ agentsClaudeDirs: expect.anything() }));
+  });
+
+  it("add_codex_home_saves_codex_dirs", async () => {
+    agentHooksStatus.mockResolvedValue([row("/h/.claude"), crow("/h/.codex")]);
+    render(AgentsSettings);
+    await screen.findAllByText("/h/.codex");
+    agentHooksStatus.mockResolvedValue([row("/h/.claude"), crow("/h/.codex"), crow("/x/cx")]);
+    await fireEvent.input(screen.getByLabelText("Codex home"), { target: { value: " /x/cx " } });
+    await fireEvent.click(screen.getByRole("button", { name: "Add Codex home" }));
+    await waitFor(() => expect(patchSettings).toHaveBeenCalledWith({ agentsCodexDirs: ["/x/cx"] }));
+    expect(screen.queryByText("No Codex sessions found there yet")).toBeNull();
+  });
+
+  it("add_codex_home_without_sessions_warns", async () => {
+    agentHooksStatus.mockResolvedValue([row("/h/.claude"), crow("/h/.codex")]);
+    render(AgentsSettings);
+    await screen.findAllByText("/h/.codex");
+    agentHooksStatus.mockResolvedValue([row("/h/.claude"), crow("/h/.codex"), crow("/new", "notInstalled", false)]);
+    await fireEvent.input(screen.getByLabelText("Codex home"), { target: { value: "/new" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Add Codex home" }));
+    expect(await screen.findByText("No Codex sessions found there yet")).toBeTruthy();
+    expect(patchSettings).toHaveBeenCalledWith({ agentsCodexDirs: ["/new"] });
+  });
+
+  it("missing_default_codex_home_is_listed_with_warning", async () => {
+    agentHooksStatus.mockResolvedValue([row("/h/.claude"), crow("/h/.codex", "notInstalled", false)]);
+    render(AgentsSettings);
+    const list = await screen.findByRole("list", { name: "Codex homes" });
+    expect(await within(list).findByText("/h/.codex")).toBeTruthy();
+    expect(within(list).getByText("No Codex sessions found there yet")).toBeTruthy();
+  });
+
+  it("add_codex_home_same_as_listed_is_undone", async () => {
+    agentHooksStatus.mockResolvedValue([row("/h/.claude"), crow("/h/.codex")]);
+    render(AgentsSettings);
+    await screen.findAllByText("/h/.codex");
+    await fireEvent.input(screen.getByLabelText("Codex home"), { target: { value: "~/.codex" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Add Codex home" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Same folder as one already listed");
+    expect(patchSettings).toHaveBeenLastCalledWith({ agentsCodexDirs: [] });
+  });
+
+  it("codex_hooks_row_and_dialog_use_codex_wording", async () => {
+    agentHooksStatus.mockResolvedValue([row("/h/.claude", "installed"), crow("/h/.codex")]);
+    render(AgentsSettings);
+    const g = await screen.findByRole("group", { name: "Hooks in /h/.codex" });
+    expect(within(g).getByText("Codex")).toBeTruthy();
+    await fireEvent.click(within(g).getByRole("button", { name: "Install…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Install Codex hooks" });
+    expect(within(dialog).getByText("/h/.codex/config.toml")).toBeTruthy();
+    expect(within(dialog).getByText("/h/.codex/AGENTS.md")).toBeTruthy();
+    expect(within(dialog).getByText("PREVIEW-JSON")).toBeTruthy();
+    expect(within(dialog).getByText("Codex may ask you once to trust the new hooks.")).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Install" }));
+    await waitFor(() => expect(installAgentHooks).toHaveBeenCalledWith("/h/.codex"));
+  });
+
+  it("claude_dialog_has_no_codex_trust_line", async () => {
+    render(AgentsSettings);
+    await fireEvent.click(await screen.findByRole("button", { name: "Install…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Install Claude Code hooks" });
+    expect(within(dialog).queryByText(/Codex/)).toBeNull();
   });
 });

@@ -4,7 +4,6 @@
   import { agentHooksPreview, agentHooksStatus, installAgentHooks, removeAgentHooks } from "../lib/ipc";
   import type { HooksDirStatus } from "../lib/generated/HooksDirStatus";
   import type { HooksPreview } from "../lib/generated/HooksPreview";
-  import type { HooksStatus } from "../lib/generated/HooksStatus";
   import { trySave } from "./save";
 
   const showWarm = $derived(settings.value?.agentsShowCacheWarm ?? true);
@@ -13,20 +12,27 @@
   const showTimer = $derived(settings.value?.agentsShowCacheTimer ?? true);
   const notifyCache = $derived(settings.value?.agentsNotifyCacheExpiring ?? true);
   const notifyWaiting = $derived(settings.value?.agentsNotifyWaiting ?? false);
-  const extraDirs = $derived<string[]>(settings.value?.agentsClaudeDirs ?? []);
+  type Tool = HooksDirStatus["tool"];
+  const TOOL_NAME: Record<Tool, string> = { claude: "Claude Code", codex: "Codex" };
+  const extraClaudeDirs = $derived<string[]>(settings.value?.agentsClaudeDirs ?? []);
+  const extraCodexDirs = $derived<string[]>(settings.value?.agentsCodexDirs ?? []);
+  const extraDirs = (tool: Tool): string[] => (tool === "codex" ? extraCodexDirs : extraClaudeDirs);
+  const dirsKey = (tool: Tool) => (tool === "codex" ? "agentsCodexDirs" : "agentsClaudeDirs");
+  const defaultRow = (tool: Tool) => rows?.find((r) => r.tool === tool);
 
   let error = $state<string | null>(null);
   let hooksError = $state<string | null>(null);
-  /** One row per watched Claude Code folder, the default one first. */
+  /** One row per watched Claude Code folder, then per Codex home; each tool's default first. */
   let rows = $state<HooksDirStatus[] | null>(null);
   let preview = $state<HooksPreview | null>(null);
   /** The row whose Install… opened the dialog. */
   let previewRow = $state<HooksDirStatus | null>(null);
   let busy = $state(false);
   const openerBtns = $state<Record<string, HTMLButtonElement | undefined>>({});
-  let newDir = $state("");
-  let dirError = $state<string | null>(null);
-  let dirWarning = $state<string | null>(null);
+  let newDir = $state<Record<Tool, string>>({ claude: "", codex: "" });
+  /** Error and warning of the last add/remove; shown under the list of the tool they belong to. */
+  let dirNote = $state<{ tool: Tool; error: string | null; warning: string | null } | null>(null);
+  const setNote = (tool: Tool, error: string | null, warning: string | null = null) => (dirNote = { tool, error, warning });
   let dialogEl = $state<HTMLDivElement>();
   let cancelBtn = $state<HTMLButtonElement>();
   let installBtn = $state<HTMLButtonElement>();
@@ -70,12 +76,10 @@
     return () => document.removeEventListener("keydown", onDocKeydown, true);
   });
 
-  const statusText: Record<HooksStatus, string> = {
-    notInstalled: "Not installed",
-    installed: "Installed",
-    outdated: "Outdated",
-    unreadable: "settings.json is not plain JSON",
-  };
+  const statusText = (row: HooksDirStatus): string =>
+    row.status === "unreadable"
+      ? row.tool === "codex" ? "config.toml is not valid TOML" : "settings.json is not plain JSON"
+      : { notInstalled: "Not installed", installed: "Installed", outdated: "Outdated" }[row.status];
 
   const msg = (e: unknown) => (e instanceof Error ? e.message : typeof e === "string" ? e : JSON.stringify(e));
 
@@ -93,48 +97,34 @@
 
   const isFullPath = (d: string) => d.startsWith("/") || d === "~" || d.startsWith("~/");
 
-  async function addDir() {
-    const dir = newDir.trim();
-    dirError = null;
-    dirWarning = null;
-    if (dir === "") {
-      dirError = "Enter a folder path";
-      return;
-    }
-    if (!isFullPath(dir)) {
-      dirError = "Use a full path, starting with / or ~/";
-      return;
-    }
-    if (extraDirs.includes(dir) || (rows ?? []).some((r) => r.dir === dir)) {
-      dirError = "Already listed";
-      return;
-    }
-    const before = extraDirs;
-    const known = new Set((rows ?? []).map((r) => r.dir));
-    const err = await trySave({ agentsClaudeDirs: [...before, dir] });
-    if (err) {
-      dirError = err;
-      return;
-    }
-    newDir = "";
+  async function addDir(tool: Tool) {
+    const dir = newDir[tool].trim();
+    dirNote = null;
+    if (dir === "") return setNote(tool, "Enter a folder path");
+    if (!isFullPath(dir)) return setNote(tool, "Use a full path, starting with / or ~/");
+    const mine = (rows ?? []).filter((r) => r.tool === tool);
+    if (extraDirs(tool).includes(dir) || mine.some((r) => r.dir === dir)) return setNote(tool, "Already listed");
+    const before = extraDirs(tool);
+    const known = new Set(mine.map((r) => r.dir));
+    const err = await trySave({ [dirsKey(tool)]: [...before, dir] });
+    if (err) return setNote(tool, err);
+    newDir[tool] = "";
     // Without fresh rows nothing tells a duplicate apart: keep the saved folder.
     if (!(await refresh())) return;
     // The core drops a folder that is the same as a listed one (e.g. ~/x and its full path).
-    const added = (rows ?? []).find((r) => !known.has(r.dir));
+    const added = (rows ?? []).find((r) => r.tool === tool && !known.has(r.dir));
     if (rows && !added) {
-      dirError = "Same folder as one already listed";
-      const undo = await trySave({ agentsClaudeDirs: before });
-      if (undo) dirError = undo;
+      const undo = await trySave({ [dirsKey(tool)]: before });
+      setNote(tool, undo ?? "Same folder as one already listed");
       return;
     }
-    if (added && !added.hasSessions) dirWarning = "No Claude Code sessions found there yet";
+    if (added && !added.hasSessions) setNote(tool, null, `No ${TOOL_NAME[tool]} sessions found there yet`);
   }
 
-  async function removeDir(dir: string) {
-    dirError = null;
-    dirWarning = null;
-    const err = await trySave({ agentsClaudeDirs: extraDirs.filter((d) => d !== dir) });
-    if (err) dirError = err;
+  async function removeDir(tool: Tool, dir: string) {
+    dirNote = null;
+    const err = await trySave({ [dirsKey(tool)]: extraDirs(tool).filter((d) => d !== dir) });
+    if (err) setNote(tool, err);
     await refresh();
   }
 
@@ -254,36 +244,46 @@
 </label>
 {#if error}<div class="err" role="alert">{error}</div>{/if}
 
-<div class="block">
-  <span class="k">Claude Code folders</span>
-  <span class="d">Sessions of every folder show up. Add the folders other Claude Code setups use (their CLAUDE_CONFIG_DIR).</span>
-  <ul class="dirs" aria-label="Claude Code folders">
-    {#if rows?.[0]}
-      <li><span class="mono path">{rows[0].dir}</span><span class="tag">default</span></li>
-    {/if}
-    {#each extraDirs as dir (dir)}
-      <li>
-        <span class="mono path">{dir}</span>
-        <button class="btn" aria-label={`Remove folder ${dir}`} onclick={() => removeDir(dir)}>Remove</button>
-      </li>
-    {/each}
-  </ul>
-  <form class="add" onsubmit={(e) => { e.preventDefault(); void addDir(); }}>
-    <input type="text" class="mono" aria-label="Claude Code folder" placeholder="~/.claude-work" bind:value={newDir} />
-    <button class="btn" type="submit">Add</button>
-  </form>
-  {#if dirError}<div class="err" role="alert">{dirError}</div>{/if}
-  {#if dirWarning}<div class="warn-line" role="status">{dirWarning}</div>{/if}
-</div>
+{#snippet dirsBlock(tool: Tool, title: string, desc: string, listLabel: string, inputLabel: string, addLabel: string, placeholder: string)}
+  {@const def = defaultRow(tool)}
+  <div class="block">
+    <span class="k">{title}</span>
+    <span class="d">{desc}</span>
+    <ul class="dirs" aria-label={listLabel}>
+      {#if def}
+        <li>
+          <span class="mono path">{def.dir}</span><span class="tag">default</span>
+          {#if !def.hasSessions && tool === "codex"}<span class="warn-line">No Codex sessions found there yet</span>{/if}
+        </li>
+      {/if}
+      {#each extraDirs(tool) as dir (dir)}
+        <li>
+          <span class="mono path">{dir}</span>
+          <button class="btn" aria-label={`Remove folder ${dir}`} onclick={() => removeDir(tool, dir)}>Remove</button>
+        </li>
+      {/each}
+    </ul>
+    <form class="add" onsubmit={(e) => { e.preventDefault(); void addDir(tool); }}>
+      <input type="text" class="mono" aria-label={inputLabel} {placeholder} bind:value={newDir[tool]} />
+      <button class="btn" type="submit" aria-label={addLabel === "Add" ? undefined : addLabel}>Add</button>
+    </form>
+    {#if dirNote?.tool === tool && dirNote.error}<div class="err" role="alert">{dirNote.error}</div>{/if}
+    {#if dirNote?.tool === tool && dirNote.warning}<div class="warn-line" role="status">{dirNote.warning}</div>{/if}
+  </div>
+{/snippet}
+
+{@render dirsBlock("claude", "Claude Code folders", "Sessions of every folder show up. Add the folders other Claude Code setups use (their CLAUDE_CONFIG_DIR).", "Claude Code folders", "Claude Code folder", "Add", "~/.claude-work")}
+{@render dirsBlock("codex", "Codex homes", "Sessions of every home show up. Add the homes other Codex setups use (their CODEX_HOME).", "Codex homes", "Codex home", "Add Codex home", "~/.codex-work")}
 
 <div class="block">
-  <span class="k">Claude Code hooks</span>
-  <span class="d">Exact "needs permission" state. Adds hooks to each folder's settings.json.</span>
-  {#each rows ?? [] as row (row.dir)}
+  <span class="k">Agent hooks</span>
+  <span class="d">Exact "needs permission" state. Adds hooks to each folder's settings.json (Claude Code) or home's config.toml (Codex).</span>
+  {#each rows ?? [] as row (`${row.tool}:${row.dir}`)}
     <div class="hooks-row" role="group" aria-label={`Hooks in ${row.dir}`}>
       <span class="mono path">{row.dir}</span>
       <span class="hooks">
-        <span class="status" class:warn={row.status === "unreadable" || row.status === "outdated"}>{statusText[row.status]}</span>
+        <span class="tag">{TOOL_NAME[row.tool]}</span>
+        <span class="status" class:warn={row.status === "unreadable" || row.status === "outdated"}>{statusText(row)}</span>
         {#if row.status === "notInstalled" || row.status === "outdated"}
           <button class="btn" bind:this={openerBtns[row.dir]} disabled={busy} onclick={() => openPreview(row)}>{row.status === "outdated" ? "Update…" : "Install…"}</button>
         {/if}
@@ -298,11 +298,12 @@
 
 {#if preview !== null && previewRow}
   <div class="backdrop">
-    <div class="dialog" bind:this={dialogEl} role="dialog" aria-modal="true" aria-label="Install Claude Code hooks">
+    <div class="dialog" bind:this={dialogEl} role="dialog" aria-modal="true" aria-label={`Install ${TOOL_NAME[previewRow.tool]} hooks`}>
       <div class="k">Add these hooks to <span class="mono">{previewRow.configPath}</span>?</div>
       <pre>{preview.config}</pre>
       <div class="k">And this section to <span class="mono">{previewRow.instructionsPath}</span>?</div>
       <pre>{preview.instructions}</pre>
+      {#if previewRow.tool === "codex"}<div class="d">Codex may ask you once to trust the new hooks.</div>{/if}
       <div class="actions">
         <button class="btn" bind:this={cancelBtn} onclick={closePreview}>Cancel</button>
         <button class="btn primary" bind:this={installBtn} disabled={busy} onclick={confirmInstall}>Install</button>

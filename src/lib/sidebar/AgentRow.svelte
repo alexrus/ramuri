@@ -21,6 +21,7 @@
   const meta = $derived(rowMeta(agent, worktreeName, now));
   const waiting = $derived(agent.state === "needsPermission" || agent.state === "asksQuestion");
   const cold = $derived(meta.cache === "cold");
+  const toolName = $derived(agent.tool === "codex" ? "Codex" : "Claude Code");
 </script>
 
 <!-- No buttons on purpose: a row only selects. -->
@@ -46,6 +47,7 @@
     {/if}
   </svg>
   <span class="lbl">{agent.title}</span>
+  <span class="tool" role="img" aria-label={toolName} title={toolName}>{agent.tool === "codex" ? "Cx" : "CC"}</span>
   <span class="meta">
     {#if meta.kind === "why" && agent.state === "asksQuestion"}
       <!-- "⚠" always shows; the text hides as the row narrows (container queries below). -->
@@ -80,6 +82,7 @@
 </div>
 
 <style>
+  .tool { flex: none; font-size: 9px; font-weight: 600; line-height: 1; padding: 2px 4px; border-radius: 4px; background: var(--badge); color: var(--muted); }
   .row {
     display: flex;
     align-items: center;

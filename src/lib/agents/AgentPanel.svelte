@@ -30,7 +30,8 @@
   /** Per session: a session started before Install sends no hook events. */
   const hooksOn = $derived(agent?.hooksActive ?? false);
   const showCache = $derived(settings.value?.agentsShowCacheTimer ?? true);
-  const cache = $derived(agent && (done || waiting) && showCache ? cacheLabel(agent.cacheExpiresAt, clock.now) : null);
+  // Codex has no prompt-cache timer: its sessions carry no TTL.
+  const cache = $derived(agent && agent.cacheTtlSecs !== null && (done || waiting) && showCache ? cacheLabel(agent.cacheExpiresAt, clock.now) : null);
   const target = $derived(agent ? goTarget(agent, detail?.host ?? null, allTerminals()) : null);
   const where = $derived(agent ? whereLabel(agent, target, detail?.host ?? null) : null);
   const background = $derived(agent ? backgroundLabel(agent) : null);
@@ -242,7 +243,7 @@
         </div>
       </div>
       <div class="where">
-        <span class="r">Claude Code</span>
+        <span class="r">{agent.tool === "codex" ? "Codex" : "Claude Code"}</span>
         {#if where}<span class="r">{where}</span>{/if}
       </div>
       <div class="acts">
@@ -298,7 +299,7 @@
               <div class="faint">{atLeast}{stats.turns} turns</div>
             </div>
           {/if}
-          <div><div class="k">Claude dir</div><div class="mono">{agent.homeDir}</div></div>
+          <div><div class="k">{agent.tool === "codex" ? "Codex home" : "Claude Code folder"}</div><div class="mono">{agent.homeDir}</div></div>
           <div class="wide">
             <div class="k">Session id</div>
             <div class="sid">

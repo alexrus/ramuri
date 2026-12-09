@@ -148,6 +148,20 @@ describe("AgentSection", () => {
     expect(p.onOpenSettings).toHaveBeenCalled();
   });
 
+  it("codex_row_has_codex_badge_and_claude_row_claude_badge", () => {
+    render(AgentSection, props([agent({ sessionId: "x", tool: "codex", title: "Cx" }), agent({ sessionId: "y", title: "Cl" })]));
+    expect(screen.getByLabelText("Codex")).toBeTruthy();
+    expect(screen.getByLabelText("Claude Code")).toBeTruthy();
+  });
+
+  it("hint_names_the_tool_of_the_agents", () => {
+    render(AgentSection, props([agent({ tool: "codex" })], { showHint: true }));
+    expect(screen.getByText(/Install Codex hooks/)).toBeTruthy();
+    cleanup();
+    render(AgentSection, props([agent({ tool: "codex" }), agent({ sessionId: "z" })], { showHint: true }));
+    expect(screen.getByText(/Install Claude Code and Codex hooks/)).toBeTruthy();
+  });
+
   it("no_hint_when_not_requested", () => {
     render(AgentSection, props([agent({})]));
     expect(screen.queryByText("Dismiss")).toBeNull();
