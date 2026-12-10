@@ -67,7 +67,7 @@ describe("AgentsSettings", () => {
     await fireEvent.click(screen.getByRole("checkbox", { name: "While still open in a terminal or editor" }));
     expect(patchSettings).toHaveBeenLastCalledWith({ agentsShowOpen: false });
     expect(screen.queryByLabelText("Keep minutes")).toBeNull();
-    expect(screen.getByText("Show finished and waiting agents")).toBeTruthy();
+    expect(screen.getByText("Keep finished and waiting agents in the list")).toBeTruthy();
   });
 
   it("cache_timer_checkbox_saves", async () => {

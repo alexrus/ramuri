@@ -16,6 +16,11 @@
   const notifyWaiting = $derived(settings.value?.agentsNotifyWaiting ?? false);
   const extraDirs = $derived<string[]>(settings.value?.agentsClaudeDirs ?? []);
 
+  type Part = "list" | "claude" | "notifications";
+  /** Which parts to render (Settings puts notifications in their own group); all by default. */
+  let { parts }: { parts?: Part[] } = $props();
+  const show = (p: Part) => !parts || parts.includes(p);
+
   let error = $state<string | null>(null);
   let hooksError = $state<string | null>(null);
   /** One row per watched Claude Code folder, the default one first. */
@@ -92,7 +97,10 @@
       return false;
     }
   }
-  onMount(refresh);
+  // Only the Claude Code part shows hook rows and folders; the other parts skip the IPC call.
+  onMount(() => {
+    if (show("claude")) void refresh();
+  });
 
   const isFullPath = (d: string) => d.startsWith("/") || d === "~" || d.startsWith("~/");
 
@@ -183,9 +191,9 @@
     await refresh();
   }
 </script>
-
+{#if show("list")}
 <div class="field">
-  <span class="k">Show finished and waiting agents</span>
+  <span class="k">Keep finished and waiting agents in the list</span>
   <span class="d">Working agents always stay.</span>
   <span class="v radio">
     {#each [
@@ -207,13 +215,13 @@
     {/each}
   </span>
 </div>
-
 <label class="field">
   <span class="k">Show cache timer</span>
   <span class="d">Flame and minutes left until the prompt cache goes cold, on rows and in the panel.</span>
   <span class="v">
     <input
       type="checkbox"
+      class="switch"
       aria-label="Show cache timer"
       checked={showTimer}
       onchange={async (e) => {
@@ -223,29 +231,15 @@
       }} />
   </span>
 </label>
-
+{/if}
+{#if show("notifications")}
 <label class="field">
-  <span class="k">Notify when a waiting agent's cache has 10 minutes left</span>
-  <span class="d">One macOS notification per wait, only for sessions with a 1-hour cache.</span>
+  <span class="k">An agent asks a question</span>
+  <span class="d">Each time an agent needs your attention or permission.</span>
   <span class="v">
     <input
       type="checkbox"
-      aria-label="Notify when cache is about to expire"
-      checked={notifyCache}
-      onchange={async (e) => {
-        const input = e.currentTarget;
-        error = await trySave({ agentsNotifyCacheExpiring: input.checked });
-        if (error) input.checked = notifyCache;
-      }} />
-  </span>
-</label>
-
-<label class="field">
-  <span class="k">Notify me when an agent asks a question</span>
-  <span class="d">One macOS notification each time an agent needs your attention or permission.</span>
-  <span class="v">
-    <input
-      type="checkbox"
+      class="switch"
       aria-label="Notify when an agent asks a question"
       checked={notifyWaiting}
       onchange={async (e) => {
@@ -255,8 +249,25 @@
       }} />
   </span>
 </label>
+<label class="field">
+  <span class="k">A waiting agent's cache has 10 minutes left</span>
+  <span class="d">Once per wait, only for sessions with a 1-hour cache.</span>
+  <span class="v">
+    <input
+      type="checkbox"
+      class="switch"
+      aria-label="Notify when cache is about to expire"
+      checked={notifyCache}
+      onchange={async (e) => {
+        const input = e.currentTarget;
+        error = await trySave({ agentsNotifyCacheExpiring: input.checked });
+        if (error) input.checked = notifyCache;
+      }} />
+  </span>
+</label>
+{/if}
 {#if error}<div class="err" role="alert">{error}</div>{/if}
-
+{#if show("claude")}
 <div class="block">
   <span class="k">Claude Code folders</span>
   <span class="d">Sessions of every folder show up. Add the folders other Claude Code setups use (their CLAUDE_CONFIG_DIR).</span>
@@ -298,6 +309,7 @@
   {/each}
 </div>
 {#if hooksError}<div class="err" role="alert">{hooksError}</div>{/if}
+{/if}
 
 {#if preview !== null && previewRow}
   <div class="backdrop">

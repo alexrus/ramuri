@@ -13,6 +13,7 @@
   <span class="v">
     <input
       type="checkbox"
+      class="switch"
       aria-label="Show compose files"
       checked={showComposeFiles}
       onchange={async (e) => {

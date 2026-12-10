@@ -67,7 +67,7 @@ describe("SettingsApp focus", () => {
   it("section_title_scrolls_to_its_id", () => {
     const scroll = vi.fn();
     Element.prototype.scrollIntoView = scroll;
-    render(SettingsApp, { request: { section: "Fetch & pull" } });
-    expect((scroll.mock.contexts[0] as HTMLElement).id).toBe("fetch-pull");
+    render(SettingsApp, { request: { section: "Git views" } });
+    expect((scroll.mock.contexts[0] as HTMLElement).id).toBe("git-views");
   });
 });
