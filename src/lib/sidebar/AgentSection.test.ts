@@ -94,7 +94,7 @@ describe("AgentSection", () => {
     const row = container.querySelector(".ag")!;
     expect(row.classList.contains("wait")).toBe(true);
     expect(row.classList.contains("selected")).toBe(true);
-    expect(row.querySelector(".ic .bang")?.textContent).toBe("!");
+    expect(row.querySelector(".bang")).toBeNull();
     expect(row.querySelector(".tag.tag-wait")?.textContent).toBe("needs you");
   });
 
