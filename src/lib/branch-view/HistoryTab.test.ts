@@ -231,7 +231,7 @@ describe("HistoryTab", () => {
     expect(row.textContent).not.toMatch(/[+−]\d/);
   });
 
-  it("details_show_short_hash", async () => {
+  it("header_shows_short_hash_not_details", async () => {
     const sha = cm("a1").sha;
     ipc.getCommit.mockResolvedValue(info(sha, ["x.ts"]));
     ipc.getCommitFileDiff.mockResolvedValue(diffOf("x.ts"));

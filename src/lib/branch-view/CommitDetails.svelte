@@ -64,7 +64,7 @@
 </div>
 
 <style>
-  .cd { position: relative; border-right: 1px solid var(--border, #ddd); box-sizing: border-box; display: flex; flex-direction: column; min-height: 0; min-width: 0; height: 100%; }
+  .cd { border-right: 1px solid var(--border, #ddd); box-sizing: border-box; display: flex; flex-direction: column; min-height: 0; min-width: 0; height: 100%; }
   /* Long bodies scroll inside the meta block so the file list stays visible. */
   .meta { padding: 12px 16px; border-bottom: 1px solid var(--border, #ddd); display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; max-height: 40%; overflow-y: auto; box-sizing: border-box; }
   .b { white-space: pre-wrap; color: var(--muted, #777); font-size: 12.5px; }

@@ -110,7 +110,7 @@
       onreset={() => (fraction.value = fraction.default)}
     />
     <div class="hd" data-testid="drawer-header">
-      <span class="av" style:background={info ? avatarColor(info.authorName) : undefined}>{info ? initials(info.authorName) : ""}</span>
+      <span class="av" title={info?.authorName} style:background={info ? avatarColor(info.authorName) : undefined}>{info ? initials(info.authorName) : ""}</span>
       <b class="s selectable">{info?.subject ?? ""}</b>
       <span class="h mono selectable">{inspector.selectedCommit?.slice(0, 7)}</span>
       <button class="step" aria-label="Previous commit" title="Previous commit" disabled={!hasPrev} onclick={() => onstep(-1)}><Icon name="up" /></button>
