@@ -50,7 +50,8 @@
 <SectionHeader title="In progress" count={total} {collapsed} onToggle={onToggleCollapsed}>
   {#snippet indicator()}
     {#if worst === "failed" || worst === "running"}
-      <span class="f-mark {worst}" title={worst === "failed" ? "A branch has failing checks" : "Checks running"}></span>
+      {@const label = worst === "failed" ? "A branch has failing checks" : "Checks running"}
+      <span class="f-mark {worst}" role="img" aria-label={label} title={label}></span>
     {/if}
   {/snippet}
   {#snippet trailing()}

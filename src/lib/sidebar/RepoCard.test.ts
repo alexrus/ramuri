@@ -1026,6 +1026,13 @@ describe("Collapsible sections", () => {
     expect(container.querySelector(".sub-h .f-mark.failed")).not.toBeNull();
   });
 
+  it("collapsed_in_progress_dot_has_accessible_name", () => {
+    h.state.collapsedSections = ["inProgress"];
+    h.gh = { "feature/b": { checks: "failed" } };
+    render(RepoCard, { repo, onDeactivate });
+    expect(screen.getByRole("img", { name: "A branch has failing checks" })).toBeTruthy();
+  });
+
   it("collapsed_in_progress_dot_amber_when_running", () => {
     h.state.collapsedSections = ["inProgress"];
     h.gh = { "feature/a": { checks: "running" }, "feature/b": { checks: "passed" } };
