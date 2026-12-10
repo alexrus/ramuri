@@ -424,6 +424,14 @@ pub async fn detect_generators(
     with_core(&state, |core| Ok(core.detect_generators())).await
 }
 
+/// Looks the generator CLIs up again (the Settings view calls this on open).
+#[tauri::command]
+pub async fn refresh_generators(
+    state: State<'_, AppState>,
+) -> Result<GeneratorAvailability, String> {
+    with_core(&state, |core| Ok(core.refresh_generators())).await
+}
+
 #[tauri::command]
 pub async fn generate_commit_message(
     state: State<'_, AppState>,
@@ -888,18 +896,6 @@ pub async fn get_fatal(state: State<'_, AppState>) -> Result<Option<String>, Str
         Ready::Core(_) => None,
         Ready::Fatal(fatal) => Some(fatal.0),
     })
-}
-
-/// Focuses the Settings window, or opens it (same as "Settings…" in the app
-/// menu). With `section`, the window also scrolls to that section.
-#[tauri::command]
-pub async fn open_settings<R: Runtime>(
-    app: AppHandle<R>,
-    section: Option<String>,
-) -> Result<(), String> {
-    crate::windows::open_settings_at(&app, section.as_deref())
-        .map(|_| ())
-        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

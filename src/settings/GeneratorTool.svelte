@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { detectGenerators } from "../lib/ipc";
+  import { refreshGenerators } from "../lib/ipc";
   import { settings } from "../lib/stores/settings.svelte";
   import { trySave } from "./save";
   import type { GeneratorAvailability } from "../lib/generated/GeneratorAvailability";
@@ -18,7 +18,7 @@
   const ready = $derived(settings.value !== null);
 
   function detect() {
-    detectGenerators()
+    refreshGenerators()
       .then((a) => {
         found = a;
         detectFailed = false;

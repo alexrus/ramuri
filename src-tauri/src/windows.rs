@@ -1,69 +1,14 @@
-//! Window lifecycle: the single Settings window, hiding `main` on close,
+//! Window lifecycle: hiding `main` on close,
 //! reopening it from the Dock, and drag & drop of repos onto `main`.
 
 use std::path::PathBuf;
 
-use serde_json::json;
-use tauri::{
-    AppHandle, DragDropEvent, Emitter, Manager, RunEvent, Runtime, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder, Window, WindowEvent,
-};
+use tauri::{AppHandle, DragDropEvent, Manager, RunEvent, Runtime, Window, WindowEvent};
 
 use crate::AppState;
 
 /// Label of the main window (from `tauri.conf.json`).
 pub const MAIN: &str = "main";
-/// Label of the Settings window (listed in `capabilities/default.json`).
-pub const SETTINGS: &str = "settings";
-
-/// Re-detects the commit generators in the background, so the Settings
-/// window shows fresh availability. No-op without a running core.
-fn refresh_generators<R: Runtime>(app: &AppHandle<R>) {
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        let Some(state) = app.try_state::<AppState>() else {
-            return;
-        };
-        let Ok(core) = state.core().await else {
-            return;
-        };
-        let _ = tauri::async_runtime::spawn_blocking(move || core.refresh_generators()).await;
-    });
-}
-
-/// Focuses the Settings window, or builds it when none is open. Also
-/// refreshes generator availability in the background (never awaited).
-pub fn open_settings<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWindow<R>> {
-    open_settings_at(app, None)
-}
-
-/// [`open_settings`], pointed at `section`: a new window loads
-/// `settings.html#<section>`; an open one gets `settings-focus-section`.
-pub fn open_settings_at<R: Runtime>(
-    app: &AppHandle<R>,
-    section: Option<&str>,
-) -> tauri::Result<WebviewWindow<R>> {
-    refresh_generators(app);
-    if let Some(window) = app.get_webview_window(SETTINGS) {
-        window.unminimize()?;
-        window.show()?;
-        window.set_focus()?;
-        if let Some(section) = section {
-            window.emit("settings-focus-section", json!({ "section": section }))?;
-        }
-        return Ok(window);
-    }
-    let page = match section {
-        Some(section) => format!("settings.html#{section}"),
-        None => "settings.html".to_owned(),
-    };
-    WebviewWindowBuilder::new(app, SETTINGS, WebviewUrl::App(page.into()))
-        .title("Settings")
-        .inner_size(640.0, 720.0)
-        .resizable(true)
-        .build()
-}
-
 /// Shows and focuses the main window (Dock click while it is hidden).
 pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
     if let Some(window) = app.get_webview_window(MAIN) {
@@ -96,7 +41,7 @@ pub fn is_visible<R: Runtime>(app: &AppHandle<R>, label: &str) -> bool {
 }
 
 /// Window events: closing `main` only hides it (the app keeps running until
-/// Quit); dropping paths on `main` adds them as repos. Settings closes for real.
+/// Quit); dropping paths on `main` adds them as repos.
 pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
     if window.label() != MAIN {
         return;
@@ -153,38 +98,5 @@ pub fn on_run_event<R: Runtime>(app: &AppHandle<R>, event: &RunEvent) {
             }
         }
         _ => {}
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use tauri::test::{mock_builder, mock_context, noop_assets, MockRuntime};
-
-    // Close-then-reopen is a manual smoke check: the mock runtime never emits
-    // `Destroyed`, so a closed window stays registered in the manager.
-    fn app() -> tauri::App<MockRuntime> {
-        mock_builder()
-            .build(mock_context(noop_assets()))
-            .expect("mock app")
-    }
-
-    fn settings_count(app: &AppHandle<MockRuntime>) -> usize {
-        app.webview_windows()
-            .keys()
-            .filter(|label| label.as_str() == SETTINGS)
-            .count()
-    }
-
-    #[test]
-    fn open_settings_twice_keeps_one_window() {
-        let app = app();
-        let handle = app.handle();
-
-        open_settings(handle).expect("first open");
-        open_settings(handle).expect("second open");
-
-        assert_eq!(settings_count(handle), 1);
-        assert_eq!(app.webview_windows().len(), 1);
     }
 }

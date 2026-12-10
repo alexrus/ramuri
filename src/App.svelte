@@ -22,7 +22,7 @@ import { initCommandStatus } from "./lib/stores/commandStatus.svelte";
   import { getFatal, on } from "./lib/ipc";
   import { initSettings, settings } from "./lib/stores/settings.svelte";
   import { initSnapshots, snapshots } from "./lib/stores/snapshots.svelte";
-  import { backdropSelection, initSelection, selection } from "./lib/stores/selection.svelte";
+  import { backdropSelection, initSelection, openSettings, selection } from "./lib/stores/selection.svelte";
   import { selectionRepoId } from "./lib/stores/selection-logic";
   import SettingsApp from "./settings/SettingsApp.svelte";
   import { initUnsavedSync } from "./lib/stores/files.svelte";
@@ -74,6 +74,7 @@ import { initCommandStatus } from "./lib/stores/commandStatus.svelte";
       await Promise.all([
         on("quit-requested", (e) => quitRequest.open(e.processes, e.unsaved)),
         on("menu-new-terminal", () => onMenuNewTerminal()),
+        on("menu-open-settings", () => void openSettings().catch((e) => console.error("open settings failed", e))),
         on("menu-close", () => onMenuClose()),
       ]);
       fatal = (await getFatal()) ?? fatal;

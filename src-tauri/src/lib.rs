@@ -252,7 +252,7 @@ pub fn invoke_handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync 
         commands::create_pr_url,
         commands::open_github_url,
         commands::get_fatal,
-        commands::open_settings,
+        commands::refresh_generators,
         commands::fetch_repo,
         commands::pull_branch,
         commands::push_branch,

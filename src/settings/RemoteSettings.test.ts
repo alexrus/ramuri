@@ -13,7 +13,7 @@ vi.mock("../lib/ipc", () => ({
     { id: "vscode", name: "Visual Studio Code", found: true },
     { id: "zed", name: "Zed", found: false },
   ]),
-  detectGenerators: vi.fn(async () => ({ claude: null, codex: null })),
+  refreshGenerators: vi.fn(async () => ({ claude: null, codex: null })),
   on: vi.fn(async () => () => {}),
 }));
 

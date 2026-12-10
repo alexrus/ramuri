@@ -6,6 +6,8 @@ const h = vi.hoisted(() => ({
   sel: { kind: "none" } as any,
   backdrop: null as any,
   repos: [{ id: 1, root: "/r", name: "r", identity: null, parent: null }] as any[],
+  listeners: {} as Record<string, (p: unknown) => void>,
+  openSettings: vi.fn(async (_s?: string) => true),
 }));
 
 // A stub Svelte component that renders a marker element (keeps the real children out of the test).
@@ -32,7 +34,10 @@ vi.mock("./lib/all-branches/AllBranchesModal.svelte", () => ({
   default: stub("all-branches-modal", (p) => String(p.repoId)),
 }));
 vi.mock("./lib/ipc", () => ({
-  on: async () => () => {},
+  on: async (name: string, cb: (p: unknown) => void) => {
+    h.listeners[name] = cb;
+    return () => {};
+  },
   getFatal: async () => null,
 }));
 const files = vi.hoisted(() => ({ initUnsavedSync: vi.fn() }));
@@ -73,6 +78,7 @@ vi.mock("./lib/stores/selection.svelte", () => ({
     },
   },
   backdropSelection: () => h.backdrop ?? h.sel,
+  openSettings: (s?: string) => h.openSettings(s),
 }));
 
 import App from "./App.svelte";
@@ -120,6 +126,15 @@ describe("App", () => {
     h.repos = [];
     render(App);
     expect(screen.getByTestId("settings-app")).toBeTruthy();
+  });
+
+  it("menu_open_settings_selects_settings", async () => {
+    render(App);
+    await vi.waitFor(() => expect(h.listeners["menu-open-settings"]).toBeTruthy());
+
+    h.listeners["menu-open-settings"](null);
+
+    expect(h.openSettings).toHaveBeenCalledWith(undefined);
   });
 
   it("startup_starts_unsaved_sync_which_resets_a_stale_backend_flag", async () => {

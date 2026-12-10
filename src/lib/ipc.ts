@@ -83,6 +83,7 @@ export interface EventMap {
   "agents-changed": AgentList;
   "quit-requested": { processes: RunningProcess[]; unsaved: boolean };
   "menu-new-terminal": null;
+  "menu-open-settings": null;
   "menu-close": null;
   "github-auth": GitHubAuth;
   "github-status": GitHubRepoStatus;
@@ -340,6 +341,9 @@ export const commit = (repoId: RepoId, message: string, amend: boolean) =>
   invoke<GitOutput>("commit", { repoId, message, amend });
 export const detectGenerators = () =>
   invoke<GeneratorAvailability>("detect_generators");
+/** Looks the CLIs up again (slower than `detectGenerators`, which reads the cache). */
+export const refreshGenerators = () =>
+  invoke<GeneratorAvailability>("refresh_generators");
 export const generateCommitMessage = (repoId: RepoId, amend: boolean) =>
   invoke<JobId>("generate_commit_message", { repoId, amend });
 export const cancelGeneration = (jobId: JobId) =>
