@@ -13,6 +13,16 @@ function isEditableTarget(target: EventTarget | null): boolean {
 }
 
 /**
+ * Commit one step from `selected` in list order (1 = down / next, -1 = up / previous).
+ * No selection, or one no longer listed: the first commit. Past either end: undefined.
+ */
+export function stepSha(shas: readonly string[], selected: string | null, dir: -1 | 1): string | undefined {
+  if (shas.length === 0) return undefined;
+  const idx = selected === null ? -1 : shas.indexOf(selected);
+  return idx === -1 ? shas[0] : shas[idx + dir];
+}
+
+/**
  * Keyboard navigation for commit lists: ArrowUp/ArrowDown move the selection,
  * Escape closes the details drawer. Never acts while the user is typing.
  */
@@ -34,17 +44,7 @@ export function commitKeydown(
   }
 
   if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-  if (shas.length === 0) return;
-
-  const idx = selected === null ? -1 : shas.indexOf(selected);
-  let next: string | undefined;
-  if (idx === -1) {
-    next = shas[0];
-  } else if (e.key === "ArrowDown") {
-    next = shas[idx + 1];
-  } else {
-    next = shas[idx - 1];
-  }
+  const next = stepSha(shas, selected, e.key === "ArrowDown" ? 1 : -1);
   if (next === undefined) return;
   e.preventDefault();
   select(next);

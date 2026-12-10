@@ -220,6 +220,38 @@ describe("TreeTab", () => {
     expect(document.activeElement).toBe(screen.getByTestId("tree-tab"));
   });
 
+  it("step_buttons_select_and_disable_at_ends", async () => {
+    await mount(first([c("a", ["b"]), c("b")], [ref("main", "local", "a")]));
+    await fireEvent.click(within(rowOf("a")).getByText("subject a"));
+    await waitFor(() => expect(treeCommits.selectedCommit).toBe(full("a")));
+    await tick();
+    const btn = (name: string) =>
+      within(screen.getByTestId("drawer-header")).getByRole("button", { name }) as HTMLButtonElement;
+    expect(btn("Previous commit").disabled).toBe(true);
+    expect(btn("Next commit").disabled).toBe(false);
+    await fireEvent.click(btn("Next commit"));
+    await waitFor(() => expect(treeCommits.selectedCommit).toBe(full("b")));
+    await tick();
+    expect(document.activeElement).toBe(screen.getByTestId("tree-tab"));
+    expect(btn("Next commit").disabled).toBe(true);
+    expect(btn("Previous commit").disabled).toBe(false);
+    await fireEvent.click(btn("Previous commit"));
+    await waitFor(() => expect(treeCommits.selectedCommit).toBe(full("a")));
+  });
+
+  it("header_close_returns_focus_to_tab", async () => {
+    await mount(first([c("a", ["b"]), c("b")], [ref("main", "local", "a")]));
+    await fireEvent.click(within(rowOf("b")).getByText("subject b"));
+    await waitFor(() => expect(screen.queryByTestId("drawer-backdrop")).not.toBeNull());
+    const close = within(screen.getByTestId("drawer-header")).getByRole("button", { name: "Close details" });
+    close.focus();
+    await fireEvent.click(close);
+    await tick();
+    expect(screen.queryByTestId("commit-drawer")).toBeNull();
+    expect(screen.queryByTestId("drawer-backdrop")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByTestId("tree-tab"));
+  });
+
   it("drawer_bottom_from_setting", async () => {
     h.settings = { detailsPosition: "bottom" };
     await mount(first([c("a", ["b"]), c("b")], [ref("main", "local", "a")]));

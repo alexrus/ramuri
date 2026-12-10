@@ -6,7 +6,7 @@
   import { branchView, historyCommits, loadMoreHistory, selectCommit } from "../stores/branchView.svelte";
   import CommitDrawer from "./CommitDrawer.svelte";
   import CommitRow from "./CommitRow.svelte";
-  import { commitKeydown } from "./commitKeys";
+  import { commitKeydown, stepSha } from "./commitKeys";
   import { settings } from "../stores/settings.svelte";
   import { snapshots } from "../stores/snapshots.svelte";
   import { flattenHistory, groupTitle } from "./history";
@@ -74,6 +74,13 @@
     focusRoot();
     void selectCommit(sha);
   }
+  // Header ↑ / ↓: same path as the arrow keys.
+  const prevSha = $derived(stepSha(shas, branchView.selectedCommit, -1));
+  const nextSha = $derived(stepSha(shas, branchView.selectedCommit, 1));
+  const step = (dir: -1 | 1) => {
+    const sha = dir < 0 ? prevSha : nextSha;
+    if (sha !== undefined) keySelect(sha);
+  };
   function keyClose() {
     historyCommits.close();
     root?.focus();
@@ -152,6 +159,10 @@
       position={pos}
       detailsWidth={historyDetailsWidth}
       onsize={(px) => (drawerPx = px)}
+      onstep={step}
+      hasPrev={prevSha !== undefined}
+      hasNext={nextSha !== undefined}
+      onclose={keyClose}
     />
   </div>
 </div>

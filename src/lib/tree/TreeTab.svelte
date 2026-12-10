@@ -4,7 +4,7 @@
   import { treeDetailsWidth } from "../layout/listWidth.svelte";
   import type { RepoId } from "../generated/RepoId";
   import CommitDrawer from "../branch-view/CommitDrawer.svelte";
-  import { commitKeydown } from "../branch-view/commitKeys";
+  import { commitKeydown, stepSha } from "../branch-view/commitKeys";
   import { settings } from "../stores/settings.svelte";
   import { loadMoreTree, refreshTree, retryTree, scrollToRow, tree, treeCommits } from "../stores/tree.svelte";
   import { laneCount } from "./lanes";
@@ -65,6 +65,13 @@
     focusRoot();
     void treeCommits.select(sha);
   }
+  // Header ↑ / ↓: same path as the arrow keys.
+  const prevSha = $derived(stepSha(shas, treeCommits.selectedCommit, -1));
+  const nextSha = $derived(stepSha(shas, treeCommits.selectedCommit, 1));
+  const step = (dir: -1 | 1) => {
+    const sha = dir < 0 ? prevSha : nextSha;
+    if (sha !== undefined) keySelect(sha);
+  };
   function keyClose() {
     treeCommits.close();
     root?.focus();
@@ -161,6 +168,10 @@
       position={pos}
       detailsWidth={treeDetailsWidth}
       onsize={(px) => (drawerPx = px)}
+      onstep={step}
+      hasPrev={prevSha !== undefined}
+      hasNext={nextSha !== undefined}
+      onclose={keyClose}
     />
   </div>
 </div>

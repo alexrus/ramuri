@@ -10,6 +10,7 @@
   import type { LaneRow } from "./lanes";
   import { laneColor, type Pill } from "./logic";
   import RefPill from "./RefPill.svelte";
+  import { avatarColor, initials } from "../ui/avatar";
 
   let {
     row,
@@ -78,19 +79,6 @@
 
   const color = $derived(laneColor(row.lane));
   const node = $derived(unpushed ? "unpushed" : row.parents.length > 1 ? "merge" : "normal");
-
-  const initials = (name: string) =>
-    name
-      .split(/\s+/)
-      .filter(Boolean)
-      .slice(0, 2)
-      .map((w) => w[0]!.toUpperCase())
-      .join("") || "?";
-  function avatarColor(name: string): string {
-    let h = 0;
-    for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-    return laneColor(h);
-  }
 
   /** Branch a pill names, for its PR: remotes drop `<remote>/`; tags and a detached HEAD have none. */
   function branchOf(p: Pill): string | null {

@@ -3,7 +3,8 @@ import { drawerBottom, drawerPx, drawerRight } from "./drawerSize.svelte";
 
 describe("drawerSize", () => {
   it("defaults", () => {
-    expect(drawerRight.default).toBe(0.7);
+    expect(drawerRight.default).toBe(0.78);
+    expect(drawerRight.value).toBe(0.78);
     expect(drawerBottom.default).toBe(0.55);
   });
   it("fraction_of_container", () => {

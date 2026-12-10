@@ -238,8 +238,24 @@ describe("HistoryTab", () => {
     await mount([grp("pushed", 1, ["a1"])]);
     await fireEvent.click(screen.getByText("subject a1"));
     const meta = await waitFor(() => screen.getByTestId("commit-details").querySelector(".m")!);
-    expect(meta.textContent).toContain(sha.slice(0, 7));
-    expect(meta.textContent).not.toContain(sha);
+    // hash moved to the drawer header; the details line is `author · date`
+    expect(meta.textContent).not.toContain(sha.slice(0, 7));
+    expect(meta.textContent).toContain("Alex");
+    const head = screen.getByTestId("drawer-header");
+    expect(within(head).getByText(sha.slice(0, 7))).toBeTruthy();
+    expect(head.textContent).not.toContain(sha);
+  });
+
+  it("details_have_no_subject", async () => {
+    ipc.getCommit.mockResolvedValue(info(cm("a1").sha, ["x.ts"]));
+    ipc.getCommitFileDiff.mockResolvedValue(diffOf("x.ts"));
+    await mount([grp("pushed", 1, ["a1"])]);
+    await fireEvent.click(screen.getByText("subject a1"));
+    await screen.findByRole("button", { name: /x\.ts/ });
+    expect(details().queryByText("the subject")).toBeNull();
+    expect(details().getByText("the body")).toBeTruthy();
+    expect(details().queryByRole("button", { name: "Close details" })).toBeNull();
+    expect(within(screen.getByTestId("drawer-header")).getByText("the subject")).toBeTruthy();
   });
 
   it("details_space_between_parents", async () => {
@@ -533,9 +549,44 @@ describe("HistoryTab commit drawer", () => {
 
   it("list_clickable_under_drawer", async () => {
     await mountAndSelect();
+    expect(screen.getByTestId("drawer-backdrop")).toBeTruthy();
     await fireEvent.click(screen.getByText("subject b1"));
     await waitFor(() => expect(branchView.selectedCommit).toBe(cm("b1").sha));
     expect(drawer()).not.toBeNull();
+  });
+
+  it("backdrop_only_while_open", async () => {
+    await mount([grp("pushed", 3, ["a1", "b1", "c1"])]);
+    expect(screen.queryByTestId("drawer-backdrop")).toBeNull();
+    await fireEvent.click(screen.getByText("subject a1"));
+    await waitFor(() => expect(screen.queryByTestId("drawer-backdrop")).not.toBeNull());
+    await fireEvent.keyDown(root(), { key: "Escape" });
+    await tick();
+    expect(screen.queryByTestId("drawer-backdrop")).toBeNull();
+  });
+
+  it("step_buttons_select_prev_next", async () => {
+    await mountAndSelect("b1");
+    const head = () => within(screen.getByTestId("drawer-header"));
+    await fireEvent.click(head().getByRole("button", { name: "Next commit" }));
+    await waitFor(() => expect(branchView.selectedCommit).toBe(cm("c1").sha));
+    expect(document.activeElement).toBe(root());
+    expect(drawer()).not.toBeNull();
+    await fireEvent.click(head().getByRole("button", { name: "Previous commit" }));
+    await waitFor(() => expect(branchView.selectedCommit).toBe(cm("b1").sha));
+    expect(document.activeElement).toBe(root());
+  });
+
+  it("step_buttons_disabled_at_ends", async () => {
+    await mountAndSelect("a1");
+    const btn = (name: string) =>
+      within(screen.getByTestId("drawer-header")).getByRole("button", { name }) as HTMLButtonElement;
+    expect(btn("Previous commit").disabled).toBe(true);
+    expect(btn("Next commit").disabled).toBe(false);
+    await fireEvent.click(screen.getByText("subject c1"));
+    await waitFor(() => expect(branchView.selectedCommit).toBe(cm("c1").sha));
+    expect(btn("Previous commit").disabled).toBe(false);
+    expect(btn("Next commit").disabled).toBe(true);
   });
 
   it("arrow_down_selects_next", async () => {
@@ -581,7 +632,7 @@ describe("HistoryTab commit drawer", () => {
 
   it("close_button_returns_focus_to_tab", async () => {
     await mountAndSelect();
-    const close = screen.getByRole("button", { name: "Close details" });
+    const close = within(screen.getByTestId("drawer-header")).getByRole("button", { name: "Close details" });
     close.focus();
     await fireEvent.click(close);
     await tick();

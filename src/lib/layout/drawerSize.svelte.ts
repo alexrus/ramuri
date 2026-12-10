@@ -5,7 +5,7 @@ export interface DrawerFraction {
 }
 
 /** Commit drawer anchored right: fraction of the tab body width. */
-export const drawerRight: DrawerFraction = $state({ value: 0.7, default: 0.7 });
+export const drawerRight: DrawerFraction = $state({ value: 0.78, default: 0.78 });
 
 /** Commit drawer anchored bottom: fraction of the tab body height. */
 export const drawerBottom: DrawerFraction = $state({ value: 0.55, default: 0.55 });

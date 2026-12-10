@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import { commitKeydown } from "./commitKeys";
+import { commitKeydown, stepSha } from "./commitKeys";
 
 const shas = ["a", "b", "c"];
 
@@ -79,5 +79,23 @@ describe("commitKeydown", () => {
   it("ignores_modifiers", () => {
     const { select } = press("ArrowDown", "a", document.body, { metaKey: true });
     expect(select).not.toHaveBeenCalled();
+  });
+});
+
+describe("stepSha", () => {
+  it("next_and_previous", () => {
+    expect(stepSha(shas, "b", 1)).toBe("c");
+    expect(stepSha(shas, "b", -1)).toBe("a");
+  });
+
+  it("undefined_at_the_ends", () => {
+    expect(stepSha(shas, "c", 1)).toBeUndefined();
+    expect(stepSha(shas, "a", -1)).toBeUndefined();
+  });
+
+  it("first_without_selection_or_when_missing", () => {
+    expect(stepSha(shas, null, 1)).toBe("a");
+    expect(stepSha(shas, "zz", -1)).toBe("a");
+    expect(stepSha([], null, 1)).toBeUndefined();
   });
 });
