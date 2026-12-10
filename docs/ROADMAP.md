@@ -60,7 +60,5 @@ servers, shells and coding agents per repo.
 
 Suggestions are welcome as issues. Anything larger than a fix starts with a short design discussion.
 
-- **Collapsible sections:** agents, worktrees and in-progress branches get collapse support in the sidebar.
 - **Better settings page:** rework the settings page.
 - **History view refactor:** too many columns; simplify the layout.
-- **Agent card refactor:** 2 lines, agent type, no of agents, progress.
