@@ -28,7 +28,7 @@ vi.mock("./lib/repo-details/RepoDetails.svelte", () => ({
   default: stub("repo-details", (p) => String(p.repoId)),
 }));
 vi.mock("./settings/SettingsApp.svelte", () => ({
-  default: stub("settings-app", (p) => String(p.section)),
+  default: stub("settings-app", (p) => String(p.request.section)),
 }));
 vi.mock("./lib/all-branches/AllBranchesModal.svelte", () => ({
   default: stub("all-branches-modal", (p) => String(p.repoId)),

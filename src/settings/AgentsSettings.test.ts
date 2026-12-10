@@ -31,6 +31,9 @@ vi.mock("../lib/ipc", () => ({
   removeAgentHooks: (dir: string) => removeAgentHooks(dir),
 }));
 
+const shared = vi.hoisted(() => ({ hooksStatus: { value: null as unknown } }));
+vi.mock("../lib/stores/agents.svelte", () => shared);
+
 import AgentsSettings from "./AgentsSettings.svelte";
 
 beforeEach(() => {
@@ -45,6 +48,16 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("AgentsSettings", () => {
+  it("install_updates_shared_hooks_status", async () => {
+    // Settings shares the main window now: the sidebar hint reads this store, not a focus refresh.
+    render(AgentsSettings);
+    await waitFor(() => expect(shared.hooksStatus.value).toEqual(only("notInstalled")));
+    agentHooksStatus.mockResolvedValue(only("installed"));
+    await fireEvent.click(await screen.findByRole("button", { name: /Install/ }));
+    await fireEvent.click(await screen.findByRole("button", { name: /^Install$/ }));
+    await waitFor(() => expect(shared.hooksStatus.value).toEqual(only("installed")));
+  });
+
   it("show_rule_checkboxes_save", async () => {
     render(AgentsSettings);
     await fireEvent.click(screen.getByRole("checkbox", { name: "While active in Claude Desktop (not archived)" }));

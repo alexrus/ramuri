@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { settings } from "../lib/stores/settings.svelte";
+  import { hooksStatus } from "../lib/stores/agents.svelte";
   import { agentHooksPreview, agentHooksStatus, installAgentHooks, removeAgentHooks } from "../lib/ipc";
   import type { HooksDirStatus } from "../lib/generated/HooksDirStatus";
   import type { HooksPreview } from "../lib/generated/HooksPreview";
@@ -83,6 +84,8 @@
   async function refresh(): Promise<boolean> {
     try {
       rows = await agentHooksStatus();
+      // The sidebar's install hint reads the shared store; share the fresh rows with it.
+      hooksStatus.value = rows;
       return true;
     } catch (e) {
       hooksError = msg(e);

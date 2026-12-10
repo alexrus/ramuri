@@ -22,10 +22,12 @@
     if (title) document.getElementById(slug(title))?.scrollIntoView({ block: "start" });
   }
 
-  let { section }: { section?: string } = $props();
+  /** The settings selection itself: each `openSettings` call is a new object, so asking for the
+   *  same section again (after scrolling away) scrolls again. */
+  let { request }: { request?: { section?: string } } = $props();
 
   $effect(() => {
-    if (section) scrollToSection(section);
+    if (request?.section) scrollToSection(request.section);
   });
 </script>
 

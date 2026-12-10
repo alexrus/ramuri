@@ -42,7 +42,7 @@ describe("SettingsApp", () => {
     const scroll = vi.fn();
     Element.prototype.scrollIntoView = scroll;
 
-    render(SettingsApp, { section: "agents" });
+    render(SettingsApp, { request: { section: "agents" } });
 
     expect((scroll.mock.instances[0] as HTMLElement).id).toBe("agents");
   });
@@ -51,9 +51,20 @@ describe("SettingsApp", () => {
     const scroll = vi.fn();
     Element.prototype.scrollIntoView = scroll;
 
-    const { rerender } = render(SettingsApp, { section: "general" });
-    await rerender({ section: "github" });
+    const { rerender } = render(SettingsApp, { request: { section: "general" } });
+    await rerender({ request: { section: "github" } });
 
     expect((scroll.mock.instances.at(-1) as HTMLElement).id).toBe("github");
+  });
+
+  it("same_section_requested_again_scrolls_again", async () => {
+    // a link clicked twice (user scrolled away between) must not look dead
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+
+    const { rerender } = render(SettingsApp, { request: { section: "tools" } });
+    await rerender({ request: { section: "tools" } });
+
+    expect(scroll).toHaveBeenCalledTimes(2);
   });
 });
