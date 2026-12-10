@@ -42,6 +42,10 @@ collapsedComposeGroups: Array<string>,
  */
 expandedComposeGroups: Array<string>, 
 /**
+ * Sidebar sections the user collapsed ("agents", "worktrees", "inProgress").
+ */
+collapsedSections: Array<string>, 
+/**
  * Whether the auto-fetch timer runs for this repo.
  */
 autoFetchEnabled: boolean, 

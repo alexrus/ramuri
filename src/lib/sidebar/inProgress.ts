@@ -25,7 +25,7 @@ export function inProgressRows(
   data: RepoData,
   opts: InProgressOpts,
   cap = 8,
-): { total: number; rows: InProgressRow[]; hiddenCount: number } {
+): { total: number; rows: InProgressRow[]; hiddenCount: number; worst: ChecksState } {
   const baseName = data.base?.name;
   const branches = data.localBranches
     .filter((b) => !b.isHead && b.checkedOutIn === null && !b.mergedIntoBase && b.name !== baseName && !opts.branch(b.name)?.merged)
@@ -72,5 +72,7 @@ export function inProgressRows(
       }
     }
   }
-  return { total: branches.length, rows, hiddenCount: units.length - shown.length };
+  // Over every in-progress branch, hidden or folded ones too: the collapsed section's dot.
+  const worst = worstChecks(branches.map(checksOf));
+  return { total: branches.length, rows, hiddenCount: units.length - shown.length, worst };
 }

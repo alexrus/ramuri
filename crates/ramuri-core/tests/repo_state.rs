@@ -114,6 +114,7 @@ fn sidebar_defaults() {
     assert!(s.grouping);
     assert!(!s.card_collapsed);
     assert!(s.collapsed_folders.is_empty());
+    assert!(s.collapsed_sections.is_empty());
 
     let next = update_repo_state(
         dir.path(),
@@ -142,4 +143,24 @@ fn expanded_compose_groups_defaults_empty_for_old_json() {
     let s = load_repo_state(dir.path(), id);
     assert_eq!(s.collapsed_compose_groups, vec!["a".to_string()]);
     assert!(s.expanded_compose_groups.is_empty());
+}
+
+#[test]
+fn collapsed_sections_round_trips() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = RepoId(12);
+    let cur = load_repo_state(dir.path(), id);
+    assert!(cur.collapsed_sections.is_empty());
+    let next = update_repo_state(
+        dir.path(),
+        id,
+        &cur,
+        json!({ "collapsedSections": ["agents"] }),
+    )
+    .unwrap();
+    assert_eq!(next.collapsed_sections, vec!["agents".to_string()]);
+    assert_eq!(
+        load_repo_state(dir.path(), id).collapsed_sections,
+        vec!["agents".to_string()]
+    );
 }

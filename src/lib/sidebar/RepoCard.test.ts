@@ -5,7 +5,8 @@ import { tick } from "svelte";
 import { flush } from "../terminals/testFakes";
 
 const h = vi.hoisted(() => ({
-  state: { cardCollapsed: false, grouping: false, collapsedFolders: [] as string[], collapsedComposeGroups: [] as string[], expandedComposeGroups: [] as string[] } as {
+  state: { cardCollapsed: false, grouping: false, collapsedFolders: [] as string[], collapsedComposeGroups: [] as string[], expandedComposeGroups: [] as string[], collapsedSections: [] as string[] } as {
+    collapsedSections: string[];
     cardCollapsed: boolean;
     grouping: boolean;
     collapsedFolders: string[];
@@ -117,7 +118,7 @@ const repo = { id: 7, root: "/r/core", name: "core", identity: null, parent: nul
 const cardClasses = (c: HTMLElement) => c.querySelector(".card")!.classList;
 
 beforeEach(() => {
-  h.state = { cardCollapsed: false, grouping: false, collapsedFolders: [], collapsedComposeGroups: [], expandedComposeGroups: [] };
+  h.state = { cardCollapsed: false, grouping: false, collapsedFolders: [], collapsedComposeGroups: [], expandedComposeGroups: [], collapsedSections: [] };
   h.terminals = [];
   h.groups = [];
   h.repos = [];
@@ -1002,5 +1003,70 @@ describe("New worktree", () => {
     await fireEvent.click(screen.getByRole("button", { name: "New branch" }));
     expect(screen.getByRole("textbox", { name: "New branch name" })).toBeTruthy();
     expect(screen.queryByText(/Worktrees/)).toBeNull();
+  });
+});
+
+describe("Collapsible sections", () => {
+  const linked = (root: string, name: string) => ({ root, head: { kind: "branch", name }, prunable: false, locked: false });
+
+  it("collapsed_in_progress_hides_rows_keeps_header_and_grouping", async () => {
+    h.state.collapsedSections = ["inProgress"];
+    const { container } = render(RepoCard, { repo, onDeactivate });
+    expect(screen.getByText("In progress · 2")).toBeTruthy();
+    expect(screen.queryByText("feature/a")).toBeNull();
+    expect(container.querySelector(".sub-h .f-mark")).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "Group by prefix" }));
+    expect(patchRepoState).toHaveBeenCalledWith(7, { grouping: true });
+  });
+
+  it("collapsed_in_progress_dot_red_beats_amber", () => {
+    h.state.collapsedSections = ["inProgress"];
+    h.gh = { "feature/a": { checks: "running" }, "feature/b": { checks: "failed" } };
+    const { container } = render(RepoCard, { repo, onDeactivate });
+    expect(container.querySelector(".sub-h .f-mark.failed")).not.toBeNull();
+  });
+
+  it("collapsed_in_progress_dot_has_accessible_name", () => {
+    h.state.collapsedSections = ["inProgress"];
+    h.gh = { "feature/b": { checks: "failed" } };
+    render(RepoCard, { repo, onDeactivate });
+    expect(screen.getByRole("img", { name: "A branch has failing checks" })).toBeTruthy();
+  });
+
+  it("collapsed_in_progress_dot_amber_when_running", () => {
+    h.state.collapsedSections = ["inProgress"];
+    h.gh = { "feature/a": { checks: "running" }, "feature/b": { checks: "passed" } };
+    const { container } = render(RepoCard, { repo, onDeactivate });
+    expect(container.querySelector(".sub-h .f-mark.running")).not.toBeNull();
+  });
+
+  it("collapsed_in_progress_no_dot_when_all_passed", () => {
+    h.state.collapsedSections = ["inProgress"];
+    h.gh = { "feature/a": { checks: "passed" }, "feature/b": { checks: "passed" } };
+    const { container } = render(RepoCard, { repo, onDeactivate });
+    expect(container.querySelector(".sub-h .f-mark")).toBeNull();
+  });
+
+  it("chevron_collapses_section_and_persists", async () => {
+    render(RepoCard, { repo, onDeactivate });
+    await fireEvent.click(screen.getByRole("button", { name: "Collapse In progress" }));
+    expect(patchRepoState).toHaveBeenCalledWith(7, { collapsedSections: ["inProgress"] });
+  });
+
+  it("chevron_expands_only_that_section", async () => {
+    h.state.collapsedSections = ["agents", "worktrees"];
+    h.data.linkedWorktrees = [linked("/w/a", "wt-branch")];
+    h.repos = [repo, { id: 8, root: "/w/a", name: "a", identity: null, parent: 7 }];
+    render(RepoCard, { repo, onDeactivate });
+    await fireEvent.click(screen.getByRole("button", { name: "Expand Worktrees" }));
+    expect(patchRepoState).toHaveBeenCalledWith(7, { collapsedSections: ["agents"] });
+  });
+
+  it("worktree_field_expands_collapsed_worktrees_section", async () => {
+    h.state.collapsedSections = ["worktrees"];
+    render(RepoCard, { repo, onDeactivate });
+    newBranch.open(7, "feat", "worktree");
+    await tick();
+    expect(patchRepoState).toHaveBeenCalledWith(7, { collapsedSections: [] });
   });
 });

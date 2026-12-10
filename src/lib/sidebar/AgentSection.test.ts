@@ -191,3 +191,48 @@ describe("CardHeader agent counts", () => {
     expect(c.container.querySelector(".hcount")).toBeNull();
   });
 });
+
+describe("AgentSection collapsed", () => {
+  it("hides_rows_and_hint_when_collapsed", () => {
+    const { container } = render(AgentSection, props([agent({ state: "working" })], { collapsed: true, showHint: true }));
+    expect(screen.getByText("Agents · 1")).toBeTruthy();
+    expect(container.querySelector(".ag")).toBeNull();
+    expect(container.querySelector(".hint-line")).toBeNull();
+  });
+
+  it("collapsed_header_shows_needs_you_when_an_agent_waits", () => {
+    const { container } = render(
+      AgentSection,
+      props([agent({ sessionId: "a", state: "asksQuestion" }), agent({ sessionId: "b", state: "working" })], { collapsed: true }),
+    );
+    expect(container.querySelector(".sub-h .tag-wait")?.textContent).toBe("needs you");
+  });
+
+  it("collapsed_needs_you_is_right_aligned", () => {
+    const { container } = render(AgentSection, props([agent({ state: "asksQuestion" })], { collapsed: true }));
+    // after the flex spacer, so it sits at the right edge
+    expect(container.querySelector(".sub-h .sp ~ .tag-wait")).not.toBeNull();
+  });
+
+  it("collapsed_header_has_no_tag_for_working_or_may_need_you", () => {
+    const { container } = render(
+      AgentSection,
+      props([agent({ sessionId: "a", state: "working", mayNeedYou: true }), agent({ sessionId: "b", state: "working" })], {
+        collapsed: true,
+      }),
+    );
+    expect(container.querySelector(".sub-h .tag")).toBeNull();
+  });
+
+  it("expanded_header_has_no_tag", () => {
+    const { container } = render(AgentSection, props([agent({ state: "asksQuestion" })]));
+    expect(container.querySelector(".sub-h .tag")).toBeNull();
+  });
+
+  it("chevron_calls_toggle", async () => {
+    const onToggleCollapsed = vi.fn();
+    render(AgentSection, props([agent({})], { onToggleCollapsed }));
+    await fireEvent.click(screen.getByRole("button", { name: "Collapse Agents" }));
+    expect(onToggleCollapsed).toHaveBeenCalledTimes(1);
+  });
+});

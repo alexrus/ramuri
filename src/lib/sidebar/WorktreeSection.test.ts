@@ -81,10 +81,10 @@ const term = (id: string, repoId: number, label: string) => ({
   cwd: null,
 });
 
-function setup(linked: any[], kids: any[] = [], localBranches: any[] = []) {
+function setup(linked: any[], kids: any[] = [], localBranches: any[] = [], collapsed = false) {
   h.repos = [parent, ...kids];
   const d = data({ linkedWorktrees: linked, localBranches });
-  return render(WorktreeSection, { parent, data: d });
+  return render(WorktreeSection, { parent, data: d, collapsed });
 }
 
 beforeEach(() => {
@@ -311,5 +311,16 @@ describe("WorktreeSection new worktree field", () => {
     h.repos = [parent];
     render(WorktreeSection, { parent, data: data() });
     expect(screen.queryByText(/Worktrees/)).toBeNull();
+  });
+});
+
+describe("WorktreeSection collapsed", () => {
+  it("hides_rows_and_terminals_keeps_header", () => {
+    h.terminals[2] = [term("t1", 2, "vim")];
+    const { container } = setup([wt("/w/a", "feat/a")], [kid(2, "/w/a")], [], true);
+    expect(screen.getByText("Worktrees · 1")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^feat\/a/ })).toBeNull();
+    expect(screen.queryByText("vim")).toBeNull();
+    expect(container.querySelector(".sub-h .tag, .sub-h .f-mark")).toBeNull();
   });
 });

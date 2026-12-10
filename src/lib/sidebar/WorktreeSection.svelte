@@ -12,6 +12,7 @@
   import { openTerminalFor, requestCloseTerminal } from "../terminals/actions";
   import { prItem, runPrItem } from "./branchMenuActions";
   import NewBranchField from "./NewBranchField.svelte";
+  import SectionHeader from "./SectionHeader.svelte";
   import TerminalRow from "./TerminalRow.svelte";
   import WorktreeMenu from "./WorktreeMenu.svelte";
   import { openWorktreeInEditor, removeBlockedReason, revealWorktree } from "./worktreeActions";
@@ -22,11 +23,15 @@
     parent,
     data,
     newField = null,
+    collapsed = false,
+    onToggleCollapsed = () => {},
   }: {
     parent: RepoInfo;
     data: RepoData;
     /** The inline field for a new branch in a new worktree; the section shows while it is open, even with no rows. */
     newField?: { from: string; onSubmit: (name: string) => void; onCancel: () => void } | null;
+    collapsed?: boolean;
+    onToggleCollapsed?: () => void;
   } = $props();
 
   const rows = $derived(
@@ -58,7 +63,8 @@
 </script>
 
 {#if rows.length > 0 || newField}
-  <div class="sub-h"><span>Worktrees &middot; {rows.length}</span></div>
+  <SectionHeader title="Worktrees" count={rows.length} {collapsed} onToggle={onToggleCollapsed} />
+  {#if !collapsed}
   {#if newField}
     <NewBranchField repoId={parent.id} {data} from={newField.from} onSubmit={newField.onSubmit} onCancel={newField.onCancel} />
   {/if}
@@ -104,20 +110,10 @@
       onClose={() => (menu = null)}
     />
   {/if}
+  {/if}
 {/if}
 
 <style>
-  .sub-h {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 10px 8px 2px calc(8px + var(--card-inset, 0px));
-    font-size: 10.5px;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--muted);
-    font-weight: 600;
-  }
   .nested :global(.row) {
     padding-left: calc(26px + var(--card-inset, 0px));
   }
