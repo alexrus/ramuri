@@ -35,6 +35,7 @@
   import TerminalRow from "./TerminalRow.svelte";
   import WorktreeSection from "./WorktreeSection.svelte";
   import InProgress from "./InProgress.svelte";
+  import type { SectionKey } from "./sections";
   import SwitchDialog from "./SwitchDialog.svelte";
   import NewBranchField from "./NewBranchField.svelte";
   import BranchMenu from "./BranchMenu.svelte";
@@ -193,9 +194,12 @@
   // user can still collapse the card while the field is open.
   $effect(() => {
     const nb = newBranch.value;
-    if (nb?.repoId === repo.id && nb.mode === "worktree" && untrack(() => rs.cardCollapsed)) {
-      void patchRepoState(repo.id, { cardCollapsed: false });
-    }
+    if (nb?.repoId !== repo.id || nb.mode !== "worktree") return;
+    const { cardCollapsed, collapsedSections } = untrack(() => rs);
+    const patch: { cardCollapsed?: false; collapsedSections?: string[] } = {};
+    if (cardCollapsed) patch.cardCollapsed = false;
+    if (collapsedSections.includes("worktrees")) patch.collapsedSections = collapsedSections.filter((k) => k !== "worktrees");
+    if (Object.keys(patch).length > 0) void patchRepoState(repo.id, patch);
   });
   const openNewWorktree = () => {
     // A fresh line of work: from the base branch, not the active one.
@@ -249,6 +253,12 @@
     } else {
       void patchRepoState(repo.id, { collapsedComposeGroups: flip(collapsed), expandedComposeGroups: expanded });
     }
+  };
+
+  const isClosed = (k: SectionKey) => rs.collapsedSections.includes(k);
+  const toggleSection = (k: SectionKey) => {
+    const cur = rs.collapsedSections;
+    void patchRepoState(repo.id, { collapsedSections: cur.includes(k) ? cur.filter((x) => x !== k) : [...cur, k] });
   };
 
   const toggleFolder = (prefix: string) => {
@@ -369,9 +379,17 @@
         onSelect={(sessionId) => void select({ kind: "agent", repoId: repo.id, sessionId })}
         onDismissHint={() => void patchSettings({ ui: { agentsHintDismissed: true } }).catch((e) => console.error("update_settings failed", e))}
         onOpenSettings={() => void openSettings("agents").catch((e) => console.error("open_settings failed", e))}
+        collapsed={isClosed("agents")}
+        onToggleCollapsed={() => toggleSection("agents")}
       />
       {#if data}
-        <WorktreeSection parent={repo} {data} newField={worktreeField} />
+        <WorktreeSection
+          parent={repo}
+          {data}
+          newField={worktreeField}
+          collapsed={isClosed("worktrees")}
+          onToggleCollapsed={() => toggleSection("worktrees")}
+        />
       {/if}
       {#if progress && progress.total > 0}
         <InProgress
@@ -380,6 +398,9 @@
           rows={progress.rows}
           hiddenCount={progress.hiddenCount}
           grouping={rs.grouping}
+          collapsed={isClosed("inProgress")}
+          worst={progress.worst}
+          onToggleCollapsed={() => toggleSection("inProgress")}
           ahead={counts}
           onToggleGrouping={() => void patchRepoState(repo.id, { grouping: !rs.grouping })}
           onToggleFolder={toggleFolder}
