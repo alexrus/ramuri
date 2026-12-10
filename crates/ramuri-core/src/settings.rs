@@ -134,6 +134,29 @@ impl<'de> Deserialize<'de> for StagedPosition {
     }
 }
 
+/// Where commit details open in History and Tree. Unknown strings fall back to `Right`.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
+pub enum DetailsPosition {
+    /// Details drawer on the right.
+    #[default]
+    Right,
+    /// Details drawer at the bottom.
+    Bottom,
+}
+
+impl<'de> Deserialize<'de> for DetailsPosition {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        Ok(match s.as_str() {
+            "bottom" => DetailsPosition::Bottom,
+            _ => DetailsPosition::Right,
+        })
+    }
+}
+
 /// CLI used to generate commit messages. Unknown strings fall back to `None`.
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
@@ -267,6 +290,8 @@ pub struct Settings {
     pub sidebar_style: SidebarStyle,
     /// Where the Staged list sits relative to Changes.
     pub staged_position: StagedPosition,
+    /// Where commit details open in History and Tree.
+    pub details_position: DetailsPosition,
     /// File groups, in display order; the last one is the catch-all.
     pub file_groups: Vec<FileGroup>,
     /// Files above which a group starts collapsed, clamped to `1..=999`.
@@ -316,6 +341,7 @@ impl Default for Settings {
             theme: Theme::default(),
             sidebar_style: SidebarStyle::default(),
             staged_position: StagedPosition::default(),
+            details_position: DetailsPosition::default(),
             file_groups: default_file_groups(),
             file_groups_collapse_threshold: COLLAPSE_THRESHOLD_DEFAULT,
             generator: CommitGenerator::default(),

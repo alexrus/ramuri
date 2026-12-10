@@ -26,6 +26,7 @@ vi.mock("../lib/stores/settings.svelte", async () => {
 vi.mock("../lib/ipc", () => ({ detectGenerators: () => h.detectGenerators() }));
 
 import StagedPosition from "./StagedPosition.svelte";
+import DetailsPosition from "./DetailsPosition.svelte";
 import FileGroups from "./FileGroups.svelte";
 import GeneratorTool from "./GeneratorTool.svelte";
 
@@ -43,6 +44,7 @@ beforeAll(() => {
 
 const baseSettings = () => ({
   stagedPosition: "below",
+  detailsPosition: "right",
   fileGroupsCollapseThreshold: 10,
   fileGroups: [
     { name: "Tests", patterns: ["**/*.test.*", "e2e/**"] },
@@ -60,6 +62,14 @@ beforeEach(() => {
   h.state.value = baseSettings();
 });
 afterEach(cleanup);
+
+describe("DetailsPosition", () => {
+  it("details_position_patches_setting", async () => {
+    render(DetailsPosition);
+    await fireEvent.click(screen.getByRole("button", { name: "Bottom" }));
+    expect(h.patchSettings).toHaveBeenCalledWith({ detailsPosition: "bottom" });
+  });
+});
 
 describe("StagedPosition", () => {
   it("staged_position_patches_setting", async () => {
