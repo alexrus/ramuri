@@ -14,11 +14,11 @@ export function clampListWidth(px: number, containerWidth: number, min: number, 
   return Math.max(min, Math.min(max, px));
 }
 
-/** History tab: commit details + file list next to the diff (middle column). min 335: picked by the user. */
-export const historyDetailsWidth: ListWidth = $state({ value: 335, default: 335, min: 335 });
+/** History tab: commit details + file list next to the diff (middle column). min 280: picked by the user. */
+export const historyDetailsWidth: ListWidth = $state({ value: 335, default: 335, min: 280 });
 
 /** Changes tab: file lists + commit area next to the diff. min 270: picked by the user after trying 265-320 in the app; keeps the "Amend last commit" row on one line. */
 export const changesListWidth: ListWidth = $state({ value: 340, default: 340, min: 270 });
 
 /** Tree tab: commit details + file list next to the diff (middle column). */
-export const treeDetailsWidth: ListWidth = $state({ value: 335, default: 335, min: 335 });
+export const treeDetailsWidth: ListWidth = $state({ value: 335, default: 335, min: 280 });

@@ -242,6 +242,17 @@ describe("HistoryTab", () => {
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith(sha);
   });
 
+  it("details_show_short_hash", async () => {
+    const sha = cm("a1").sha;
+    ipc.getCommit.mockResolvedValue(info(sha, ["x.ts"]));
+    ipc.getCommitFileDiff.mockResolvedValue(diffOf("x.ts"));
+    await mount([grp("pushed", 1, ["a1"])]);
+    await fireEvent.click(screen.getByText("subject a1"));
+    const meta = (await screen.findByRole("button", { name: "Copy hash" })).parentElement!;
+    expect(meta.textContent).toContain(sha.slice(0, 7));
+    expect(meta.textContent).not.toContain(sha);
+  });
+
   it("copy_failure_shown", async () => {
     const sha = cm("a1").sha;
     ipc.getCommit.mockResolvedValue(info(sha, ["x.ts"]));
@@ -450,11 +461,11 @@ describe("HistoryTab resizable split", () => {
     expect(inner().style.gridTemplateColumns).toBe("400px 1fr");
   });
 
-  it("drag_clamps_middle_min_335", async () => {
+  it("drag_clamps_middle_min_280", async () => {
     await openDetails();
     await fireEvent.pointerDown(innerHandle(), { clientX: 335, pointerId: 1 });
     await fireEvent.pointerMove(innerHandle(), { clientX: 100, pointerId: 1 });
-    expect(inner().style.gridTemplateColumns).toBe("335px 1fr");
+    expect(inner().style.gridTemplateColumns).toBe("280px 1fr");
   });
 
   it("middle_width_survives_close", async () => {

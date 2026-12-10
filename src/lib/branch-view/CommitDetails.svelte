@@ -42,7 +42,7 @@
       {#if info.body}<span class="b">{info.body}</span>{/if}
       <span class="m">
         {info.authorName} · {formatDate(info.authorTime)} ·
-        <span class="mono">{info.sha}</span>
+        <span class="mono">{info.sha.slice(0, 7)}</span>
         <button class="copy" aria-label="Copy hash" title="Copy hash" onclick={copy}>{copyState === "copied" ? "Copied" : copyState === "failed" ? "Copy failed" : "Copy"}</button>
         {#if info.parents.length > 0}
           · {info.parents.length > 1 ? "parents" : "parent"}

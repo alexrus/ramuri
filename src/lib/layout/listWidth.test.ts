@@ -16,8 +16,8 @@ describe("clampListWidth", () => {
 });
 
 describe("list width defaults", () => {
-  it("history_details_335_min_335", () =>
-    expect([historyDetailsWidth.default, historyDetailsWidth.min]).toEqual([335, 335]));
+  it("history_details_335_min_280", () =>
+    expect([historyDetailsWidth.default, historyDetailsWidth.min]).toEqual([335, 280]));
   it("changes_340_min_270", () => expect([changesListWidth.default, changesListWidth.min]).toEqual([340, 270]));
-  it("tree_details_335_min_335", () => expect([treeDetailsWidth.default, treeDetailsWidth.min]).toEqual([335, 335]));
+  it("tree_details_335_min_280", () => expect([treeDetailsWidth.default, treeDetailsWidth.min]).toEqual([335, 280]));
 });
