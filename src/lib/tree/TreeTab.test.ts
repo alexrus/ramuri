@@ -3,7 +3,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { tick } from "svelte";
 
-const h = vi.hoisted(() => ({ snaps: new Map<number, any>(), subs: new Set<() => void>() }));
+const h = await vi.hoisted(async () => {
+  // Reactive box: assigning `h.settings` re-renders readers, like the real store replacing its value.
+  const { SvelteMap } = await import("svelte/reactivity");
+  const box = new SvelteMap<string, any>();
+  return {
+    snaps: new Map<number, any>(),
+    subs: new Set<() => void>(),
+    get settings(): any {
+      return box.get("settings") ?? null;
+    },
+    set settings(v: any) {
+      box.set("settings", v);
+    },
+  };
+});
 const ipc = vi.hoisted(() => ({
   getRepoGraph: vi.fn(),
   getCommit: vi.fn(),
@@ -11,7 +25,11 @@ const ipc = vi.hoisted(() => ({
 }));
 vi.mock("../ipc", () => ipc);
 vi.mock("../stores/settings.svelte", () => ({
-  settings: { value: null },
+  settings: {
+    get value() {
+      return h.settings;
+    },
+  },
   onSettingsChanged: () => () => {},
 }));
 vi.mock("../stores/snapshots.svelte", () => ({
@@ -24,7 +42,7 @@ vi.mock("../stores/snapshots.svelte", () => ({
 
 import TreeTab from "./TreeTab.svelte";
 import { closeTree, openTree, treeCommits } from "../stores/tree.svelte";
-import { treeDetailsWidth, treeListWidth } from "../layout/listWidth.svelte";
+import { treeDetailsWidth } from "../layout/listWidth.svelte";
 import { laneColor } from "./logic";
 
 const NOW = Math.floor(Date.now() / 1000);
@@ -66,6 +84,7 @@ const circles = (sha: string) => [...rowOf(sha).querySelectorAll("svg.graph circ
 
 beforeEach(() => {
   vi.clearAllMocks();
+  h.settings = { detailsPosition: "right" };
   ipc.getRepoGraph.mockReset();
   ipc.getCommit.mockImplementation(async (_r: number, sha: string) => ({
     sha, parents: [], authorName: "Alex Rus", authorEmail: "a@x", authorTime: 1, committerTime: 1,
@@ -77,7 +96,6 @@ afterEach(() => {
   cleanup();
   closeTree();
   vi.restoreAllMocks();
-  treeListWidth.value = 520;
   treeDetailsWidth.value = 335;
 });
 
@@ -159,6 +177,35 @@ describe("TreeTab", () => {
     expect(rowOf("a").classList.contains("selected")).toBe(false);
     expect(screen.getByTestId("commit-details")).toBeTruthy();
     expect(screen.getByTestId("commit-diff")).toBeTruthy();
+  });
+
+  it("header_keeps_author_when_selected", async () => {
+    await mount(first([c("a", ["b"]), c("b")], [ref("main", "local", "a")]));
+    await fireEvent.click(within(rowOf("b")).getByText("subject b"));
+    await waitFor(() => expect(treeCommits.selectedCommit).toBe(full("b")));
+    await tick();
+    const header = screen.getByTestId("tree-header");
+    expect([...header.children].map((e) => e.textContent?.trim())).toEqual([
+      "Graph", "Description", "Author", "Date", "Commit",
+    ]);
+    expect(rowOf("b").classList.contains("compact")).toBe(false);
+    expect(within(rowOf("b")).getByText("Alex Rus")).toBeTruthy();
+  });
+
+  it("arrow_down_selects_next_row", async () => {
+    await mount(first([c("a", ["b"]), c("b")], [ref("main", "local", "a")]));
+    await fireEvent.click(within(rowOf("a")).getByText("subject a"));
+    await waitFor(() => expect(treeCommits.selectedCommit).toBe(full("a")));
+    await fireEvent.keyDown(screen.getByTestId("tree-tab"), { key: "ArrowDown" });
+    await waitFor(() => expect(treeCommits.selectedCommit).toBe(full("b")));
+  });
+
+  it("drawer_bottom_from_setting", async () => {
+    h.settings = { detailsPosition: "bottom" };
+    await mount(first([c("a", ["b"]), c("b")], [ref("main", "local", "a")]));
+    await fireEvent.click(within(rowOf("b")).getByText("subject b"));
+    await waitFor(() => expect(screen.queryByTestId("commit-drawer")).not.toBeNull());
+    expect(screen.getByTestId("commit-drawer").classList.contains("bottom")).toBe(true);
   });
 
   it("focus chip dims rows outside the focus set", async () => {

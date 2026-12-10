@@ -11,6 +11,7 @@
     onRange,
     scrollToIndex = null,
     measured = false,
+    endInset = 0,
   }: {
     count: number;
     rowHeight: number;
@@ -23,6 +24,8 @@
     scrollToIndex?: number | null;
     /** Rows have their own heights (e.g. wrapped text): each rendered row is measured, unmeasured rows count as `rowHeight`. */
     measured?: boolean;
+    /** Px covered at the bottom (e.g. by a drawer): extra scroll space after the last row, and `scrollToIndex` centers above it. */
+    endInset?: number;
   } = $props();
 
   let scroller: HTMLElement | undefined = $state();
@@ -174,7 +177,7 @@
     if (i === null || !scroller) return;
     untrack(() => {
       const el = scroller!;
-      const h = el.clientHeight;
+      const h = Math.max(0, el.clientHeight - endInset);
       const rh = (offsets && heights.get(i)) || rowHeight;
       el.scrollTop = Math.max(0, top(i) - (h - rh) / 2);
       measure();
@@ -183,7 +186,7 @@
 </script>
 
 <div class="scroller" bind:this={scroller} onscroll={measure}>
-  <div class="spacer" class:measured style:height="{offsets ? offsets[count] : count * rowHeight}px">
+  <div class="spacer" class:measured style:height="{(offsets ? offsets[count] : count * rowHeight) + endInset}px">
     {#each indices as i (i)}
       {#if measured}
         <div class="slot" style:top="{top(i)}px" use:measureSlot={i}>

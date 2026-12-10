@@ -1,13 +1,13 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import VirtualList from "../diff/VirtualList.svelte";
-  import ResizableSplit from "../layout/ResizableSplit.svelte";
-  import { historyDetailsWidth, historyListWidth, MIN_DETAILS_WIDTH } from "../layout/listWidth.svelte";
+  import { historyDetailsWidth } from "../layout/listWidth.svelte";
   import type { RepoId } from "../generated/RepoId";
   import { branchView, historyCommits, loadMoreHistory, selectCommit } from "../stores/branchView.svelte";
-  import CommitDetails from "./CommitDetails.svelte";
-  import CommitDiff from "./CommitDiff.svelte";
+  import CommitDrawer from "./CommitDrawer.svelte";
   import CommitRow from "./CommitRow.svelte";
+  import { commitKeydown } from "./commitKeys";
+  import { settings } from "../stores/settings.svelte";
   import { snapshots } from "../stores/snapshots.svelte";
   import { flattenHistory, groupTitle } from "./history";
   import { emptyHistoryNote } from "./logic";
@@ -51,19 +51,51 @@
     void branchView.history;
     return Math.max(tick, nowSec());
   });
-  const open = $derived(branchView.selectedCommit !== null);
+  const pos = $derived(settings.value?.detailsPosition ?? "right");
+  // Commit shas in list order, for ArrowUp / ArrowDown.
+  const shas = $derived(items.flatMap((it) => (it.type === "commit" ? [it.commit.sha] : [])));
+
+  let root = $state<HTMLElement | null>(null);
+  let scrollTarget = $state<number | null>(null);
+  // Shown drawer size; in bottom mode the list keeps that much extra scroll room so rows can sit above it.
+  let drawerPx = $state(0);
+  const endInset = $derived(pos === "bottom" ? drawerPx : 0);
+
+  function keySelect(sha: string) {
+    scrollTarget = items.findIndex((it) => it.type === "commit" && it.commit.sha === sha);
+    void selectCommit(sha);
+  }
+  function keyClose() {
+    historyCommits.close();
+    root?.focus();
+  }
+
+  // The drawer's × removes the focused button with the drawer: give focus back to the tab so ↓ works again.
+  let focusInDrawer = false;
+  const trackFocus = (e: FocusEvent) => {
+    focusInDrawer = e.target instanceof Element && e.target.closest('[data-testid="commit-drawer"]') !== null;
+  };
+  $effect(() => {
+    if (branchView.selectedCommit !== null || !focusInDrawer) return;
+    focusInDrawer = false;
+    const active = document.activeElement;
+    if (active === null || active === document.body || root?.contains(active)) root?.focus();
+  });
 </script>
 
 
-<ResizableSplit
-  width={historyListWidth}
-  label="Resize commit list"
-  {open}
-  detailMin={historyDetailsWidth.min + MIN_DETAILS_WIDTH}
-  testid="history-body"
+<!-- Focus target for list keys (↑ ↓ Esc); rows inside stay the interactive elements. -->
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div
+  class="history"
+  data-testid="history-tab"
+  tabindex="-1"
+  bind:this={root}
+  onfocusin={trackFocus}
+  onkeydown={(e) => commitKeydown(e, shas, branchView.selectedCommit, keySelect, keyClose)}
 >
-  {#snippet list()}
-    <div class="commits" class:open>
+  <div class="body" data-testid="history-body">
+    <div class="commits">
       {#if items.length === 0 && !branchView.loadingHistory}
         {#if note}
           <div class="empty" data-testid="empty-history-note">
@@ -77,7 +109,13 @@
           <div class="empty">No commits</div>
         {/if}
       {/if}
-      <VirtualList count={items.length} rowHeight={ROW_HEIGHT} onEnd={() => void loadMoreHistory()}>
+      <VirtualList
+        count={items.length}
+        rowHeight={ROW_HEIGHT}
+        scrollToIndex={scrollTarget}
+        {endInset}
+        onEnd={() => void loadMoreHistory()}
+      >
         {#snippet row(i)}
           {@const it = items[i]}
           {#if it?.type === "header"}
@@ -92,7 +130,6 @@
               commit={it.commit}
               incoming={it.kind === "notPulled"}
               selected={branchView.selectedCommit === it.commit.sha}
-              compact={open}
               {now}
               check={commitCheck}
               onSelect={() => selectCommit(it.commit.sha)}
@@ -101,22 +138,20 @@
         {/snippet}
       </VirtualList>
     </div>
-  {/snippet}
-  {#snippet detail()}
-    <ResizableSplit width={historyDetailsWidth} label="Resize commit details" testid="history-detail-body">
-      {#snippet list()}
-        <CommitDetails inspector={historyCommits} />
-      {/snippet}
-      {#snippet detail()}
-        <CommitDiff inspector={historyCommits} />
-      {/snippet}
-    </ResizableSplit>
-  {/snippet}
-</ResizableSplit>
+    <CommitDrawer
+      inspector={historyCommits}
+      position={pos}
+      detailsWidth={historyDetailsWidth}
+      onsize={(px) => (drawerPx = px)}
+    />
+  </div>
+</div>
 
 <style>
-  .commits { min-height: 0; min-width: 0; border-right: 0; }
-  .commits.open { border-right: 1px solid var(--border, #ddd); }
+  .history { height: 100%; position: relative; outline: none; }
+  /* Hosts the list and the drawer; the drawer measures this element. */
+  .body { position: relative; height: 100%; min-height: 0; min-width: 0; overflow: hidden; }
+  .commits { height: 100%; min-height: 0; min-width: 0; }
   .hg { display: flex; align-items: center; gap: 8px; height: 100%; box-sizing: border-box; padding: 0 8px; color: var(--muted, #777); font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 600; }
   .hg-t { flex: 1; }
   .hg b { color: var(--text, inherit); }

@@ -46,6 +46,27 @@ describe("VirtualList", () => {
 });
 
 describe("VirtualList scrollToIndex", () => {
+  it("scroll_inset_bottom", async () => {
+    stubViewport(600);
+    const { container, rerender } = render(VirtualList, {
+      count: 100,
+      rowHeight: 30,
+      row,
+      scrollToIndex: null,
+      endInset: 300,
+    });
+    await tick();
+    const scroller = container.querySelector(".scroller") as HTMLElement;
+    const spacer = container.querySelector(".spacer") as HTMLElement;
+    // 100 rows * 30 px, plus the inset
+    expect(spacer.style.height).toBe("3300px");
+    await rerender({ scrollToIndex: 50 });
+    await tick();
+    // centered within the 300 px left above the inset
+    expect(scroller.scrollTop).toBe(50 * 30 - (300 - 30) / 2);
+    expect(scroller.scrollTop).toBe(1365);
+  });
+
   it("VirtualList scrollToIndex scrolls the row into view", async () => {
     stubViewport(200);
     const { container, rerender } = render(VirtualList, {

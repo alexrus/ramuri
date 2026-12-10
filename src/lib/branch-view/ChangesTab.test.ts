@@ -47,7 +47,7 @@ vi.mock("../stores/settings.svelte", () => ({
 
 import BranchView from "./BranchView.svelte";
 import { branchView, closeBranch, openBranch, queueChangesFile } from "../stores/branchView.svelte";
-import { changesListWidth, historyListWidth } from "../layout/listWidth.svelte";
+import { changesListWidth } from "../layout/listWidth.svelte";
 
 const data = (over: any = {}): any => ({
   head: { kind: "branch", name: "feat" },
@@ -458,7 +458,6 @@ describe("ChangesTab resizable split", () => {
   });
   afterEach(() => {
     changesListWidth.value = 340;
-    historyListWidth.value = 300;
   });
 
   const body = () => screen.getByTestId("changes-body") as HTMLElement;
@@ -481,7 +480,6 @@ describe("ChangesTab resizable split", () => {
     expect(body().style.gridTemplateColumns).toBe("500px 1fr");
     await fireEvent.pointerUp(handle(), { clientX: 500, pointerId: 1 });
     expect(changesListWidth.value).toBe(500);
-    expect(historyListWidth.value).toBe(300);
   });
 
   it("changes_drag_clamps_min_270", async () => {

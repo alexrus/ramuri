@@ -584,3 +584,15 @@ describe("tree store", () => {
     expect(s.tree.rows.map((r) => r.sha)).toEqual(["b"]);
   });
 });
+
+describe("scrollToRow", () => {
+  it("scroll_to_row_sets_scroll_target", async () => {
+    ipc.getRepoGraph.mockResolvedValueOnce(first([c("a", ["b"]), c("b", ["r"]), c("r")], null, [local("main", "a")]));
+    s.openTree(1, "main");
+    await flush();
+    s.scrollToRow(2);
+    expect(s.tree.scrollTarget).toBe(2);
+    s.scrollToRow(0);
+    expect(s.tree.scrollTarget).toBe(0);
+  });
+});

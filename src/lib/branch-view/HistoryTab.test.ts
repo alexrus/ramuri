@@ -3,7 +3,20 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { createRawSnippet, tick } from "svelte";
 
-const h = vi.hoisted(() => ({ snap: null as any, settings: null as any }));
+const h = await vi.hoisted(async () => {
+  // Reactive box: assigning `h.settings` re-renders readers, like the real store replacing its value.
+  const { SvelteMap } = await import("svelte/reactivity");
+  const box = new SvelteMap<string, any>();
+  return {
+    snap: null as any,
+    get settings(): any {
+      return box.get("settings") ?? null;
+    },
+    set settings(v: any) {
+      box.set("settings", v);
+    },
+  };
+});
 const ipc = vi.hoisted(() => ({
   getWorktreeFiles: vi.fn(),
   getBranchHistory: vi.fn(),
@@ -29,7 +42,7 @@ vi.mock("../stores/selection.svelte", () => ({ selection: { repos: [{ id: 1, nam
 
 import HistoryTab from "./HistoryTab.svelte";
 import { branchView, commitGroups, openBranch } from "../stores/branchView.svelte";
-import { historyDetailsWidth, historyListWidth } from "../layout/listWidth.svelte";
+import { historyDetailsWidth } from "../layout/listWidth.svelte";
 
 const snapData: any = {
   head: { kind: "branch", name: "feat" },
@@ -64,6 +77,7 @@ const info = (sha: string, files: (string | [string, number])[]): any => ({
   }),
 });
 const groupSettings = (threshold: number): any => ({
+  detailsPosition: "right",
   fileGroups: ["Unit tests", "Docs", "Source"].map((name) => ({ name, patterns: [] })),
   fileGroupsCollapseThreshold: threshold,
 });
@@ -96,7 +110,6 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
-  historyListWidth.value = 300;
   historyDetailsWidth.value = 335;
 });
 
@@ -409,25 +422,16 @@ describe("HistoryTab resizable split", () => {
   afterEach(() => {
     delete (globalThis as any).ResizeObserver;
   });
-  const resizeBody = async (w: number) => {
-    Object.defineProperty(body(), "clientWidth", { configurable: true, value: w });
-    roCallbacks.forEach((cb) => cb());
-    await tick();
-  };
-
-  const body = () => screen.getByTestId("history-body") as HTMLElement;
-  const handle = () => screen.getByRole("separator", { name: "Resize commit list" });
+  const inner = () => screen.getByTestId("drawer-detail-body") as HTMLElement;
+  const innerHandle = () => screen.getByRole("separator", { name: "Resize commit details" });
   async function openDetails() {
     const sha = cm("a1").sha;
     ipc.getCommit.mockResolvedValue(info(sha, ["x.ts"]));
     ipc.getCommitFileDiff.mockResolvedValue(diffOf("x.ts"));
     await mount([grp("pushed", 1, ["a1"])]);
     await fireEvent.click(screen.getByText("subject a1"));
-    await waitFor(() => expect(screen.queryByRole("separator", { name: "Resize commit list" })).not.toBeNull());
+    await waitFor(() => expect(screen.queryByTestId("commit-drawer")).not.toBeNull());
   }
-
-  const inner = () => screen.getByTestId("history-detail-body") as HTMLElement;
-  const innerHandle = () => screen.getByRole("separator", { name: "Resize commit details" });
 
   it("three_columns_when_open", async () => {
     await openDetails();
@@ -453,17 +457,6 @@ describe("HistoryTab resizable split", () => {
     expect(inner().style.gridTemplateColumns).toBe("335px 1fr");
   });
 
-  it("narrow_window_reserves_middle_and_diff", async () => {
-    await openDetails();
-    // outer reserve: 335 middle min + 320 diff min = 655
-    await resizeBody(1000);
-    expect(body().style.gridTemplateColumns).toBe("300px 1fr");
-    await resizeBody(800);
-    expect(body().style.gridTemplateColumns).toBe("200px 1fr");
-    await resizeBody(900);
-    expect(body().style.gridTemplateColumns).toBe("245px 1fr");
-  });
-
   it("middle_width_survives_close", async () => {
     await openDetails();
     historyDetailsWidth.value = 380;
@@ -473,102 +466,102 @@ describe("HistoryTab resizable split", () => {
     await waitFor(() => expect(inner().style.gridTemplateColumns).toBe("380px 1fr"));
   });
 
-  it("history_list_default_300", async () => {
-    await openDetails();
-    expect(body().style.gridTemplateColumns).toBe("300px 1fr");
-  });
-
-  it("no_handle_without_details", async () => {
-    await mount([grp("pushed", 1, ["a1"])]);
-    expect(screen.queryByRole("separator", { name: "Resize commit list" })).toBeNull();
-  });
-
-  it("drag_resizes_list", async () => {
-    await openDetails();
-    await fireEvent.pointerDown(handle(), { clientX: 300, pointerId: 1 });
-    await fireEvent.pointerMove(handle(), { clientX: 380, pointerId: 1 });
-    expect(body().style.gridTemplateColumns).toBe("380px 1fr");
-    await fireEvent.pointerUp(handle(), { clientX: 380, pointerId: 1 });
-    expect(historyListWidth.value).toBe(380);
-  });
-
-  it("drag_clamps_min_200", async () => {
-    await openDetails();
-    await fireEvent.pointerDown(handle(), { clientX: 300, pointerId: 1 });
-    await fireEvent.pointerMove(handle(), { clientX: 0, pointerId: 1 });
-    expect(body().style.gridTemplateColumns).toBe("200px 1fr");
-  });
-
-  it("drag_clamps_to_container", async () => {
-    await openDetails();
-    Object.defineProperty(body(), "clientWidth", { configurable: true, value: 1000 });
-    await fireEvent.pointerDown(handle(), { clientX: 300, pointerId: 1 });
-    await fireEvent.pointerMove(handle(), { clientX: 1200, pointerId: 1 });
-    // 1000 - (335 middle min + 320 diff min)
-    expect(body().style.gridTemplateColumns).toBe("345px 1fr");
-  });
-
-  it("window_shrink_reclamps_display_only", async () => {
-    historyListWidth.value = 600;
-    await openDetails();
-    await resizeBody(1000);
-    expect(body().style.gridTemplateColumns).toBe("345px 1fr");
-    expect(historyListWidth.value).toBe(600);
-  });
-
-  it("container_resize_without_window_resize_reclamps", async () => {
-    // e.g. sidebar drag: .history shrinks, window does not
-    historyListWidth.value = 700;
-    await openDetails();
-    await resizeBody(1400);
-    expect(body().style.gridTemplateColumns).toBe("700px 1fr");
-    await resizeBody(1000);
-    expect(body().style.gridTemplateColumns).toBe("345px 1fr");
-    await resizeBody(1400);
-    expect(body().style.gridTemplateColumns).toBe("700px 1fr");
-  });
-
-  it("click_without_move_keeps_stored_width", async () => {
-    historyListWidth.value = 600;
-    await openDetails();
-    await resizeBody(800);
-    await fireEvent.pointerDown(handle(), { clientX: 300, pointerId: 1 });
-    await fireEvent.pointerUp(handle(), { clientX: 300, pointerId: 1 });
-    expect(historyListWidth.value).toBe(600);
-    expect(body().classList.contains("resizing")).toBe(false);
-  });
-
   it("drag_blocks_text_selection_page_wide", async () => {
     await openDetails();
-    await fireEvent.pointerDown(handle(), { clientX: 300, pointerId: 1 });
+    await fireEvent.pointerDown(innerHandle(), { clientX: 335, pointerId: 1 });
     expect(document.body.style.userSelect).toBe("none");
-    await fireEvent.pointerUp(handle(), { clientX: 320, pointerId: 1 });
+    await fireEvent.pointerUp(innerHandle(), { clientX: 355, pointerId: 1 });
     expect(document.body.style.userSelect).toBe("");
   });
+});
 
-  it("pointercancel_ends_drag", async () => {
-    await openDetails();
-    await fireEvent.pointerDown(handle(), { clientX: 300, pointerId: 1 });
-    await fireEvent.pointerMove(handle(), { clientX: 340, pointerId: 1 });
-    expect(body().classList.contains("resizing")).toBe(true);
-    await fireEvent.pointerCancel(handle(), { clientX: 340, pointerId: 1 });
-    expect(body().classList.contains("resizing")).toBe(false);
-    expect(historyListWidth.value).toBe(340);
+describe("HistoryTab commit drawer", () => {
+  const drawer = () => screen.queryByTestId("commit-drawer");
+  const root = () => screen.getByTestId("history-tab");
+  const rowOf = (s: string) => screen.getByText(`subject ${s}`).closest(".cm") as HTMLElement;
+  beforeEach(() => {
+    ipc.getCommit.mockImplementation(async (_r: number, sha: string) => info(sha, ["x.ts"]));
+    ipc.getCommitFileDiff.mockResolvedValue(diffOf("x.ts"));
+  });
+  async function mountAndSelect(first = "a1") {
+    await mount([grp("pushed", 3, ["a1", "b1", "c1"])]);
+    await fireEvent.click(screen.getByText(`subject ${first}`));
+    await waitFor(() => expect(drawer()).not.toBeNull());
+  }
+
+  it("rows_not_compact_when_selected", async () => {
+    await mountAndSelect();
+    const r = rowOf("a1");
+    expect(r.classList.contains("compact")).toBe(false);
+    expect(within(r).getByText("Alex")).toBeTruthy();
+    expect(within(r).getByText("a100000")).toBeTruthy();
   });
 
-  it("dblclick_resets_to_300", async () => {
-    historyListWidth.value = 500;
-    await openDetails();
-    await fireEvent.dblClick(handle());
-    expect(body().style.gridTemplateColumns).toBe("300px 1fr");
+  it("drawer_right_by_default", async () => {
+    await mountAndSelect();
+    expect(drawer()!.classList.contains("right")).toBe(true);
   });
 
-  it("width_survives_remount", async () => {
-    historyListWidth.value = 450;
-    await openDetails();
-    cleanup();
-    await openDetails();
-    expect(body().style.gridTemplateColumns).toBe("450px 1fr");
+  it("drawer_bottom_from_setting", async () => {
+    h.settings = { detailsPosition: "bottom" };
+    await mountAndSelect();
+    expect(drawer()!.classList.contains("bottom")).toBe(true);
+  });
+
+  it("drawer_follows_setting_change", async () => {
+    h.settings = { detailsPosition: "right" };
+    await mountAndSelect();
+    const before = drawer()!;
+    expect(before.classList.contains("right")).toBe(true);
+    h.settings = { ...h.settings, detailsPosition: "bottom" };
+    await tick();
+    expect(drawer()).toBe(before);
+    expect(before.classList.contains("bottom")).toBe(true);
+    expect(branchView.selectedCommit).toBe(cm("a1").sha);
+  });
+
+  it("list_clickable_under_drawer", async () => {
+    await mountAndSelect();
+    await fireEvent.click(screen.getByText("subject b1"));
+    await waitFor(() => expect(branchView.selectedCommit).toBe(cm("b1").sha));
+    expect(drawer()).not.toBeNull();
+  });
+
+  it("arrow_down_selects_next", async () => {
+    await mountAndSelect();
+    await fireEvent.keyDown(root(), { key: "ArrowDown" });
+    await waitFor(() => expect(branchView.selectedCommit).toBe(cm("b1").sha));
+  });
+
+  it("close_button_returns_focus_to_tab", async () => {
+    await mountAndSelect();
+    const close = screen.getByRole("button", { name: "Close details" });
+    close.focus();
+    await fireEvent.click(close);
+    await tick();
+    expect(drawer()).toBeNull();
+    expect(document.activeElement).toBe(root());
+  });
+
+  it("esc_returns_focus_to_tab", async () => {
+    await mountAndSelect();
+    const close = screen.getByRole("button", { name: "Close details" });
+    close.focus();
+    await fireEvent.keyDown(close, { key: "Escape" });
+    await tick();
+    expect(drawer()).toBeNull();
+    expect(document.activeElement).toBe(root());
+  });
+
+  it("esc_closes_then_down_reopens", async () => {
+    await mountAndSelect("b1");
+    await fireEvent.keyDown(root(), { key: "Escape" });
+    await tick();
+    expect(drawer()).toBeNull();
+    expect(branchView.selectedCommit).toBeNull();
+    await fireEvent.keyDown(root(), { key: "ArrowDown" });
+    await waitFor(() => expect(branchView.selectedCommit).toBe(cm("a1").sha));
+    expect(drawer()).not.toBeNull();
   });
 });
 
