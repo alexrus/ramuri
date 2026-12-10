@@ -248,8 +248,11 @@ describe("HistoryTab", () => {
     ipc.getCommitFileDiff.mockResolvedValue(diffOf("x.ts"));
     await mount([grp("pushed", 1, ["a1"])]);
     await fireEvent.click(screen.getByText("subject a1"));
-    const meta = await waitFor(() => screen.getByTestId("commit-details").querySelector(".m")!);
-    expect(meta.textContent!.replace(/\s+/g, " ")).toContain("parents 1111111 2222222");
+    const details = screen.getByTestId("commit-details");
+    const line = await waitFor(() => details.querySelector(".parents")!);
+    // own line, not appended to the author/date/hash line
+    expect(line.textContent!.replace(/\s+/g, " ").trim()).toBe("parents 1111111 2222222");
+    expect(details.querySelector(".m")!.textContent).not.toContain("parent");
   });
 
   it("details_have_no_copy_hash", async () => {

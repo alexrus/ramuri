@@ -27,11 +27,13 @@
       <span class="m">
         {info.authorName} · {formatDate(info.authorTime)} ·
         <span class="mono">{info.sha.slice(0, 7)}</span>
-        {#if info.parents.length > 0}
-          · {info.parents.length > 1 ? "parents" : "parent"}
-          {#each info.parents as p (p)}{" "}<span class="mono">{p.slice(0, 7)}</span>{/each}
-        {/if}
       </span>
+      {#if info.parents.length > 0}
+        <span class="m parents">
+          {info.parents.length > 1 ? "parents" : "parent"}
+          {#each info.parents as p (p)}{" "}<span class="mono">{p.slice(0, 7)}</span>{/each}
+        </span>
+      {/if}
     </div>
     <div class="files">
       {#each groups as g (g.key)}
