@@ -1,5 +1,6 @@
 import type { RepoId } from "../generated/RepoId";
-import { openInEditor, openSettings, revealRepo } from "../ipc";
+import { openInEditor, revealRepo } from "../ipc";
+import { openSettings } from "../stores/selection.svelte";
 import { errText } from "../merge/conflict";
 import { runningTerminals } from "../stores/terminals.svelte";
 

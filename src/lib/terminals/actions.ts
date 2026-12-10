@@ -7,7 +7,7 @@ import type { TerminalInfo } from "../generated/TerminalInfo";
 import { activity } from "../stores/activity.svelte";
 import { select, selection } from "../stores/selection.svelte";
 import { terminalById } from "../stores/terminals.svelte";
-import type { Selection } from "../stores/selection-logic";
+import { selectionRepoId, type Selection } from "../stores/selection-logic";
 import { closeRequest } from "./closeRequest.svelte";
 
 /**
@@ -15,8 +15,9 @@ import { closeRequest } from "./closeRequest.svelte";
  * terminal / branch. `null` with no selection or an inactive repo (no card to show it).
  */
 export function newTerminalTarget(sel: Selection, activity?: RepoActivity): RepoId | null {
-  if (sel.kind === "none" || activity?.kind === "inactive") return null;
-  return sel.repoId;
+  const repoId = selectionRepoId(sel);
+  if (repoId === null || activity?.kind === "inactive") return null;
+  return repoId;
 }
 
 /** Opens a terminal in the repo and selects it. */
@@ -34,7 +35,8 @@ export function requestCloseTerminal(t: TerminalInfo): void {
 /** File → New Terminal (⌘T): a terminal in the selected repo, when there is one. */
 export function onMenuNewTerminal(): void {
   const sel = selection.value;
-  const target = newTerminalTarget(sel, sel.kind === "none" ? undefined : activity.get(sel.repoId));
+  const repoId = selectionRepoId(sel);
+  const target = newTerminalTarget(sel, repoId === null ? undefined : activity.get(repoId));
   if (target === null) return;
   void openTerminalFor(target).catch((e) => console.error("open_terminal failed", e));
 }

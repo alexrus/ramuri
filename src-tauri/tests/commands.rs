@@ -393,20 +393,14 @@ fn op_error_wire_shape() {
 }
 
 #[test]
-fn open_settings_with_section_emits_event() {
+fn refresh_generators_returns_availability() {
     let data = TempDir::new().unwrap();
-    let (app, webview) = app(data.path());
-    let (tx, rx) = mpsc::channel::<Value>();
-    app.listen_any("settings-focus-section", move |event| {
-        let payload = serde_json::from_str(event.payload()).expect("payload is JSON");
-        let _ = tx.send(payload);
-    });
-    invoke(&webview, "open_settings", json!({}));
-
-    invoke(&webview, "open_settings", json!({ "section": "tools" }));
-
-    let payload = rx.recv_timeout(TIMEOUT).expect("event emitted");
-    assert_eq!(payload, json!({ "section": "tools" }));
+    let (_app, webview) = app(data.path());
+    let found = invoke(&webview, "refresh_generators", json!({}));
+    assert!(
+        found.get("claude").is_some() && found.get("codex").is_some(),
+        "{found}"
+    );
 }
 
 #[test]

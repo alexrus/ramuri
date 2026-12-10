@@ -25,7 +25,6 @@ const ipc = vi.hoisted(() => ({
   continueRebase: vi.fn(),
   abortOperation: vi.fn(),
   openInEditor: vi.fn(),
-  openSettings: vi.fn(),
   fetchRepo: vi.fn(),
   pullBranch: vi.fn(),
   pushBranch: vi.fn(),
@@ -39,7 +38,9 @@ vi.mock("../stores/snapshots.svelte", () => ({
     return () => h.subs.delete(fn);
   },
 }));
+const openSettings = vi.hoisted(() => vi.fn(async (_s?: string) => true));
 vi.mock("../stores/selection.svelte", () => ({
+  openSettings: (s?: string) => openSettings(s),
   selection: { repos: [{ id: 1, name: "repo" }] },
 }));
 vi.mock("../stores/settings.svelte", () => ({
@@ -251,7 +252,7 @@ describe("conflict state", () => {
     ipc.openInEditor.mockRejectedValue("No external editor set");
     mount();
     await fireEvent.click(await screen.findByRole("button", { name: "Open in editor" }));
-    await waitFor(() => expect(ipc.openSettings).toHaveBeenCalledWith("tools"));
+    await waitFor(() => expect(openSettings).toHaveBeenCalledWith("tools"));
   });
 
   it("open_in_editor_error_shown_inline", async () => {
@@ -261,7 +262,7 @@ describe("conflict state", () => {
     mount();
     await fireEvent.click(await screen.findByRole("button", { name: "Open in editor" }));
     expect(await screen.findByText("Couldn't open Visual Studio Code")).toBeTruthy();
-    expect(ipc.openSettings).not.toHaveBeenCalled();
+    expect(openSettings).not.toHaveBeenCalled();
   });
 
   it("conflict_diff_tints_regions", async () => {

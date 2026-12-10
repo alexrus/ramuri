@@ -29,6 +29,11 @@
   const lineWrap = $derived(settings.value?.lineWrap ?? true);
   const fontSize = $derived(settings.value?.fontSize ?? DEFAULT_FONT_SIZE);
 
+  type Field = "theme" | "size" | "sidebar" | "activity" | "wrap";
+  /** Which rows to render (Settings spreads them over several groups); all by default. */
+  let { fields }: { fields?: Field[] } = $props();
+  const show = (f: Field) => !fields || fields.includes(f);
+
   let error = $state<string | null>(null);
 
   async function onFontSize(e: Event) {
@@ -52,6 +57,7 @@
   }
 </script>
 
+{#if show("theme")}
 <div class="field">
   <span class="k">Theme</span>
   <span class="d">System follows macOS appearance</span>
@@ -65,6 +71,19 @@
     {/each}
   </span>
 </div>
+{/if}
+{#if show("size")}
+<div class="field">
+  <span class="k">Text size</span>
+  <span class="d">Scales the whole interface</span>
+  <select class="v sel" aria-label="Text size" value={String(fontSize)} onchange={onFontSize}>
+    {#each fontSizes as px (px)}
+      <option value={String(px)}>{px} px{px === DEFAULT_FONT_SIZE ? " (default)" : ""}</option>
+    {/each}
+  </select>
+</div>
+{/if}
+{#if show("sidebar")}
 <div class="field">
   <span class="k">Sidebar style</span>
   <span class="d">List is a plain source list; Blocks groups each repo</span>
@@ -78,18 +97,11 @@
     {/each}
   </span>
 </div>
-<div class="field">
-  <span class="k">Text size</span>
-  <span class="d">Scales the whole interface</span>
-  <select class="v sel" aria-label="Text size" value={String(fontSize)} onchange={onFontSize}>
-    {#each fontSizes as px (px)}
-      <option value={String(px)}>{px} px{px === DEFAULT_FONT_SIZE ? " (default)" : ""}</option>
-    {/each}
-  </select>
-</div>
+{/if}
+{#if show("activity")}
 <div class="field">
   <span class="k">Activity window</span>
-  <span class="d">A repo stays active this long after your last change or Git action</span>
+  <span class="d">A repo stays active this long after your last change or Git action. Only active repos auto-fetch.</span>
   <span class="v num">
     <input
       class="inp"
@@ -101,12 +113,15 @@
     days
   </span>
 </div>
+{/if}
+{#if show("wrap")}
 <div class="field">
   <span class="k">Line wrapping</span>
   <span class="d">Wrap long lines in diffs and conflicts. Option+Z toggles it until you quit.</span>
   <span class="v">
     <input
       type="checkbox"
+      class="switch"
       aria-label="Line wrapping"
       checked={lineWrap}
       onchange={async (e) => {
@@ -116,6 +131,7 @@
       }} />
   </span>
 </div>
+{/if}
 {#if error}<div class="err" role="alert">{error}</div>{/if}
 
 <style>

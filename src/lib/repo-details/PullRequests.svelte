@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { RepoId } from "../generated/RepoId";
-  import { openGithubUrl, openSettings } from "../ipc";
+  import { openGithubUrl } from "../ipc";
+  import { openSettings } from "../stores/selection.svelte";
   import { ago } from "../remote/errorText";
   import { githubAuth, githubStatuses, openPrs } from "../stores/github.svelte";
   import { emptyLine, failedLine, PR_STATUS_LABEL, PR_TABS, prBoxState, tabCounts, tabRows, type PrTab } from "./prs";

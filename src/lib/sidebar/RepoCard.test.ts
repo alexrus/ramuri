@@ -35,7 +35,6 @@ const ipc = vi.hoisted(() => ({
   pruneWorktrees: vi.fn(),
   revealRepo: vi.fn(),
   openInEditor: vi.fn(),
-  openSettings: vi.fn(),
   containerAction: vi.fn(async (..._a: unknown[]) => {}),
   groupAction: vi.fn(async (..._a: unknown[]) => {}),
   openContainerShell: vi.fn(async (..._a: unknown[]) => "9"),
@@ -51,7 +50,9 @@ const onDeactivate = vi.fn();
 const select = vi.fn(async (_s: unknown) => {});
 const patchRepoState = vi.fn(async (_id: number, _p: unknown) => {});
 
+const openSettings = vi.hoisted(() => vi.fn(async (_s?: string) => true));
 vi.mock("../stores/selection.svelte", () => ({
+  openSettings: (s?: string) => openSettings(s),
   selection: {
     get value() {
       return h.sel;

@@ -83,6 +83,7 @@ export interface EventMap {
   "agents-changed": AgentList;
   "quit-requested": { processes: RunningProcess[]; unsaved: boolean };
   "menu-new-terminal": null;
+  "menu-open-settings": null;
   "menu-close": null;
   "github-auth": GitHubAuth;
   "github-status": GitHubRepoStatus;
@@ -90,7 +91,6 @@ export interface EventMap {
   "open-prs": { repoId: RepoId; list: OpenPrList };
   "github-health": GitHubHealth;
   "fatal-error": { message: string };
-  "settings-focus-section": { section: string };
 }
 
 export function on<E extends keyof EventMap>(
@@ -272,8 +272,6 @@ export const createPrUrl = (repoId: RepoId, branch: string) =>
 export const openGithubUrl = (url: string) =>
   invoke<void>("open_github_url", { url });
 export const getFatal = () => invoke<string | null>("get_fatal");
-export const openSettings = (section?: string) =>
-  invoke<void>("open_settings", { section: section ?? null });
 
 /** Folder picker, then `add_repos`. Null when the dialog was cancelled. */
 export async function pickAndAddRepos(): Promise<AddResult | null> {
@@ -343,6 +341,9 @@ export const commit = (repoId: RepoId, message: string, amend: boolean) =>
   invoke<GitOutput>("commit", { repoId, message, amend });
 export const detectGenerators = () =>
   invoke<GeneratorAvailability>("detect_generators");
+/** Looks the CLIs up again (slower than `detectGenerators`, which reads the cache). */
+export const refreshGenerators = () =>
+  invoke<GeneratorAvailability>("refresh_generators");
 export const generateCommitMessage = (repoId: RepoId, amend: boolean) =>
   invoke<JobId>("generate_commit_message", { repoId, amend });
 export const cancelGeneration = (jobId: JobId) =>
