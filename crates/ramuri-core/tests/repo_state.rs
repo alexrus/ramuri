@@ -151,7 +151,16 @@ fn collapsed_sections_round_trips() {
     let id = RepoId(12);
     let cur = load_repo_state(dir.path(), id);
     assert!(cur.collapsed_sections.is_empty());
-    let next = update_repo_state(dir.path(), id, &cur, json!({ "collapsedSections": ["agents"] })).unwrap();
+    let next = update_repo_state(
+        dir.path(),
+        id,
+        &cur,
+        json!({ "collapsedSections": ["agents"] }),
+    )
+    .unwrap();
     assert_eq!(next.collapsed_sections, vec!["agents".to_string()]);
-    assert_eq!(load_repo_state(dir.path(), id).collapsed_sections, vec!["agents".to_string()]);
+    assert_eq!(
+        load_repo_state(dir.path(), id).collapsed_sections,
+        vec!["agents".to_string()]
+    );
 }
