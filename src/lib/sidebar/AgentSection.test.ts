@@ -208,6 +208,12 @@ describe("AgentSection collapsed", () => {
     expect(container.querySelector(".sub-h .tag-wait")?.textContent).toBe("needs you");
   });
 
+  it("collapsed_needs_you_is_right_aligned", () => {
+    const { container } = render(AgentSection, props([agent({ state: "asksQuestion" })], { collapsed: true }));
+    // after the flex spacer, so it sits at the right edge
+    expect(container.querySelector(".sub-h .sp ~ .tag-wait")).not.toBeNull();
+  });
+
   it("collapsed_header_has_no_tag_for_working_or_may_need_you", () => {
     const { container } = render(
       AgentSection,

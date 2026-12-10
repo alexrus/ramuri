@@ -42,8 +42,9 @@
 
 {#if agents.length > 0}
   <SectionHeader title="Agents" count={agents.length} {collapsed} onToggle={onToggleCollapsed}>
-    {#snippet indicator()}
-      {#if waiting}<span class="tag tag-wait">needs you</span>{/if}
+    <!-- trailing, not indicator: the tag sits at the right edge -->
+    {#snippet trailing()}
+      {#if collapsed && waiting}<span class="tag tag-wait">needs you</span>{/if}
     {/snippet}
   </SectionHeader>
   {#if !collapsed}
