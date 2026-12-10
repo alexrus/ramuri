@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import sidebar from "./Sidebar.svelte?raw";
 import toast from "./CardToast.svelte?raw";
 import repoCard from "./RepoCard.svelte?raw";
+import agentSection from "./AgentSection.svelte?raw";
 
 const styleOf = (src: string) => [...src.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map((m) => m[1]).join("\n");
 const markupOf = (src: string) => src.replace(/<style[^>]*>[\s\S]*?<\/style>/g, "").replace(/<script[^>]*>[\s\S]*?<\/script>/g, "");
@@ -27,6 +28,10 @@ describe("sidebar selection pill", () => {
     const css = styleOf(sidebar);
     expect(css).toMatch(/:global\(\.row\.selected \.tag\)\s*\{[^}]*background:\s*rgba\(255,\s*255,\s*255,\s*0?\.2\)/);
     expect(css).toMatch(/:global\(\.row\.selected \.tag\.tag-wait\)\s*\{[^}]*background:\s*var\(--orange\)/);
+  });
+
+  it("adjacent_needs_you_rows_spaced", () => {
+    expect(styleOf(agentSection)).toMatch(/:global\(\.row\.ag\.wait \+ \.row\.ag\.wait\)\s*\{[^}]*margin-top:\s*\d+px/);
   });
 
   it("selected_row_new_branch_button_hover_translucent", () => {
