@@ -24,9 +24,12 @@ describe("sidebar selection pill", () => {
 
   it("selected_agent_tag_translucent_but_needs_you_stays_orange", () => {
     // Agent status tags sit on light chips; on the white-text pill they need a translucent chip,
-    // except "needs you", which keeps its solid orange so attention still stands out.
+    // except "needs you", which keeps its solid orange so attention still stands out, and "done",
+    // which is plain text with no chip.
     const css = styleOf(sidebar);
-    expect(css).toMatch(/:global\(\.row\.selected \.tag\)\s*\{[^}]*background:\s*rgba\(255,\s*255,\s*255,\s*0?\.2\)/);
+    expect(css).toMatch(
+      /:global\(\.row\.selected \.tag:not\(\.tag-done\)\)\s*\{[^}]*background:\s*rgba\(255,\s*255,\s*255,\s*0?\.2\)/,
+    );
     expect(css).toMatch(/:global\(\.row\.selected \.tag\.tag-wait\)\s*\{[^}]*background:\s*var\(--orange\)/);
   });
 
