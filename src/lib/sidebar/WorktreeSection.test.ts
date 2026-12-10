@@ -14,7 +14,6 @@ const ipc = vi.hoisted(() => ({
   pruneWorktrees: vi.fn(async (_id: number) => {}),
   revealRepo: vi.fn(async (_id: number) => {}),
   openInEditor: vi.fn(async (_id: number, _p: string) => {}),
-  openSettings: vi.fn(async (_s?: string) => {}),
   createPrUrl: vi.fn(async (_id: number, _b: string) => "https://github.com/o/r/compare/main...feat/a?expand=1"),
   openGithubUrl: vi.fn(async (_u: string) => {}),
   checkBranchName: vi.fn(async (..._a: unknown[]) => ({ kind: "ok" })),
@@ -25,7 +24,9 @@ const actions = vi.hoisted(() => ({
 }));
 const select = vi.fn(async (_s: unknown) => {});
 
+const openSettings = vi.hoisted(() => vi.fn(async (_s?: string) => true));
 vi.mock("../stores/selection.svelte", () => ({
+  openSettings: (s?: string) => openSettings(s),
   selection: {
     get value() {
       return h.sel;

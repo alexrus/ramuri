@@ -18,7 +18,8 @@
   import DeclaredServiceRow from "../docker/DeclaredServiceRow.svelte";
   import type { ComposeGroup } from "../generated/ComposeGroup";
   import type { ContainerInfo } from "../generated/ContainerInfo";
-  import { containerAction, groupAction, openContainerShell, openInEditor, openSettings } from "../ipc";
+  import { containerAction, groupAction, openContainerShell, openInEditor } from "../ipc";
+  import { openSettings } from "../stores/selection.svelte";
   import { agentsForCard, cardCounts } from "../agents/logic";
   import { clock } from "../ui/clock.svelte";
   import { allAgents, hooksHintNeeded, hooksStatus } from "../stores/agents.svelte";
@@ -378,7 +379,7 @@
         showHint={showAgentHint}
         onSelect={(sessionId) => void select({ kind: "agent", repoId: repo.id, sessionId })}
         onDismissHint={() => void patchSettings({ ui: { agentsHintDismissed: true } }).catch((e) => console.error("update_settings failed", e))}
-        onOpenSettings={() => void openSettings("agents").catch((e) => console.error("open_settings failed", e))}
+        onOpenSettings={() => void openSettings("agents").catch((e) => console.error("open settings failed", e))}
         collapsed={isClosed("agents")}
         onToggleCollapsed={() => toggleSection("agents")}
       />
