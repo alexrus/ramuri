@@ -106,7 +106,6 @@ async function mount(groups: any[], nextCursor: string | null = null, props: any
 beforeEach(() => {
   vi.clearAllMocks();
   h.settings = null;
-  Object.assign(navigator, { clipboard: { writeText: vi.fn(async () => {}) } });
 });
 afterEach(() => {
   cleanup();
@@ -232,36 +231,24 @@ describe("HistoryTab", () => {
     expect(row.textContent).not.toMatch(/[+−]\d/);
   });
 
-  it("copy_full_hash", async () => {
-    const sha = cm("a1").sha;
-    ipc.getCommit.mockResolvedValue(info(sha, ["x.ts"]));
-    ipc.getCommitFileDiff.mockResolvedValue(diffOf("x.ts"));
-    await mount([grp("pushed", 1, ["a1"])]);
-    await fireEvent.click(screen.getByText("subject a1"));
-    await fireEvent.click(await screen.findByRole("button", { name: "Copy hash" }));
-    expect(navigator.clipboard.writeText).toHaveBeenCalledWith(sha);
-  });
-
   it("details_show_short_hash", async () => {
     const sha = cm("a1").sha;
     ipc.getCommit.mockResolvedValue(info(sha, ["x.ts"]));
     ipc.getCommitFileDiff.mockResolvedValue(diffOf("x.ts"));
     await mount([grp("pushed", 1, ["a1"])]);
     await fireEvent.click(screen.getByText("subject a1"));
-    const meta = (await screen.findByRole("button", { name: "Copy hash" })).parentElement!;
+    const meta = await waitFor(() => screen.getByTestId("commit-details").querySelector(".m")!);
     expect(meta.textContent).toContain(sha.slice(0, 7));
     expect(meta.textContent).not.toContain(sha);
   });
 
-  it("copy_failure_shown", async () => {
-    const sha = cm("a1").sha;
-    ipc.getCommit.mockResolvedValue(info(sha, ["x.ts"]));
+  it("details_have_no_copy_hash", async () => {
+    ipc.getCommit.mockResolvedValue(info(cm("a1").sha, ["x.ts"]));
     ipc.getCommitFileDiff.mockResolvedValue(diffOf("x.ts"));
-    (navigator.clipboard.writeText as any).mockRejectedValue(new Error("denied"));
     await mount([grp("pushed", 1, ["a1"])]);
     await fireEvent.click(screen.getByText("subject a1"));
-    await fireEvent.click(await screen.findByRole("button", { name: "Copy hash" }));
-    await waitFor(() => expect(screen.getByText("Copy failed")).toBeTruthy());
+    await screen.findByRole("button", { name: /x\.ts/ });
+    expect(screen.queryByRole("button", { name: "Copy hash" })).toBeNull();
   });
 
   it("stale_commit_reply_dropped", async () => {
@@ -291,7 +278,7 @@ describe("HistoryTab", () => {
     expect(closeBtn.querySelector("svg")).toBeTruthy();
     expect(closeBtn.textContent!.trim()).toBe("");
     await fireEvent.click(closeBtn);
-    expect(screen.queryByRole("button", { name: "Copy hash" })).toBeNull();
+    expect(screen.queryByTestId("commit-details")).toBeNull();
   });
 
   it("commit_diff_error_has_retry", async () => {
