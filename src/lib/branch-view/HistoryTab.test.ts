@@ -242,6 +242,16 @@ describe("HistoryTab", () => {
     expect(meta.textContent).not.toContain(sha);
   });
 
+  it("details_space_between_parents", async () => {
+    const sha = cm("a1").sha;
+    ipc.getCommit.mockResolvedValue({ ...info(sha, ["x.ts"]), parents: ["1".repeat(40), "2".repeat(40)] });
+    ipc.getCommitFileDiff.mockResolvedValue(diffOf("x.ts"));
+    await mount([grp("pushed", 1, ["a1"])]);
+    await fireEvent.click(screen.getByText("subject a1"));
+    const meta = await waitFor(() => screen.getByTestId("commit-details").querySelector(".m")!);
+    expect(meta.textContent!.replace(/\s+/g, " ")).toContain("parents 1111111 2222222");
+  });
+
   it("details_have_no_copy_hash", async () => {
     ipc.getCommit.mockResolvedValue(info(cm("a1").sha, ["x.ts"]));
     ipc.getCommitFileDiff.mockResolvedValue(diffOf("x.ts"));
