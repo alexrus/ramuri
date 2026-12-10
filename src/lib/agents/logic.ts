@@ -69,7 +69,8 @@ export function cacheLabel(expiresAt: string | null, now: Date): string | null {
   const left = ms(expiresAt) - now.getTime();
   if (left <= 0) return "cold";
   if (left < 60_000) return "<1m";
-  return `${Math.ceil(left / 60_000)}m`;
+  // floor: the shared clock lags up to 30 s, so ceil showed "61m" on a fresh 1 h cache.
+  return `${Math.floor(left / 60_000)}m`;
 }
 
 function age(since: string, now: Date): string {

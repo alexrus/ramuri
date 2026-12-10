@@ -88,9 +88,11 @@ describe("sort and card", () => {
 });
 
 describe("labels", () => {
-  it("cacheLabel rounds up and shows <1m", () => {
+  it("cacheLabel rounds down and shows <1m", () => {
     expect(cacheLabel(null, NOW)).toBeNull();
-    expect(cacheLabel(ahead(47.5), NOW)).toBe("48m");
+    expect(cacheLabel(ahead(47.5), NOW)).toBe("47m");
+    // The shared clock lags up to 30 s, so a fresh 1 h cache can be 60m20s ahead.
+    expect(cacheLabel(ahead(60 + 20 / 60), NOW)).toBe("60m");
     expect(cacheLabel(ahead(0.5), NOW)).toBe("<1m");
     expect(cacheLabel(ago(1), NOW)).toBe("cold");
     expect(cacheLabel(NOW.toISOString(), NOW)).toBe("cold");
