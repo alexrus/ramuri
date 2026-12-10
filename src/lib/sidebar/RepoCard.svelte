@@ -53,7 +53,7 @@
   // "Show N more" is per card and in-memory only.
   let expanded = $state(false);
 
-  const rs = $derived(repoStates.get(repo.id) ?? { cardCollapsed: false, grouping: true, collapsedFolders: [] as string[], collapsedComposeGroups: [] as string[], expandedComposeGroups: [] as string[] });
+  const rs = $derived(repoStates.get(repo.id) ?? { cardCollapsed: false, grouping: true, collapsedFolders: [] as string[], collapsedComposeGroups: [] as string[], expandedComposeGroups: [] as string[], collapsedSections: [] as string[] });
   const status = $derived(snapshots.get(repo.id)?.status ?? null);
   const data = $derived(snapshots.get(repo.id)?.data ?? null);
   const missing = $derived(status?.kind === "error" && status.errorKind === "folderMissing");
