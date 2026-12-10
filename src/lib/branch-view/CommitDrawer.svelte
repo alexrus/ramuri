@@ -35,6 +35,13 @@
   let live = $state<number | null>(null);
   let resizing = $state(false);
 
+  // Closed mid-drag: the handle is gone before pointerup, so drop the drag state for the next open.
+  $effect(() => {
+    if (open) return;
+    live = null;
+    resizing = false;
+  });
+
   const size = (node: HTMLElement) => (right ? node.clientWidth : node.clientHeight);
 
   // The tab body is the drawer's parent; observe it so sidebar drags and window resizes re-clamp.

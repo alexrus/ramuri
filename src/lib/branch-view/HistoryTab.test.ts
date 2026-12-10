@@ -533,6 +533,41 @@ describe("HistoryTab commit drawer", () => {
     await waitFor(() => expect(branchView.selectedCommit).toBe(cm("b1").sha));
   });
 
+  it("esc_mid_drag_cleans_up", async () => {
+    await mountAndSelect();
+    const handle = () => screen.getByRole("separator", { name: "Resize commit drawer" });
+    await fireEvent.pointerDown(handle(), { clientX: 300, pointerId: 1 });
+    await fireEvent.keyDown(root(), { key: "Escape" });
+    await tick();
+    expect(drawer()).toBeNull();
+    expect(document.body.style.userSelect).toBe("");
+    await fireEvent.keyDown(root(), { key: "ArrowDown" });
+    await waitFor(() => expect(drawer()).not.toBeNull());
+    expect(drawer()!.classList.contains("resizing")).toBe(false);
+  });
+
+  it("row_click_keeps_keys_on_tab", async () => {
+    await mountAndSelect();
+    const row = rowOf("b1");
+    row.focus();
+    await fireEvent.click(row);
+    await waitFor(() => expect(branchView.selectedCommit).toBe(cm("b1").sha));
+    expect(document.activeElement).toBe(root());
+    await fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+    await waitFor(() => expect(branchView.selectedCommit).toBe(cm("c1").sha));
+    expect(document.activeElement).toBe(root());
+  });
+
+  it("arrow_key_moves_focus_from_row_to_tab", async () => {
+    await mountAndSelect();
+    // A row can still hold focus (e.g. reached with Tab); a key select hands it to the tab.
+    const row = rowOf("a1");
+    row.focus();
+    await fireEvent.keyDown(row, { key: "ArrowDown" });
+    await waitFor(() => expect(branchView.selectedCommit).toBe(cm("b1").sha));
+    expect(document.activeElement).toBe(root());
+  });
+
   it("close_button_returns_focus_to_tab", async () => {
     await mountAndSelect();
     const close = screen.getByRole("button", { name: "Close details" });

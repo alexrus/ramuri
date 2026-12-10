@@ -61,8 +61,17 @@
   let drawerPx = $state(0);
   const endInset = $derived(pos === "bottom" ? drawerPx : 0);
 
+  // Rows are virtualized: focus left on one is lost when it scrolls out, and ↑ ↓ Esc stop working.
+  const focusRoot = () => root?.focus({ preventScroll: true });
   function keySelect(sha: string) {
+    // null first: the same index again still re-scrolls
+    scrollTarget = null;
     scrollTarget = items.findIndex((it) => it.type === "commit" && it.commit.sha === sha);
+    focusRoot();
+    void selectCommit(sha);
+  }
+  function rowSelect(sha: string) {
+    focusRoot();
     void selectCommit(sha);
   }
   function keyClose() {
@@ -132,7 +141,7 @@
               selected={branchView.selectedCommit === it.commit.sha}
               {now}
               check={commitCheck}
-              onSelect={() => selectCommit(it.commit.sha)}
+              onSelect={() => rowSelect(it.commit.sha)}
             />
           {/if}
         {/snippet}

@@ -354,7 +354,6 @@ function onSnapshot() {
   void reload(false, false);
 }
 
-/** Reloads page 1 for the current graph (no seek); the selection stays if its commit is loaded. */
 /** Scrolls the graph to row `i`, even when it is already the target (e.g. keyboard moves). */
 export function scrollToRow(i: number): void {
   // null first: the same index again still re-scrolls
@@ -362,6 +361,7 @@ export function scrollToRow(i: number): void {
   scrollTarget = i;
 }
 
+/** Reloads page 1 for the current graph (no seek); the selection stays if its commit is loaded. */
 export function refreshTree(): void {
   if (curRepoId === null) return;
   void reload(false, false);

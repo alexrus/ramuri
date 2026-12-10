@@ -13,7 +13,7 @@ function press(
   const select = vi.fn();
   const close = vi.fn();
   const e = new KeyboardEvent("keydown", { key, cancelable: true, bubbles: true, ...init });
-  target.addEventListener("keydown", (ev) => commitKeydown(ev as KeyboardEvent,shas, selected, select, close), {
+  target.addEventListener("keydown", (ev) => commitKeydown(ev as KeyboardEvent, shas, selected, select, close), {
     once: true,
   });
   target.dispatchEvent(e);

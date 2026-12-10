@@ -41,6 +41,11 @@
     st.webkitUserSelect = on ? "none" : "";
   }
 
+  // Unmounted mid-drag (e.g. its panel closed): `up` never runs, so release the page-wide block here.
+  $effect(() => () => {
+    if (resizing) blockSelection(false);
+  });
+
   function down(e: PointerEvent) {
     startPos = pos(e);
     startWidth = width;

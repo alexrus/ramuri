@@ -64,7 +64,7 @@ const inspector = (selected: string | null): any => ({
 function mount(position: "right" | "bottom", selected: string | null = "abc", onsize?: (px: number) => void) {
   const body = document.createElement("div");
   document.body.appendChild(body);
-  render(CommitDrawer, {
+  return render(CommitDrawer, {
     target: body,
     props: { inspector: inspector(selected), position, detailsWidth: historyDetailsWidth, onsize },
   });
@@ -108,5 +108,23 @@ describe("CommitDrawer", () => {
     expect(drawer().style.width).toBe("800px");
     await fireEvent.pointerUp(handle, { clientX: 200, pointerId: 1 });
     expect(drawerRight.value).toBe(0.8);
+  });
+
+  it("close_mid_drag_cleans_up", async () => {
+    const { rerender } = mount("right");
+    await fireEvent.pointerDown(outer(), { clientX: 300, pointerId: 1 });
+    await fireEvent.pointerMove(outer(), { clientX: 200, pointerId: 1 });
+    expect(document.body.style.userSelect).toBe("none");
+    // Selection cleared (reload, branch switch, Esc) while the pointer is still down.
+    await rerender({ inspector: inspector(null) });
+    expect(screen.queryByTestId("commit-drawer")).toBeNull();
+    expect(document.body.style.userSelect).toBe("");
+    await rerender({ inspector: inspector("abc") });
+    expect(drawer().style.width).toBe("700px");
+    expect(drawer().classList.contains("resizing")).toBe(false);
+    // A hover over the new handle must not resize it.
+    await fireEvent.pointerMove(outer(), { clientX: 0, pointerId: 1 });
+    expect(drawer().style.width).toBe("700px");
+    expect(drawerRight.value).toBe(0.7);
   });
 });

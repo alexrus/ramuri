@@ -54,8 +54,15 @@
   let drawerPx = $state(0);
   const endInset = $derived(pos === "bottom" ? drawerPx : 0);
 
+  // Rows are virtualized: focus left on one is lost when it scrolls out, and ↑ ↓ Esc stop working.
+  const focusRoot = () => root?.focus({ preventScroll: true });
   function keySelect(sha: string) {
     scrollToRow(shas.indexOf(sha));
+    focusRoot();
+    void treeCommits.select(sha);
+  }
+  function rowSelect(sha: string) {
+    focusRoot();
     void treeCommits.select(sha);
   }
   function keyClose() {
@@ -139,7 +146,7 @@
                   {now}
                   check={commitCheck}
                   {prFor}
-                  onSelect={() => void treeCommits.select(r.sha)}
+                  onSelect={() => rowSelect(r.sha)}
                 />
               {:else}
                 <div class="loading">Loading…</div>

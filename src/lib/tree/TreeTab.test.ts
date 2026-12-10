@@ -200,6 +200,26 @@ describe("TreeTab", () => {
     await waitFor(() => expect(treeCommits.selectedCommit).toBe(full("b")));
   });
 
+  it("row_click_keeps_keys_on_tab", async () => {
+    await mount(first([c("a", ["b"]), c("b")], [ref("main", "local", "a")]));
+    const root = screen.getByTestId("tree-tab");
+    rowOf("a").focus();
+    await fireEvent.click(within(rowOf("a")).getByText("subject a"));
+    await waitFor(() => expect(treeCommits.selectedCommit).toBe(full("a")));
+    expect(document.activeElement).toBe(root);
+    await fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+    await waitFor(() => expect(treeCommits.selectedCommit).toBe(full("b")));
+    expect(document.activeElement).toBe(root);
+  });
+
+  it("arrow_key_moves_focus_from_row_to_tab", async () => {
+    await mount(first([c("a", ["b"]), c("b")], [ref("main", "local", "a")]));
+    rowOf("a").focus();
+    await fireEvent.keyDown(rowOf("a"), { key: "ArrowDown" });
+    await waitFor(() => expect(treeCommits.selectedCommit).toBe(full("a")));
+    expect(document.activeElement).toBe(screen.getByTestId("tree-tab"));
+  });
+
   it("drawer_bottom_from_setting", async () => {
     h.settings = { detailsPosition: "bottom" };
     await mount(first([c("a", ["b"]), c("b")], [ref("main", "local", "a")]));
