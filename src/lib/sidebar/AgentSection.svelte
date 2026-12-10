@@ -1,9 +1,10 @@
 <script lang="ts">
   import type { AgentInfo } from "../generated/AgentInfo";
   import type { RepoId } from "../generated/RepoId";
-  import { sortAgents } from "../agents/logic";
+  import { isWaiting, sortAgents } from "../agents/logic";
   import { clock } from "../ui/clock.svelte";
   import AgentRow from "./AgentRow.svelte";
+  import SectionHeader from "./SectionHeader.svelte";
 
   let {
     cardId,
@@ -16,6 +17,8 @@
     onSelect,
     onDismissHint,
     onOpenSettings,
+    collapsed = false,
+    onToggleCollapsed = () => {},
   }: {
     cardId: RepoId;
     agents: AgentInfo[];
@@ -28,14 +31,22 @@
     onSelect: (sessionId: string) => void;
     onDismissHint: () => void;
     onOpenSettings: () => void;
+    collapsed?: boolean;
+    onToggleCollapsed?: () => void;
   } = $props();
 
   const t = $derived(now ?? clock.now);
   const sorted = $derived(sortAgents(agents));
+  const waiting = $derived(agents.some(isWaiting));
 </script>
 
 {#if agents.length > 0}
-  <div class="sub-h"><span>Agents &middot; {agents.length}</span></div>
+  <SectionHeader title="Agents" count={agents.length} {collapsed} onToggle={onToggleCollapsed}>
+    {#snippet indicator()}
+      {#if waiting}<span class="tag tag-wait">needs you</span>{/if}
+    {/snippet}
+  </SectionHeader>
+  {#if !collapsed}
   {#if showHint}
     <div class="hint-line">
       Install Claude Code hooks to see exactly when an agent needs permission.
@@ -53,19 +64,24 @@
       onSelect={() => onSelect(a.sessionId)}
     />
   {/each}
+  {/if}
 {/if}
 
 <style>
-  .sub-h {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 10px 8px 2px calc(8px + var(--card-inset, 0px));
+  /* same look as the row tag in AgentRow.svelte */
+  .tag {
+    flex: none;
     font-size: 10.5px;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--muted);
     font-weight: 600;
+    letter-spacing: 0;
+    text-transform: none;
+    padding: 0 6px;
+    border-radius: 9px;
+    white-space: nowrap;
+  }
+  .tag-wait {
+    background: var(--orange);
+    color: #fff;
   }
   .hint-line {
     padding: 2px 8px 4px calc(8px + var(--card-inset, 0px));
