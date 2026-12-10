@@ -76,10 +76,10 @@ pub use runtime::{
     SnapshotStatus, StartError, Tuning, Versioned, WorktreeError,
 };
 pub use settings::{
-    default_file_groups, load_settings, update_settings, CommitGenerator, ExternalEditor,
-    FileGroup, GeneratorModel, PullMode, Settings, SettingsError, StagedPosition, Theme,
-    UiSettings, AUTO_FETCH_INTERVALS, AUTO_FETCH_INTERVAL_DEFAULT, COLLAPSE_THRESHOLD_DEFAULT,
-    COLLAPSE_THRESHOLD_MAX, COLLAPSE_THRESHOLD_MIN, SOURCE_GROUP,
+    default_file_groups, load_settings, update_settings, CommitGenerator, DetailsPosition,
+    ExternalEditor, FileGroup, GeneratorModel, PullMode, Settings, SettingsError, StagedPosition,
+    Theme, UiSettings, AUTO_FETCH_INTERVALS, AUTO_FETCH_INTERVAL_DEFAULT,
+    COLLAPSE_THRESHOLD_DEFAULT, COLLAPSE_THRESHOLD_MAX, COLLAPSE_THRESHOLD_MIN, SOURCE_GROUP,
 };
 pub use snapshot::{
     scan_repo, BaseInfo, BaseSource, Head, LinkedWorktree, LocalBranch, Operation, RemoteBranch,

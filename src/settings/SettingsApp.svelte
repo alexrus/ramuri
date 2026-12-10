@@ -1,6 +1,7 @@
 <script lang="ts">
   import General from "./General.svelte";
   import StagedPosition from "./StagedPosition.svelte";
+  import DetailsPosition from "./DetailsPosition.svelte";
   import FileGroups from "./FileGroups.svelte";
   import GeneratorTool from "./GeneratorTool.svelte";
   import FetchPull from "./FetchPull.svelte";
@@ -45,6 +46,7 @@
       {#if title === "General"}
         <General />
         <StagedPosition />
+        <DetailsPosition />
       {:else if title === "File groups"}
         <FileGroups />
       {:else if title === "Fetch & pull"}

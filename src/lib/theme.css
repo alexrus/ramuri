@@ -60,6 +60,8 @@ body { margin: 0; background: var(--window); color: var(--text);
   /* Native-app feel: nothing is selectable unless it opts in with `.selectable` (see selectAll.ts). */
   -webkit-user-select: none; user-select: none; }
 .selectable { -webkit-user-select: text; user-select: text; }
+/* While a resize handle is dragged, nothing is selectable (see ResizeHandle). */
+body.resizing, body.resizing * { -webkit-user-select: none !important; user-select: none !important; }
 /*
  * Filled buttons (`.btn.primary`, `.btn.danger-fill`): colors and hover live only here.
  * Components keep size and the grey hover of a plain `.btn`; `:root` lifts these rules above

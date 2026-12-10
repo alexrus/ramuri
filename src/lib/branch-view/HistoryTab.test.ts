@@ -3,7 +3,20 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { createRawSnippet, tick } from "svelte";
 
-const h = vi.hoisted(() => ({ snap: null as any, settings: null as any }));
+const h = await vi.hoisted(async () => {
+  // Reactive box: assigning `h.settings` re-renders readers, like the real store replacing its value.
+  const { SvelteMap } = await import("svelte/reactivity");
+  const box = new SvelteMap<string, any>();
+  return {
+    snap: null as any,
+    get settings(): any {
+      return box.get("settings") ?? null;
+    },
+    set settings(v: any) {
+      box.set("settings", v);
+    },
+  };
+});
 const ipc = vi.hoisted(() => ({
   getWorktreeFiles: vi.fn(),
   getBranchHistory: vi.fn(),
@@ -29,7 +42,7 @@ vi.mock("../stores/selection.svelte", () => ({ selection: { repos: [{ id: 1, nam
 
 import HistoryTab from "./HistoryTab.svelte";
 import { branchView, commitGroups, openBranch } from "../stores/branchView.svelte";
-import { historyDetailsWidth, historyListWidth } from "../layout/listWidth.svelte";
+import { historyDetailsWidth } from "../layout/listWidth.svelte";
 
 const snapData: any = {
   head: { kind: "branch", name: "feat" },
@@ -64,6 +77,7 @@ const info = (sha: string, files: (string | [string, number])[]): any => ({
   }),
 });
 const groupSettings = (threshold: number): any => ({
+  detailsPosition: "right",
   fileGroups: ["Unit tests", "Docs", "Source"].map((name) => ({ name, patterns: [] })),
   fileGroupsCollapseThreshold: threshold,
 });
@@ -92,11 +106,9 @@ async function mount(groups: any[], nextCursor: string | null = null, props: any
 beforeEach(() => {
   vi.clearAllMocks();
   h.settings = null;
-  Object.assign(navigator, { clipboard: { writeText: vi.fn(async () => {}) } });
 });
 afterEach(() => {
   cleanup();
-  historyListWidth.value = 300;
   historyDetailsWidth.value = 335;
 });
 
@@ -219,25 +231,53 @@ describe("HistoryTab", () => {
     expect(row.textContent).not.toMatch(/[+−]\d/);
   });
 
-  it("copy_full_hash", async () => {
+  it("header_shows_short_hash_not_details", async () => {
     const sha = cm("a1").sha;
     ipc.getCommit.mockResolvedValue(info(sha, ["x.ts"]));
     ipc.getCommitFileDiff.mockResolvedValue(diffOf("x.ts"));
     await mount([grp("pushed", 1, ["a1"])]);
     await fireEvent.click(screen.getByText("subject a1"));
-    await fireEvent.click(await screen.findByRole("button", { name: "Copy hash" }));
-    expect(navigator.clipboard.writeText).toHaveBeenCalledWith(sha);
+    const meta = await waitFor(() => screen.getByTestId("commit-details").querySelector(".m")!);
+    // hash moved to the drawer header; the details line is `author · date`
+    expect(meta.textContent).not.toContain(sha.slice(0, 7));
+    expect(meta.textContent).toContain("Alex");
+    const head = screen.getByTestId("drawer-header");
+    expect(within(head).getByText(sha.slice(0, 7))).toBeTruthy();
+    expect(head.textContent).not.toContain(sha);
   });
 
-  it("copy_failure_shown", async () => {
-    const sha = cm("a1").sha;
-    ipc.getCommit.mockResolvedValue(info(sha, ["x.ts"]));
+  it("details_have_no_subject", async () => {
+    ipc.getCommit.mockResolvedValue(info(cm("a1").sha, ["x.ts"]));
     ipc.getCommitFileDiff.mockResolvedValue(diffOf("x.ts"));
-    (navigator.clipboard.writeText as any).mockRejectedValue(new Error("denied"));
     await mount([grp("pushed", 1, ["a1"])]);
     await fireEvent.click(screen.getByText("subject a1"));
-    await fireEvent.click(await screen.findByRole("button", { name: "Copy hash" }));
-    await waitFor(() => expect(screen.getByText("Copy failed")).toBeTruthy());
+    await screen.findByRole("button", { name: /x\.ts/ });
+    expect(details().queryByText("the subject")).toBeNull();
+    expect(details().getByText("the body")).toBeTruthy();
+    expect(details().queryByRole("button", { name: "Close details" })).toBeNull();
+    expect(within(screen.getByTestId("drawer-header")).getByText("the subject")).toBeTruthy();
+  });
+
+  it("details_space_between_parents", async () => {
+    const sha = cm("a1").sha;
+    ipc.getCommit.mockResolvedValue({ ...info(sha, ["x.ts"]), parents: ["1".repeat(40), "2".repeat(40)] });
+    ipc.getCommitFileDiff.mockResolvedValue(diffOf("x.ts"));
+    await mount([grp("pushed", 1, ["a1"])]);
+    await fireEvent.click(screen.getByText("subject a1"));
+    const details = screen.getByTestId("commit-details");
+    const line = await waitFor(() => details.querySelector(".parents")!);
+    // own line, not appended to the author/date/hash line
+    expect(line.textContent!.replace(/\s+/g, " ").trim()).toBe("parents 1111111 2222222");
+    expect(details.querySelector(".m")!.textContent).not.toContain("parent");
+  });
+
+  it("details_have_no_copy_hash", async () => {
+    ipc.getCommit.mockResolvedValue(info(cm("a1").sha, ["x.ts"]));
+    ipc.getCommitFileDiff.mockResolvedValue(diffOf("x.ts"));
+    await mount([grp("pushed", 1, ["a1"])]);
+    await fireEvent.click(screen.getByText("subject a1"));
+    await screen.findByRole("button", { name: /x\.ts/ });
+    expect(screen.queryByRole("button", { name: "Copy hash" })).toBeNull();
   });
 
   it("stale_commit_reply_dropped", async () => {
@@ -267,7 +307,7 @@ describe("HistoryTab", () => {
     expect(closeBtn.querySelector("svg")).toBeTruthy();
     expect(closeBtn.textContent!.trim()).toBe("");
     await fireEvent.click(closeBtn);
-    expect(screen.queryByRole("button", { name: "Copy hash" })).toBeNull();
+    expect(screen.queryByTestId("commit-details")).toBeNull();
   });
 
   it("commit_diff_error_has_retry", async () => {
@@ -409,25 +449,16 @@ describe("HistoryTab resizable split", () => {
   afterEach(() => {
     delete (globalThis as any).ResizeObserver;
   });
-  const resizeBody = async (w: number) => {
-    Object.defineProperty(body(), "clientWidth", { configurable: true, value: w });
-    roCallbacks.forEach((cb) => cb());
-    await tick();
-  };
-
-  const body = () => screen.getByTestId("history-body") as HTMLElement;
-  const handle = () => screen.getByRole("separator", { name: "Resize commit list" });
+  const inner = () => screen.getByTestId("drawer-detail-body") as HTMLElement;
+  const innerHandle = () => screen.getByRole("separator", { name: "Resize commit details" });
   async function openDetails() {
     const sha = cm("a1").sha;
     ipc.getCommit.mockResolvedValue(info(sha, ["x.ts"]));
     ipc.getCommitFileDiff.mockResolvedValue(diffOf("x.ts"));
     await mount([grp("pushed", 1, ["a1"])]);
     await fireEvent.click(screen.getByText("subject a1"));
-    await waitFor(() => expect(screen.queryByRole("separator", { name: "Resize commit list" })).not.toBeNull());
+    await waitFor(() => expect(screen.queryByTestId("commit-drawer")).not.toBeNull());
   }
-
-  const inner = () => screen.getByTestId("history-detail-body") as HTMLElement;
-  const innerHandle = () => screen.getByRole("separator", { name: "Resize commit details" });
 
   it("three_columns_when_open", async () => {
     await openDetails();
@@ -446,22 +477,11 @@ describe("HistoryTab resizable split", () => {
     expect(inner().style.gridTemplateColumns).toBe("400px 1fr");
   });
 
-  it("drag_clamps_middle_min_335", async () => {
+  it("drag_clamps_middle_min_280", async () => {
     await openDetails();
     await fireEvent.pointerDown(innerHandle(), { clientX: 335, pointerId: 1 });
     await fireEvent.pointerMove(innerHandle(), { clientX: 100, pointerId: 1 });
-    expect(inner().style.gridTemplateColumns).toBe("335px 1fr");
-  });
-
-  it("narrow_window_reserves_middle_and_diff", async () => {
-    await openDetails();
-    // outer reserve: 335 middle min + 320 diff min = 655
-    await resizeBody(1000);
-    expect(body().style.gridTemplateColumns).toBe("300px 1fr");
-    await resizeBody(800);
-    expect(body().style.gridTemplateColumns).toBe("200px 1fr");
-    await resizeBody(900);
-    expect(body().style.gridTemplateColumns).toBe("245px 1fr");
+    expect(inner().style.gridTemplateColumns).toBe("280px 1fr");
   });
 
   it("middle_width_survives_close", async () => {
@@ -473,102 +493,172 @@ describe("HistoryTab resizable split", () => {
     await waitFor(() => expect(inner().style.gridTemplateColumns).toBe("380px 1fr"));
   });
 
-  it("history_list_default_300", async () => {
-    await openDetails();
-    expect(body().style.gridTemplateColumns).toBe("300px 1fr");
-  });
-
-  it("no_handle_without_details", async () => {
-    await mount([grp("pushed", 1, ["a1"])]);
-    expect(screen.queryByRole("separator", { name: "Resize commit list" })).toBeNull();
-  });
-
-  it("drag_resizes_list", async () => {
-    await openDetails();
-    await fireEvent.pointerDown(handle(), { clientX: 300, pointerId: 1 });
-    await fireEvent.pointerMove(handle(), { clientX: 380, pointerId: 1 });
-    expect(body().style.gridTemplateColumns).toBe("380px 1fr");
-    await fireEvent.pointerUp(handle(), { clientX: 380, pointerId: 1 });
-    expect(historyListWidth.value).toBe(380);
-  });
-
-  it("drag_clamps_min_200", async () => {
-    await openDetails();
-    await fireEvent.pointerDown(handle(), { clientX: 300, pointerId: 1 });
-    await fireEvent.pointerMove(handle(), { clientX: 0, pointerId: 1 });
-    expect(body().style.gridTemplateColumns).toBe("200px 1fr");
-  });
-
-  it("drag_clamps_to_container", async () => {
-    await openDetails();
-    Object.defineProperty(body(), "clientWidth", { configurable: true, value: 1000 });
-    await fireEvent.pointerDown(handle(), { clientX: 300, pointerId: 1 });
-    await fireEvent.pointerMove(handle(), { clientX: 1200, pointerId: 1 });
-    // 1000 - (335 middle min + 320 diff min)
-    expect(body().style.gridTemplateColumns).toBe("345px 1fr");
-  });
-
-  it("window_shrink_reclamps_display_only", async () => {
-    historyListWidth.value = 600;
-    await openDetails();
-    await resizeBody(1000);
-    expect(body().style.gridTemplateColumns).toBe("345px 1fr");
-    expect(historyListWidth.value).toBe(600);
-  });
-
-  it("container_resize_without_window_resize_reclamps", async () => {
-    // e.g. sidebar drag: .history shrinks, window does not
-    historyListWidth.value = 700;
-    await openDetails();
-    await resizeBody(1400);
-    expect(body().style.gridTemplateColumns).toBe("700px 1fr");
-    await resizeBody(1000);
-    expect(body().style.gridTemplateColumns).toBe("345px 1fr");
-    await resizeBody(1400);
-    expect(body().style.gridTemplateColumns).toBe("700px 1fr");
-  });
-
-  it("click_without_move_keeps_stored_width", async () => {
-    historyListWidth.value = 600;
-    await openDetails();
-    await resizeBody(800);
-    await fireEvent.pointerDown(handle(), { clientX: 300, pointerId: 1 });
-    await fireEvent.pointerUp(handle(), { clientX: 300, pointerId: 1 });
-    expect(historyListWidth.value).toBe(600);
-    expect(body().classList.contains("resizing")).toBe(false);
-  });
-
   it("drag_blocks_text_selection_page_wide", async () => {
     await openDetails();
-    await fireEvent.pointerDown(handle(), { clientX: 300, pointerId: 1 });
+    await fireEvent.pointerDown(innerHandle(), { clientX: 335, pointerId: 1 });
     expect(document.body.style.userSelect).toBe("none");
-    await fireEvent.pointerUp(handle(), { clientX: 320, pointerId: 1 });
+    await fireEvent.pointerUp(innerHandle(), { clientX: 355, pointerId: 1 });
     expect(document.body.style.userSelect).toBe("");
   });
+});
 
-  it("pointercancel_ends_drag", async () => {
-    await openDetails();
+describe("HistoryTab commit drawer", () => {
+  const drawer = () => screen.queryByTestId("commit-drawer");
+  const root = () => screen.getByTestId("history-tab");
+  const rowOf = (s: string) => screen.getByText(`subject ${s}`).closest(".cm") as HTMLElement;
+  beforeEach(() => {
+    ipc.getCommit.mockImplementation(async (_r: number, sha: string) => info(sha, ["x.ts"]));
+    ipc.getCommitFileDiff.mockResolvedValue(diffOf("x.ts"));
+  });
+  async function mountAndSelect(first = "a1") {
+    await mount([grp("pushed", 3, ["a1", "b1", "c1"])]);
+    await fireEvent.click(screen.getByText(`subject ${first}`));
+    await waitFor(() => expect(drawer()).not.toBeNull());
+  }
+
+  it("rows_not_compact_when_selected", async () => {
+    await mountAndSelect();
+    const r = rowOf("a1");
+    expect(r.classList.contains("compact")).toBe(false);
+    expect(within(r).getByText("Alex")).toBeTruthy();
+    expect(within(r).getByText("a100000")).toBeTruthy();
+  });
+
+  it("drawer_right_by_default", async () => {
+    await mountAndSelect();
+    expect(drawer()!.classList.contains("right")).toBe(true);
+  });
+
+  it("drawer_bottom_from_setting", async () => {
+    h.settings = { detailsPosition: "bottom" };
+    await mountAndSelect();
+    expect(drawer()!.classList.contains("bottom")).toBe(true);
+  });
+
+  it("drawer_follows_setting_change", async () => {
+    h.settings = { detailsPosition: "right" };
+    await mountAndSelect();
+    const before = drawer()!;
+    expect(before.classList.contains("right")).toBe(true);
+    h.settings = { ...h.settings, detailsPosition: "bottom" };
+    await tick();
+    expect(drawer()).toBe(before);
+    expect(before.classList.contains("bottom")).toBe(true);
+    expect(branchView.selectedCommit).toBe(cm("a1").sha);
+  });
+
+  it("list_clickable_under_drawer", async () => {
+    await mountAndSelect();
+    expect(screen.getByTestId("drawer-backdrop")).toBeTruthy();
+    await fireEvent.click(screen.getByText("subject b1"));
+    await waitFor(() => expect(branchView.selectedCommit).toBe(cm("b1").sha));
+    expect(drawer()).not.toBeNull();
+  });
+
+  it("backdrop_only_while_open", async () => {
+    await mount([grp("pushed", 3, ["a1", "b1", "c1"])]);
+    expect(screen.queryByTestId("drawer-backdrop")).toBeNull();
+    await fireEvent.click(screen.getByText("subject a1"));
+    await waitFor(() => expect(screen.queryByTestId("drawer-backdrop")).not.toBeNull());
+    await fireEvent.keyDown(root(), { key: "Escape" });
+    await tick();
+    expect(screen.queryByTestId("drawer-backdrop")).toBeNull();
+  });
+
+  it("step_buttons_select_prev_next", async () => {
+    await mountAndSelect("b1");
+    const head = () => within(screen.getByTestId("drawer-header"));
+    await fireEvent.click(head().getByRole("button", { name: "Next commit" }));
+    await waitFor(() => expect(branchView.selectedCommit).toBe(cm("c1").sha));
+    expect(document.activeElement).toBe(root());
+    expect(drawer()).not.toBeNull();
+    await fireEvent.click(head().getByRole("button", { name: "Previous commit" }));
+    await waitFor(() => expect(branchView.selectedCommit).toBe(cm("b1").sha));
+    expect(document.activeElement).toBe(root());
+  });
+
+  it("step_buttons_disabled_at_ends", async () => {
+    await mountAndSelect("a1");
+    const btn = (name: string) =>
+      within(screen.getByTestId("drawer-header")).getByRole("button", { name }) as HTMLButtonElement;
+    expect(btn("Previous commit").disabled).toBe(true);
+    expect(btn("Next commit").disabled).toBe(false);
+    await fireEvent.click(screen.getByText("subject c1"));
+    await waitFor(() => expect(branchView.selectedCommit).toBe(cm("c1").sha));
+    expect(btn("Previous commit").disabled).toBe(false);
+    expect(btn("Next commit").disabled).toBe(true);
+  });
+
+  it("arrow_down_selects_next", async () => {
+    await mountAndSelect();
+    await fireEvent.keyDown(root(), { key: "ArrowDown" });
+    await waitFor(() => expect(branchView.selectedCommit).toBe(cm("b1").sha));
+  });
+
+  it("esc_mid_drag_cleans_up", async () => {
+    await mountAndSelect();
+    const handle = () => screen.getByRole("separator", { name: "Resize commit drawer" });
     await fireEvent.pointerDown(handle(), { clientX: 300, pointerId: 1 });
-    await fireEvent.pointerMove(handle(), { clientX: 340, pointerId: 1 });
-    expect(body().classList.contains("resizing")).toBe(true);
-    await fireEvent.pointerCancel(handle(), { clientX: 340, pointerId: 1 });
-    expect(body().classList.contains("resizing")).toBe(false);
-    expect(historyListWidth.value).toBe(340);
+    await fireEvent.keyDown(root(), { key: "Escape" });
+    await tick();
+    expect(drawer()).toBeNull();
+    expect(document.body.style.userSelect).toBe("");
+    await fireEvent.keyDown(root(), { key: "ArrowDown" });
+    await waitFor(() => expect(drawer()).not.toBeNull());
+    expect(drawer()!.classList.contains("resizing")).toBe(false);
   });
 
-  it("dblclick_resets_to_300", async () => {
-    historyListWidth.value = 500;
-    await openDetails();
-    await fireEvent.dblClick(handle());
-    expect(body().style.gridTemplateColumns).toBe("300px 1fr");
+  it("row_click_keeps_keys_on_tab", async () => {
+    await mountAndSelect();
+    const row = rowOf("b1");
+    row.focus();
+    await fireEvent.click(row);
+    await waitFor(() => expect(branchView.selectedCommit).toBe(cm("b1").sha));
+    expect(document.activeElement).toBe(root());
+    await fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+    await waitFor(() => expect(branchView.selectedCommit).toBe(cm("c1").sha));
+    expect(document.activeElement).toBe(root());
   });
 
-  it("width_survives_remount", async () => {
-    historyListWidth.value = 450;
-    await openDetails();
-    cleanup();
-    await openDetails();
-    expect(body().style.gridTemplateColumns).toBe("450px 1fr");
+  it("arrow_key_moves_focus_from_row_to_tab", async () => {
+    await mountAndSelect();
+    // A row can still hold focus (e.g. reached with Tab); a key select hands it to the tab.
+    const row = rowOf("a1");
+    row.focus();
+    await fireEvent.keyDown(row, { key: "ArrowDown" });
+    await waitFor(() => expect(branchView.selectedCommit).toBe(cm("b1").sha));
+    expect(document.activeElement).toBe(root());
+  });
+
+  it("close_button_returns_focus_to_tab", async () => {
+    await mountAndSelect();
+    const close = within(screen.getByTestId("drawer-header")).getByRole("button", { name: "Close details" });
+    close.focus();
+    await fireEvent.click(close);
+    await tick();
+    expect(drawer()).toBeNull();
+    expect(document.activeElement).toBe(root());
+  });
+
+  it("esc_returns_focus_to_tab", async () => {
+    await mountAndSelect();
+    const close = screen.getByRole("button", { name: "Close details" });
+    close.focus();
+    await fireEvent.keyDown(close, { key: "Escape" });
+    await tick();
+    expect(drawer()).toBeNull();
+    expect(document.activeElement).toBe(root());
+  });
+
+  it("esc_closes_then_down_reopens", async () => {
+    await mountAndSelect("b1");
+    await fireEvent.keyDown(root(), { key: "Escape" });
+    await tick();
+    expect(drawer()).toBeNull();
+    expect(branchView.selectedCommit).toBeNull();
+    await fireEvent.keyDown(root(), { key: "ArrowDown" });
+    await waitFor(() => expect(branchView.selectedCommit).toBe(cm("a1").sha));
+    expect(drawer()).not.toBeNull();
   });
 });
 

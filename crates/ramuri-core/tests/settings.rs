@@ -135,7 +135,9 @@ fn sidebar_defaults() {
 }
 
 mod branch_view {
-    use ramuri_core::settings::{update_settings, CommitGenerator, Settings, StagedPosition};
+    use ramuri_core::settings::{
+        update_settings, CommitGenerator, DetailsPosition, Settings, StagedPosition,
+    };
     use serde_json::json;
 
     fn patched(current: &Settings, patch: serde_json::Value) -> Settings {
@@ -186,6 +188,18 @@ mod branch_view {
         );
     }
 
+    #[test]
+    fn details_position_lenient() {
+        assert_eq!(
+            patched(&Settings::default(), json!({ "detailsPosition": "bottom" })).details_position,
+            DetailsPosition::Bottom
+        );
+        assert_eq!(
+            patched(&Settings::default(), json!({ "detailsPosition": "left" })).details_position,
+            DetailsPosition::Right
+        );
+    }
+
     fn names(s: &Settings) -> Vec<&str> {
         s.file_groups.iter().map(|g| g.name.as_str()).collect()
     }
@@ -194,6 +208,7 @@ mod branch_view {
     fn branch_view_defaults() {
         let s = Settings::default();
         assert_eq!(s.staged_position, StagedPosition::Below);
+        assert_eq!(s.details_position, DetailsPosition::Right);
         assert_eq!(s.file_groups_collapse_threshold, 10);
         assert_eq!(s.generator, CommitGenerator::None);
         assert_eq!(
