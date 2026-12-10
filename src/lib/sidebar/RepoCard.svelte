@@ -425,7 +425,7 @@
             ><circle cx="6" cy="6" r="2.5" /><circle cx="6" cy="18" r="2.5" /><circle cx="18" cy="8" r="2.5" /><path d="M6 8.5v7" /><path d="M18 10.5c0 4-12 2-12 5" /></svg
           >
           <span class="lbl">All branches</span>
-          <span class="meta">{allBranchesCount(data)}</span>
+          <span class="meta">&middot; {allBranchesCount(data)}</span>
         </div>
         {#if features.files}
           <div
@@ -584,11 +584,10 @@
   .allb.clickable {
     cursor: pointer;
   }
-  .lbl {
-    flex: 1;
-  }
   .meta {
     font-size: 12px;
+    /* closes the row gap to a space, like "Agents · 3" in the section headers */
+    margin-left: -3px;
   }
   .i {
     width: 14px;
