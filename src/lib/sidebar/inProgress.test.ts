@@ -116,3 +116,29 @@ describe("inProgressRows worktrees", () => {
     expect(names(inProgressRows(d, opts()))).toEqual(["c", "a"]);
   });
 });
+
+describe("inProgressRows worst", () => {
+  const ghOf = (m: Record<string, ChecksState>) => (n: string): BranchGitHub | null =>
+    m[n] ? { pr: null, checks: m[n], merged: false } : null;
+
+  it("covers branches past the cap", () => {
+    const list = Array.from({ length: 9 }, (_, i) => br(`b${i}`));
+    // b0 is the oldest, so it is the one hidden behind "Show more".
+    const r = inProgressRows(data(list), opts({ branch: ghOf({ b0: "failed" }) }), 8);
+    expect(r.hiddenCount).toBe(1);
+    expect(r.worst).toBe("failed");
+  });
+
+  it("covers branches inside a collapsed folder", () => {
+    const r = inProgressRows(
+      data([br("feat/a"), br("solo")]),
+      opts({ collapsedFolders: ["feat"], branch: ghOf({ "feat/a": "failed" }) }),
+    );
+    expect(r.worst).toBe("failed");
+  });
+
+  it("running beats passed, none when no checks", () => {
+    expect(inProgressRows(data([br("a"), br("b")]), opts({ branch: ghOf({ a: "running", b: "passed" }) })).worst).toBe("running");
+    expect(inProgressRows(data([br("a")]), opts()).worst).toBe("none");
+  });
+});

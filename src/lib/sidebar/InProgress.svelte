@@ -1,9 +1,11 @@
 <script lang="ts">
+  import type { ChecksState } from "../generated/ChecksState";
   import type { RepoId } from "../generated/RepoId";
   import { selection } from "../stores/selection.svelte";
   import type { InProgressRow } from "./inProgress";
   import BranchRow from "./BranchRow.svelte";
   import FolderRow from "./FolderRow.svelte";
+  import SectionHeader from "./SectionHeader.svelte";
 
   let {
     repoId,
@@ -11,6 +13,8 @@
     rows,
     hiddenCount,
     grouping,
+    collapsed = false,
+    worst = "none",
     ahead,
     onToggleGrouping,
     onToggleFolder,
@@ -18,12 +22,16 @@
     onOpenBranch,
     onBranchMenu,
     onMore,
+    onToggleCollapsed = () => {},
   }: {
     repoId: RepoId;
     total: number;
     rows: InProgressRow[];
     hiddenCount: number;
     grouping: boolean;
+    collapsed?: boolean;
+    /** Worst checks over all in-progress branches; drives the collapsed dot. */
+    worst?: ChecksState;
     ahead: (name: string) => { ahead: number; behind: number };
     onToggleGrouping: () => void;
     onToggleFolder: (prefix: string) => void;
@@ -31,6 +39,7 @@
     onOpenBranch?: (name: string) => void;
     onBranchMenu?: (name: string, e: MouseEvent) => void;
     onMore: () => void;
+    onToggleCollapsed?: () => void;
   } = $props();
 
   const selectedName = $derived(
@@ -38,22 +47,29 @@
   );
 </script>
 
-<div class="sub-h">
-  <span>In progress &middot; {total}</span>
-  <button
-    class="icon-btn"
-    class:on={grouping}
-    data-no-drag
-    aria-pressed={grouping}
-    aria-label="Group by prefix"
-    title="Group by prefix"
-    onclick={onToggleGrouping}
-  >
-    <svg class="i" viewBox="0 0 24 24" aria-hidden="true"
-      ><path d="M21 12h-8" /><path d="M21 6H8" /><path d="M21 18h-8" /><path d="M3 6v4c0 1.1.9 2 2 2h3" /><path d="M3 10v6c0 1.1.9 2 2 2h3" /></svg
+<SectionHeader title="In progress" count={total} {collapsed} onToggle={onToggleCollapsed}>
+  {#snippet indicator()}
+    {#if worst === "failed" || worst === "running"}
+      <span class="f-mark {worst}" title={worst === "failed" ? "A branch has failing checks" : "Checks running"}></span>
+    {/if}
+  {/snippet}
+  {#snippet trailing()}
+    <button
+      class="icon-btn"
+      class:on={grouping}
+      data-no-drag
+      aria-pressed={grouping}
+      aria-label="Group by prefix"
+      title="Group by prefix"
+      onclick={onToggleGrouping}
     >
-  </button>
-</div>
+      <svg class="i" viewBox="0 0 24 24" aria-hidden="true"
+        ><path d="M21 12h-8" /><path d="M21 6H8" /><path d="M21 18h-8" /><path d="M3 6v4c0 1.1.9 2 2 2h3" /><path d="M3 10v6c0 1.1.9 2 2 2h3" /></svg
+      >
+    </button>
+  {/snippet}
+</SectionHeader>
+{#if !collapsed}
 <div class="list">
   {#each rows as row (row.kind === "folder" ? `f:${row.prefix}` : `b:${row.branch.name}`)}
     {#if row.kind === "folder"}
@@ -84,19 +100,9 @@
     <button class="more" data-no-drag onclick={onMore}>Show {hiddenCount} more</button>
   {/if}
 </div>
+{/if}
 
 <style>
-  .sub-h {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 10px 8px 2px calc(8px + var(--card-inset, 0px));
-    font-size: 10.5px;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--muted);
-    font-weight: 600;
-  }
   .icon-btn {
     all: unset;
     box-sizing: border-box;
@@ -134,5 +140,17 @@
   }
   .more:hover {
     color: var(--text);
+  }
+  .f-mark {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    display: inline-block;
+  }
+  .f-mark.failed {
+    background: var(--red);
+  }
+  .f-mark.running {
+    background: var(--yellow);
   }
 </style>
