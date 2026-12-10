@@ -23,7 +23,6 @@ const ipc = vi.hoisted(() => ({
   applyStash: vi.fn(async (..._a: unknown[]) => {}),
   dropStash: vi.fn(async (..._a: unknown[]) => {}),
   openGithubUrl: vi.fn(async (_u: string) => {}),
-  openSettings: vi.fn(async (_s?: string) => {}),
   fetchRepo: vi.fn(async () => {}),
   getWorktreeFiles: vi.fn(),
   mergeIntoActive: vi.fn(),
@@ -35,7 +34,9 @@ const store = vi.hoisted(() => ({ show: vi.fn(), hide: vi.fn(), reloadStashes: v
 vi.mock("../ipc", () => ipc);
 vi.mock("@tauri-apps/api/path", () => ({ homeDir: async () => "/Users/demo" }));
 vi.mock("./store.svelte", () => ({ repoDetails: { state: h.state, ...store } }));
+const openSettings = vi.hoisted(() => vi.fn(async (_s?: string) => true));
 vi.mock("../stores/selection.svelte", () => ({
+  openSettings: (s?: string) => openSettings(s),
   selection: {
     get repos() {
       return [{ id: 1, root: "/Users/demo/Work/acme-web", name: "acme-web", identity: null, parent: null }];
@@ -270,7 +271,7 @@ describe("pull requests", () => {
     mount();
     expect(screen.getByText(/Sign in with gh to see pull requests/)).toBeTruthy();
     await fireEvent.click(screen.getByText("Open Settings"));
-    expect(ipc.openSettings).toHaveBeenCalledWith("github");
+    expect(openSettings).toHaveBeenCalledWith("github");
   });
 
   it("no_github_and_unavailable_lines", () => {

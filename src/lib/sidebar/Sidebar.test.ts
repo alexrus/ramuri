@@ -39,6 +39,7 @@ vi.mock("../stores/selection.svelte", () => ({
     },
   },
   select: (s: unknown) => select(s),
+  openSettings: (section?: string) => select({ kind: "settings", section }),
 }));
 vi.mock("../stores/activity.svelte", () => ({
   activity: {
@@ -118,6 +119,12 @@ describe("Sidebar", () => {
     h.style = "blocks";
     const { container } = render(Sidebar);
     expect(container.querySelector(".sidebar")!.getAttribute("data-sidebar-style")).toBe("blocks");
+  });
+
+  it("gear_opens_settings", async () => {
+    render(Sidebar);
+    await fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(select).toHaveBeenCalledWith({ kind: "settings", section: undefined });
   });
 
   it("inactive_card_hidden_when_none", () => {

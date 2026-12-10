@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/sv
 
 const h = vi.hoisted(() => ({
   patchSettings: vi.fn(async (_patch: unknown) => {}),
-  detectGenerators: vi.fn(),
+  refreshGenerators: vi.fn(),
   state: { value: null as any },
   // Bumped by a test to make `settings.value` reread (the mock is not a rune store).
   bump: () => {},
@@ -23,7 +23,7 @@ vi.mock("../lib/stores/settings.svelte", async () => {
     patchSettings: (p: unknown) => h.patchSettings(p),
   };
 });
-vi.mock("../lib/ipc", () => ({ detectGenerators: () => h.detectGenerators() }));
+vi.mock("../lib/ipc", () => ({ refreshGenerators: () => h.refreshGenerators() }));
 
 import StagedPosition from "./StagedPosition.svelte";
 import DetailsPosition from "./DetailsPosition.svelte";
@@ -57,8 +57,8 @@ const baseSettings = () => ({
 
 beforeEach(() => {
   h.patchSettings.mockReset();
-  h.detectGenerators.mockReset();
-  h.detectGenerators.mockResolvedValue({ claude: "/bin/claude", codex: "/bin/codex" });
+  h.refreshGenerators.mockReset();
+  h.refreshGenerators.mockResolvedValue({ claude: "/bin/claude", codex: "/bin/codex" });
   h.state.value = baseSettings();
 });
 afterEach(cleanup);
@@ -258,7 +258,7 @@ describe("FileGroups", () => {
 
 describe("GeneratorTool", () => {
   it("missing_cli_option_disabled", async () => {
-    h.detectGenerators.mockResolvedValue({ claude: "/bin/claude", codex: null });
+    h.refreshGenerators.mockResolvedValue({ claude: "/bin/claude", codex: null });
     render(GeneratorTool);
     await waitFor(() => expect(screen.getByText("Not found on PATH")).toBeTruthy());
     expect((screen.getByRole("radio", { name: "Codex CLI" }) as HTMLInputElement).disabled).toBe(true);
@@ -291,7 +291,7 @@ describe("GeneratorTool", () => {
 
 describe("errors and unloaded settings", () => {
   it("detect_failure_shows_message", async () => {
-    h.detectGenerators.mockRejectedValue(new Error("boom"));
+    h.refreshGenerators.mockRejectedValue(new Error("boom"));
     render(GeneratorTool);
     await waitFor(() => expect(screen.getByText("Detection failed")).toBeTruthy());
     expect((screen.getByRole("radio", { name: "Claude CLI" }) as HTMLInputElement).disabled).toBe(false);
@@ -335,12 +335,12 @@ describe("errors and unloaded settings", () => {
 
 describe("GeneratorTool detection refresh", () => {
   it("redetects_on_window_focus", async () => {
-    h.detectGenerators.mockResolvedValue({ claude: null, codex: null });
+    h.refreshGenerators.mockResolvedValue({ claude: null, codex: null });
     render(GeneratorTool);
     await waitFor(() => expect(screen.getAllByText("Not found on PATH")).toHaveLength(2));
-    h.detectGenerators.mockResolvedValue({ claude: "/bin/claude", codex: null });
+    h.refreshGenerators.mockResolvedValue({ claude: "/bin/claude", codex: null });
     window.dispatchEvent(new Event("focus"));
     await waitFor(() => expect(screen.getByText("Found at /bin/claude")).toBeTruthy());
-    expect(h.detectGenerators).toHaveBeenCalledTimes(2);
+    expect(h.refreshGenerators).toHaveBeenCalledTimes(2);
   });
 });

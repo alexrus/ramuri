@@ -12,7 +12,7 @@ export default defineConfig(({ mode }) => ({
   build: {
     rollupOptions: {
       // Two pages: the main window and the Settings window (paths relative to the root).
-      input: { main: "index.html", settings: "settings.html" },
+      input: { main: "index.html" },
     },
   },
   resolve: mode === "test" ? { conditions: ["browser"] } : undefined,

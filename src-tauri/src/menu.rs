@@ -6,7 +6,7 @@
 use tauri::menu::{
     AboutMetadata, IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu,
 };
-use tauri::{AppHandle, Emitter, Manager, Runtime};
+use tauri::{AppHandle, Emitter, Runtime};
 
 use crate::{quit, windows};
 
@@ -137,9 +137,9 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
 pub fn on_menu_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
     match event.id().as_ref() {
         SETTINGS_ID => {
-            if let Err(err) = windows::open_settings(app) {
-                eprintln!("Ramuri: could not open Settings: {err}");
-            }
+            // Settings lives in the main window's detail column.
+            windows::show_main(app);
+            emit_to_main(app, "menu-open-settings");
         }
         QUIT_ID => quit::request_quit(app),
         NEW_TERMINAL_ID => {
@@ -149,18 +149,10 @@ pub fn on_menu_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
         }
         CLOSE_ID => {
             let target = close_target(
-                windows::is_focused(app, windows::SETTINGS),
                 windows::is_visible(app, windows::MAIN),
                 windows::is_focused(app, windows::MAIN),
             );
             match target {
-                CloseTarget::Settings => {
-                    if let Some(settings) = app.get_webview_window(windows::SETTINGS) {
-                        if let Err(err) = settings.close() {
-                            eprintln!("Ramuri: could not close Settings: {err}");
-                        }
-                    }
-                }
                 CloseTarget::Main => emit_to_main(app, "menu-close"),
                 CloseTarget::Nothing => {}
             }
@@ -172,8 +164,6 @@ pub fn on_menu_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
 /// What File → Close (⌘W) acts on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CloseTarget {
-    /// Close the Settings window.
-    Settings,
     /// Let the main window's UI close its selected terminal or hide itself.
     Main,
     /// No window the user can see is focused: do nothing (a hidden main
@@ -182,10 +172,8 @@ pub enum CloseTarget {
 }
 
 /// The window ⌘W acts on: the focused one, and `main` only while visible.
-pub fn close_target(settings_focused: bool, main_visible: bool, main_focused: bool) -> CloseTarget {
-    if settings_focused {
-        CloseTarget::Settings
-    } else if main_visible && main_focused {
+pub fn close_target(main_visible: bool, main_focused: bool) -> CloseTarget {
+    if main_visible && main_focused {
         CloseTarget::Main
     } else {
         CloseTarget::Nothing
@@ -213,21 +201,15 @@ mod tests {
     }
 
     #[test]
-    fn close_target_settings_when_settings_focused() {
-        assert_eq!(close_target(true, true, false), CloseTarget::Settings);
-        assert_eq!(close_target(true, false, false), CloseTarget::Settings);
-    }
-
-    #[test]
     fn close_target_main_only_when_visible_and_focused() {
-        assert_eq!(close_target(false, true, true), CloseTarget::Main);
+        assert_eq!(close_target(true, true), CloseTarget::Main);
     }
 
     #[test]
     fn close_target_nothing_when_main_hidden_or_unfocused() {
-        assert_eq!(close_target(false, false, false), CloseTarget::Nothing);
-        assert_eq!(close_target(false, false, true), CloseTarget::Nothing);
-        assert_eq!(close_target(false, true, false), CloseTarget::Nothing);
+        assert_eq!(close_target(false, false), CloseTarget::Nothing);
+        assert_eq!(close_target(false, true), CloseTarget::Nothing);
+        assert_eq!(close_target(true, false), CloseTarget::Nothing);
     }
 
     #[test]

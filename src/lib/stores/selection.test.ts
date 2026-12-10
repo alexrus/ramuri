@@ -397,3 +397,46 @@ describe("agent selection", () => {
     expect(narrowSelection(sel, new Map(), none)).toEqual(sel);
   });
 });
+
+describe("settings selection", () => {
+  beforeEach(() => {
+    handlers.clear();
+    calls.length = 0;
+  });
+
+  it("selection_repo_id_null_for_settings", async () => {
+    const { selectionRepoId } = await import("./selection-logic");
+    expect(selectionRepoId({ kind: "settings" })).toBeNull();
+  });
+
+  it("resolve_keeps_settings_without_repos", async () => {
+    const { resolveSelection } = await import("./selection-logic");
+    const sel = { kind: "settings", section: "tools" } as const;
+    expect(resolveSelection(sel, [], new Map(), () => true)).toEqual(sel);
+  });
+
+  it("parse_settings_is_none", async () => {
+    const { parseSelection, NONE } = await import("./selection-logic");
+    expect(parseSelection({ kind: "settings" })).toEqual(NONE);
+  });
+
+  it("open_settings_selects_settings", async () => {
+    const { selection, openSettings } = await import("./selection.svelte");
+    await openSettings("github");
+    expect(selection.value).toEqual({ kind: "settings", section: "github" });
+    const last = calls.filter(([c]) => c === "set_selection").at(-1)!;
+    expect(last[1]).toEqual({ selection: { kind: "settings", section: "github" }, repoId: null });
+  });
+
+  it("settings_survives_repos_changed", async () => {
+    const { selection, openSettings, initSelection } = await import("./selection.svelte");
+    const init = initSelection(null);
+    await vi.waitFor(() => expect(handlers.has("repos-changed")).toBe(true));
+    await vi.waitFor(() => expect(calls.some(([c]) => c === "list_repos")).toBe(true));
+    resolveList([repo(1)]);
+    await init;
+    await openSettings();
+    handlers.get("repos-changed")!({ payload: [repo(2)] });
+    expect(selection.value.kind).toBe("settings");
+  });
+});

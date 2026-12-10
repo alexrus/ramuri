@@ -154,7 +154,7 @@ export function newBranchShortcutTarget(
   repoActivity?: RepoActivity,
 ): { repoId: RepoId; from: null } | null {
   // An inactive repo has no card to open the field in.
-  if (sel.kind === "none" || data?.head.kind === "detached" || repoActivity?.kind === "inactive") return null;
+  if (sel.kind === "none" || sel.kind === "settings" || data?.head.kind === "detached" || repoActivity?.kind === "inactive") return null;
   return { repoId: sel.repoId, from: null };
 }
 

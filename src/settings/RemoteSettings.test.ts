@@ -8,17 +8,13 @@ vi.mock("../lib/stores/settings.svelte", () => ({
   patchSettings: (p: unknown) => patchSettings(p),
 }));
 
-let focusHandler: ((p: { section: string }) => void) | null = null;
 vi.mock("../lib/ipc", () => ({
   detectEditors: vi.fn(async () => [
     { id: "vscode", name: "Visual Studio Code", found: true },
     { id: "zed", name: "Zed", found: false },
   ]),
-  detectGenerators: vi.fn(async () => ({ claude: null, codex: null })),
-  on: vi.fn(async (_e: string, h: (p: { section: string }) => void) => {
-    focusHandler = h;
-    return () => {};
-  }),
+  refreshGenerators: vi.fn(async () => ({ claude: null, codex: null })),
+  on: vi.fn(async () => () => {}),
 }));
 
 import FetchPull from "./FetchPull.svelte";
@@ -27,7 +23,6 @@ import SettingsApp from "./SettingsApp.svelte";
 
 beforeEach(() => {
   patchSettings.mockClear();
-  focusHandler = null;
 });
 afterEach(cleanup);
 
@@ -69,24 +64,10 @@ describe("ExternalEditor", () => {
 });
 
 describe("SettingsApp focus", () => {
-  it("focus_section_scrolls_to_tools", async () => {
+  it("section_title_scrolls_to_its_id", () => {
     const scroll = vi.fn();
     Element.prototype.scrollIntoView = scroll;
-    render(SettingsApp);
-    await waitFor(() => expect(focusHandler).not.toBeNull());
-    scroll.mockClear();
-    focusHandler!({ section: "tools" });
-    expect(scroll).toHaveBeenCalledTimes(1);
-    expect((scroll.mock.contexts[0] as HTMLElement).id).toBe("tools");
-  });
-
-  it("hash_scrolls_at_mount", async () => {
-    const scroll = vi.fn();
-    Element.prototype.scrollIntoView = scroll;
-    location.hash = "#fetch-pull";
-    render(SettingsApp);
-    await waitFor(() => expect(scroll).toHaveBeenCalled());
-    expect((scroll.mock.contexts[0] as HTMLElement).id).toBe("fetch-pull");
-    location.hash = "";
+    render(SettingsApp, { request: { section: "Git views" } });
+    expect((scroll.mock.contexts[0] as HTMLElement).id).toBe("git-views");
   });
 });

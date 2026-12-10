@@ -15,7 +15,6 @@ const ipc = vi.hoisted(() => ({
   rescanRepo: vi.fn(async (_id: number) => {}),
   removeRepo: vi.fn(async (_id: number) => {}),
   openGithubUrl: vi.fn(),
-  openSettings: vi.fn(),
   fetchRepo: vi.fn(),
 }));
 
@@ -23,7 +22,9 @@ vi.mock("../ipc", () => ipc);
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: async () => "/new/place" }));
 vi.mock("@tauri-apps/api/path", () => ({ homeDir: async () => "/Users/demo" }));
 vi.mock("./store.svelte", () => ({ repoDetails: { state: h.state, show: vi.fn(), hide: vi.fn(), reloadStashes: vi.fn() } }));
+const openSettings = vi.hoisted(() => vi.fn(async (_s?: string) => true));
 vi.mock("../stores/selection.svelte", () => ({
+  openSettings: (s?: string) => openSettings(s),
   selection: { get repos() { return [{ id: 1, root: "/w/core", name: "core", identity: null, parent: null }]; } },
 }));
 vi.mock("../stores/snapshots.svelte", () => ({ snapshots: { get: () => ({ data: h.data, status: h.status }) } }));

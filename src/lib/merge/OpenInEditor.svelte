@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { RepoId } from "../generated/RepoId";
-  import { openInEditor, openSettings } from "../ipc";
+  import { openInEditor } from "../ipc";
+  import { openSettings } from "../stores/selection.svelte";
   import { errText } from "./conflict";
 
   let { repoId, path }: { repoId: RepoId; path: string } = $props();
