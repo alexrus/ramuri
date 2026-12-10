@@ -51,7 +51,6 @@
         <line x1="12" y1="3" x2="12" y2="21" transform="rotate({a} 12 12)" />
       {/each}
     </svg>
-    {#if p.status === "needsYou"}<span class="bang" aria-label="needs your attention">!</span>{/if}
   </span>
   <div class="l1">
     <span class="lbl">{agent.title}</span>
@@ -118,21 +117,6 @@
     stroke: var(--claude, #d97757);
     stroke-width: 2.6;
     stroke-linecap: round;
-  }
-  .bang {
-    position: absolute;
-    right: -6px;
-    bottom: -6px;
-    width: 12px;
-    height: 12px;
-    border-radius: 50%;
-    border: 1.5px solid var(--orange-bg);
-    background: var(--orange);
-    color: #fff;
-    font-size: 9px;
-    font-weight: 800;
-    line-height: 12px;
-    text-align: center;
   }
   .l1 {
     display: flex;

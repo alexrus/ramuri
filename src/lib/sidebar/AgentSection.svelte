@@ -73,6 +73,10 @@
     line-height: 1.4;
     color: var(--muted);
   }
+  /* consecutive orange "needs you" rows would otherwise merge into one block */
+  :global(.row.ag.wait + .row.ag.wait) {
+    margin-top: 3px;
+  }
   .link {
     all: unset;
     cursor: pointer;
