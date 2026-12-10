@@ -38,15 +38,22 @@ describe("SettingsApp", () => {
     expect(patchSettings).toHaveBeenCalledWith({ dockerShowComposeFiles: false });
   });
 
-  it("hash_agents_scrolls_to_agents_section", () => {
+  it("section_prop_scrolls_to_section", () => {
     const scroll = vi.fn();
     Element.prototype.scrollIntoView = scroll;
-    location.hash = "#agents";
 
-    render(SettingsApp);
+    render(SettingsApp, { section: "agents" });
 
-    expect(scroll).toHaveBeenCalled();
     expect((scroll.mock.instances[0] as HTMLElement).id).toBe("agents");
-    location.hash = "";
+  });
+
+  it("section_change_scrolls_again", async () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+
+    const { rerender } = render(SettingsApp, { section: "general" });
+    await rerender({ section: "github" });
+
+    expect((scroll.mock.instances.at(-1) as HTMLElement).id).toBe("github");
   });
 });

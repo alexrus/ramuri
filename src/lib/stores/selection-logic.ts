@@ -12,7 +12,9 @@ export type Selection =
   | { kind: "container"; repoId: RepoId; key: ContainerKey }
   | { kind: "composeGroup"; repoId: RepoId; project: string }
   | { kind: "agent"; repoId: RepoId; sessionId: string }
-  | { kind: "files"; repoId: RepoId; source: RepoId };
+  | { kind: "files"; repoId: RepoId; source: RepoId }
+  /** Not persisted: `parseSelection` has no case for it (needs a `repoId`). */
+  | { kind: "settings"; section?: string };
 
 /** What the agents store currently knows; a missing agent drops its selection. */
 export interface AgentLookup {
@@ -28,7 +30,7 @@ export interface ContainerLookup {
 export const NONE: Selection = { kind: "none" };
 
 export function selectionRepoId(sel: Selection): RepoId | null {
-  return sel.kind === "none" ? null : sel.repoId;
+  return sel.kind === "none" || sel.kind === "settings" ? null : sel.repoId;
 }
 
 /** Parses a persisted value; any invalid shape becomes `none`. */
@@ -90,7 +92,7 @@ export function resolveSelection(
   containers?: ContainerLookup,
   agents?: AgentLookup,
 ): Selection {
-  if (sel.kind === "none") return sel;
+  if (sel.kind === "none" || sel.kind === "settings") return sel;
   if (!repos.some((r) => r.id === sel.repoId)) return NONE;
   return narrowSelection(sel, snaps, hasTerminal, containers, repos, agents);
 }

@@ -117,6 +117,11 @@ export async function select(sel: Selection): Promise<boolean> {
   return true;
 }
 
+/** Shows Settings in the detail column, scrolled to `section` (a section id or title). */
+export async function openSettings(section?: string): Promise<boolean> {
+  return select({ kind: "settings", section });
+}
+
 export async function openAllBranches(repoId: RepoId): Promise<void> {
   await select({ kind: "allBranches", repoId });
 }

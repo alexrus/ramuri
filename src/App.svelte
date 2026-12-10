@@ -23,6 +23,8 @@ import { initCommandStatus } from "./lib/stores/commandStatus.svelte";
   import { initSettings, settings } from "./lib/stores/settings.svelte";
   import { initSnapshots, snapshots } from "./lib/stores/snapshots.svelte";
   import { backdropSelection, initSelection, selection } from "./lib/stores/selection.svelte";
+  import { selectionRepoId } from "./lib/stores/selection-logic";
+  import SettingsApp from "./settings/SettingsApp.svelte";
   import { initUnsavedSync } from "./lib/stores/files.svelte";
   import { activity, initActivity } from "./lib/stores/activity.svelte";
   import { initGitHub } from "./lib/stores/github.svelte";
@@ -52,10 +54,11 @@ import { initCommandStatus } from "./lib/stores/commandStatus.svelte";
     if (!isNewBranchShortcut(e)) return;
     if (isTypingElsewhere(document.activeElement)) return;
     const sel = selection.value;
+    const repoId = selectionRepoId(sel);
     const t = newBranchShortcutTarget(
       sel,
-      sel.kind === "none" ? null : snapshots.get(sel.repoId)?.data,
-      sel.kind === "none" ? undefined : activity.get(sel.repoId),
+      repoId === null ? null : snapshots.get(repoId)?.data,
+      repoId === null ? undefined : activity.get(repoId),
     );
     if (!t) return;
     e.preventDefault();
@@ -90,7 +93,7 @@ import { initCommandStatus } from "./lib/stores/commandStatus.svelte";
       if (!destroyed) stopDockBadge = startDockBadge();
       await Promise.all([initRepoStates(), initJobs(), initGitHub(), initCommandStatus()]);
     })();
-    // Settings is a separate window: re-check the hooks after the user comes back from it.
+    // Hooks can change outside the app (another tool, a hand edit): re-check on focus.
     const onFocus = () => void refreshHooksStatus().catch((e) => console.error("agent_hooks_status failed", e));
     window.addEventListener("focus", onFocus);
     return () => {
@@ -110,7 +113,7 @@ import { initCommandStatus } from "./lib/stores/commandStatus.svelte";
   <div class="app-panes">
   <TwoPane>
     {#snippet sidebar()}<Sidebar />{/snippet}
-    {#snippet detail()}<div class="detail-column"><div class="detail-content">{#if selection.loaded && selection.repos.length === 0}<EmptyDetail />{:else}{@const view = backdropSelection()}{#if view.kind === "repo"}{#key view.repoId}<RepoDetails repoId={view.repoId} />{/key}{:else if view.kind === "branch"}<BranchPanel repoId={view.repoId} name={view.name} />{:else if view.kind === "terminal"}{#key view.terminalId}<TerminalPanel repoId={view.repoId} terminalId={view.terminalId} />{/key}{:else if view.kind === "container"}{#key `${view.key.project}/${view.key.service}/${view.key.number}`}<ContainerPanel repoId={view.repoId} key={view.key} />{/key}{:else if view.kind === "composeGroup"}{#key view.project}<ComposeGroupDetail repoId={view.repoId} project={view.project} />{/key}{:else if view.kind === "files"}{#key `${view.repoId}:${view.source}`}<FilesPanel repoId={view.repoId} source={view.source} />{/key}{:else if view.kind === "agent"}{#key view.sessionId}<AgentPanel repoId={view.repoId} sessionId={view.sessionId} />{/key}{/if}{/if}</div><StatusBar /></div>{/snippet}
+    {#snippet detail()}{@const view = backdropSelection()}<div class="detail-column"><div class="detail-content">{#if view.kind === "settings"}<SettingsApp section={view.section} />{:else if selection.loaded && selection.repos.length === 0}<EmptyDetail />{:else if view.kind === "repo"}{#key view.repoId}<RepoDetails repoId={view.repoId} />{/key}{:else if view.kind === "branch"}<BranchPanel repoId={view.repoId} name={view.name} />{:else if view.kind === "terminal"}{#key view.terminalId}<TerminalPanel repoId={view.repoId} terminalId={view.terminalId} />{/key}{:else if view.kind === "container"}{#key `${view.key.project}/${view.key.service}/${view.key.number}`}<ContainerPanel repoId={view.repoId} key={view.key} />{/key}{:else if view.kind === "composeGroup"}{#key view.project}<ComposeGroupDetail repoId={view.repoId} project={view.project} />{/key}{:else if view.kind === "files"}{#key `${view.repoId}:${view.source}`}<FilesPanel repoId={view.repoId} source={view.source} />{/key}{:else if view.kind === "agent"}{#key view.sessionId}<AgentPanel repoId={view.repoId} sessionId={view.sessionId} />{/key}{/if}</div><StatusBar /></div>{/snippet}
   </TwoPane>
   </div>
   {#if selection.value.kind === "allBranches"}

@@ -9,8 +9,6 @@
   import GitHubSection from "./GitHubSection.svelte";
   import DockerSettings from "./DockerSettings.svelte";
   import AgentsSettings from "./AgentsSettings.svelte";
-  import { onMount } from "svelte";
-  import { on } from "../lib/ipc";
 
   // Section titles only; Spec 2 and later fill each section.
   const sections = ["General", "File groups", "Fetch & pull", "GitHub", "Tools", "Docker", "Agents"];
@@ -24,18 +22,10 @@
     if (title) document.getElementById(slug(title))?.scrollIntoView({ block: "start" });
   }
 
-  // A just-shown window can miss the event, so the hash covers the first open.
-  onMount(() => {
-    if (location.hash.length > 1) scrollToSection(location.hash.slice(1));
-    let unlisten: (() => void) | undefined;
-    let disposed = false;
-    on("settings-focus-section", (p) => scrollToSection(p.section))
-      .then((u) => (disposed ? u() : (unlisten = u)))
-      .catch(() => {});
-    return () => {
-      disposed = true;
-      unlisten?.();
-    };
+  let { section }: { section?: string } = $props();
+
+  $effect(() => {
+    if (section) scrollToSection(section);
   });
 </script>
 

@@ -25,6 +25,9 @@ vi.mock("./lib/terminals/QuitDialog.svelte", () => ({ default: stub("quit-dialog
 vi.mock("./lib/repo-details/RepoDetails.svelte", () => ({
   default: stub("repo-details", (p) => String(p.repoId)),
 }));
+vi.mock("./settings/SettingsApp.svelte", () => ({
+  default: stub("settings-app", (p) => String(p.section)),
+}));
 vi.mock("./lib/all-branches/AllBranchesModal.svelte", () => ({
   default: stub("all-branches-modal", (p) => String(p.repoId)),
 }));
@@ -77,6 +80,7 @@ import App from "./App.svelte";
 beforeEach(() => {
   h.sel = { kind: "none" };
   h.backdrop = null;
+  h.repos = [{ id: 1, root: "/r", name: "r", identity: null, parent: null }];
 });
 afterEach(() => cleanup());
 
@@ -103,6 +107,19 @@ describe("App", () => {
     render(App);
     expect(screen.getByTestId("repo-details")).toBeTruthy();
     expect(screen.getByTestId("all-branches-modal")).toBeTruthy();
+  });
+
+  it("settings_selection_renders_settings", () => {
+    h.sel = { kind: "settings", section: "github" };
+    render(App);
+    expect(screen.getByTestId("settings-app").textContent).toBe("github");
+  });
+
+  it("settings_renders_with_no_repos", () => {
+    h.sel = { kind: "settings" };
+    h.repos = [];
+    render(App);
+    expect(screen.getByTestId("settings-app")).toBeTruthy();
   });
 
   it("startup_starts_unsaved_sync_which_resets_a_stale_backend_flag", async () => {
