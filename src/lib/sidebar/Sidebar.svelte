@@ -272,7 +272,7 @@
     background: rgba(255, 255, 255, 0.2);
     border-color: transparent;
   }
-  .sidebar :global(.row.selected .tag) {
+  .sidebar :global(.row.selected .tag:not(.tag-done)) {
     background: rgba(255, 255, 255, 0.2);
   }
   .sidebar :global(.row.selected .tag.tag-wait) {
