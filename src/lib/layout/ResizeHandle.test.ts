@@ -51,6 +51,26 @@ describe("ResizeHandle", () => {
     expect(onend).toHaveBeenCalledWith(240, true);
   });
 
+  it("drag_blocks_selection_everywhere", async () => {
+    const { handle } = setup({ width: 200 });
+    const down = new PointerEvent("pointerdown", { clientX: 100, bubbles: true, cancelable: true });
+    handle.dispatchEvent(down);
+    // no native selection gesture starts from the handle
+    expect(down.defaultPrevented).toBe(true);
+    // `.selectable` areas opt back into selection, so the block must reach them too
+    expect(document.body.classList.contains("resizing")).toBe(true);
+    await fireEvent.pointerUp(handle, { clientX: 120 });
+    expect(document.body.classList.contains("resizing")).toBe(false);
+  });
+
+  it("unmount_mid_drag_unblocks_selection", async () => {
+    const { handle } = setup({ width: 200 });
+    await fireEvent.pointerDown(handle, { clientX: 100 });
+    cleanup();
+    expect(document.body.classList.contains("resizing")).toBe(false);
+    expect(document.body.style.userSelect).toBe("");
+  });
+
   it("dblclick_resets", async () => {
     const { handle, onreset } = setup({ width: 200 });
     await fireEvent.dblClick(handle);

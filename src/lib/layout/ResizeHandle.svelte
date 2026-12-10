@@ -34,11 +34,13 @@
   const pos = (e: PointerEvent) => (axis === "y" ? e.clientY : e.clientX);
   const sized = (e: PointerEvent) => clamp(startWidth + (reverse ? -1 : 1) * (pos(e) - startPos));
 
-  // Page-wide: the pointer can leave the parent while dragging and would start a text selection there.
+  // Page-wide: the pointer can leave the parent while dragging and would select text there.
+  // `body.resizing` also covers `.selectable` areas, which opt back into selection (theme.css).
   function blockSelection(on: boolean) {
     const st = document.body.style as CSSStyleDeclaration & { webkitUserSelect: string };
     st.userSelect = on ? "none" : "";
     st.webkitUserSelect = on ? "none" : "";
+    document.body.classList.toggle("resizing", on);
   }
 
   // Unmounted mid-drag (e.g. its panel closed): `up` never runs, so release the page-wide block here.
@@ -47,6 +49,8 @@
   });
 
   function down(e: PointerEvent) {
+    // Keeps the browser from starting a text selection gesture from the handle.
+    e.preventDefault();
     startPos = pos(e);
     startWidth = width;
     resizing = true;
