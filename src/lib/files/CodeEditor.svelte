@@ -80,7 +80,9 @@
     ".cm-content": { caretColor: "var(--text)" },
     ".cm-cursor": { borderLeftColor: "var(--text)" },
     ".cm-gutters": { backgroundColor: "var(--window)", color: "var(--faint)", border: "none" },
-    ".cm-activeLine, .cm-activeLineGutter": { backgroundColor: "var(--card-hover)" },
+    // translucent: the selection is drawn in a layer behind the text, an opaque line would hide it
+    ".cm-activeLine": { backgroundColor: "color-mix(in srgb, var(--card-hover) 50%, transparent)" },
+    ".cm-activeLineGutter": { backgroundColor: "var(--card-hover)" },
     "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection": {
       backgroundColor: "var(--selected) !important",
     },
