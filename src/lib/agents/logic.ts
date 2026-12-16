@@ -209,7 +209,7 @@ export const secondsAge = (since: string, now: Date): string => {
   return s < 60 ? `${s}s` : age(since, now);
 };
 
-const clockTime = (iso: string): string => {
+export const clockTime = (iso: string): string => {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? "" : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 };
