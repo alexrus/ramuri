@@ -446,6 +446,30 @@ fn tool_summaries() {
 }
 
 #[test]
+fn detail_keeps_the_first_prompt_in_full() {
+    let mut t = load(&user("2026-11-20T10:00:00Z", "Build the cart\nwith tests"));
+    t.apply_line(&user("2026-11-20T10:05:00Z", "Now fix the colors"));
+    let d = t.detail("s");
+    assert_eq!(
+        d.first_prompt.as_deref(),
+        Some("Build the cart\nwith tests")
+    );
+    assert_eq!(d.first_prompt_at, Some(ts("2026-11-20T10:00:00Z")));
+    assert_eq!(d.prompt.as_deref(), Some("Now fix the colors"));
+}
+
+#[test]
+fn tail_window_has_no_first_prompt() {
+    let mut t = SessionTracker::new();
+    t.set_partial();
+    t.apply_line(&user("2026-11-20T10:05:00Z", "Now fix the colors"));
+    let d = t.detail("s");
+    assert_eq!(d.first_prompt, None);
+    assert_eq!(d.first_prompt_at, None);
+    assert_eq!(d.prompt.as_deref(), Some("Now fix the colors"));
+}
+
+#[test]
 fn new_prompt_resets_turn() {
     let mut t = fixture("done.jsonl");
     t.apply_line(&user("2026-11-20T10:05:00Z", "Next task"));

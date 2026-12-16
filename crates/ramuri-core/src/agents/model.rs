@@ -187,6 +187,12 @@ pub struct FileTouched {
 #[cfg_attr(feature = "ts", ts(export, export_to = "../../../src/lib/generated/"))]
 pub struct AgentDetail {
     pub session_id: String,
+    /// Prompt the session started with; `None` when the start of the transcript was not read.
+    pub first_prompt: Option<String>,
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[cfg_attr(feature = "ts", ts(type = "string | null"))]
+    pub first_prompt_at: Option<OffsetDateTime>,
+    /// Prompt of the current turn.
     pub prompt: Option<String>,
     #[serde(with = "time::serde::rfc3339::option")]
     #[cfg_attr(feature = "ts", ts(type = "string | null"))]

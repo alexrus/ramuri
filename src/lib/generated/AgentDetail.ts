@@ -8,7 +8,15 @@ import type { SubagentInfo } from "./SubagentInfo";
 /**
  * Detail of one agent's current turn.
  */
-export type AgentDetail = { sessionId: string, prompt: string | null, promptAt: string | null, 
+export type AgentDetail = { sessionId: string, 
+/**
+ * Prompt the session started with; `None` when the start of the transcript was not read.
+ */
+firstPrompt: string | null, firstPromptAt: string | null, 
+/**
+ * Prompt of the current turn.
+ */
+prompt: string | null, promptAt: string | null, 
 /**
  * Oldest first, at most [`ACTIVITY_LIMIT`].
  */

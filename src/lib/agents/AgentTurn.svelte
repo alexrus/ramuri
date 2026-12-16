@@ -30,7 +30,18 @@
   const showLanes = $derived(!!detail && !!range && (activity.length > 0 || laneSubs.length > 0));
   const tone = $derived(done ? "done" : isWaiting(agent) ? "wait" : "working");
 
-  const promptTime = $derived(detail?.promptAt && Date.parse(detail.promptAt) > 9e11 ? clockTime(detail.promptAt) : "");
+  const timeOf = (iso: string | null) => (iso && Date.parse(iso) > 9e11 ? clockTime(iso) : "");
+  /** The prompt the session started with, then the current turn's when it is a later one. */
+  const prompts = $derived.by(() => {
+    if (!detail) return [];
+    const { firstPrompt, firstPromptAt, prompt, promptAt } = detail;
+    const out: { label: string; text: string; time: string }[] = [];
+    if (firstPrompt) out.push({ label: "Prompt", text: firstPrompt, time: timeOf(firstPromptAt) });
+    if (prompt && (!firstPrompt || promptAt !== firstPromptAt)) {
+      out.push({ label: "Latest message", text: prompt, time: timeOf(promptAt) });
+    }
+    return out;
+  });
   const lastText = $derived(activity.filter((e) => e.kind === "text").at(-1));
   /** Tools can run in parallel, so any of them may still be pending. */
   const running = $derived(activity.filter((e) => e.kind === "tool" && e.pending));
@@ -41,19 +52,21 @@
   const hasNow = $derived(
     !!agent.wait || (done ? !!detail?.lastMessage : !!lastText || running.length > 0),
   );
-  const hasTop = $derived(!!detail?.prompt || hasNow);
+  const hasTop = $derived(prompts.length > 0 || hasNow);
   const hasBottom = $derived(steps.length > 0 || files.length > 0);
 </script>
 
 <div class="turn">
   {#if hasTop}
-    <div class="tops" class:two={!!detail?.prompt && hasNow}>
-      {#if detail?.prompt}
+    <div class="tops" class:two={prompts.length > 0 && hasNow}>
+      {#if prompts.length > 0}
         <div class="pr">
           <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></svg>
           <div>
-            <div class="lb">Prompt{#if promptTime}<span> · {promptTime}</span>{/if}</div>
-            <p class="prompt">{detail.prompt}</p>
+            {#each prompts as p, i (p.label)}
+              <div class="lb" class:later={i > 0}>{p.label}{#if p.time}<span> · {p.time}</span>{/if}</div>
+              <p class="prompt" class:later={i > 0}>{p.text}</p>
+            {/each}
           </div>
         </div>
       {/if}
@@ -148,6 +161,8 @@
   .lb span { font-weight: 400; color: var(--faint); }
   .lbl { color: var(--blue); }
   .prompt { margin: 0; font-size: 14px; line-height: 1.5; max-width: 80ch; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .lb.later { margin-top: 12px; }
+  .prompt.later { font-size: 13px; color: var(--muted); }
   .now { min-width: 0; }
   .h { margin: 2px 0 0; font-size: 16px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
   .rt { margin-top: 7px; }

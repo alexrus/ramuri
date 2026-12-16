@@ -221,6 +221,8 @@ pub struct SessionTracker {
     cwd: Option<PathBuf>,
     custom_title: Option<String>,
     first_prompt: Option<String>,
+    /// Full text and time of the first prompt read (`first_prompt` is its title).
+    opening: Option<(String, Option<OffsetDateTime>)>,
     entrypoint: Option<String>,
     git_branch: Option<String>,
     last_entry_at: Option<OffsetDateTime>,
@@ -278,6 +280,7 @@ impl SessionTracker {
             cwd: None,
             custom_title: None,
             first_prompt: None,
+            opening: None,
             entrypoint: None,
             git_branch: None,
             last_entry_at: None,
@@ -459,6 +462,9 @@ impl SessionTracker {
         self.prompt_at = at;
         if self.first_prompt.is_none() {
             self.first_prompt = title_of(&prompt);
+        }
+        if self.opening.is_none() {
+            self.opening = Some((prompt.clone(), at));
         }
         self.prompt = Some(prompt);
     }
@@ -851,8 +857,12 @@ impl SessionTracker {
     }
 
     pub fn detail(&self, session_id: &str) -> AgentDetail {
+        // A tail window starts mid session: its first prompt is not the session's.
+        let opening = self.opening.as_ref().filter(|_| !self.partial);
         AgentDetail {
             session_id: session_id.to_string(),
+            first_prompt: opening.map(|(text, _)| text.clone()),
+            first_prompt_at: opening.and_then(|(_, at)| *at),
             prompt: self.last_prompt.clone().or_else(|| self.prompt.clone()),
             prompt_at: self.prompt_at,
             activity: self.activity.iter().map(|a| a.event.clone()).collect(),

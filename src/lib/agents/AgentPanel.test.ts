@@ -87,6 +87,8 @@ const agent = (over: Partial<AgentInfo> = {}): AgentInfo => ({
 });
 const detail = (over: Partial<AgentDetail> = {}): AgentDetail => ({
   sessionId: "s1",
+  firstPrompt: "please fix it",
+  firstPromptAt: "2026-11-28T11:40:00Z",
   prompt: "please fix it",
   promptAt: "2026-11-28T11:40:00Z",
   activity: [],
@@ -393,9 +395,9 @@ describe("AgentPanel", () => {
     h.agent = agent({ stateSince: "2026-11-28T11:55:00Z" });
     h.changed.forEach((f) => f());
     await vi.waitFor(() => expect(resolvers.length).toBe(2), { timeout: 2500 });
-    resolvers[1](detail({ prompt: "newer prompt" }));
+    resolvers[1](detail({ firstPrompt: "newer prompt" }));
     await new Promise((r) => setTimeout(r, 0));
-    resolvers[0](detail({ prompt: "older prompt" }));
+    resolvers[0](detail({ firstPrompt: "older prompt" }));
     await new Promise((r) => setTimeout(r, 0));
     expect(screen.getByText("newer prompt")).toBeTruthy();
     expect(screen.queryByText("older prompt")).toBeNull();
@@ -701,6 +703,24 @@ describe("AgentPanel turn body", () => {
     expect(screen.queryByText("All fixed.")).toBeNull();
   });
 
+  it("shows the session's first prompt, then the latest message when it is a later one", async () => {
+    await mount(detail({ firstPrompt: "build the cart", firstPromptAt: "2026-11-28T10:00:00Z", prompt: "now fix the colors" }));
+    const text = document.querySelector(".pr")!.textContent!;
+    expect(text).toMatch(/^\s*Prompt.*build the cart.*Latest message.*now fix the colors/s);
+  });
+
+  it("a session with one prompt shows it once", async () => {
+    await mount();
+    expect(screen.getAllByText("please fix it")).toHaveLength(1);
+    expect(screen.queryByText(/Latest message/)).toBeNull();
+  });
+
+  it("an unread session start shows only the latest message", async () => {
+    await mount(detail({ firstPrompt: null, firstPromptAt: null, prompt: "now fix the colors" }));
+    expect(screen.getByText(/^Latest message/)).toBeTruthy();
+    expect(screen.queryByText(/^Prompt/)).toBeNull();
+  });
+
   it("Right now lists every tool still running, not only the last started", async () => {
     h.agent = agent({ state: "working" });
     await mount(detail({
@@ -742,7 +762,7 @@ describe("AgentPanel turn body", () => {
   });
 
   it("an empty turn shows no empty sections", async () => {
-    await mount(detail({ prompt: null, activity: [], filesChanged: [], lastMessage: null }));
+    await mount(detail({ firstPrompt: null, prompt: null, activity: [], filesChanged: [], lastMessage: null }));
     for (const t of ["Prompt", "Steps", "Files changed", "Main agent"]) expect(screen.queryByText(t)).toBeNull();
   });
 
