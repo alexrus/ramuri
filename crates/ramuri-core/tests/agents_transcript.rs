@@ -459,6 +459,28 @@ fn detail_keeps_the_first_prompt_in_full() {
 }
 
 #[test]
+fn slash_command_prompts_read_as_typed() {
+    let mut t = load(&user(
+        "2026-11-20T10:00:00Z",
+        "<command-message>review</command-message>\n<command-name>/review</command-name>\n<command-args>PR 12\nbe strict</command-args>",
+    ));
+    let d = t.detail("s");
+    assert_eq!(d.first_prompt.as_deref(), Some("/review PR 12\nbe strict"));
+    assert_eq!(d.prompt.as_deref(), Some("/review PR 12\nbe strict"));
+    for text in [
+        "<command-name>/init</command-name>\n<command-message>init</command-message>\n<command-args></command-args>",
+        "<command-name>/init</command-name>",
+    ] {
+        t.apply_line(&user("2026-11-20T10:05:00Z", text));
+        assert_eq!(t.detail("s").prompt.as_deref(), Some("/init"));
+    }
+    // Tags quoted inside a normal message stay.
+    let quoted = "it shows <command-name>/x</command-name>";
+    t.apply_line(&user("2026-11-20T10:06:00Z", quoted));
+    assert_eq!(t.detail("s").prompt.as_deref(), Some(quoted));
+}
+
+#[test]
 fn tail_window_has_no_first_prompt() {
     let mut t = SessionTracker::new();
     t.set_partial();

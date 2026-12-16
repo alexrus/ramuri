@@ -861,9 +861,13 @@ impl SessionTracker {
         let opening = self.opening.as_ref().filter(|_| !self.partial);
         AgentDetail {
             session_id: session_id.to_string(),
-            first_prompt: opening.map(|(text, _)| text.clone()),
+            first_prompt: opening.map(|(text, _)| typed_prompt(text)),
             first_prompt_at: opening.and_then(|(_, at)| *at),
-            prompt: self.last_prompt.clone().or_else(|| self.prompt.clone()),
+            prompt: self
+                .last_prompt
+                .as_deref()
+                .or(self.prompt.as_deref())
+                .map(typed_prompt),
             prompt_at: self.prompt_at,
             activity: self.activity.iter().map(|a| a.event.clone()).collect(),
             // A tail read that never saw the prompt lost the start of the turn.
@@ -952,6 +956,26 @@ fn title_of(prompt: &str) -> Option<String> {
     };
     let line: String = line.trim().chars().take(TITLE_MAX_CHARS).collect();
     (!line.is_empty()).then_some(line)
+}
+
+/// A prompt as the user typed it: a slash command, stored as `<command-…>`
+/// tags, becomes `/name args`; any other prompt stays as it is.
+fn typed_prompt(prompt: &str) -> String {
+    let name = if prompt.trim_start().starts_with("<command-") {
+        tag_text(prompt, "command-name")
+    } else {
+        None
+    };
+    match name {
+        Some(name) => format!(
+            "{} {}",
+            name.trim(),
+            tag_text(prompt, "command-args").unwrap_or_default().trim()
+        )
+        .trim()
+        .to_string(),
+        None => prompt.to_string(),
+    }
 }
 
 /// Text inside the first `<tag>…</tag>` of `s`.
