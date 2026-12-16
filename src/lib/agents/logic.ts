@@ -195,9 +195,11 @@ const isRunning = (s: SubagentInfo) => s.state === "running" || s.state === "nee
 
 export function subagentHeader(list: SubagentInfo[]): string {
   const running = list.filter(isRunning).length;
-  const done = list.length - running;
+  const failed = list.filter((s) => s.state === "failed").length;
+  const done = list.length - running - failed;
   const parts = ["Subagents"];
   if (running > 0) parts.push(`${running} running`);
+  if (failed > 0) parts.push(`${failed} failed`);
   if (done > 0) parts.push(`${done} done`);
   return parts.join(" · ");
 }
@@ -209,7 +211,7 @@ export const secondsAge = (since: string, now: Date): string => {
   return s < 60 ? `${s}s` : age(since, now);
 };
 
-const clockTime = (iso: string): string => {
+export const clockTime = (iso: string): string => {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? "" : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 };

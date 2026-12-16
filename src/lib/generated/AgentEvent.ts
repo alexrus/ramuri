@@ -4,4 +4,13 @@ import type { AgentEventKind } from "./AgentEventKind";
 /**
  * One line of an agent's recent activity.
  */
-export type AgentEvent = { at: string, kind: AgentEventKind, text: string, pending: boolean, };
+export type AgentEvent = { at: string, kind: AgentEventKind, text: string, pending: boolean, 
+/**
+ * Tool name; `None` for a text event.
+ */
+tool: string | null, 
+/**
+ * What the tool works on (path, command, pattern, description), cut to
+ * [`TARGET_MAX_CHARS`]; `None` for a text event or an empty argument.
+ */
+target: string | null, };

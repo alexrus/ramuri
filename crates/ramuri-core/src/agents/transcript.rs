@@ -9,7 +9,7 @@ use time::{Duration, OffsetDateTime};
 
 use super::{
     AgentDetail, AgentEvent, AgentEventKind, AgentWait, FileTouched, SessionStats, ACTIVITY_LIMIT,
-    DEFAULT_CACHE_TTL_SECS, SUMMARY_MAX_CHARS, TITLE_MAX_CHARS,
+    DEFAULT_CACHE_TTL_SECS, SUMMARY_MAX_CHARS, TARGET_MAX_CHARS, TITLE_MAX_CHARS,
 };
 
 const ASK_USER_QUESTION: &str = "AskUserQuestion";
@@ -221,6 +221,8 @@ pub struct SessionTracker {
     cwd: Option<PathBuf>,
     custom_title: Option<String>,
     first_prompt: Option<String>,
+    /// Full text and time of the first prompt read (`first_prompt` is its title).
+    opening: Option<(String, Option<OffsetDateTime>)>,
     entrypoint: Option<String>,
     git_branch: Option<String>,
     last_entry_at: Option<OffsetDateTime>,
@@ -233,6 +235,8 @@ pub struct SessionTracker {
     prompt_at: Option<OffsetDateTime>,
     pending: Vec<PendingTool>,
     activity: Vec<ActivityEntry>,
+    /// An event of this turn was pushed out of `activity`.
+    activity_dropped: bool,
     files: Vec<FileTouched>,
     last_message: Option<String>,
     /// Id of the latest assistant message and its decided stop reason.
@@ -276,6 +280,7 @@ impl SessionTracker {
             cwd: None,
             custom_title: None,
             first_prompt: None,
+            opening: None,
             entrypoint: None,
             git_branch: None,
             last_entry_at: None,
@@ -287,6 +292,7 @@ impl SessionTracker {
             prompt_at: None,
             pending: Vec::new(),
             activity: Vec::new(),
+            activity_dropped: false,
             files: Vec::new(),
             last_message: None,
             message_id: None,
@@ -446,6 +452,7 @@ impl SessionTracker {
         self.turns += 1;
         self.pending.clear();
         self.activity.clear();
+        self.activity_dropped = false;
         self.files.clear();
         self.last_message = None;
         self.message_id = None;
@@ -455,6 +462,9 @@ impl SessionTracker {
         self.prompt_at = at;
         if self.first_prompt.is_none() {
             self.first_prompt = title_of(&prompt);
+        }
+        if self.opening.is_none() {
+            self.opening = Some((prompt.clone(), at));
         }
         self.prompt = Some(prompt);
     }
@@ -627,6 +637,8 @@ impl SessionTracker {
                 kind: AgentEventKind::Text,
                 text: one_line(text, SUMMARY_MAX_CHARS),
                 pending: false,
+                tool: None,
+                target: None,
             },
             text: Some((msg_id.to_string(), text.to_string())),
             tool_id: None,
@@ -668,6 +680,8 @@ impl SessionTracker {
                 kind: AgentEventKind::Tool,
                 text: tool_text(name, input),
                 pending: true,
+                tool: Some(name.to_string()),
+                target: tool_target(name, input),
             },
             text: None,
             tool_id: Some(id.to_string()),
@@ -678,6 +692,7 @@ impl SessionTracker {
         self.activity.push(entry);
         if self.activity.len() > ACTIVITY_LIMIT {
             self.activity.remove(0);
+            self.activity_dropped = true;
         }
     }
 
@@ -842,11 +857,21 @@ impl SessionTracker {
     }
 
     pub fn detail(&self, session_id: &str) -> AgentDetail {
+        // A tail window starts mid session: its first prompt is not the session's.
+        let opening = self.opening.as_ref().filter(|_| !self.partial);
         AgentDetail {
             session_id: session_id.to_string(),
-            prompt: self.last_prompt.clone().or_else(|| self.prompt.clone()),
+            first_prompt: opening.map(|(text, _)| typed_prompt(text)),
+            first_prompt_at: opening.and_then(|(_, at)| *at),
+            prompt: self
+                .last_prompt
+                .as_deref()
+                .or(self.prompt.as_deref())
+                .map(typed_prompt),
             prompt_at: self.prompt_at,
             activity: self.activity.iter().map(|a| a.event.clone()).collect(),
+            // A tail read that never saw the prompt lost the start of the turn.
+            activity_dropped: self.activity_dropped || (self.partial && self.prompt.is_none()),
             last_message: self.last_message.clone(),
             files_changed: self.files.clone(),
             subagents: Vec::new(),
@@ -933,6 +958,26 @@ fn title_of(prompt: &str) -> Option<String> {
     (!line.is_empty()).then_some(line)
 }
 
+/// A prompt as the user typed it: a slash command, stored as `<command-…>`
+/// tags, becomes `/name args`; any other prompt stays as it is.
+fn typed_prompt(prompt: &str) -> String {
+    let name = if prompt.trim_start().starts_with("<command-") {
+        tag_text(prompt, "command-name")
+    } else {
+        None
+    };
+    match name {
+        Some(name) => format!(
+            "{} {}",
+            name.trim(),
+            tag_text(prompt, "command-args").unwrap_or_default().trim()
+        )
+        .trim()
+        .to_string(),
+        None => prompt.to_string(),
+    }
+}
+
 /// Text inside the first `<tag>…</tag>` of `s`.
 pub(crate) fn tag_text<'a>(s: &'a str, tag: &str) -> Option<&'a str> {
     let open = format!("<{tag}>");
@@ -1007,6 +1052,23 @@ fn input_summary(name: &str, input: &Value) -> String {
         _ => return String::new(),
     };
     input[key].as_str().unwrap_or_default().to_string()
+}
+
+/// What a tool works on, for the panel; `None` when the argument is missing
+/// or empty. Kept as is (newlines too) and cut at [`TARGET_MAX_CHARS`].
+pub(crate) fn tool_target(name: &str, input: &Value) -> Option<String> {
+    let key = match name {
+        "Read" | "Edit" | "MultiEdit" | "Write" => "file_path",
+        "NotebookEdit" => "notebook_path",
+        "Bash" => "command",
+        "Grep" | "Glob" => "pattern",
+        "WebSearch" => "query",
+        "WebFetch" => "url",
+        "Agent" | "Task" => "description",
+        _ => return None,
+    };
+    let s = input[key].as_str().filter(|s| !s.is_empty())?;
+    Some(s.chars().take(TARGET_MAX_CHARS).collect())
 }
 
 pub(crate) fn tool_text(name: &str, input: &Value) -> String {

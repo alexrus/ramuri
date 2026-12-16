@@ -13,7 +13,8 @@
 
   const isRunning = (s: SubagentInfo) => s.state === "running" || s.state === "needsPermission";
   const running = $derived(subagents.filter(isRunning));
-  const finished = $derived(subagents.filter((s) => !isRunning(s)));
+  /** Done and stopped subagents are lanes only; a card is left for the ones that need a look. */
+  const finished = $derived(subagents.filter((s) => s.state === "failed"));
   const shownFinished = $derived(showAll ? finished : finished.slice(0, FINISHED_SHOWN));
   const anyRunning = $derived(running.length > 0);
   $effect(() => {
@@ -64,7 +65,7 @@
   </div>
 {/snippet}
 
-{#if subagents.length > 0}
+{#if running.length + finished.length > 0}
   <section>
     <h4>{subagentHeader(subagents)}</h4>
     <div class="sagrid">
@@ -92,7 +93,7 @@
         </div>
       {/each}
       {#each shownFinished as s (s.agentId)}
-        <div class="sa {s.state === 'failed' ? 'failed' : s.state === 'stopped' ? 'stopped' : 'finished'}">
+        <div class="sa failed">
           {@render head(s)}
           <div class="sa-m"><span>{subagentLine(s, now)}</span></div>
         </div>
@@ -110,9 +111,7 @@
   .sa { border: 1px solid var(--border); border-radius: 8px; background: var(--card); padding: 9px 12px; min-width: 0; }
   .sa.running { border-left: 3px solid var(--blue); }
   .sa.wait { border-left: 3px solid var(--orange); }
-  .sa.finished { border-left: 3px solid var(--green); opacity: 0.85; }
   .sa.failed { border-left: 3px solid var(--red); }
-  .sa.stopped { border-left: 3px solid var(--faint); opacity: 0.85; }
   .sa-h { display: flex; align-items: center; gap: 8px; font-size: 13px; }
   .d { font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tag { font-size: 10.5px; padding: 0 6px; border-radius: 4px; border: 1px solid var(--border); color: var(--muted); background: var(--badge); }
@@ -130,9 +129,7 @@
   .more:hover { background: var(--card-hover); }
   .i { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; color: var(--blue); }
   .si.needsPermission { color: var(--orange); }
-  .si.done { color: var(--green); }
   .si.failed { color: var(--red); }
-  .si.stopped { color: var(--faint); }
   .spin { animation: ag-spin 1.2s linear infinite; }
   @keyframes ag-spin { to { transform: rotate(360deg); } }
 </style>
