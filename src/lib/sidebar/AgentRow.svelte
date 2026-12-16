@@ -189,6 +189,10 @@
     border-radius: 50%;
     background: var(--faint);
   }
+  /* the selection pill only recolours text; follow it */
+  .row.selected .dot {
+    background: currentColor;
+  }
   .ctx.warn {
     color: var(--orange);
   }
