@@ -245,7 +245,11 @@ const secAgo = (s: number) => new Date(NOW.getTime() - s * 1000).toISOString();
 describe("subagentHeader", () => {
   it("counts running and finished", () => {
     const l = [sa(), sa(), sa({ state: "needsPermission" }), sa({ state: "failed" })];
-    expect(subagentHeader(l)).toBe("Subagents · 3 running · 1 done");
+    expect(subagentHeader(l)).toBe("Subagents · 3 running · 1 failed");
+  });
+  it("counts failed apart from done", () => {
+    const l = [sa({ state: "failed" }), sa({ state: "done" }), sa({ state: "stopped" })];
+    expect(subagentHeader(l)).toBe("Subagents · 1 failed · 2 done");
   });
   it("omits a zero part", () => {
     expect(subagentHeader([sa({ state: "done" }), sa({ state: "stopped" })])).toBe("Subagents · 2 done");

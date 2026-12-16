@@ -10,7 +10,7 @@
   import { allTerminals } from "../stores/terminals.svelte";
   import { closeOnOutside } from "../docker/panelMenu";
   import { clock } from "../ui/clock.svelte";
-  import SubagentCards from "./SubagentCards.svelte";
+  import AgentTurn from "./AgentTurn.svelte";
   import {
     backgroundLabel, cacheLabel, contextLevel, durationLabel, formatTokens, goTarget, isWaiting, modelLabel, stateLabel, whereLabel,
   } from "./logic";
@@ -18,8 +18,6 @@
 
   /** One panel per session: the parent re-creates it when the session changes. */
   let { repoId, sessionId }: { repoId: RepoId; sessionId: string } = $props();
-
-  const ACTIVITY_SHOWN = 20;
 
   let detail = $state<AgentDetail | null>(null);
   const agent = $derived(agentById(sessionId));
@@ -191,8 +189,6 @@
     const env = a.claudeDir === defaultClaudeDir() ? "" : `CLAUDE_CONFIG_DIR=${q(a.claudeDir)} `;
     return `cd ${q(a.cwd)} && ${env}claude --resume ${q(a.sessionId)}`;
   };
-
-  const visibleActivity = $derived((detail?.activity ?? []).slice(-ACTIVITY_SHOWN));
 </script>
 
 <div class="panel">
@@ -334,76 +330,7 @@
     <div class="body"><div class="faint">This agent is no longer available.</div></div>
   {:else}
     <div class="body">
-      {#if agent.wait}
-        <div class="box {agent.wait.kind}">
-          {#if agent.wait.kind === "permission"}
-            <div class="bh">{agent.wait.tool === "Bash" ? "Wants to run a command" : `Wants to use ${agent.wait.tool}`}</div>
-            <div class="tool">{agent.wait.tool}</div>
-            <pre>{agent.wait.input}</pre>
-          {:else}
-            <div class="bh">{agent.wait.question}</div>
-            <div class="chips">
-              {#each agent.wait.options as o (o)}<span class="chip">{o}</span>{/each}
-            </div>
-          {/if}
-          {#if target}
-            <div class="ask">
-              <button class="btn" onclick={() => void goToSession(target)}>Open agent to answer</button>
-            </div>
-          {/if}
-        </div>
-      {/if}
-      {#if detail && detail.subagents.length > 0}
-        <SubagentCards subagents={detail.subagents} />
-      {/if}
-
-      {#if done && detail?.lastMessage}
-        <section>
-          <h4>Last message</h4>
-          <div class="msg">{detail.lastMessage}</div>
-        </section>
-      {/if}
-      {#if done && detail && detail.filesChanged.length > 0}
-        <section>
-          <h4>Files changed</h4>
-          <ul class="files">
-            {#each detail.filesChanged as f (f.path)}
-              <li>
-                <span class="mono path">{f.path}</span>
-                <span class="add">+{f.added}</span>
-                <span class="del">-{f.removed}</span>
-              </li>
-            {/each}
-          </ul>
-        </section>
-      {/if}
-
-      {#if detail?.prompt}
-        <section>
-          <h4>Prompt{#if time(detail.promptAt)}<span class="faint"> · {time(detail.promptAt)}</span>{/if}</h4>
-          <div class="msg">{detail.prompt}</div>
-        </section>
-      {/if}
-
-      {#if visibleActivity.length > 0}
-        <section>
-          <h4>Activity</h4>
-          <ul class="acti">
-            {#each visibleActivity as ev, i (i)}
-              <li class="ev">
-                <span class="faint at">{time(ev.at)}</span>
-                {#if ev.pending}
-                  <svg class="i spin" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.22-8.56" /></svg>
-                {/if}
-                <span class="txt">{ev.text}</span>
-                {#if ev.pending && ev.kind === "tool" && !hooksOn}
-                  <span class="faint">running, or waiting for permission</span>
-                {/if}
-              </li>
-            {/each}
-          </ul>
-        </section>
-      {/if}
+      <AgentTurn {agent} {detail} {hooksOn} onopen={target ? () => void goToSession(target) : null} />
     </div>
   {/if}
 </div>
@@ -463,25 +390,9 @@
   .item { all: unset; padding: 6px 10px; border-radius: 5px; display: flex; gap: 8px; align-items: center; cursor: pointer; font-size: 12.5px; color: var(--text); }
   .item:hover { background: var(--selected); }
   .sep { height: 1px; background: var(--border); margin: 4px 2px; }
-  .body { flex: 1; min-height: 0; overflow: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 14px; }
-  .box { border: 1px solid var(--border-strong); border-radius: 8px; padding: 10px 12px; background: var(--orange-bg); }
-  .bh { font-weight: 600; font-size: 13px; }
-  .tool { font-size: 12px; color: var(--muted); margin-top: 4px; }
-  pre { margin: 6px 0 0; padding: 8px; border-radius: 6px; background: var(--badge); font-size: 12px; white-space: pre-wrap; word-break: break-all; }
-  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .body { flex: 1; min-height: 0; overflow: auto; padding: 18px 20px 40px; display: flex; flex-direction: column; gap: 14px; container-type: inline-size; }
   .chip { font-size: 12px; padding: 2px 10px; border-radius: 12px; border: 1px solid var(--border-strong); color: var(--muted); }
-  .ask { margin-top: 8px; display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); }
   .err { margin: 8px 16px 0; padding: 6px 10px; border-radius: 6px; font-size: 12px; color: var(--red); background: color-mix(in srgb, var(--red) 10%, transparent); }
-  h4 { margin: 0 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
-  .msg { font-size: 13px; white-space: pre-wrap; }
-  .files, .acti { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-  .files li { display: flex; gap: 8px; font-size: 12px; }
-  .path { flex: 1; min-width: 0; }
-  .add { color: var(--green); }
-  .del { color: var(--red); }
-  .ev { display: flex; gap: 8px; align-items: center; font-size: 12.5px; }
-  .at { font-size: 11px; flex: none; }
-  .txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .i { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
   .spin { animation: ag-spin 1.2s linear infinite; }
   @keyframes ag-spin { to { transform: rotate(360deg); } }

@@ -195,9 +195,11 @@ const isRunning = (s: SubagentInfo) => s.state === "running" || s.state === "nee
 
 export function subagentHeader(list: SubagentInfo[]): string {
   const running = list.filter(isRunning).length;
-  const done = list.length - running;
+  const failed = list.filter((s) => s.state === "failed").length;
+  const done = list.length - running - failed;
   const parts = ["Subagents"];
   if (running > 0) parts.push(`${running} running`);
+  if (failed > 0) parts.push(`${failed} failed`);
   if (done > 0) parts.push(`${done} done`);
   return parts.join(" · ");
 }

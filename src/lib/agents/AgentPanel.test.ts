@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/svelte";
 import type { AgentInfo } from "../generated/AgentInfo";
 import type { AgentDetail } from "../generated/AgentDetail";
+import type { AgentEvent } from "../generated/AgentEvent";
 import type { SubagentInfo } from "../generated/SubagentInfo";
 import type { TerminalInfo } from "../generated/TerminalInfo";
 
@@ -97,6 +98,21 @@ const detail = (over: Partial<AgentDetail> = {}): AgentDetail => ({
   stats: null,
   ...over,
 });
+const ev = (at: string, o: Partial<AgentEvent>): AgentEvent => ({
+  at: `2026-11-28T${at}:00Z`,
+  kind: "tool",
+  text: "",
+  pending: false,
+  tool: null,
+  target: null,
+  ...o,
+});
+const turn = [
+  ev("11:41", { kind: "text", text: "Looking at totals" }),
+  ev("11:42", { tool: "Read", target: "/w/shop/src/a.ts", text: "Read /w/shop/src/a.ts" }),
+  ev("11:50", { kind: "text", text: "Running the tests" }),
+  ev("11:51", { tool: "Bash", target: "npm test", text: "Running npm test", pending: true }),
+];
 const term = (over: Partial<TerminalInfo> = {}) =>
   ({ id: "T1", repoId: 1, cwd: "/w/shop", foreground: { label: "claude" }, ...over }) as unknown as TerminalInfo;
 
@@ -346,7 +362,7 @@ describe("AgentPanel", () => {
     h.hooks = "installed";
     h.agent = agent({ state: "working", hooksActive: true });
     await mount(detail({ activity: [{ at: "2026-11-28T11:59:00Z", kind: "tool", text: "Bash ls", pending: true, tool: "Bash", target: "ls" }] }));
-    expect(screen.getByText("Bash ls")).toBeTruthy();
+    expect(within(document.querySelector(".now") as HTMLElement).getByText("ls")).toBeTruthy();
     expect(screen.queryByText("running, or waiting for permission")).toBeNull();
   });
 
@@ -523,6 +539,10 @@ describe("AgentPanel", () => {
     current: null, recent: [], stepTimes: [], ...o,
   });
 
+  /** The card of a subagent; its lane label carries the same name. */
+  const card = (name: string) =>
+    screen.queryAllByText(name).map((e) => e.closest(".sa")).find((c) => c !== null) ?? null;
+
   it("renders subagent cards by state", async () => {
     await mount(detail({
       subagents: [
@@ -532,15 +552,19 @@ describe("AgentPanel", () => {
         sub({ agentId: "s1xxxxxxxx", state: "stopped", finishedAt: "2026-11-28T11:58:00Z" }),
       ],
     }));
-    expect(screen.getByText("Subagents · 1 running · 3 done")).toBeTruthy();
-    expect(screen.getByText("Explore auth")).toBeTruthy();
+    expect(screen.getByText("Subagents · 1 running · 1 failed · 2 done")).toBeTruthy();
+    // Running and failed ones are cards; done and stopped ones are lanes with their line on hover.
+    expect(document.querySelectorAll(".sa")).toHaveLength(2);
+    expect(card("Explore auth")).not.toBeNull();
     expect(screen.getByText("background")).toBeTruthy();
     expect(screen.getByText("Explore")).toBeTruthy();
-    expect(screen.getByText(/^done in 2m · .* · 3 steps$/)).toBeTruthy();
+    expect(card("Failed one")).not.toBeNull();
     expect(screen.getByText(/^failed after 2m/)).toBeTruthy();
-    expect(screen.getByText("stopped · no activity · 3 steps")).toBeTruthy();
-    expect(screen.getByText("Subagent s1xxxxx")).toBeTruthy();
     expect(screen.getByText(/^running 4m · 3 steps · last step 10s ago/)).toBeTruthy();
+    expect(card("Done one")).toBeNull();
+    expect(screen.getByText(/^done in 2m · .* · 3 steps$/)).toBeTruthy();
+    expect(screen.getByText("stopped · no activity · 3 steps")).toBeTruthy();
+    expect(card("Subagent s1xxxxx")).toBeNull();
   });
 
   it("each subagent card shows its state icon", async () => {
@@ -548,31 +572,31 @@ describe("AgentPanel", () => {
       subagents: [
         sub({ agentId: "r1", description: "Run" }),
         sub({ agentId: "p1", description: "Perm", state: "needsPermission" }),
-        sub({ agentId: "d1", description: "Done", state: "done", finishedAt: "2026-11-28T11:58:00Z" }),
         sub({ agentId: "f1", description: "Fail", state: "failed", finishedAt: "2026-11-28T11:58:00Z" }),
-        sub({ agentId: "s1", description: "Stop", state: "stopped", finishedAt: "2026-11-28T11:58:00Z" }),
       ],
     }));
-    const icon = (desc: string) => screen.getByText(desc).closest(".sa")?.querySelector("svg.si");
+    const icon = (desc: string) => card(desc)?.querySelector("svg.si");
     expect(icon("Run")?.getAttribute("aria-label")).toBe("running");
     expect(icon("Run")?.classList.contains("spin")).toBe(true);
     expect(icon("Perm")?.getAttribute("aria-label")).toBe("needs permission");
-    expect(icon("Done")?.getAttribute("aria-label")).toBe("done");
     expect(icon("Fail")?.getAttribute("aria-label")).toBe("failed");
-    expect(icon("Stop")?.getAttribute("aria-label")).toBe("stopped");
     expect(screen.getByText(/^needs permission · 3 steps · last step 10s ago/)).toBeTruthy();
   });
 
-  it("wait box comes before Subagents, Subagents before Last message and Prompt", async () => {
+  it("prompt, then wait box, then lanes, then subagent cards, then steps", async () => {
     h.agent = agent({ state: "needsPermission", wait: { kind: "permission", tool: "Bash", input: "ls" } });
-    await mount(detail({ lastMessage: "Msg", subagents: [sub({ description: "Sub one" })] }));
+    await mount(detail({ activity: turn, subagents: [sub({ description: "Sub one" })] }));
     const order = (a: Element, b: Element) =>
       Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const prompt = screen.getByText("please fix it");
     const wait = screen.getByText("Wants to run a command");
+    const lanes = screen.getByText("Main agent");
     const subs = screen.getByText(/^Subagents/);
-    const prompt = screen.getByText(/^Prompt/);
-    expect(order(wait, subs)).toBe(true);
-    expect(order(subs, prompt)).toBe(true);
+    const steps = screen.getByText("Steps");
+    expect(order(prompt, wait)).toBe(true);
+    expect(order(wait, lanes)).toBe(true);
+    expect(order(lanes, subs)).toBe(true);
+    expect(order(subs, steps)).toBe(true);
   });
 
   it("reloads on each clock tick while a subagent is live", async () => {
@@ -610,12 +634,12 @@ describe("AgentPanel", () => {
 
   it("Show all reveals finished beyond 10", async () => {
     const subs = Array.from({ length: 12 }, (_, i) =>
-      sub({ agentId: `d${i}`, description: `Job ${i}`, state: "done", finishedAt: "2026-11-28T11:58:00Z" }),
+      sub({ agentId: `d${i}`, description: `Job ${i}`, state: "failed", finishedAt: "2026-11-28T11:58:00Z" }),
     );
     await mount(detail({ subagents: subs }));
-    expect(screen.queryByText("Job 11")).toBeNull();
+    expect(document.querySelectorAll(".sa")).toHaveLength(10);
     await fireEvent.click(screen.getByText("Show all (12)"));
-    expect(screen.getByText("Job 11")).toBeTruthy();
+    expect(document.querySelectorAll(".sa")).toHaveLength(12);
   });
 
   it("reloads_on_subagents_changed_at", async () => {
@@ -658,6 +682,58 @@ describe("AgentPanel", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("AgentPanel turn body", () => {
+  const now = () => document.querySelector(".now") as HTMLElement;
+
+  it("working shows the prompt, what runs now, steps and files", async () => {
+    h.agent = agent({ state: "working" });
+    await mount(detail({ activity: turn }));
+    expect(within(now()).getByText("Right now")).toBeTruthy();
+    expect(within(now()).getByText("Running the tests")).toBeTruthy();
+    expect(within(now()).getByText("npm test")).toBeTruthy();
+    expect(screen.getByText("please fix it")).toBeTruthy();
+    expect(screen.getByText("Steps")).toBeTruthy();
+    expect(screen.getByText("Files changed")).toBeTruthy();
+    expect(screen.getAllByText("src/a.ts").length).toBeGreaterThan(0);
+    expect(screen.queryByText("All fixed.")).toBeNull();
+  });
+
+  it("done shows the result once, as markdown", async () => {
+    await mount(
+      detail({
+        lastMessage: "**All** fixed",
+        activity: [...turn.slice(0, 3).map((e) => ({ ...e })), ev("11:55", { kind: "text", text: "**All** fixed" })],
+      }),
+    );
+    expect(now().querySelector("strong")?.textContent).toBe("All");
+    expect(screen.getAllByText(/fixed/)).toHaveLength(1);
+    expect(within(now()).queryByText("Right now")).toBeNull();
+  });
+
+  it("waiting shows the box in place of Right now", async () => {
+    h.agent = agent({ state: "needsPermission", wait: { kind: "permission", tool: "Bash", input: "ls" } });
+    await mount(detail({ activity: turn }));
+    expect(within(now()).getByText("Wants to run a command")).toBeTruthy();
+    expect(screen.queryByText("Right now")).toBeNull();
+  });
+
+  it("shows files relative to the cwd, full path in the title", async () => {
+    await mount(detail({ filesChanged: [{ path: "/w/shop/src/a.ts", added: 3, removed: 1 }] }));
+    expect(screen.getByText("src/a.ts").getAttribute("title")).toBe("/w/shop/src/a.ts");
+  });
+
+  it("an empty turn shows no empty sections", async () => {
+    await mount(detail({ prompt: null, activity: [], filesChanged: [], lastMessage: null }));
+    for (const t of ["Prompt", "Steps", "Files changed", "Main agent"]) expect(screen.queryByText(t)).toBeNull();
+  });
+
+  it("states that the start of the turn is missing", async () => {
+    h.agent = agent({ state: "working" });
+    await mount(detail({ activity: turn, activityDropped: true }));
+    expect(screen.getByText("Earlier activity is not shown")).toBeTruthy();
   });
 });
 
