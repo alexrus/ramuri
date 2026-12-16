@@ -701,6 +701,22 @@ describe("AgentPanel turn body", () => {
     expect(screen.queryByText("All fixed.")).toBeNull();
   });
 
+  it("Right now lists every tool still running, not only the last started", async () => {
+    h.agent = agent({ state: "working" });
+    await mount(detail({
+      activity: [
+        ev("11:50", { kind: "text", text: "Checking both" }),
+        ev("11:51", { tool: "Bash", target: "npm test", text: "Running npm test", pending: true }),
+        ev("11:52", { tool: "Bash", target: "cargo test", text: "Running cargo test", pending: true }),
+        ev("11:53", { tool: "Read", target: "/w/shop/src/a.ts", text: "Read /w/shop/src/a.ts" }),
+      ],
+    }));
+    const now = document.querySelector(".now")!.textContent!;
+    expect(now).toContain("npm test");
+    expect(now).toContain("cargo test");
+    expect(now).not.toContain("src/a.ts");
+  });
+
   it("done shows the result once, as markdown", async () => {
     await mount(
       detail({

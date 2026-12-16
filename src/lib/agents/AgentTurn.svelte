@@ -32,16 +32,14 @@
 
   const promptTime = $derived(detail?.promptAt && Date.parse(detail.promptAt) > 9e11 ? clockTime(detail.promptAt) : "");
   const lastText = $derived(activity.filter((e) => e.kind === "text").at(-1));
-  const running = $derived.by(() => {
-    const last = activity.at(-1);
-    return last?.kind === "tool" && last.pending ? last : null;
-  });
+  /** Tools can run in parallel, so any of them may still be pending. */
+  const running = $derived(activity.filter((e) => e.kind === "tool" && e.pending));
   const files = $derived(detail?.filesChanged ?? []);
   const added = $derived(files.reduce((n, f) => n + f.added, 0));
   const removed = $derived(files.reduce((n, f) => n + f.removed, 0));
 
   const hasNow = $derived(
-    !!agent.wait || (done ? !!detail?.lastMessage : !!lastText || !!running),
+    !!agent.wait || (done ? !!detail?.lastMessage : !!lastText || running.length > 0),
   );
   const hasTop = $derived(!!detail?.prompt || hasNow);
   const hasBottom = $derived(steps.length > 0 || files.length > 0);
@@ -82,11 +80,11 @@
           {:else}
             <div class="lbl">Right now</div>
             {#if lastText}<p class="h">{lastText.text}</p>{/if}
-            {#if running}
+            {#each running as event, i (i)}
               <div class="rt">
-                <ToolLine event={running} cwd={agent.cwd} note={hooksOn ? undefined : "running, or waiting for permission"} />
+                <ToolLine {event} cwd={agent.cwd} note={hooksOn ? undefined : "running, or waiting for permission"} />
               </div>
-            {/if}
+            {/each}
           {/if}
         </div>
       {/if}
