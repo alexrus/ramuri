@@ -238,10 +238,10 @@ fn cache_none_without_usage() {
 }
 
 #[test]
-fn activity_capped_at_20() {
+fn activity_capped_at_200_and_flagged() {
     let mut t = SessionTracker::new();
     t.apply_line(&user("2026-11-20T10:00:00Z", "Go"));
-    for i in 0..25 {
+    for i in 0..205 {
         t.apply_line(&assistant(
             "2026-11-20T10:00:05Z",
             &format!("msg_{i}"),
@@ -254,11 +254,125 @@ fn activity_capped_at_20() {
         ));
         t.apply_line(&result("2026-11-20T10:00:06Z", &format!("t{i}")));
     }
+    let d = t.detail("s");
+    assert_eq!(d.activity.len(), 200);
+    assert_eq!(d.activity[0].text, "Running echo 5");
+    assert_eq!(d.activity[199].text, "Running echo 204");
+    assert!(d.activity.iter().all(|e| !e.pending));
+    assert!(d.activity_dropped);
+    t.apply_line(&user("2026-11-20T10:05:00Z", "Next"));
+    assert!(!t.detail("s").activity_dropped);
+}
+
+#[test]
+fn tail_without_prompt_counts_as_dropped() {
+    let mut t = SessionTracker::new();
+    t.set_partial();
+    t.apply_line(&assistant(
+        "2026-11-20T10:00:05Z",
+        "m",
+        None,
+        serde_json::json!([{"type":"text","text":"Mid turn"}]),
+    ));
+    assert!(t.detail("s").activity_dropped);
+    t.apply_line(&user("2026-11-20T10:05:00Z", "Next"));
+    assert!(!t.detail("s").activity_dropped);
+}
+
+#[test]
+fn tool_events_carry_name_and_target() {
+    let cases = [
+        (
+            "Read",
+            serde_json::json!({"file_path":"/w/a.rs"}),
+            Some("/w/a.rs"),
+        ),
+        (
+            "Edit",
+            serde_json::json!({"file_path":"/w/b.rs"}),
+            Some("/w/b.rs"),
+        ),
+        (
+            "MultiEdit",
+            serde_json::json!({"file_path":"/w/b.rs"}),
+            Some("/w/b.rs"),
+        ),
+        (
+            "Write",
+            serde_json::json!({"file_path":"/w/c.rs"}),
+            Some("/w/c.rs"),
+        ),
+        (
+            "NotebookEdit",
+            serde_json::json!({"notebook_path":"/w/n.ipynb"}),
+            Some("/w/n.ipynb"),
+        ),
+        (
+            "Bash",
+            serde_json::json!({"command":"npm test"}),
+            Some("npm test"),
+        ),
+        ("Grep", serde_json::json!({"pattern":"foo"}), Some("foo")),
+        (
+            "Glob",
+            serde_json::json!({"pattern":"**/*.rs"}),
+            Some("**/*.rs"),
+        ),
+        (
+            "WebSearch",
+            serde_json::json!({"query":"svelte"}),
+            Some("svelte"),
+        ),
+        (
+            "WebFetch",
+            serde_json::json!({"url":"https://a.b"}),
+            Some("https://a.b"),
+        ),
+        (
+            "Agent",
+            serde_json::json!({"description":"Find callers"}),
+            Some("Find callers"),
+        ),
+        (
+            "Task",
+            serde_json::json!({"description":"Find callers"}),
+            Some("Find callers"),
+        ),
+        ("TodoWrite", serde_json::json!({}), None),
+        ("Bash", serde_json::json!({"command":""}), None),
+    ];
+    for (name, input, want) in cases {
+        let mut t = SessionTracker::new();
+        t.apply_line(&user("2026-11-20T10:00:00Z", "Go"));
+        t.apply_line(&assistant(
+            "2026-11-20T10:00:05Z",
+            "m",
+            Some("tool_use"),
+            serde_json::json!([tool("a", name, input)]),
+        ));
+        let e = t.detail("s").activity[0].clone();
+        assert_eq!(e.tool.as_deref(), Some(name));
+        assert_eq!(e.target.as_deref(), want, "{name}");
+    }
+}
+
+#[test]
+fn long_target_is_cut() {
+    let mut t = SessionTracker::new();
+    t.apply_line(&user("2026-11-20T10:00:00Z", "Go"));
+    t.apply_line(&assistant(
+        "2026-11-20T10:00:05Z",
+        "m",
+        None,
+        serde_json::json!([
+            {"type":"text","text":"Hi"},
+            tool("a", "Bash", serde_json::json!({"command": "x".repeat(5000)}))
+        ]),
+    ));
     let a = t.detail("s").activity;
-    assert_eq!(a.len(), 20);
-    assert_eq!(a[0].text, "Running echo 5");
-    assert_eq!(a[19].text, "Running echo 24");
-    assert!(a.iter().all(|e| !e.pending));
+    assert_eq!(a[0].tool, None);
+    assert_eq!(a[0].target, None);
+    assert_eq!(a[1].target.as_ref().unwrap().chars().count(), 1000);
 }
 
 #[test]

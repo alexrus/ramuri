@@ -162,6 +162,11 @@ pub struct AgentEvent {
     pub kind: AgentEventKind,
     pub text: String,
     pub pending: bool,
+    /// Tool name; `None` for a text event.
+    pub tool: Option<String>,
+    /// What the tool works on (path, command, pattern, description), cut to
+    /// [`TARGET_MAX_CHARS`]; `None` for a text event or an empty argument.
+    pub target: Option<String>,
 }
 
 /// A file changed by the agent in the current turn.
@@ -188,6 +193,8 @@ pub struct AgentDetail {
     pub prompt_at: Option<OffsetDateTime>,
     /// Oldest first, at most [`ACTIVITY_LIMIT`].
     pub activity: Vec<AgentEvent>,
+    /// Older events of this turn are not in `activity`.
+    pub activity_dropped: bool,
     /// Last assistant text of the turn.
     pub last_message: Option<String>,
     /// Edit / Write / MultiEdit of the turn, by path.

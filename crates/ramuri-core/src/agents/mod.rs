@@ -23,7 +23,9 @@ pub use notify::{CacheNotice, WaitNotice};
 pub use service::{effective_claude_dirs, resume_command, Agents, AgentsConfig};
 
 /// Most events kept in [`AgentDetail::activity`].
-pub const ACTIVITY_LIMIT: usize = 20;
+pub const ACTIVITY_LIMIT: usize = 200;
+/// Longest tool target (path, command, pattern) sent to the UI, in characters.
+pub const TARGET_MAX_CHARS: usize = 1000;
 /// Longest session title, in characters.
 pub const TITLE_MAX_CHARS: usize = 120;
 /// Longest one-line tool or text summary, in characters.

@@ -7,7 +7,7 @@ use serde_json::Value;
 use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
 
-use super::transcript::{tool_text, SubagentLaunch, TranscriptView};
+use super::transcript::{tool_target, tool_text, SubagentLaunch, TranscriptView};
 use super::{AgentEvent, AgentEventKind, SubagentInfo, SubagentState, STALE_AFTER};
 
 /// Finished steps kept in [`SubagentSummary::recent`].
@@ -121,6 +121,8 @@ impl SubagentSummary {
                 kind: AgentEventKind::Tool,
                 text: tool_text(name, &block["input"]),
                 pending: true,
+                tool: Some(name.to_string()),
+                target: tool_target(name, &block["input"]),
             },
         ));
     }

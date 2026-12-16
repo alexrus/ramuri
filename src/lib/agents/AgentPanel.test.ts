@@ -89,6 +89,7 @@ const detail = (over: Partial<AgentDetail> = {}): AgentDetail => ({
   prompt: "please fix it",
   promptAt: "2026-11-28T11:40:00Z",
   activity: [],
+  activityDropped: false,
   lastMessage: "All fixed.",
   filesChanged: [{ path: "src/a.ts", added: 3, removed: 1 }],
   subagents: [],
@@ -330,21 +331,21 @@ describe("AgentPanel", () => {
   it("pending tool without hooks reads running, or waiting for permission", async () => {
     h.hooks = "notInstalled";
     h.agent = agent({ state: "working", hooksActive: false });
-    await mount(detail({ activity: [{ at: "2026-11-28T11:59:00Z", kind: "tool", text: "Bash ls", pending: true }] }));
+    await mount(detail({ activity: [{ at: "2026-11-28T11:59:00Z", kind: "tool", text: "Bash ls", pending: true, tool: "Bash", target: "ls" }] }));
     expect(screen.getByText("running, or waiting for permission")).toBeTruthy();
   });
 
   it("hooks installed but not active for the session still reads running, or waiting for permission", async () => {
     h.hooks = "installed";
     h.agent = agent({ state: "working", hooksActive: false });
-    await mount(detail({ activity: [{ at: "2026-11-28T11:59:00Z", kind: "tool", text: "Bash ls", pending: true }] }));
+    await mount(detail({ activity: [{ at: "2026-11-28T11:59:00Z", kind: "tool", text: "Bash ls", pending: true, tool: "Bash", target: "ls" }] }));
     expect(screen.getByText("running, or waiting for permission")).toBeTruthy();
   });
 
   it("hooks active for the session drop the running, or waiting for permission note", async () => {
     h.hooks = "installed";
     h.agent = agent({ state: "working", hooksActive: true });
-    await mount(detail({ activity: [{ at: "2026-11-28T11:59:00Z", kind: "tool", text: "Bash ls", pending: true }] }));
+    await mount(detail({ activity: [{ at: "2026-11-28T11:59:00Z", kind: "tool", text: "Bash ls", pending: true, tool: "Bash", target: "ls" }] }));
     expect(screen.getByText("Bash ls")).toBeTruthy();
     expect(screen.queryByText("running, or waiting for permission")).toBeNull();
   });

@@ -14,6 +14,10 @@ export type AgentDetail = { sessionId: string, prompt: string | null, promptAt: 
  */
 activity: Array<AgentEvent>, 
 /**
+ * Older events of this turn are not in `activity`.
+ */
+activityDropped: boolean, 
+/**
  * Last assistant text of the turn.
  */
 lastMessage: string | null, 
