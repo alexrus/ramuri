@@ -28,7 +28,18 @@
   const uid = $props.id();
 
   const round = (n: number) => Math.round(n * 100) / 100;
-  const labels = $derived(axisLabels(steps, range));
+  /** A label is about this wide; the narrower the track, the more percent it needs. */
+  const LABEL_PX = 90;
+  let trackWidth = $state(0);
+  let axisTrack = $state<HTMLElement>();
+  $effect(() => {
+    const el = axisTrack;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => (trackWidth = el.clientWidth));
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
+  const labels = $derived(axisLabels(steps, range, trackWidth > 0 ? Math.max(9, (LABEL_PX / trackWidth) * 100) : 9));
   const lanes = $derived(subagentLanes(subagents, range));
   const ticks = $derived(
     activity
@@ -67,16 +78,16 @@
 <div class="lanes">
   <div class="lane ax">
     <span></span>
-    <div class="trk num">
+    <div class="trk num" bind:this={axisTrack}>
       {#each labels as l (l.n)}
-        <span class:end={l.left > 90} style:left="{round(l.left)}%">{l.n} · {l.at}</span>
+        <span class:end={l.end} style:left="{round(l.left)}%">{l.n} · {l.at}</span>
       {/each}
     </div>
   </div>
   <div class="lane">
     <div class="nm"><b>Main agent</b></div>
     <div class="trk">
-      <span class="run" style:left="0" style:right="0" style="--c: var({MAIN_COLOR[tone]})"></span>
+      <span class="rb" style:left="0" style:right="0" style="--c: var({MAIN_COLOR[tone]})"></span>
       {#if band}<span class="band" style:left="{band.left}%" style:width="{band.width}%"></span>{/if}
       {#each ticks as t, i (i)}
         <span class="tk {t.cls}" title={t.title} style:left="calc({round(t.left)}% + 2px)"></span>
@@ -97,7 +108,7 @@
       </div>
       <div class="trk">
         <span
-          class="run"
+          class="rb"
           style:left="{round(l.from)}%"
           style:width="{round(Math.max(l.to - l.from, 0))}%"
           style="--c: var({SUB_COLOR[l.sub.state]})"
@@ -127,7 +138,7 @@
   .tip { display: none; position: absolute; left: 0; top: 100%; z-index: 3; padding: 4px 8px; border-radius: 6px; background: var(--card); border: 1px solid var(--border-strong); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18); font-size: 12px; color: var(--text); white-space: nowrap; }
   .nm:hover .tip, .nm:focus-within .tip { display: block; }
   .trk { position: relative; height: 100%; }
-  .run { position: absolute; top: 7px; height: 18px; min-width: 4px; border-radius: 5px; background: color-mix(in srgb, var(--c) 20%, transparent); }
+  .rb { position: absolute; top: 7px; height: 18px; min-width: 4px; border-radius: 5px; background: color-mix(in srgb, var(--c) 20%, transparent); }
   .tk { position: absolute; top: 10px; width: 4px; height: 12px; border-radius: 2px; background: var(--c, var(--faint)); }
   .tk.read { --c: var(--faint); }
   .tk.edit { --c: var(--green); }

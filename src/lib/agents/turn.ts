@@ -11,7 +11,8 @@ export type Range = { start: number; end: number };
 /** `from`, `to` and `ticks` are percents of the range, 0-100. */
 export type Lane = { sub: SubagentInfo; from: number; to: number; ticks: number[] };
 /** `n` is the 1-based step number. */
-export type AxisLabel = { n: number; at: string; left: number };
+/** `end`: the label would run past the right edge, so it ends at `left` instead of starting there. */
+export type AxisLabel = { n: number; at: string; left: number; end: boolean };
 
 const KINDS: Record<string, ToolKind> = {
   Read: "read",
@@ -130,13 +131,19 @@ export function subagentLanes(subs: SubagentInfo[], r: Range): Lane[] {
 
 const MIN_LABEL_GAP = 9;
 
-/** Step numbers and times for the axis, skipping any closer than 9 percent to the last one kept. */
-export function axisLabels(steps: Step[], r: Range): AxisLabel[] {
+/**
+ * Step numbers and times for the axis. `minGap` is the room one label needs, in percent of the track;
+ * a label closer than that to the last one kept is skipped. A label too near the right edge ends at its
+ * time instead, and needs twice the room.
+ */
+export function axisLabels(steps: Step[], r: Range, minGap = MIN_LABEL_GAP): AxisLabel[] {
   const out: AxisLabel[] = [];
   steps.forEach((s, i) => {
     const left = percent(s.at, r);
-    if (out.length === 0 || left - out[out.length - 1].left >= MIN_LABEL_GAP) {
-      out.push({ n: i + 1, at: clockTime(s.at), left });
+    const end = left > 100 - minGap;
+    const prev = out[out.length - 1];
+    if (!prev || left - prev.left >= (end ? 2 * minGap : minGap)) {
+      out.push({ n: i + 1, at: clockTime(s.at), left, end });
     }
   });
   return out;

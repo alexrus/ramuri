@@ -216,4 +216,17 @@ describe("axisLabels", () => {
     expect(l.every((x) => x.n >= 1 && x.n <= 40)).toBe(true);
     expect(l[1].n).toBeGreaterThan(2);
   });
+  it("widens the gap for a narrow track and right-aligns what would run past the end", () => {
+    const steps = Array.from({ length: 20 }, (_, i) => ({
+      title: `s${i}`,
+      at: new Date(RANGE.start + i * 60_000).toISOString(),
+      tools: [],
+    }));
+    const l = axisLabels(steps, RANGE, 30);
+    for (let i = 1; i < l.length; i++) {
+      expect(l[i].left - l[i - 1].left).toBeGreaterThanOrEqual(l[i].end ? 60 : 30);
+    }
+    expect(l.filter((x) => x.end).length).toBeLessThanOrEqual(1);
+    expect(l.filter((x) => !x.end).every((x) => x.left <= 70)).toBe(true);
+  });
 });
